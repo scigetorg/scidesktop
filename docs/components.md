@@ -139,6 +139,7 @@ Components meet in a few shared folders. Each file in them has one owner.
 | `/usr/local/bin/` | command links into the component's prefix | the command's own name |
 | `/etc/profile.d/` | login shell setup | `<component>.sh` or the upstream name |
 | `/etc/bash.bashrc.d/` | interactive shell setup (all bash terminals) | `<component>.sh` |
+| `/etc/csh/cshrc.d/`, `/etc/csh/login.d/` | csh and tcsh setup, sourced by `tcsh`'s `/etc/csh.cshrc` (every shell) and `/etc/csh.login` (login shells); inert in an image without `tcsh` | `<component>.csh` |
 | `/etc/jupyter/` | Jupyter server settings, the lowest-priority config folder | `jupyter_server_config.py` is startup's (docker-stacks); `jupyter_server_config.json` is jupyter-env's |
 | `/etc/scidesktop/jupyter_server_config.d/` | a component's part of the notebook server's configuration: launcher tiles, proxied services, handlers (S8) | `<component>.py`; it adds to shared settings (`c.ServerProxy.servers.update(...)`) and never assigns them |
 | `/usr/local/etc/jupyter/` | the loader of those parts, and server extension switches | `jupyter_server_config.py` is jupyter-env's and only loads the parts; `jupyter_server_config.d/<component>.json` only enables server extensions (Jupyter ignores other settings there) |

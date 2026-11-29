@@ -6,7 +6,9 @@
 #   - Viash (GPL-3.0): standalone JVM executable for modular pipeline components
 #   - Snakemake (MIT): isolated locked venv backed by jupyter-env's Python 3.13
 #   - Java for Nextflow, nf-test and Viash: the Eclipse Temurin 21 runtime at
-#     /opt/workflow-engines/jre; java, keytool and rmiregistry on PATH
+#     /opt/workflow-engines/jre; java, keytool and rmiregistry on PATH, and
+#     Debian's default-jre paths /usr/lib/jvm/default-java and /usr/bin/java
+#     (the image sets JAVA_HOME to /usr/lib/jvm/default-java)
 
 ARG UBUNTU_IMAGE
 FROM ${UBUNTU_IMAGE} AS build
@@ -33,7 +35,7 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     --mount=type=bind,from=components,source=trim-python-env,target=/usr/local/bin/trim-python-env \
     install -d -m 0755 /opt/workflow-engines/bin /opt/workflow-engines/nf-test /opt/workflow-engines/viash \
-        /out/usr/local/bin /out/opt/scidesktop/manifest.d \
+        /out/usr/local/bin /out/usr/bin /out/usr/lib/jvm /out/opt/scidesktop/manifest.d \
     && fetch "https://github.com/nextflow-io/nextflow/releases/download/v${NEXTFLOW_VERSION:?}/nextflow-${NEXTFLOW_VERSION}-dist" \
         "${NEXTFLOW_SHA256:?}" /opt/workflow-engines/bin/nextflow \
     && chmod 0755 /opt/workflow-engines/bin/nextflow \
@@ -57,6 +59,8 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && java_ver="$(/opt/workflow-engines/jre/bin/java -version 2>&1)" \
     && grep -q '"21\.' <<<"${java_ver}" \
     && for t in java keytool rmiregistry; do ln -s "/opt/workflow-engines/jre/bin/${t}" "/out/usr/local/bin/${t}"; done \
+    && ln -s /opt/workflow-engines/jre /out/usr/lib/jvm/default-java \
+    && ln -s /opt/workflow-engines/jre/bin/java /out/usr/bin/java \
     && fetch "https://github.com/askimed/nf-test/releases/download/v${NF_TEST_VERSION:?}/nf-test-${NF_TEST_VERSION}.tar.gz" \
         "${NF_TEST_SHA256:?}" /tmp/nf-test.tar.gz \
     && tar -xzf /tmp/nf-test.tar.gz -C /opt/workflow-engines/nf-test \
@@ -100,6 +104,8 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     set -eu \
     && HOME="$(mktemp -d)" && export HOME && cd "${HOME}" \
     && [ "$(readlink -f "$(command -v java)")" = /opt/workflow-engines/jre/bin/java ] \
+    && [ "$(readlink -f /usr/bin/java)" = /opt/workflow-engines/jre/bin/java ] \
+    && /usr/lib/jvm/default-java/bin/java -version 2>&1 | grep -q '"21\.' \
     && nf_ver="$(nextflow -version)" && grep -q "version" <<<"${nf_ver}" \
     && nft_ver="$(nf-test version)" && grep -qi "nf-test" <<<"${nft_ver}" \
     && vsh_ver="$(viash --version)" && grep -qi "viash" <<<"${vsh_ver}" \

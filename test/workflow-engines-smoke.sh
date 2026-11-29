@@ -60,6 +60,10 @@ nextflow_pipeline {
 NFT
     NXF_OFFLINE=true nf-test test "${work}/main.nf.test" >/dev/null 2>&1 && echo "nf_test_run=ok"
 
+    java_home_ver="$("${JAVA_HOME:-/nonexistent}/bin/java" -version 2>&1 || true)"
+    [ "${JAVA_HOME:-}" = /usr/lib/jvm/default-java ] && printf "%s\n" "${java_home_ver}" | grep -q "\"21\." \
+        && [ "$(readlink -f /usr/bin/java)" = "$(readlink -f "${JAVA_HOME}/bin/java")" ] && echo "java_home=ok"
+
     vsh_ver="$(viash --version 2>&1)"
     printf "%s\n" "${vsh_ver}" | grep -qi "viash" && echo "viash_ver=ok"
     [ "${SCIDESKTOP_NEXTFLOW_CONFIG:-}" = "/etc/scidesktop/nextflow/scidesktop.config" ] && echo "nf_config_env=ok"
@@ -164,6 +168,7 @@ has "nextflow_ver=ok" && pass "nextflow version works offline" || fail "nextflow
 has "nextflow_run=ok" && pass "nextflow executes a pipeline with --network none" || fail "nextflow executes a pipeline with --network none"
 has "nf_test_ver=ok" && pass "nf-test version works offline" || fail "nf-test version works offline"
 has "nf_test_run=ok" && pass "nf-test executes a pipeline test with --network none" || fail "nf-test executes a pipeline test with --network none"
+has "java_home=ok" && pass "JAVA_HOME, /usr/bin/java and /usr/lib/jvm/default-java are the Temurin 21 runtime" || fail "JAVA_HOME, /usr/bin/java and /usr/lib/jvm/default-java are the Temurin 21 runtime"
 has "viash_ver=ok" && pass "viash version works offline" || fail "viash version works offline"
 has "nf_config_env=ok" && pass "SCIDESKTOP_NEXTFLOW_CONFIG points to shared Nextflow config" || fail "SCIDESKTOP_NEXTFLOW_CONFIG points to shared Nextflow config"
 has "nxf_apptainer_cache=ok" && pass "NXF_APPTAINER_CACHEDIR is set by default" || fail "NXF_APPTAINER_CACHEDIR is set by default"
