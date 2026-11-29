@@ -1,75 +1,14 @@
 #!/bin/bash
 # update-ca-certificates hook: rebuilds the workflow-engines JRE trust store
 # from the system CA bundle, so Java trusts exactly the roots the system does.
-# The store is a PKCS12 without a password, as the JVM opens it. An entry is
-# named debian:<file>.pem after its link in /etc/ssl/certs, or debian:<SHA-256
-# fingerprint> when no link holds that certificate alone.
+# The store is a PKCS12 without a password, which the JVM opens as is.
 set -euo pipefail
 
-CACERTS="/opt/workflow-engines/jre/lib/security/cacerts"
-BUNDLE="/etc/ssl/certs/ca-certificates.crt"
-CERTS_DIR="/etc/ssl/certs"
+CACERTS=/opt/workflow-engines/jre/lib/security/cacerts
 
-[ -f "${CACERTS}" ] || exit 0
-# update-ca-certificates lists added and removed certificates on stdin; the
-# store is rebuilt whole, so the list is not needed.
-[ -t 0 ] || cat >/dev/null
-[ -s "${BUNDLE}" ] || { echo "workflow-engines-jre: ${BUNDLE} is missing or empty, store left as is" >&2; exit 1; }
-
-# One rebuild at a time, locked on the store's directory.
-exec 9<"${CACERTS%/*}"
-flock 9
-
-work="$(mktemp -d)"
-out=""
-trap 'rm -rf "${work}"; [ -z "${out}" ] || rm -f "${out}"' EXIT
-
-fingerprint() {
-    openssl x509 -noout -fingerprint -sha256 -in "$1" 2>/dev/null | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f'
-}
-
-# Link names, by the fingerprint of the one certificate a link holds.
-declare -A link_name
-for pem in "${CERTS_DIR}"/*.pem; do
-    [ "$(grep -c -- '-----BEGIN CERTIFICATE-----' "${pem}" 2>/dev/null)" = 1 ] || continue
-    fp="$(fingerprint "${pem}")"
-    [ -n "${fp}" ] && [ -z "${link_name[${fp}]:-}" ] || continue
-    link_name[${fp}]="debian:${pem##*/}"
-done
-
-# The bundle's certificates, each parsed, once, under a name unique without
-# regard to case (Java folds aliases to lower case).
-awk -v d="${work}" '
-    /-----BEGIN CERTIFICATE-----/ { n++; f = sprintf("%s/in-%05d.pem", d, n); p = 1 }
-    p { print > f }
-    /-----END CERTIFICATE-----/ { if (p) close(f); p = 0 }
-' "${BUNDLE}"
-declare -A seen used
-names=()
-: >"${work}/bundle.pem"
-for c in "${work}"/in-*.pem; do
-    [ -e "${c}" ] || continue
-    if ! openssl x509 -in "${c}" -out "${c}.parsed.pem" 2>/dev/null; then
-        echo "workflow-engines-jre: a certificate in ${BUNDLE} does not parse, left out" >&2
-        continue
-    fi
-    fp="$(fingerprint "${c}.parsed.pem")"
-    [ -z "${seen[${fp}]:-}" ] || continue
-    seen[${fp}]=1
-    alias="${link_name[${fp}]:-debian:${fp}}"
-    [ -z "${used[${alias,,}]:-}" ] || alias="debian:${fp}"
-    used[${alias,,}]=1
-    cat "${c}.parsed.pem" >>"${work}/bundle.pem"
-    names+=(-caname "${alias}")
-done
-count=$(( ${#names[@]} / 2 ))
-[ "${count}" -gt 0 ] || { echo "workflow-engines-jre: no certificate in ${BUNDLE} parses, store left as is" >&2; exit 1; }
-
-out="$(mktemp "${CACERTS}.XXXXXX")"
-openssl pkcs12 -export -nokeys -in "${work}/bundle.pem" "${names[@]}" \
-    -jdktrust anyExtendedKeyUsage -certpbe NONE -nomac -passout pass: -out "${out}"
-stored="$(openssl pkcs12 -in "${out}" -nokeys -nomacver -passin pass: 2>/dev/null | grep -c -- '-----BEGIN CERTIFICATE-----' || true)"
-[ "${stored}" = "${count}" ] || { echo "workflow-engines-jre: the new store holds ${stored} of ${count} CAs, store left as is" >&2; exit 1; }
-chmod 0644 "${out}"
-mv -f "${out}" "${CACERTS}"
-out=""
+tmp="$(mktemp "${CACERTS}.XXXXXX")"
+trap 'rm -f "${tmp}"' EXIT
+openssl pkcs12 -export -nokeys -in /etc/ssl/certs/ca-certificates.crt \
+    -jdktrust anyExtendedKeyUsage -certpbe NONE -nomac -passout pass: -out "${tmp}"
+chmod 0644 "${tmp}"
+mv -f "${tmp}" "${CACERTS}"

@@ -80,12 +80,11 @@ COPY rootfs/ /rootfs/
 RUN chmod -R a+rX,go-w /rootfs \
     && chmod 0755 /rootfs/usr/local/bin/nf-test /rootfs/usr/local/bin/viash
 
-# The JRE trust store holds the OS layer's CAs, as update-ca-certificates
-# keeps it in the image.
+# The JRE trust store starts as the OS layer's CAs.
 FROM os AS cacerts
 COPY --from=build /opt/workflow-engines/jre/lib/security/cacerts /opt/workflow-engines/jre/lib/security/cacerts
-RUN --mount=type=bind,source=rootfs/etc/ca-certificates/update.d/workflow-engines-jre,target=/tmp/workflow-engines-jre \
-    bash /tmp/workflow-engines-jre </dev/null
+RUN --mount=type=bind,source=rootfs/etc/ca-certificates/update.d/workflow-engines-jre,target=/tmp/hook \
+    bash /tmp/hook
 
 FROM scratch AS component
 COPY --from=rootfs /rootfs/ /
