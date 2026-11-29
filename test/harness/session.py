@@ -53,7 +53,7 @@ class Session:
         """Until the notebook server answers inside the container."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if docker("exec", self.name, "curl", "-fsS", "-o", "/dev/null",
+            if docker("exec", self.name, "curl", "-fsS", "--max-time", "5", "-o", "/dev/null",
                       "http://127.0.0.1:8888/api", check=False).returncode == 0:
                 return self
             if docker("inspect", "-f", "{{.State.Running}}", self.name, check=False).stdout.strip() != "true":

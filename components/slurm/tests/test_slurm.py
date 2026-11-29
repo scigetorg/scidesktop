@@ -33,6 +33,11 @@ for f in ('/proc/net/tcp', '/proc/net/tcp6'):
 print(' '.join(str(p) for p in sorted(ports)))" """
 
 
+def both(s, script):
+    """The script's stdout and stderr together, as the user's shell shows them."""
+    return s.out(f"{{\n{script}\n}} 2>&1")
+
+
 def daemon_owners(s, columns="user="):
     return s.out(f"ps -o {columns} -C slurmctld,slurmd | sort -u | tr -s ' '", user="root", login=False).strip()
 
@@ -43,12 +48,12 @@ def test_capped_session_runs_jobs_and_stops_cleanly(new_session):
 
     # The queue is the container's size, less the session's reserve, and the
     # daemons run as the notebook user.
-    assert s.out('sinfo -h -o "%P %c %m %T"') == "scidesktop* 2 1536 idle"
+    assert both(s, 'sinfo -h -o "%P %c %m %T"') == "scidesktop* 2 1536 idle"
     assert daemon_owners(s) == "jovyan"
     assert re.search(r"^CapEff:\s+0000000000000000$", s.out("cat /proc/1/status", login=False), re.M)
 
-    assert s.out(JOB).splitlines() == ["JobState=COMPLETED", "user=jovyan cpus=1", "step-ran"]
-    assert s.out("srun --ntasks=1 --cpus-per-task=2 nproc --all >/dev/null && srun --ntasks=1 echo interactive") \
+    assert both(s, JOB).splitlines() == ["JobState=COMPLETED", "user=jovyan cpus=1", "step-ran"]
+    assert both(s, "srun --ntasks=1 --cpus-per-task=2 nproc --all >/dev/null && srun --ntasks=1 echo interactive") \
         == "interactive"
 
     assert s.out(EXTERNAL_PORTS, login=False) == "8888"
@@ -61,7 +66,7 @@ def test_capped_session_runs_jobs_and_stops_cleanly(new_session):
     # The same container started again has a queue again, and no stale state.
     s.start()
     s.out("/opt/slurm/bin/slurm-session wait")
-    assert s.out(JOB).splitlines()[0] == "JobState=COMPLETED"
+    assert both(s, JOB).splitlines()[0] == "JobState=COMPLETED"
 
 
 def test_root_start_with_another_uid(new_session):
@@ -70,7 +75,7 @@ def test_root_start_with_another_uid(new_session):
     that user the image's home, as a mounted home would be theirs."""
     s = new_session(user="root", env={"NB_UID": "1234", "CHOWN_HOME": "yes"})
     s.out("/opt/slurm/bin/slurm-session wait")
-    assert s.out(JOB).splitlines()[:2] == ["JobState=COMPLETED", "user=jovyan cpus=1"]
+    assert both(s, JOB).splitlines()[:2] == ["JobState=COMPLETED", "user=jovyan cpus=1"]
     assert daemon_owners(s, "user=,uid=") == "jovyan 1234"
 
 

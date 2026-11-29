@@ -79,9 +79,13 @@ def test_lc_runs_an_analysis_on_the_session_queue(session):
     finally:
         session.sh(f"cd {root} && lc compute down {cluster} --json")
 
+    # Released: no current allocation, no error, and nothing on stderr.
     for _ in range(60):
-        ids, errors = current_allocations(session, root)
-        if not ids and not errors:
-            break
+        run = session.sh(f"cd {root} && lc compute status --json")
+        if run.returncode == 0 and not run.stderr.strip():
+            status = json.loads(run.stdout)
+            if not status["clusters"] and not status["errors"]:
+                break
         session.out("sleep 1")
-    assert not ids and not errors, f"still current: {ids}, errors: {errors}"
+    else:
+        raise AssertionError(f"not released:\n{run.stdout}{run.stderr}")

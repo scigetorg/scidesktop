@@ -242,7 +242,8 @@ A component it copies must be copied whole and be a bake context of the image.
    `/opt/scidesktop/manifest.d`).
 4. `images/<image>/smoke.sh`, when the image has checks of its own.
 
-The pytest tests need `pip install --require-hashes -r test/requirements.txt`.
+The pytest tests need `pip install --require-hashes -r test/requirements.txt`
+in the environment whose `python3` runs `test/image-smoke.sh`.
 They share one running session (the `session` fixture in `conftest.py`), and
 a test that stops, restarts or starts the image differently gets a container
 of its own (`new_session`). New component checks go in
