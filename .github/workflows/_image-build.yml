@@ -36,7 +36,7 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: blacksmith-8vcpu-ubuntu-2404
+            runner: ubuntu-24.04
           - arch: arm64
             runner: blacksmith-8vcpu-ubuntu-2404-arm
 
@@ -652,7 +652,7 @@ jobs:
         arch: [amd64, arm64]
         include:
           - arch: amd64
-            runner: blacksmith-8vcpu-ubuntu-2404
+            runner: ubuntu-24.04
           - arch: arm64
             runner: blacksmith-8vcpu-ubuntu-2404-arm
     env:
