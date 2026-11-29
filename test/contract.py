@@ -538,7 +538,6 @@ def static():
                 fail("S6", f"{rel(CI)}: PUBLISH ({', '.join(pub_imgs)}) does not match {job_name} matrix ({', '.join(map(str, mat_imgs))})")
 
         # One smoke job (image smoke and browser smoke) per folder in images/.
-        build_steps = build_job.get("steps") or []
         smoke_imgs = (((build_jobs.get("smoke") or {}).get("strategy") or {}).get("matrix") or {}).get("image")
         image_dirs = sorted(p.parent.name for p in (ROOT / "images").glob("*/Dockerfile"))
         if not isinstance(smoke_imgs, list) or sorted(map(str, smoke_imgs)) != image_dirs:
@@ -552,7 +551,7 @@ def static():
         # every published image's domain *-env interpreter and shipped -m venv,
         # and execute pip-audit in a loop over it.
         audit_step = None
-        for step in build_steps:
+        for step in (build_jobs.get("scan") or {}).get("steps") or []:
             if not (isinstance(step, dict) and isinstance(step.get("run"), str)):
                 continue
             specs_val = (step.get("env") or {}).get("PIP_AUDIT_SPECS")
@@ -581,7 +580,7 @@ def static():
             if audit_step is not None:
                 break
         if audit_step is None:
-            fail("S6", f"{rel(CI_BUILD)}: jobs.build must have a step with env.PIP_AUDIT_SPECS looped into `/tmp/pip-audit-venv/bin/pip-audit`")
+            fail("S6", f"{rel(CI_BUILD)}: jobs.scan must have a step with env.PIP_AUDIT_SPECS looped into `/tmp/pip-audit-venv/bin/pip-audit`")
         else:
             step, specs = audit_step
             audited = set(specs)
@@ -770,6 +769,11 @@ def _terminate_active_procs():
                 pass
 
 
+# More `docker buildx bake` arguments for `layers()`, whitespace-separated: CI
+# passes the GHCR cache-from lines of .github/scripts/bake-args.
+BAKE_ARGS = os.environ.get("CONTRACT_BAKE_ARGS", "").split()
+
+
 def component_tar(target):
     """Stream a target's filesystem and return {path: (type, mode, uid, gid)}."""
     # Retry once on BuildKit's transient graph-state race when concurrent bakes
@@ -779,7 +783,7 @@ def component_tar(target):
         # fill and deadlock both processes.
         with tempfile.TemporaryFile() as errlog:
             proc = subprocess.Popen(
-                ["docker", "buildx", "bake", "--allow=fs.read=..", "--progress=quiet", target,
+                ["docker", "buildx", "bake", "--allow=fs.read=..", "--progress=quiet", *BAKE_ARGS, target,
                  "--set", f"{target}.output=type=tar,dest=-"],
                 cwd=ROOT, stdout=subprocess.PIPE, stderr=errlog)
             with _ACTIVE_PROCS_LOCK:
