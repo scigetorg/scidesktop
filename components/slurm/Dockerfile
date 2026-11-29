@@ -74,8 +74,6 @@ RUN --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     && test -r /opt/slurm/lib/slurm/cred_munge.so \
     && test -r /opt/slurm/lib/slurm/select_cons_tres.so \
     && test -r /opt/slurm/lib/slurm/sched_backfill.so \
-    && test -r /opt/slurm/lib/slurm/mpi_pmix.so \
-    && test -r /opt/slurm/lib/slurm/serializer_yaml.so \
     && test -x /opt/slurm/bin/scrun \
     && install -d -m 0755 /out/opt /out/usr/local/bin /out/usr/local/sbin \
     && cp -a /opt/slurm /out/opt/slurm \

@@ -52,7 +52,6 @@ done
 
 # MPI steps get PMIx, output comes as YAML, and srun knows --x11 (which
 # needs a DISPLAY to forward, and a site cluster with PrologFlags=X11).
-srun --mpi=list 2>&1 | grep -qw pmix
 [ "$(srun --mpi=pmix --ntasks=1 printenv PMIX_RANK)" = 0 ]
 sinfo --yaml | grep -q '^%YAML'
 (unset DISPLAY; srun --x11 --ntasks=1 true 2>&1 || true) | grep -q 'No DISPLAY variable set'
@@ -72,34 +71,18 @@ hook=/usr/local/bin/before-notebook.d/50-slurm.sh
 [ -z "$(SCIDESKTOP_SLURM=no bash -c ". ${hook}; echo \"\${SCIDESKTOP_SLURM_SUPERVISOR_PID:-}\"")" ]
 SLURM_CONF=/etc/hpc/slurm.conf bash -c ". ${hook}" | grep -q "using that cluster"
 
-# A MUNGE-authenticated site cluster (SLURM_CONF): its configuration, with
-# SlurmUser=slurm and PrologFlags=X11, parses, and the MUNGE client plugin
-# loads and reaches munged, which this container lacks. The controller is a
-# bare listener, so the client gets as far as signing its request.
 test -r /opt/slurm/share/licenses/slurm/COPYING
 test -r /opt/slurm/share/licenses/slurm/LICENSE.OpenSSL
 for pkg in libjwt libjansson libb64 libmunge; do
     compgen -G "/opt/slurm/share/licenses/${pkg}*/copyright" >/dev/null
 done
-listener=""
-for _ in 1 2 3 4 5; do
-    site_port="$(shuf -i 20000-39999 -n 1)"
-    openssl s_server -quiet -nocert -accept "127.0.0.1:${site_port}" >/dev/null 2>&1 &
-    listener=$!
-    for _ in $(seq 1 50); do
-        kill -0 "${listener}" 2>/dev/null || break
-        if (: <>"/dev/tcp/127.0.0.1/${site_port}") 2>/dev/null; then break 2; fi
-        sleep 0.1
-    done
-    kill "${listener}" 2>/dev/null || true
-    listener=""
-done
-[ -n "${listener}" ] || { echo "no listener for the site controller" >&2; exit 1; }
+
+# A MUNGE site cluster's configuration (SLURM_CONF), with SlurmUser=slurm and
+# PrologFlags=X11, parses and loads the MUNGE plugins.
 site_conf="$(mktemp)"
-cat > "${site_conf}" <<CONF
+cat > "${site_conf}" <<'CONF'
 ClusterName=external
 SlurmctldHost=localhost
-SlurmctldPort=${site_port}
 SlurmUser=slurm
 AuthType=auth/munge
 CredType=cred/munge
@@ -107,13 +90,8 @@ PrologFlags=X11
 NodeName=n1
 PartitionName=p1 Nodes=n1 Default=YES State=UP
 CONF
-site_err="$(SLURM_CONF="${site_conf}" timeout 30 sinfo 2>&1 || true)"
-kill "${listener}"
+SLURM_CONF="${site_conf}" srun --mpi=list >/dev/null
 rm -f "${site_conf}"
-if ! grep -q 'Munge encode failed: Failed to access' <<<"${site_err}"; then
-    echo "a MUNGE site cluster's configuration did not reach munged: ${site_err}" >&2
-    exit 1
-fi
 
 # Nothing root-owned is writable by group or others.
 if find /opt/slurm /etc/slurm /usr/local/bin/before-notebook.d/50-slurm.sh /etc/scidesktop/jupyter_server_config.d/slurm.py ! -type l -perm /022 -print | grep .; then

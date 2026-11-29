@@ -16,11 +16,9 @@ srun --pty bash                        # an interactive step
 It is the `slurm` component, part of the base image. The component builds
 Slurm from source into `/opt/slurm`, with what the session's configuration
 and external MUNGE clusters (`SLURM_CONF`) use, including PMIx
-(`srun --mpi=pmix`), X11 forwarding (`srun --x11`, on a site cluster with
-`PrologFlags=X11`; the session's own queue has no X11) and YAML output, and
-links its commands into `/usr/local/bin`. The OS layer provides the `slurm`
-account (UID and GID 64030) that a site's `SlurmUser=slurm` names, so
-`NB_UID` and `NB_GID` cannot be 64030. The release is `SLURM_TAG` in `docker-bake.hcl`.
+(`srun --mpi=pmix`), X11 forwarding for site clusters with `PrologFlags=X11`
+and YAML output, and links its commands into `/usr/local/bin`. The release is
+`SLURM_TAG` in `docker-bake.hcl`.
 
 ## What runs
 

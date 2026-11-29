@@ -66,15 +66,6 @@ printf '%s\n' "en_US.UTF-8 UTF-8" "C.UTF-8 UTF-8" > /etc/locale.gen
 locale-gen
 rm -rf /usr/bin/pebble /var/lib/pebble
 
-# Slurm's account, on the UID Debian's packages give it, for a site
-# slurm.conf that names SlurmUser=slurm. The notebook user cannot share it.
-if [ "${NB_UID}" = 64030 ] || [ "${NB_GID}" = 64030 ]; then
-    echo "NB_UID and NB_GID cannot be 64030, the slurm account's" >&2
-    exit 1
-fi
-groupadd --system --gid 64030 slurm
-useradd --system --no-log-init --uid 64030 --gid slurm --home-dir /nonexistent \
-    --shell /usr/sbin/nologin slurm
 # Login shells from components/tcsh.
 for s in /bin/tcsh /usr/bin/tcsh /bin/csh /usr/bin/csh; do add-shell "${s}"; done
 
@@ -101,6 +92,11 @@ grep -q 'SCIDESKTOP_FLAVOUR' /etc/skel/.bashrc
 bash -n /etc/skel/.bashrc
 useradd --no-log-init --create-home --shell /bin/bash --uid "${NB_UID}" \
     --gid "${NB_GID}" --no-user-group "${NB_USER}"
+# Slurm's account, on the UID Debian's packages give it, for a site
+# slurm.conf that names SlurmUser=slurm.
+groupadd --system --gid 64030 slurm
+useradd --system --no-log-init --uid 64030 --gid slurm --home-dir /nonexistent \
+    --shell /usr/sbin/nologin slurm
 # start.sh registers unknown UIDs in /etc/passwd under Kubernetes foreign-UID
 # deployments (--user <uid>:0, required by PostgreSQL initdb in datadesktop).
 # Safe because every SUID/SGID bit and POSIX file capability is stripped below

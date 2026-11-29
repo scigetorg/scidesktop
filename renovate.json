@@ -802,17 +802,6 @@
       "addLabels": [
         "component:slurm"
       ]
-    },
-    {
-      "description": "Slurm minor and major releases: a site controller older than the client refuses it, so each waits for dashboard approval.",
-      "matchDepNames": [
-        "slurm"
-      ],
-      "matchUpdateTypes": [
-        "major",
-        "minor"
-      ],
-      "dependencyDashboardApproval": true
     }
   ],
   "customManagers": [
