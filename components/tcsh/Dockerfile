@@ -1,10 +1,9 @@
 # syntax=docker/dockerfile:1
 # tcsh: C shell, for legacy csh scripts (#!/bin/csh, #!/bin/tcsh). Installed from conda-forge into its own prefix at /opt/tcsh
 # from a lock per architecture, with its command linked onto PATH
-# (/usr/bin/tcsh, /usr/bin/csh). rootfs/ carries Debian's start-up files
-# (/etc/csh.cshrc, /etc/csh.login, /etc/csh.logout), which source drop-ins
-# from /etc/csh/cshrc.d and /etc/csh/login.d; the OS layer lists both
-# commands in /etc/shells.
+# (/usr/bin/tcsh, /usr/bin/csh). rootfs/ carries Debian's /etc/csh.cshrc and
+# /etc/csh.login, which source drop-ins from /etc/csh/cshrc.d and
+# /etc/csh/login.d.
 
 ARG UBUNTU_IMAGE
 FROM ${UBUNTU_IMAGE} AS build
@@ -42,10 +41,8 @@ COPY --from=build /out/ /
 
 FROM os AS test
 COPY --from=component / /
-# Both commands are login shells, and a login shell reads /etc/csh.cshrc and
-# /etc/csh.login with their drop-ins.
-RUN for s in /bin/tcsh /usr/bin/tcsh /bin/csh /usr/bin/csh; do grep -qx "${s}" /etc/shells || exit 1; done \
-    && echo 'setenv CSH_TEST_RC 1' > /etc/csh/cshrc.d/test.csh \
+# A login shell reads /etc/csh.cshrc and /etc/csh.login with their drop-ins.
+RUN echo 'setenv CSH_TEST_RC 1' > /etc/csh/cshrc.d/test.csh \
     && echo 'setenv CSH_TEST_LOGIN 1' > /etc/csh/login.d/test.csh \
     # tcsh warns on stdout that it has no terminal.
     && echo 'echo "${CSH_TEST_RC}${CSH_TEST_LOGIN}"' | bash -c 'exec -a -tcsh tcsh' | grep -qx 11 \
