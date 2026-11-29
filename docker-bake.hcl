@@ -453,6 +453,7 @@ target "lmod" {
 target "lmod-test" {
   inherits = ["lmod"]
   target   = "test"
+  contexts = { tcsh = "target:tcsh" }
   output   = ["type=cacheonly"]
 }
 

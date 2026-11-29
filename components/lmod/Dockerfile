@@ -24,7 +24,8 @@ RUN --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
         "${LMOD_SHA256}" /tmp/lmod.tar.gz \
     && mkdir -p /tmp/lmod && tar -xzf /tmp/lmod.tar.gz -C /tmp/lmod --strip-components=1 \
     && cd /tmp/lmod \
-    && ./configure --prefix=/opt/apps --with-spiderCacheDir=/var/cache/lmod \
+    # The build has no csh to find; the image's is /bin/csh (tcsh component).
+    && ./configure --prefix=/opt/apps --with-spiderCacheDir=/var/cache/lmod PATH_TO_CSH=/bin/csh \
     && make install \
     && /opt/apps/lmod/lmod/libexec/lmod --version 2>&1 | grep -F "${LMOD_VERSION}" \
     && install -d -m 0755 /out/manifest \
@@ -50,14 +51,16 @@ COPY rootfs/ /rootfs/
 RUN chmod -R a+rX,go-w /rootfs && install -d -m 0755 /rootfs/var/cache/lmod
 
 # Lmod and its shell setup: login shells via /etc/profile.d, other interactive
-# shells via /etc/bash.bashrc.d.
+# bash shells via /etc/bash.bashrc.d, csh and tcsh via /etc/csh/cshrc.d.
 FROM scratch AS component
 COPY --from=rootfs /rootfs/ /
 COPY --from=build /opt/apps /opt/apps
 COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 COPY --from=build /out/hooks/ /usr/local/bin/before-notebook.d/
 
+# With tcsh, whose /etc/csh.cshrc sources /etc/csh/cshrc.d.
 FROM os AS test
+COPY --from=tcsh / /
 COPY --from=component / /
 RUN bash -lc 'module --version 2>&1 | grep -q "Modules based on Lua"' \
     && bash -ic 'type -t module' 2>/dev/null | grep -qx function \
@@ -65,3 +68,19 @@ RUN bash -lc 'module --version 2>&1 | grep -q "Modules based on Lua"' \
     # The start-up hook gives the Jupyter server Lmod's environment (jupyterlmod).
     && env -u LMOD_CMD -u BASH_ENV bash -ec '. /usr/local/bin/before-notebook.d/15-lmod.sh; test -x "${LMOD_CMD}"; [ -n "${MODULEPATH}" ]; [ -z "${BASH_ENV:-}" ]; ! declare -F module' \
     && cat /usr/local/bin/before-notebook.d/15-lmod.sh
+# csh and tcsh: login shells add the components' module folders, every shell
+# has the module alias, and its helper runs under /bin/csh.
+RUN mkdir -p /tmp/mods/csh-test /etc/scidesktop/modulepath.d \
+    && printf '#%%Module\nsetenv CSH_TEST_LOADED 1\n' > /tmp/mods/csh-test/1.0 \
+    && printf '#!/bin/sh\necho /tmp/mods\n' > /etc/scidesktop/modulepath.d/99-test \
+    && chmod 0755 /etc/scidesktop/modulepath.d/99-test \
+    && head -n 1 /opt/apps/lmod/lmod/libexec/protectedVarsHelper.csh | grep -qx '#!/bin/csh -f' \
+    && for s in csh tcsh; do \
+        # tcsh warns on stdout that it has no terminal.
+        echo 'module load csh-test && echo "loaded=${CSH_TEST_LOADED}"' \
+            | env -i HOME=/tmp PATH=/usr/bin:/bin bash -c "exec -a -${s} ${s}" | grep -qx loaded=1 \
+        && env -i HOME=/tmp PATH=/usr/bin:/bin MODULEPATH=/tmp/mods "${s}" -c 'module load csh-test && echo "loaded=${CSH_TEST_LOADED}"' \
+            | grep -qx loaded=1 \
+        || exit 1; \
+    done \
+    && rm -r /tmp/mods /etc/scidesktop/modulepath.d/99-test

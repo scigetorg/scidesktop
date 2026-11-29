@@ -61,7 +61,8 @@ LABEL maintainer="Sciget project <sciget.org>" \
 # Environment is image configuration, not files, so it cannot come from a
 # component. Owners: CONDA_DIR, MAMBA_ROOT_PREFIX, PATH (jupyter-env); DISPLAY
 # (selkies); XDG_DATA_DIRS (sciget); JUPYTER_* (jupyter-env);
-# NVIDIA_DRIVER_CAPABILITIES (virtualgl / GPU runtimes).
+# NVIDIA_DRIVER_CAPABILITIES (virtualgl / GPU runtimes); JAVA_HOME
+# (workflow-engines).
 ARG SCIDESKTOP_VERSION
 ENV CONDA_DIR=/opt/conda \
     MAMBA_ROOT_PREFIX=/opt/conda \
@@ -70,6 +71,7 @@ ENV CONDA_DIR=/opt/conda \
     DISPLAY=:20 \
     XDG_DATA_DIRS=/opt/sciget:/usr/local/share:/usr/share \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics,display \
+    JAVA_HOME=/usr/lib/jvm/default-java \
     SCIDESKTOP_FLAVOUR=scidesktop \
     SCIDESKTOP_VERSION="${SCIDESKTOP_VERSION}"
 
