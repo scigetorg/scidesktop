@@ -108,7 +108,9 @@ while IFS= read -r -d '' f; do
         setfattr -x security.capability "${f}"
     fi
 done < <(find / -xdev -type f -perm /111 -print0)
-install -d -o "${NB_UID}" -g "${NB_GID}" "/home/${NB_USER}/.cache" "/home/${NB_USER}/work"
+# Group-writable, as docker-stacks' fix-permissions leaves its home: start.sh
+# adds a remapped NB_UID to the users group (100).
+install -d -m 0775 -o "${NB_UID}" -g "${NB_GID}" "/home/${NB_USER}/.cache" "/home/${NB_USER}/work"
 
 # Interactive bash sources drop-in snippets from components (Lmod, mamba).
 install -d -m 0755 /etc/bash.bashrc.d

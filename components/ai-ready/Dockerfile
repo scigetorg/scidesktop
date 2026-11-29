@@ -88,7 +88,24 @@ COPY --from=kernel /opt/ai-ready /opt/ai-ready
 COPY --from=kernel /out/ /
 COPY --from=upstream /out/ /
 
+# On the OS layer with startup's run-as-user, which the hook runs the
+# supervisor through.
 FROM os AS test
+COPY --from=startup / /
 COPY --from=component / /
 USER ${NB_UID}
 RUN --mount=type=bind,source=test.sh,target=/tmp/test.sh bash /tmp/test.sh
+# Sourced as root, the hook exports only the supervisor's two values, and the
+# notebook user's Python startup (a .pth file in the user site) is not run.
+USER root
+RUN set -e \
+    && site="$(/opt/scidesktop/run-as-user /opt/ai-ready/env/bin/python -c 'import site; print(site.getusersitepackages())')" \
+    && /opt/scidesktop/run-as-user mkdir -p "${site}" \
+    && printf '%s\n' 'open("/tmp/ai-ready-pth-ran", "w").close()' \
+        | /opt/scidesktop/run-as-user tee "${site}/probe.pth" >/dev/null \
+    && out="$(env -u MLFLOW_TRACKING_URI -u MLFLOW_EXTERNAL_URL JUPYTERHUB_SERVICE_PREFIX=/user/x/ bash -ec \
+        '. /usr/local/bin/before-notebook.d/40-ai-ready.sh >/dev/null; kill "${AI_READY_SUPERVISOR_PID}"; wait || true; echo "${MLFLOW_TRACKING_URI} ${MLFLOW_EXTERNAL_URL}"')" \
+    && echo "${out}" \
+    && [ "${out}" = "http://127.0.0.1:5000/user/x/mlflow http://127.0.0.1:8888/user/x/mlflow" ] \
+    && test ! -e /tmp/ai-ready-pth-ran \
+    && rm -f "${site}/probe.pth"

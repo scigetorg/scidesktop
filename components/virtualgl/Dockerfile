@@ -51,6 +51,7 @@ COPY --from=build /out/ /
 
 FROM os AS test
 ARG TARGETARCH
+COPY --from=startup / /
 COPY --from=component / /
 USER ${NB_UID}
 RUN set -eu \
@@ -103,4 +104,23 @@ RUN set -eu \
     && env -u APPTAINERENV_VGL_DISPLAY VGL_DISPLAY=egl0 \
         SCIDESKTOP_SYS_ROOT="${mock}/sys" SCIDESKTOP_DEV_ROOT="${mock}/dev" SCIDESKTOP_PROC_ROOT="${mock}/proc" \
         bash -ec '. /usr/local/bin/before-notebook.d/13-virtualgl-env.sh; [ "${VGL_DISPLAY}" = egl0 ] && [ "${APPTAINERENV_VGL_DISPLAY}" = egl0 ]' \
+    && rm -rf "${mock}"
+# Sourced as root (start.sh started as root), the hook selects only devices
+# the notebook user can read, through startup's run-as-user.
+USER root
+RUN set -eu \
+    && mock="$(mktemp -d)" && chmod 755 "${mock}" \
+    && vgl() { env -u VGL_DISPLAY -u APPTAINERENV_VGL_DISPLAY \
+        SCIDESKTOP_SYS_ROOT="${mock}/sys" SCIDESKTOP_DEV_ROOT="${mock}/dev" SCIDESKTOP_PROC_ROOT="${mock}/proc" \
+        bash -ec '. /usr/local/bin/before-notebook.d/13-virtualgl-env.sh; echo "${VGL_DISPLAY:-none}"'; } \
+    && mkdir -p "${mock}/sys/bus/pci/drivers/nvidia/0000:00:05.0" "${mock}/dev/dri/by-path" "${mock}/proc/driver/nvidia" \
+    && install -m 0600 /dev/null "${mock}/dev/dri/card1" \
+    && ln -s ../card1 "${mock}/dev/dri/by-path/pci-0000:00:05.0-card" \
+    && [ "$(vgl)" = none ] \
+    && chmod 0644 "${mock}/dev/dri/card1" && [ "$(vgl)" = "${mock}/dev/dri/card1" ] \
+    && rm -rf "${mock}/sys/bus" "${mock}/dev/dri" \
+    && touch "${mock}/proc/driver/nvidia/version" \
+    && install -m 0600 /dev/null "${mock}/dev/nvidiactl" && install -m 0600 /dev/null "${mock}/dev/nvidia0" \
+    && [ "$(vgl)" = none ] \
+    && chmod 0644 "${mock}/dev/nvidiactl" "${mock}/dev/nvidia0" && [ "$(vgl)" = egl ] \
     && rm -rf "${mock}"

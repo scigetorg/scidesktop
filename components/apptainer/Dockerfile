@@ -90,6 +90,7 @@ COPY --from=build /opt/apptainer /opt/apptainer
 COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 
 FROM os AS test
+COPY --from=startup / /
 COPY --from=component / /
 RUN set -e \
     && apptainer --version && singularity --version \
@@ -100,3 +101,21 @@ RUN set -e \
     && test -x /opt/apptainer/libexec/apptainer/bin/mksquashfs \
     && missing=$(find /opt/apptainer -type f -perm -u+x -exec sh -c '[ "$(head -c 4 "$1" | tail -c 3)" = ELF ] && ldd "$1" 2>/dev/null | grep "not found" | sed "s|^|$1: |"' _ {} \; ) \
     && { [ -z "${missing}" ] || { echo "${missing}"; exit 1; }; }
+# The hook sets APPTAINER_NV=1 only when the driver is loaded and the
+# notebook user can read its devices, also when sourced as root (through
+# startup's run-as-user); an explicit value is kept.
+RUN set -e \
+    && mock="$(mktemp -d)" && chmod 755 "${mock}" && mkdir -p "${mock}/dev" "${mock}/proc/driver/nvidia" \
+    && nv() { env -u APPTAINER_NV "$@" SCIDESKTOP_DEV_ROOT="${mock}/dev" SCIDESKTOP_PROC_ROOT="${mock}/proc" \
+        bash -ec '. /usr/local/bin/before-notebook.d/12-apptainer-env.sh; echo "${APPTAINER_NV:-unset}"'; } \
+    && [ "$(nv)" = unset ] \
+    && touch "${mock}/proc/driver/nvidia/version" && [ "$(nv)" = unset ] \
+    && install -m 0600 /dev/null "${mock}/dev/nvidiactl" && install -m 0600 /dev/null "${mock}/dev/nvidia0" \
+    && [ "$(nv)" = unset ] \
+    && chmod 0666 "${mock}/dev/nvidiactl" && install -m 0666 /dev/null "${mock}/dev/nvidia0x" && [ "$(nv)" = unset ] \
+    && rm "${mock}/dev/nvidia0x" \
+    && chmod 0666 "${mock}/dev/nvidia0" && [ "$(nv)" = 1 ] \
+    && [ "$(runuser -u "${NB_USER}" -- env -u APPTAINER_NV SCIDESKTOP_DEV_ROOT="${mock}/dev" SCIDESKTOP_PROC_ROOT="${mock}/proc" \
+        bash -ec '. /usr/local/bin/before-notebook.d/12-apptainer-env.sh; echo "${APPTAINER_NV:-unset}"')" = 1 ] \
+    && [ "$(nv APPTAINER_NV=0)" = 0 ] \
+    && rm -rf "${mock}"

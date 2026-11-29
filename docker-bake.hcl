@@ -437,6 +437,7 @@ target "apptainer" {
 target "apptainer-test" {
   inherits = ["apptainer"]
   target   = "test"
+  contexts = { startup = "target:startup" }
   output   = ["type=cacheonly"]
 }
 
@@ -723,6 +724,7 @@ target "ai-ready" {
 target "ai-ready-test" {
   inherits = ["ai-ready"]
   target   = "test"
+  contexts = { startup = "target:startup" }
   output   = ["type=cacheonly"]
 }
 
@@ -1070,6 +1072,7 @@ target "virtualgl" {
 target "virtualgl-test" {
   inherits = ["virtualgl"]
   target   = "test"
+  contexts = { startup = "target:startup" }
   output   = ["type=cacheonly"]
 }
 
