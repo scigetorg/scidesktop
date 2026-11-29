@@ -106,6 +106,13 @@ check "lmod: lua posix" lua5.4 -e 'require("posix")'
 check "lmod: lua filesystem" lua5.4 -e 'require("lfs")'
 check "lmod: tclsh" has tclsh
 
+# slurm runtime (PMIx, YAML output, hwloc, NUMA) and its account
+for l in libpmix.so libyaml-0.so libhwloc.so libnuma.so; do check "slurm: ${l}" lib "${l}"; done
+check "slurm: account on UID 64030" test "$(id -u slurm 2>/dev/null)" = 64030
+
+# login shells components provide (components/tcsh)
+for s in /bin/tcsh /usr/bin/tcsh /bin/csh /usr/bin/csh; do check "shells: ${s}" grep -qx "${s}" /etc/shells; done
+
 # pinning: packages were installed from a snapshot, recorded in the manifest;
 # at runtime the package manager points at the live archive again
 check "pinning: snapshot recorded in manifest" bash -c 'grep -q "\"package_snapshot\": \"[0-9]" /opt/scidesktop/manifest.d/os-*.json'

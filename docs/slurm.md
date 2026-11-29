@@ -15,8 +15,10 @@ srun --pty bash                        # an interactive step
 
 It is the `slurm` component, part of the base image. The component builds
 Slurm from source into `/opt/slurm`, with what the session's configuration
-and external MUNGE clusters (`SLURM_CONF`) use, and links its commands into
-`/usr/local/bin`. The release is `SLURM_TAG` in `docker-bake.hcl`.
+and external MUNGE clusters (`SLURM_CONF`) use, including PMIx
+(`srun --mpi=pmix`), X11 forwarding for site clusters with `PrologFlags=X11`
+and YAML output, and links its commands into `/usr/local/bin`. The release is
+`SLURM_TAG` in `docker-bake.hcl`.
 
 ## What runs
 

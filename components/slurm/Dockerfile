@@ -5,9 +5,10 @@
 # with what the session's configuration and external HPC clients use: Slurm's
 # own authentication (auth/slurm, via libjwt; no local munged daemon), MUNGE
 # client plugins (auth/munge, cred/munge, via libmunge) for connecting to an
-# external site cluster when SLURM_CONF is set, JSON output and Lua (scrun and
-# Lua plugins, on the OS layer's Lua 5.4), without cgroups, PAM, an accounting
-# database or hwloc. libjwt (with jansson and libb64) and libmunge, which the
+# external site cluster when SLURM_CONF is set, PMIx (srun --mpi=pmix), X11
+# forwarding (srun --x11), JSON and YAML output and Lua (scrun and Lua
+# plugins), on the OS layer's PMIx, libyaml, hwloc, libnuma and Lua 5.4; without
+# cgroups, PAM or an accounting database. libjwt (with jansson and libb64) and libmunge, which the
 # OS layer lacks, ship in /opt/slurm/lib/deps. Commands and daemons are linked
 # into /usr/local/bin and /usr/local/sbin.
 # The component also carries the configuration links, the start hook, and a
@@ -16,7 +17,8 @@
 ARG UBUNTU_IMAGE
 
 # Built on plain Ubuntu of the OS layer's release, against libraries the OS
-# layer has (C library, json-c, OpenSSL, Lua 5.4) plus the bundled libjwt.
+# layer has (C library, json-c, OpenSSL, Lua 5.4, PMIx, libyaml) plus the
+# bundled libjwt.
 FROM ${UBUNTU_IMAGE} AS build
 ARG SLURM_TAG
 ARG SLURM_SHA256
@@ -29,7 +31,7 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
     apt-get update && apt-get install --no-install-recommends -y \
         gcc libc6-dev make pkg-config python3 binutils curl ca-certificates \
-        libjwt-dev libjson-c-dev liblua5.4-dev libmunge-dev patchelf
+        libjwt-dev libjson-c-dev liblua5.4-dev libmunge-dev libpmix-dev libyaml-dev patchelf
 RUN --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     : "${SLURM_TAG:?}" "${SLURM_SHA256:?}" \
     # Tag slurm-25-11-9-1 is release 25.11.9.
@@ -39,9 +41,10 @@ RUN --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     && mkdir -p /tmp/slurm && tar -xzf /tmp/slurm.tar.gz -C /tmp/slurm --strip-components=1 \
     && cd /tmp/slurm \
     # Optional features are found only when their development files are
-    # installed: here libjwt, libmunge (for external site clusters), json-c and Lua.
+    # installed: here libjwt, libmunge (for external site clusters), json-c,
+    # libyaml and Lua. Ubuntu keeps PMIx under its own prefix.
     && { ./configure --prefix=/opt/slurm --sysconfdir=/etc/slurm --disable-debug \
-        --disable-pam --disable-x11 \
+        --disable-pam --with-pmix="/usr/lib/$(gcc -dumpmachine)/pmix2" \
         LDFLAGS="-Wl,-rpath,/opt/slurm/lib/deps" >/tmp/configure.log \
         || { tail -n 50 /tmp/configure.log >&2; exit 1; }; } \
     && grep -q '^#define HAVE_JWT' config.h \

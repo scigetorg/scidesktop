@@ -50,6 +50,12 @@ done
 [ "$(cat "/tmp/job-${job}.out")" = "$(printf 'user=%s cpus=1 preload=[]\nstep-ran' "$(id -un)")" ]
 [ "$(srun --ntasks=1 echo interactive)" = interactive ]
 
+# MPI steps get PMIx, output comes as YAML, and srun knows --x11 (which
+# needs a DISPLAY to forward, and a site cluster with PrologFlags=X11).
+[ "$(srun --mpi=pmix --ntasks=1 printenv PMIX_RANK)" = 0 ]
+sinfo --yaml | grep -q '^%YAML'
+(unset DISPLAY; srun --x11 --ntasks=1 true 2>&1 || true) | grep -q 'No DISPLAY variable set'
+
 # SIGTERM stops the worker, then the controller, and the supervisor exits.
 kill -TERM "${supervisor}"
 wait "${supervisor}"
@@ -65,31 +71,27 @@ hook=/usr/local/bin/before-notebook.d/50-slurm.sh
 [ -z "$(SCIDESKTOP_SLURM=no bash -c ". ${hook}; echo \"\${SCIDESKTOP_SLURM_SUPERVISOR_PID:-}\"")" ]
 SLURM_CONF=/etc/hpc/slurm.conf bash -c ". ${hook}" | grep -q "using that cluster"
 
-# External-cluster MUNGE client plugins are compiled in and loadable when
-# SLURM_CONF points at a MUNGE-authenticated site cluster, even without a
-# local munged daemon.
-test -r /opt/slurm/lib/slurm/auth_munge.so
-test -r /opt/slurm/lib/slurm/cred_munge.so
 test -r /opt/slurm/share/licenses/slurm/COPYING
 test -r /opt/slurm/share/licenses/slurm/LICENSE.OpenSSL
 for pkg in libjwt libjansson libb64 libmunge; do
     compgen -G "/opt/slurm/share/licenses/${pkg}*/copyright" >/dev/null
 done
-munge_conf="$(mktemp)"
-cat > "${munge_conf}" <<'CONF'
+
+# A MUNGE site cluster's configuration (SLURM_CONF), with SlurmUser=slurm and
+# PrologFlags=X11, parses and loads the MUNGE plugins.
+site_conf="$(mktemp)"
+cat > "${site_conf}" <<'CONF'
 ClusterName=external
-SlurmctldHost=127.0.0.1
+SlurmctldHost=localhost
+SlurmUser=slurm
 AuthType=auth/munge
 CredType=cred/munge
+PrologFlags=X11
 NodeName=n1
 PartitionName=p1 Nodes=n1 Default=YES State=UP
 CONF
-munge_err="$(SLURM_CONF="${munge_conf}" sinfo 2>&1 || true)"
-rm -f "${munge_conf}"
-if grep -qiE "unable to (find|load) plugin|cannot (find|load) .*plugin|cannot open shared object|undefined symbol|plugin_load_and_link" <<<"${munge_err}"; then
-    echo "MUNGE plugin failed to load: ${munge_err}" >&2
-    exit 1
-fi
+SLURM_CONF="${site_conf}" srun --mpi=list >/dev/null
+rm -f "${site_conf}"
 
 # Nothing root-owned is writable by group or others.
 if find /opt/slurm /etc/slurm /usr/local/bin/before-notebook.d/50-slurm.sh /etc/scidesktop/jupyter_server_config.d/slurm.py ! -type l -perm /022 -print | grep .; then
