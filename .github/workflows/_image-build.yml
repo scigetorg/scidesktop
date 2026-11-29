@@ -28,7 +28,7 @@ jobs:
   # One runner per architecture, each building its own: no emulation.
   # test/contract.py (S7) keeps this list equal to components/target-arch.
   build:
-    name: Build, test and smoke (${{ matrix.arch }})
+    name: Build and scan (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
@@ -97,7 +97,10 @@ jobs:
       - name: Start local registry
         run: |
           set -euo pipefail
-          cid="$(docker run -d --publish 127.0.0.1::5000 registry:2)"
+          # Stored on the runner so the smoke jobs get it as an artifact.
+          mkdir -p "${RUNNER_TEMP}/registry"
+          cid="$(docker run -d --publish 127.0.0.1::5000 \
+              --volume "${RUNNER_TEMP}/registry:/var/lib/registry" registry:2)"
           echo "LOCAL_REGISTRY_CID=${cid}" >> "${GITHUB_ENV}"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           port="${addr##*:}"
@@ -278,227 +281,24 @@ jobs:
           echo "Local registry cross-repo blob mounts (HTTP 201): ${mounts}"
           df -h /
 
+      # The registry's layers are already compressed and shared between images.
+      - name: Upload images for the smoke jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}
+          path: ${{ runner.temp }}/registry
+          compression-level: 0
+          retention-days: 1
+          # Re-running a failed build job uploads it again.
+          overwrite: true
+          if-no-files-found: error
+
       # docs/components.md: what each component writes (no overlaps, no shadowing,
       # no permission changes to shared folders, a manifest entry).
       - name: Contract (layers)
         env:
           PLATFORM: linux/${{ matrix.arch }}
         run: python3 test/contract.py layers
-
-      # The runner restricts unprivileged user namespaces through AppArmor,
-      # which refuses Apptainer's user mapping. Lifting it matches the
-      # clusters, whose `notebook` AppArmor profile allows user namespaces.
-      #
-      # test/image-smoke.sh runs every check an image needs: the components it
-      # holds, the base or flavour integrity checks (via contract.py surfaces),
-      # notebook/sciget & foreign-UID checks, and the checks of each added
-      # component (docs/images.md).
-      - name: Smoke test every image
-        run: |
-          set -euo pipefail
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-
-          # Order heaviest images first (LPT scheduling) while still picking up
-          # any new folder added under images/.
-          images=()
-          declare -A seen=()
-          for img in datadesktop scidesktop neurodesktop genomicsdesktop; do
-              if [ -f "images/${img}/Dockerfile" ]; then
-                  images+=("${img}")
-                  seen["${img}"]=1
-              fi
-          done
-          for dockerfile in images/*/Dockerfile; do
-              img="$(basename "$(dirname "${dockerfile}")")"
-              if [ -z "${seen[${img}]:-}" ]; then
-                  images+=("${img}")
-                  seen["${img}"]=1
-              fi
-          done
-
-          max_workers=2
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-              max_workers=3
-          fi
-          mem_gb="$(awk '/^MemAvailable:/ { printf "%d", $2 / 1048576 }' /proc/meminfo)"
-          mem_cap=$((mem_gb / 5))
-          [ "${mem_cap}" -ge 1 ] || mem_cap=1
-          if [ "${mem_cap}" -lt "${max_workers}" ]; then
-              max_workers="${mem_cap}"
-          fi
-          # On 4-vCPU amd64 with 2 image workers, overlapping ai-ready-smoke.sh
-          # inside datadesktop would stack 3 heavy suites without shortening the
-          # 2-worker makespan. Keep it enabled on 8-vCPU arm64 or single-worker runs.
-          parallel_ai_ready=1
-          if [ "${max_workers}" -gt 1 ] && [ "${{ matrix.arch }}" != "arm64" ]; then
-              parallel_ai_ready=0
-          elif [ "${mem_gb}" -lt $((max_workers * 5 + 4)) ]; then
-              parallel_ai_ready=0
-          fi
-          echo "Running image smoke tests with concurrency=${max_workers}, parallel_ai_ready=${parallel_ai_ready} (MemAvailable=${mem_gb} GiB)"
-
-          log_dir="$(mktemp -d)"
-          declare -A pid_slot=()
-          declare -A pid_img=()
-          # shellcheck disable=SC2317,SC2329
-          cleanup_smoke() {
-              local p="" img=""
-              for p in "${!pid_img[@]}"; do
-                  pkill -TERM -P "${p}" 2>/dev/null || true
-                  kill -TERM "${p}" 2>/dev/null || true
-              done
-              for p in "${!pid_img[@]}"; do
-                  wait "${p}" 2>/dev/null || true
-                  img="${pid_img[${p}]}"
-                  echo "::group::${img} (unfinished)"
-                  cat "${log_dir}/${img}.log" 2>/dev/null || true
-                  echo "::endgroup::"
-              done
-              rm -rf "${log_dir}"
-          }
-          trap cleanup_smoke EXIT INT TERM
-
-          free_slots=()
-          for ((s = 0; s < max_workers; s++)); do
-              free_slots+=("${s}")
-          done
-
-          failed=0
-          reap_one() {
-              local done_pid="" rc=0 p=""
-              wait -n -p done_pid || rc=$?
-              # Bash 5.2 can return 127 with done_pid unset if a tracked worker
-              # exited via signal while the parent was printing logs. Fall back
-              # to an explicit wait on a tracked PID to recover its exit status.
-              if [ -z "${done_pid:-}" ]; then
-                  for p in "${!pid_img[@]}"; do
-                      done_pid="${p}"
-                      break
-                  done
-                  rc=0
-                  wait "${done_pid}" || rc=$?
-              fi
-              local slot="${pid_slot[${done_pid}]}"
-              local done_img="${pid_img[${done_pid}]}"
-              unset "pid_slot[${done_pid}]" "pid_img[${done_pid}]"
-              free_slots+=("${slot}")
-              echo "::group::${done_img} (exit ${rc})"
-              cat "${log_dir}/${done_img}.log"
-              echo "::endgroup::"
-              if [ "${rc}" -ne 0 ]; then
-                  failed=1
-              fi
-          }
-
-          for image in "${images[@]}"; do
-              while [ "${#free_slots[@]}" -eq 0 ]; do
-                  reap_one
-              done
-              slot="${free_slots[0]}"
-              free_slots=("${free_slots[@]:1}")
-              base_port=$((18100 + slot * 10))
-              (
-                  export SMOKE_PORT="${base_port}"
-                  export SMOKE_SINGLEUSER_PORT="$((base_port + 1))"
-                  export SMOKE_TILE_PORT="$((base_port + 2))"
-                  export SMOKE_AI_READY_PORT="$((base_port + 3))"
-                  export SMOKE_PARALLEL_AI_READY="${parallel_ai_ready}"
-                  ./test/image-smoke.sh "${image}" "${image}:ci"
-              ) >"${log_dir}/${image}.log" 2>&1 &
-              pid=$!
-              pid_slot["${pid}"]="${slot}"
-              pid_img["${pid}"]="${image}"
-          done
-
-          while [ "${#pid_slot[@]}" -gt 0 ]; do
-              reap_one
-          done
-          exit "${failed}"
-
-      # Real headless Chrome + SwiftShader WebGL2 check of JupyterLab, NiiVue,
-      # FreeBrowse, RISE slides, Jupyter AI Chat personas, T3 Code, VS Code,
-      # and (on neurodesktop) ipyniivue widgets.
-      - name: Browser & WebGL2 smoke (amd64)
-        if: matrix.arch == 'amd64'
-        run: |
-          set -euo pipefail
-          max_workers=2
-          log_dir="$(mktemp -d)"
-          declare -A pid_slot=()
-          declare -A pid_img=()
-          # shellcheck disable=SC2317,SC2329
-          cleanup_browser() {
-              local p="" img=""
-              for p in "${!pid_img[@]}"; do
-                  pkill -TERM -P "${p}" 2>/dev/null || true
-                  kill -TERM "${p}" 2>/dev/null || true
-              done
-              for p in "${!pid_img[@]}"; do
-                  wait "${p}" 2>/dev/null || true
-                  img="${pid_img[${p}]}"
-                  echo "::group::browser-smoke ${img} (unfinished)"
-                  cat "${log_dir}/${img}.log" 2>/dev/null || true
-                  echo "::endgroup::"
-              done
-              rm -rf "${log_dir}"
-          }
-          trap cleanup_browser EXIT INT TERM
-
-          free_slots=()
-          for ((s = 0; s < max_workers; s++)); do
-              free_slots+=("${s}")
-          done
-
-          failed=0
-          reap_one() {
-              local done_pid="" rc=0 p=""
-              wait -n -p done_pid || rc=$?
-              if [ -z "${done_pid:-}" ]; then
-                  for p in "${!pid_img[@]}"; do
-                      done_pid="${p}"
-                      break
-                  done
-                  rc=0
-                  wait "${done_pid}" || rc=$?
-              fi
-              local slot="${pid_slot[${done_pid}]}"
-              local done_img="${pid_img[${done_pid}]}"
-              unset "pid_slot[${done_pid}]" "pid_img[${done_pid}]"
-              free_slots+=("${slot}")
-              echo "::group::browser-smoke ${done_img} (exit ${rc})"
-              cat "${log_dir}/${done_img}.log"
-              echo "::endgroup::"
-              if [ "${rc}" -ne 0 ]; then
-                  failed=1
-              fi
-          }
-          # Keep the slot wait in a helper so `for image in ${PUBLISH}; do` has
-          # no nested `done` (enforced by test/contract.py S6).
-          acquire_slot() {
-              while [ "${#free_slots[@]}" -eq 0 ]; do
-                  reap_one
-              done
-          }
-
-          for image in ${PUBLISH}; do
-              acquire_slot
-              slot="${free_slots[0]}"
-              free_slots=("${free_slots[@]:1}")
-              (
-                  export BROWSER_SMOKE_PORT="$((18200 + slot))"
-                  ./test/browser-smoke.sh "${image}:ci"
-              ) >"${log_dir}/${image}.log" 2>&1 &
-              pid=$!
-              pid_slot["${pid}"]="${slot}"
-              pid_img["${pid}"]="${image}"
-          done
-
-          while [ "${#pid_slot[@]}" -gt 0 ]; do
-              reap_one
-          done
-          exit "${failed}"
 
       # Vulnerability scan of built images (sequential Trivy pass per image
       # sharing its warmed layer-analysis cache, overlapped with parallel
@@ -724,8 +524,7 @@ jobs:
           echo "::endgroup::"
           exit "${failed}"
 
-      # Reclaim the local registry's anonymous volume before candidate pushes
-      # (and on early failures).
+      # Stop the local registry before candidate pushes (and on early failures).
       - name: Remove local registry
         if: always()
         run: |
@@ -733,10 +532,10 @@ jobs:
               docker rm -fv "${LOCAL_REGISTRY_CID}" >/dev/null 2>&1 || true
           fi
 
-      # Pushed under a tag nothing deploys. The publish job gives the images
-      # their real tags once every architecture has passed. (Already logged in
-      # to GHCR before the build step.)
-      - name: Push tested images as candidates
+      # Pushed under a tag nothing deploys, before the smoke jobs run. The
+      # publish job gives the images their real tags once every smoke job has
+      # passed. (Already logged in to GHCR before the build step.)
+      - name: Push images as candidates
         if: inputs.push-candidates
         run: |
           set -euo pipefail
@@ -837,3 +636,75 @@ jobs:
               reap_push_one
           done
           exit "${failed}"
+
+  # One runner per image and architecture. Each pulls its image from the
+  # registry the build job uploaded, so nothing is rebuilt.
+  smoke:
+    name: Smoke ${{ matrix.image }} (${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # test/contract.py (S6) keeps this list equal to the folders in images/.
+        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, neurodesktop]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: blacksmith-8vcpu-ubuntu-2404-arm
+    env:
+      IMAGE: ${{ matrix.image }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images-${{ matrix.arch }}
+          path: ${{ runner.temp }}/registry
+
+      - name: Pull the image
+        run: |
+          set -euo pipefail
+          cid="$(docker run -d --publish 127.0.0.1::5000 \
+              --volume "${RUNNER_TEMP}/registry:/var/lib/registry" registry:2)"
+          addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
+          registry="127.0.0.1:${addr##*:}"
+          for _ in $(seq 1 30); do
+              curl -fsS --max-time 2 "http://${registry}/v2/" >/dev/null && break
+              sleep 0.5
+          done
+          docker pull --quiet "${registry}/${IMAGE}:ci"
+          docker tag "${registry}/${IMAGE}:ci" "${IMAGE}:ci"
+          docker rm -fv "${cid}" >/dev/null
+          rm -rf "${RUNNER_TEMP}/registry"
+
+      # The runner restricts unprivileged user namespaces through AppArmor,
+      # which refuses Apptainer's user mapping. Lifting it matches the
+      # clusters, whose `notebook` AppArmor profile allows user namespaces.
+      #
+      # test/image-smoke.sh runs every check an image needs: the components it
+      # holds, the base or flavour integrity checks (via contract.py surfaces),
+      # notebook/sciget & foreign-UID checks, and the checks of each added
+      # component (docs/images.md).
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          ./test/image-smoke.sh "${IMAGE}" "${IMAGE}:ci"
+
+      # Real headless Chrome + SwiftShader WebGL2 check of JupyterLab, NiiVue,
+      # FreeBrowse, RISE slides, Jupyter AI Chat personas, T3 Code, VS Code,
+      # and (on neurodesktop) ipyniivue widgets.
+      - name: Browser & WebGL2 smoke
+        if: matrix.arch == 'amd64'
+        run: ./test/browser-smoke.sh "${IMAGE}:ci"

@@ -213,7 +213,9 @@ A component it copies must be copied whole and be a bake context of the image.
    `images/<name>/smoke.sh` that takes the image as its argument. It is for
    what only this image does: the components' checks already run (see
    [Smoke tests](#smoke-tests)).
-5. To publish it, add its name to `PUBLISH` in `.github/workflows/image.yml`.
+5. Add its name to the `smoke` job's `image` list in
+   `.github/workflows/_image-build.yml`.
+6. To publish it, add its name to `PUBLISH` in `.github/workflows/image.yml`.
 
 ## Smoke tests
 
@@ -245,8 +247,9 @@ what makes `test/ai-ready-smoke.sh` run on it.
 ## CI and publishing
 
 `.github/workflows/image.yml` finds the images by their folders, so a new
-image is built, cached and smoke-tested on amd64 and arm64 without a change
-to the workflow.
+image is built and cached on amd64 and arm64 without a change to the workflow.
+The `smoke` job lists the images by name, and `test/contract.py static` keeps
+that list equal to the folders.
 
 - **BuildKit cache:** CI stores BuildKit caches in GHCR under
   `ghcr.io/<owner>/scidesktop-cache` (`.github/scripts/bake-args`). Each
@@ -264,16 +267,20 @@ to the workflow.
   (`LOCAL_REGISTRY`, with `BUILDX_NO_DEFAULT_ATTESTATIONS=1`). This avoids
   retransferring shared `scidesktop` layers in Docker export tarballs on load
   into `dockerd` and lets Trivy scan via `--image-src remote` without full
-  `docker save` tarballs.
+  `docker save` tarballs. The build job uploads that registry as the
+  `images-<arch>` artifact, and one `smoke` job per image and architecture
+  pulls its image from it.
 - **Pull requests:** `.github/workflows/image.yml` invokes
-  `.github/workflows/_image-build.yml` with `packages: read` (one runner per
-  architecture, no emulation). It runs the contract checks, builds every
-  component, test and image (reading from the registry cache without writing),
-  and runs `test/image-smoke.sh`, browser smoke, Trivy and `pip-audit`.
-  Nothing is pushed and PR jobs never hold package write credentials.
-- **Pushes to `main`:** the same jobs, then each pushes the images named in
-  `PUBLISH` to `ghcr.io/<owner>/<image>` under a candidate tag,
-  `run-<run id>-<arch>`. When both architectures have passed, the `publish`
+  `.github/workflows/_image-build.yml` with `packages: read` (one build runner
+  per architecture, no emulation). The build job runs the contract checks,
+  builds every component, test and image (reading from the registry cache
+  without writing), and runs Trivy and `pip-audit`. The smoke jobs run
+  `test/image-smoke.sh` and browser smoke. Nothing is pushed and PR jobs never
+  hold package write credentials.
+- **Pushes to `main`:** the same jobs. Each build job also pushes the images
+  named in `PUBLISH` to `ghcr.io/<owner>/<image>` under a candidate tag,
+  `run-<run id>-<arch>`, before the smoke jobs run. When both architectures
+  have built and every smoke job has passed, the `publish`
   job joins the candidates into one multi-arch image and tags it
   `<short sha>`, `<YYYY-MM-DD>` (the commit's date) and `latest`. If either
   architecture fails, nothing is tagged. Every image gets its `<short sha>`

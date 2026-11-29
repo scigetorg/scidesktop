@@ -537,27 +537,16 @@ def static():
             elif sorted(pub_imgs) != sorted(str(x) for x in mat_imgs):
                 fail("S6", f"{rel(CI)}: PUBLISH ({', '.join(pub_imgs)}) does not match {job_name} matrix ({', '.join(map(str, mat_imgs))})")
 
-        # Browser smoke step: must loop over ${PUBLISH} and invoke ./test/browser-smoke.sh "${image}:ci".
+        # One smoke job (image smoke and browser smoke) per folder in images/.
         build_steps = build_job.get("steps") or []
-        browser_ok = False
-        for step in build_steps:
-            if not (isinstance(step, dict) and isinstance(step.get("run"), str)):
-                continue
-            code = strip_shell_comments_and_heredocs(step["run"])
-            loop_m = re.search(
-                r"^\s*for\s+image\s+in\s+\$\{PUBLISH\}\s*;\s*do\s*\n(.*?)^\s*done\b",
-                code,
-                re.M | re.S,
-            )
-            if loop_m and re.search(
-                r'^\s*\./test/browser-smoke\.sh\s+"\$\{image\}:ci"(?:\s|$)',
-                loop_m.group(1),
-                re.M,
-            ):
-                browser_ok = True
-                break
-        if not browser_ok:
-            fail("S6", f"{rel(CI_BUILD)}: jobs.build must have a step looping `for image in ${{PUBLISH}}; do` that runs `./test/browser-smoke.sh \"${{image}}:ci\"`")
+        smoke_imgs = (((build_jobs.get("smoke") or {}).get("strategy") or {}).get("matrix") or {}).get("image")
+        image_dirs = sorted(p.parent.name for p in (ROOT / "images").glob("*/Dockerfile"))
+        if not isinstance(smoke_imgs, list) or sorted(map(str, smoke_imgs)) != image_dirs:
+            fail("S6", f"{rel(CI_BUILD)}: jobs.smoke.strategy.matrix.image ({smoke_imgs}) does not match the folders in images/ ({', '.join(image_dirs)})")
+        smoke_runs = [st.get("run", "") for st in (build_jobs.get("smoke") or {}).get("steps") or [] if isinstance(st, dict)]
+        for script in ("image-smoke.sh", "browser-smoke.sh"):
+            if not any(re.search(rf'^\s*\./test/{re.escape(script)}\s.*"\$\{{IMAGE\}}:ci"', r, re.M) for r in smoke_runs if isinstance(r, str)):
+                fail("S6", f"{rel(CI_BUILD)}: jobs.smoke must run ./test/{script} on \"${{IMAGE}}:ci\"")
 
         # Installed Python pip-audit step: must declare env.PIP_AUDIT_SPECS covering
         # every published image's domain *-env interpreter and shipped -m venv,
