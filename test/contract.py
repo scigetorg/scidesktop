@@ -543,6 +543,10 @@ def static():
         image_dirs = sorted(p.parent.name for p in (ROOT / "images").glob("*/Dockerfile"))
         if not isinstance(smoke_imgs, list) or sorted(map(str, smoke_imgs)) != image_dirs:
             fail("S6", f"{rel(CI_BUILD)}: jobs.smoke.strategy.matrix.image ({smoke_imgs}) does not match the folders in images/ ({', '.join(image_dirs)})")
+        smoke_runs = [st.get("run", "") for st in (build_jobs.get("smoke") or {}).get("steps") or [] if isinstance(st, dict)]
+        for script in ("image-smoke.sh", "browser-smoke.sh"):
+            if not any(re.search(rf'^\s*\./test/{re.escape(script)}\s.*"\$\{{IMAGE\}}:ci"', r, re.M) for r in smoke_runs if isinstance(r, str)):
+                fail("S6", f"{rel(CI_BUILD)}: jobs.smoke must run ./test/{script} on \"${{IMAGE}}:ci\"")
 
         # Installed Python pip-audit step: must declare env.PIP_AUDIT_SPECS covering
         # every published image's domain *-env interpreter and shipped -m venv,

@@ -289,6 +289,8 @@ jobs:
           path: ${{ runner.temp }}/registry
           compression-level: 0
           retention-days: 1
+          # Re-running a failed build job uploads it again.
+          overwrite: true
           if-no-files-found: error
 
       # docs/components.md: what each component writes (no overlaps, no shadowing,
@@ -522,8 +524,7 @@ jobs:
           echo "::endgroup::"
           exit "${failed}"
 
-      # Reclaim the local registry's anonymous volume before candidate pushes
-      # (and on early failures).
+      # Stop the local registry before candidate pushes (and on early failures).
       - name: Remove local registry
         if: always()
         run: |
@@ -531,10 +532,10 @@ jobs:
               docker rm -fv "${LOCAL_REGISTRY_CID}" >/dev/null 2>&1 || true
           fi
 
-      # Pushed under a tag nothing deploys. The publish job gives the images
-      # their real tags once every architecture has passed. (Already logged in
-      # to GHCR before the build step.)
-      - name: Push tested images as candidates
+      # Pushed under a tag nothing deploys, before the smoke jobs run. The
+      # publish job gives the images their real tags once every smoke job has
+      # passed. (Already logged in to GHCR before the build step.)
+      - name: Push images as candidates
         if: inputs.push-candidates
         run: |
           set -euo pipefail
@@ -683,6 +684,7 @@ jobs:
           docker pull --quiet "${registry}/${IMAGE}:ci"
           docker tag "${registry}/${IMAGE}:ci" "${IMAGE}:ci"
           docker rm -fv "${cid}" >/dev/null
+          rm -rf "${RUNNER_TEMP}/registry"
 
       # The runner restricts unprivileged user namespaces through AppArmor,
       # which refuses Apptainer's user mapping. Lifting it matches the
