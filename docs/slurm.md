@@ -172,8 +172,7 @@ lists only the current allocations, and an ended one is no longer among them.
 
 ```sh
 docker buildx bake slurm-test lightcone-test
-./test/slurm-smoke.sh scidesktop
-./test/lightcone-smoke.sh scidesktop   # lc on a 4 GB container's queue
+python3 -m pytest components --ref scidesktop --component slurm --component lightcone
 ```
 
 ## Licence

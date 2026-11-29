@@ -10,7 +10,8 @@ RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates
     && rm -rf /var/lib/apt/lists/*
 # A pin changed without ./lock fails here rather than installing the old lock.
 RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
-    --mount=type=bind,source=.,target=/src \
+    --mount=type=bind,source=requirements.in,target=/src/requirements.in \
+    --mount=type=bind,source=requirements.lock,target=/src/requirements.lock \
     check-lock /src/requirements.in /src/requirements.lock
 COPY requirements.lock /tmp/
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
