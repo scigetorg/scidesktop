@@ -19,13 +19,8 @@
 _vgl_sys="${SCIDESKTOP_SYS_ROOT:-/sys}"
 _vgl_dev="${SCIDESKTOP_DEV_ROOT:-/dev}"
 _vgl_proc="${SCIDESKTOP_PROC_ROOT:-/proc}"
-_vgl_readable() {
-    if [ "$(id -u)" -eq 0 ] && [ -x /opt/scidesktop/run-as-user ]; then
-        /opt/scidesktop/run-as-user test -r "$1" 2>/dev/null
-    else
-        test -r "$1"
-    fi
-}
+_vgl_test=(test -r)
+[ "$(id -u)" -ne 0 ] || _vgl_test=(/opt/scidesktop/run-as-user test -r)
 
 if [ -z "${VGL_DISPLAY:-}" ]; then
     _vgl_found=""
@@ -36,7 +31,7 @@ if [ -z "${VGL_DISPLAY:-}" ]; then
         _vgl_link="${_vgl_dev}/dri/by-path/pci-${_vgl_pci}-card"
         if [ -e "${_vgl_link}" ]; then
             _vgl_real="$(readlink -f "${_vgl_link}" 2>/dev/null || true)"
-            if [ -n "${_vgl_real}" ] && _vgl_readable "${_vgl_real}"; then
+            if [ -n "${_vgl_real}" ] && "${_vgl_test[@]}" "${_vgl_real}" 2>/dev/null; then
                 _vgl_found="${_vgl_real}"
                 break
             fi
@@ -61,7 +56,7 @@ if [ -z "${VGL_DISPLAY:-}" ]; then
                 _vgl_vendor="$(tr 'A-Z' 'a-z' < "${_vgl_drm}/device/vendor" 2>/dev/null | tr -d '[:space:]')"
                 [ "${_vgl_vendor}" = "0x10de" ] && _vgl_is_nv=1
             fi
-            if [ -n "${_vgl_is_nv}" ] && _vgl_readable "${_vgl_dev}/dri/${_vgl_name}"; then
+            if [ -n "${_vgl_is_nv}" ] && "${_vgl_test[@]}" "${_vgl_dev}/dri/${_vgl_name}" 2>/dev/null; then
                 _vgl_found="$(readlink -f "${_vgl_dev}/dri/${_vgl_name}" 2>/dev/null || printf '%s' "${_vgl_dev}/dri/${_vgl_name}")"
                 break
             fi
@@ -71,9 +66,9 @@ if [ -z "${VGL_DISPLAY:-}" ]; then
     # is exposed to the container without a matching /dev/dri/cardN node.
     # Never trigger on /proc/driver/nvidia/version alone, which can be visible
     # in CPU-only containers on an NVIDIA host.
-    if [ -z "${_vgl_found}" ] && [ -f "${_vgl_proc}/driver/nvidia/version" ] && _vgl_readable "${_vgl_dev}/nvidiactl"; then
+    if [ -z "${_vgl_found}" ] && [ -f "${_vgl_proc}/driver/nvidia/version" ] && "${_vgl_test[@]}" "${_vgl_dev}/nvidiactl" 2>/dev/null; then
         for _vgl_nvdev in "${_vgl_dev}"/nvidia[0-9]*; do
-            if [[ "${_vgl_nvdev##*/}" =~ ^nvidia[0-9]+$ ]] && _vgl_readable "${_vgl_nvdev}"; then
+            if "${_vgl_test[@]}" "${_vgl_nvdev}" 2>/dev/null; then
                 _vgl_found="egl"
                 break
             fi
@@ -89,5 +84,4 @@ if [ -n "${VGL_DISPLAY:-}" ] && [ -z "${APPTAINERENV_VGL_DISPLAY+x}" ]; then
     export APPTAINERENV_VGL_DISPLAY="${VGL_DISPLAY}"
 fi
 
-unset -f _vgl_readable
-unset _vgl_sys _vgl_dev _vgl_proc
+unset _vgl_sys _vgl_dev _vgl_proc _vgl_test

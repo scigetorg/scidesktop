@@ -40,11 +40,11 @@ grep -q '"sklearn.tree._tree.Tree"' "${content}/src/vep_pipeline.py"
 test -s /opt/ai-ready/upstream/REVISION -a -f /opt/ai-ready/upstream/variables.json \
     -a -f /opt/ai-ready/upstream/icons/airflow.svg -a -f /opt/ai-ready/upstream/icons/mlflow.svg
 
-# The hook parses, and the supervisor prints the values the hook exports.
+# The hook parses, and the supervisor prints the exports the hook evaluates.
 bash -n /usr/local/bin/before-notebook.d/40-ai-ready.sh
 test -x /usr/local/bin/before-notebook.d/40-ai-ready.sh
 JUPYTERHUB_SERVICE_PREFIX=/user/x/ "${env}/python" /opt/ai-ready/lib/ai_ready_services.py env \
-    | grep -qx "MLFLOW_TRACKING_URI=http://127.0.0.1:5000/user/x/mlflow"
+    | grep -qx "export MLFLOW_TRACKING_URI=http://127.0.0.1:5000/user/x/mlflow"
 "${env}/python" -c 'import ast, sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' \
     /etc/scidesktop/jupyter_server_config.d/ai-ready.py /opt/ai-ready/lib/ai_ready_dashboard.py
 

@@ -1,7 +1,7 @@
 """One user's AI Ready services: PostgreSQL, MLflow and Airflow.
 
     ai_ready_services.py run   start the services; stay until one exits or SIGTERM
-    ai_ready_services.py env   print NAME=value lines notebooks and terminals need
+    ai_ready_services.py env   print the exports notebooks and terminals need
 
 Everything listens on loopback. Jupyter Server Proxy is the only way in, so
 each request passes the notebook server's login first. State (databases,
@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shlex
 import shutil
 import signal
 import subprocess
@@ -356,7 +357,7 @@ def main(argv):
         return run()
     if argv == ["env"]:
         for name, value in notebook_env(Session.from_environ()).items():
-            print(f"{name}={value}")
+            print(f"export {name}={shlex.quote(value)}")
         return 0
     sys.exit(__doc__)
 

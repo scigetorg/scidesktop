@@ -44,12 +44,9 @@ if [ -n "${SCIDESKTOP_FLAVOUR:-}" ]; then
     unset _sd_label _sd_color _sd_ps1
 
     # On an existing PVC carrying an older unmodified Ubuntu ~/.bashrc, that
-    # file runs after /etc/bash.bashrc.d and overwrites PS1 with \u@\h. A
-    # PROMPT_COMMAND hook runs after ~/.bashrc finishes: it replaces only the
-    # exact stock Ubuntu PS1 patterns, preserving any custom user PS1, and then
-    # redefines itself as a no-op. It stays in PROMPT_COMMAND because other
-    # code appends to it (`${PROMPT_COMMAND:+$PROMPT_COMMAND;}`) and VS Code's
-    # shell integration saves its value and runs that on every prompt.
+    # file runs after /etc/bash.bashrc.d and overwrites PS1 with \u@\h. Run a
+    # PROMPT_COMMAND hook once after ~/.bashrc finishes: replace only the
+    # exact stock Ubuntu PS1 patterns while preserving any custom user PS1.
     _scidesktop_prompt_init() {
         local _sd_cur="${PS1:-}"
         local _sd_title_expanded='\[\e]0;\u@\h: \w\a\]'
@@ -63,23 +60,18 @@ if [ -n "${SCIDESKTOP_FLAVOUR:-}" ]; then
                 ;;
         esac
         unset _SCIDESKTOP_DEFAULT_PS1
+        # Stays in PROMPT_COMMAND as a no-op: ~/.bashrc may have appended to
+        # it, and VS Code's shell integration keeps a copy it runs.
         _scidesktop_prompt_init() { :; }
     }
 
-    # Registered once per shell, also when this file is sourced again.
-    case "${_scidesktop_prompt_hooked:-}" in
-        1) ;;
-        *)
-            _scidesktop_prompt_hooked=1
-            if declare -p PROMPT_COMMAND 2>/dev/null | grep -q 'declare -a'; then
-                PROMPT_COMMAND=(_scidesktop_prompt_init "${PROMPT_COMMAND[@]}")
-            elif [ -n "${PROMPT_COMMAND:-}" ]; then
-                # shellcheck disable=SC2178,SC2128
-                PROMPT_COMMAND="_scidesktop_prompt_init; ${PROMPT_COMMAND}"
-            else
-                # shellcheck disable=SC2178
-                PROMPT_COMMAND="_scidesktop_prompt_init"
-            fi
-            ;;
-    esac
+    if declare -p PROMPT_COMMAND 2>/dev/null | grep -q 'declare -a'; then
+        PROMPT_COMMAND=(_scidesktop_prompt_init "${PROMPT_COMMAND[@]}")
+    elif [ -n "${PROMPT_COMMAND:-}" ]; then
+        # shellcheck disable=SC2178,SC2128
+        PROMPT_COMMAND="_scidesktop_prompt_init; ${PROMPT_COMMAND}"
+    else
+        # shellcheck disable=SC2178
+        PROMPT_COMMAND="_scidesktop_prompt_init"
+    fi
 fi
