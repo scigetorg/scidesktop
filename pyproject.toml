@@ -1,0 +1,5 @@
+# pytest settings for the image tests in components/<name>/tests/ (see docs/images.md).
+[tool.pytest.ini_options]
+testpaths = ["components"]
+python_files = ["test_*.py"]
+addopts = "-ra --import-mode=importlib -p no:cacheprovider"

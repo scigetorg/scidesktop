@@ -20,12 +20,14 @@
 #        and test/hpc-smoke.sh (foreign-UID startup & loopback-only check) run
 #        on every image.
 #   3. The checks of each component the image adds to the image it is FROM
-#      (test/contract.py added): test/<component>-smoke.sh. A component is
-#      tested once, in the first image that holds it; the images built FROM
-#      that one hold the same layer. SMOKE_ALL_COMPONENTS=1 tests every
-#      component the image holds instead. When ai-ready is in the list,
-#      test/ai-ready-smoke.sh overlaps with the other checks by default
-#      (set SMOKE_PARALLEL_AI_READY=0 to run it sequentially).
+#      (test/contract.py added): test/<component>-smoke.sh, or the pytest
+#      tests in components/<component>/tests/ (python3 -m pytest; install
+#      test/requirements.txt first). A component is tested once, in the first
+#      image that holds it; the images built FROM that one hold the same layer.
+#      SMOKE_ALL_COMPONENTS=1 tests every component the image holds instead.
+#      When ai-ready is in the list, test/ai-ready-smoke.sh overlaps with the
+#      other checks by default (set SMOKE_PARALLEL_AI_READY=0 to run it
+#      sequentially).
 #   4. The image's own checks, images/<image>/smoke.sh, when it has them.
 #
 # A domain image lists nothing here: copying a component brings its checks.
@@ -85,6 +87,7 @@ fi
 run "${here}/notebook-and-sciget-smoke.sh" "${ref}"
 run "${here}/hpc-smoke.sh" "${ref}"
 
+pytest_args=()
 for component in ${components}; do
     if [ "${component}" = "ai-ready" ] && [ -n "${ai_ready_pid}" ]; then
         continue
@@ -93,7 +96,13 @@ for component in ${components}; do
     if [ -x "${smoke}" ]; then
         run "${smoke}" "${ref}"
     fi
+    if [ -d "${here}/../components/${component}/tests" ]; then
+        pytest_args+=(--component "${component}")
+    fi
 done
+if [ "${#pytest_args[@]}" -gt 0 ]; then
+    run python3 -m pytest "${here}/../components" --ref "${ref}" "${pytest_args[@]}"
+fi
 if [ -x "${here}/../images/${image}/smoke.sh" ]; then
     run "${here}/../images/${image}/smoke.sh" "${ref}"
 fi

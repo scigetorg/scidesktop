@@ -1,0 +1,66 @@
+"""Fixtures and collection for the image tests in components/<name>/tests/.
+
+    python3 -m pytest --ref scidesktop:ci --component slurm --component datalad
+
+test/image-smoke.sh chooses the components, by the same rule as for the
+shell suites, and passes each as --component.
+"""
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "test"))
+
+from harness.session import Session  # noqa: E402
+
+
+def pytest_addoption(parser):
+    parser.addoption("--ref", required=True, help="the built image to test")
+    parser.addoption("--component", action="append", default=[],
+                     help="a component whose tests run; repeatable")
+
+
+def pytest_ignore_collect(collection_path, config):
+    """Only components/<name>/tests/ of the chosen components."""
+    try:
+        parts = collection_path.resolve().relative_to(ROOT / "components").parts
+    except ValueError:
+        return None
+    if not parts:
+        return None
+    return parts[0] not in config.getoption("--component") or (len(parts) > 1 and parts[1] != "tests")
+
+
+@pytest.fixture(scope="session")
+def ref(pytestconfig):
+    return pytestconfig.getoption("--ref")
+
+
+@pytest.fixture(scope="session")
+def session(ref):
+    """The session the tests share: the notebook user and 4 GB. A test only
+    reads it and works in folders of its own. A test that stops, restarts or
+    starts it differently uses new_session."""
+    shared = Session(ref, memory="4g")
+    try:
+        yield shared.run()
+    finally:
+        shared.remove()
+
+
+@pytest.fixture
+def new_session(ref):
+    """Containers of the test's own, removed after it: new_session(user=..., env=...)."""
+    made = []
+
+    def make(**options):
+        made.append(Session(ref, **options))
+        return made[-1].run()
+
+    try:
+        yield make
+    finally:
+        for s in made:
+            s.remove()

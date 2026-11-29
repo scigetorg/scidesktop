@@ -686,6 +686,15 @@ jobs:
           docker rm -fv "${cid}" >/dev/null
           rm -rf "${RUNNER_TEMP}/registry"
 
+      # pytest for the components whose checks are in components/<name>/tests/,
+      # and PyYAML for test/contract.py, first on PATH for the smoke steps.
+      - name: Install the test packages
+        run: |
+          set -euo pipefail
+          python3 -m venv "${RUNNER_TEMP}/test-venv"
+          "${RUNNER_TEMP}/test-venv/bin/pip" install --quiet --require-hashes -r test/requirements.txt
+          echo "${RUNNER_TEMP}/test-venv/bin" >> "${GITHUB_PATH}"
+
       # The runner restricts unprivileged user namespaces through AppArmor,
       # which refuses Apptainer's user mapping. Lifting it matches the
       # clusters, whose `notebook` AppArmor profile allows user namespaces.

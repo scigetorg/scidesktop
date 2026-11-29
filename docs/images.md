@@ -235,11 +235,18 @@ A component it copies must be copied whole and be a bake context of the image.
      `SMOKE_FULL_BASE=1` to force `test/smoke.sh` on any image.
    - `test/notebook-and-sciget-smoke.sh` and `test/hpc-smoke.sh` run on every
      image.
-3. `test/<component>-smoke.sh` for each component the image adds to the image
-   it is `FROM` (`test/contract.py added`), when it has one. Set
-   `SMOKE_ALL_COMPONENTS=1` to run the smoke test of every component the image
-   holds (read from `/opt/scidesktop/manifest.d`).
+3. The checks of each component the image adds to the image it is `FROM`
+   (`test/contract.py added`): `test/<component>-smoke.sh`, or the pytest tests
+   in `components/<component>/tests/`. Set `SMOKE_ALL_COMPONENTS=1` to run the
+   checks of every component the image holds (read from
+   `/opt/scidesktop/manifest.d`).
 4. `images/<image>/smoke.sh`, when the image has checks of its own.
+
+The pytest tests need `pip install --require-hashes -r test/requirements.txt`.
+They share one running session (the `session` fixture in `conftest.py`), and
+a test that stops, restarts or starts the image differently gets a container
+of its own (`new_session`). New component checks go in
+`components/<component>/tests/`.
 
 An image therefore lists no smoke tests. Copying `ai-ready` into an image is
 what makes `test/ai-ready-smoke.sh` run on it.
