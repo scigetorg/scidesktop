@@ -50,6 +50,13 @@ done
 [ "$(cat "/tmp/job-${job}.out")" = "$(printf 'user=%s cpus=1 preload=[]\nstep-ran' "$(id -un)")" ]
 [ "$(srun --ntasks=1 echo interactive)" = interactive ]
 
+# MPI steps get PMIx, output comes as YAML, and srun knows --x11 (which
+# needs a DISPLAY to forward, and a site cluster with PrologFlags=X11).
+srun --mpi=list 2>&1 | grep -qw pmix
+[ "$(srun --mpi=pmix --ntasks=1 printenv PMIX_RANK)" = 0 ]
+sinfo --yaml | grep -q '^%YAML'
+(unset DISPLAY; srun --x11 --ntasks=1 true 2>&1 || true) | grep -q 'No DISPLAY variable set'
+
 # SIGTERM stops the worker, then the controller, and the supervisor exits.
 kill -TERM "${supervisor}"
 wait "${supervisor}"
@@ -65,29 +72,46 @@ hook=/usr/local/bin/before-notebook.d/50-slurm.sh
 [ -z "$(SCIDESKTOP_SLURM=no bash -c ". ${hook}; echo \"\${SCIDESKTOP_SLURM_SUPERVISOR_PID:-}\"")" ]
 SLURM_CONF=/etc/hpc/slurm.conf bash -c ". ${hook}" | grep -q "using that cluster"
 
-# External-cluster MUNGE client plugins are compiled in and loadable when
-# SLURM_CONF points at a MUNGE-authenticated site cluster, even without a
-# local munged daemon.
-test -r /opt/slurm/lib/slurm/auth_munge.so
-test -r /opt/slurm/lib/slurm/cred_munge.so
+# A MUNGE-authenticated site cluster (SLURM_CONF): its configuration, with
+# SlurmUser=slurm and PrologFlags=X11, parses, and the MUNGE client plugin
+# loads and reaches munged, which this container lacks. The controller is a
+# bare listener, so the client gets as far as signing its request.
 test -r /opt/slurm/share/licenses/slurm/COPYING
 test -r /opt/slurm/share/licenses/slurm/LICENSE.OpenSSL
 for pkg in libjwt libjansson libb64 libmunge; do
     compgen -G "/opt/slurm/share/licenses/${pkg}*/copyright" >/dev/null
 done
-munge_conf="$(mktemp)"
-cat > "${munge_conf}" <<'CONF'
+listener=""
+for _ in 1 2 3 4 5; do
+    site_port="$(shuf -i 20000-39999 -n 1)"
+    openssl s_server -quiet -nocert -accept "127.0.0.1:${site_port}" >/dev/null 2>&1 &
+    listener=$!
+    for _ in $(seq 1 50); do
+        kill -0 "${listener}" 2>/dev/null || break
+        if (: <>"/dev/tcp/127.0.0.1/${site_port}") 2>/dev/null; then break 2; fi
+        sleep 0.1
+    done
+    kill "${listener}" 2>/dev/null || true
+    listener=""
+done
+[ -n "${listener}" ] || { echo "no listener for the site controller" >&2; exit 1; }
+site_conf="$(mktemp)"
+cat > "${site_conf}" <<CONF
 ClusterName=external
-SlurmctldHost=127.0.0.1
+SlurmctldHost=localhost
+SlurmctldPort=${site_port}
+SlurmUser=slurm
 AuthType=auth/munge
 CredType=cred/munge
+PrologFlags=X11
 NodeName=n1
 PartitionName=p1 Nodes=n1 Default=YES State=UP
 CONF
-munge_err="$(SLURM_CONF="${munge_conf}" sinfo 2>&1 || true)"
-rm -f "${munge_conf}"
-if grep -qiE "unable to (find|load) plugin|cannot (find|load) .*plugin|cannot open shared object|undefined symbol|plugin_load_and_link" <<<"${munge_err}"; then
-    echo "MUNGE plugin failed to load: ${munge_err}" >&2
+site_err="$(SLURM_CONF="${site_conf}" timeout 30 sinfo 2>&1 || true)"
+kill "${listener}"
+rm -f "${site_conf}"
+if ! grep -q 'Munge encode failed: Failed to access' <<<"${site_err}"; then
+    echo "a MUNGE site cluster's configuration did not reach munged: ${site_err}" >&2
     exit 1
 fi
 

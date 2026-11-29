@@ -112,6 +112,8 @@ name.
 | `fuse` | fuse3, squashfuse, fuse-overlayfs, uidmap, fakeroot |
 | `cvmfs` | CVMFS client, `cvmfs-config-none` |
 | `lmod` | Lmod runtime (Lua 5.4 + posix + filesystem, tcl) |
+| `slurm` | PMIx, libyaml, hwloc and libnuma runtime libraries, the `slurm` account on UID and GID 64030 |
+| `shells` | `/bin/tcsh`, `/usr/bin/tcsh`, `/bin/csh` and `/usr/bin/csh` in `/etc/shells` |
 | `pinning` | a recorded mechanism that reproduces this package set |
 
 `pinning` differs per OS: Ubuntu uses `snapshot.ubuntu.com` at a dated
