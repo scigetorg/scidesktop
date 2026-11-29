@@ -487,7 +487,7 @@ docker exec -u "${NB_USER}" "${NAME}" sh -c \
 # Users are told when containers cannot run. Where the notebook user cannot
 # even create a user namespace, the warning must be there; the check against
 # Apptainer itself is with the user-namespace check below.
-if ! docker exec -u "${nb_user:-jovyan}" "${NAME}" unshare -U true >/dev/null 2>&1; then
+if ! docker exec -u "${NB_USER}" "${NAME}" unshare -U true >/dev/null 2>&1; then
     docker exec "${NAME}" test -e /tmp/.scidesktop-containers-unavailable \
         && pass "containers-unavailable warning where user namespaces are denied" \
         || fail "containers-unavailable warning where user namespaces are denied"

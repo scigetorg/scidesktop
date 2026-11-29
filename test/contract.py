@@ -13,6 +13,7 @@
 Exit status is non-zero when any rule is broken; each violation is printed
 with the rule it breaks.
 """
+import ast
 import concurrent.futures
 from collections import deque
 import json
@@ -40,6 +41,7 @@ OS_COMPONENT = "os-ubuntu"
 TARGET_ARCH = COMPONENTS / "target-arch"
 CI = ROOT / ".github" / "workflows" / "image.yml"
 CI_BUILD = ROOT / ".github" / "workflows" / "_image-build.yml"
+QUALITY = ROOT / ".github" / "workflows" / "quality.yml"
 # Asking the machine instead of buildx's TARGETARCH.
 ARCH_PROBE = re.compile(r"uname -m|dpkg --print-architecture")
 # Where a component puts its part of the notebook server's configuration, and
@@ -314,8 +316,21 @@ def _copy_dest(text):
 
 def _shipped_venvs(df_path):
     """Return sorted shipped /opt/... venv paths created in non-test RUN stages."""
+    return _shipped_opt_paths(df_path, re.compile(
+        r"""-m\s+venv(?:\s+--\S+)*\s+['"]?(/(?:out/)?opt/[A-Za-z0-9._/-]+)['"]?"""))
+
+
+def _shipped_pip_targets(df_path):
+    """Return sorted shipped /opt/... folders that `pip install --target` fills
+    in non-test RUN stages."""
+    return _shipped_opt_paths(df_path, re.compile(
+        r"""\bpip3?\s+install\b(?:(?!&&|;|\|).)*?--target(?:=|\s+)['"]?(/(?:out/)?opt/[A-Za-z0-9._/-]+)['"]?"""))
+
+
+def _shipped_opt_paths(df_path, path_re):
+    """Return sorted /opt/... paths, as the component ships them, of the paths
+    path_re captures in non-test RUN stages."""
     stages = _component_stages(df_path)
-    venv_re = re.compile(r"""-m\s+venv(?:\s+--\S+)*\s+['"]?(/(?:out/)?opt/[A-Za-z0-9._/-]+)['"]?""")
     created = set()
     component_copies = []
     for stage, ins_list in stages:
@@ -324,7 +339,7 @@ def _shipped_venvs(df_path):
         for ins, text in ins_list:
             if ins == "RUN":
                 cleaned = _strip_shell_comments_and_heredocs(text)
-                for m in venv_re.finditer(cleaned):
+                for m in path_re.finditer(cleaned):
                     created.add(m.group(1).rstrip("/"))
             elif stage == "component" and ins == "COPY":
                 srcs, dest = _copy_args(text)
@@ -354,7 +369,8 @@ def image_surface(targets, name):
 
     Derived mechanically from:
     1. Any instruction in the domain image Dockerfile outside plain assembly
-       (FROM, LABEL, and `COPY --link --from=<component> / /`) -> 'full'.
+       (FROM, LABEL, `ENV SCIDESKTOP_FLAVOUR=<image>` and
+       `COPY --link --from=<component> / /`) -> 'full'.
     2. Any component the image adds on top of its base whose rootfs/ files,
        component-stage COPY destinations, or `/out/...` paths in non-test stages
        touch FULL_SMOKE_SURFACES -> 'full'.
@@ -365,7 +381,7 @@ def image_surface(targets, name):
     df = IMAGES / name / targets[name].get("dockerfile", "Dockerfile")
     if df.is_file():
         for ins, text in instructions(df):
-            if ins in ("FROM", "LABEL"):
+            if ins in ("FROM", "LABEL") or text == f"ENV SCIDESKTOP_FLAVOUR={name}":
                 continue
             m = re.fullmatch(r"COPY --link --from=(\S+) / /", text) if ins == "COPY" else None
             if m and m.group(1) in all_components:
@@ -518,6 +534,20 @@ def static():
 
     strip_shell_comments_and_heredocs = _strip_shell_comments_and_heredocs
 
+    # The layers contract bakes every component again: it reads the same
+    # registry cache as the build (.github/scripts/bake-args, through
+    # CONTRACT_BAKE_ARGS), or the bakes rebuild every component.
+    layers_steps = [step for step in (build_jobs.get("layers") or {}).get("steps") or []
+                    if isinstance(step, dict) and isinstance(step.get("run"), str)
+                    and re.search(r"\bcontract\.py\s+layers\b", step["run"])]
+    for step in layers_steps:
+        code = strip_shell_comments_and_heredocs(step["run"])
+        if not re.search(r'^\s*CONTRACT_BAKE_ARGS="\$\(\.github/scripts/bake-args\s+"\$\{\{\s*matrix\.arch\s*\}\}"\s+ci\s+read-cache\b', code, re.M):
+            fail("S6", f"{rel(CI_BUILD)}: {step.get('name')!r} must set CONTRACT_BAKE_ARGS from "
+                       "`.github/scripts/bake-args \"${{ matrix.arch }}\" ci read-cache`")
+    if not layers_steps:
+        fail("S6", f"{rel(CI_BUILD)}: jobs.layers has no step running `python3 test/contract.py layers`")
+
     publish_raw = (ci_doc.get("env") or {}).get("PUBLISH")
     build_publish_raw = (ci_build_doc.get("env") or {}).get("PUBLISH")
     if not isinstance(publish_raw, str) or not publish_raw.split():
@@ -549,7 +579,8 @@ def static():
 
         # Installed Python pip-audit step: must declare env.PIP_AUDIT_SPECS covering
         # every published image's domain *-env interpreter and shipped -m venv,
-        # and execute pip-audit in a loop over it.
+        # and env.PIP_AUDIT_TARGETS covering every shipped `pip install --target`
+        # folder, and execute pip-audit in a loop over each.
         audit_step = None
         for step in (build_jobs.get("scan") or {}).get("steps") or []:
             if not (isinstance(step, dict) and isinstance(step.get("run"), str)):
@@ -584,6 +615,34 @@ def static():
         else:
             step, specs = audit_step
             audited = set(specs)
+            # `pip install --target` folders have no interpreter of their own:
+            # the same step freezes each from its image and audits that list.
+            audited_targets = set()
+            targets_val = (step.get("env") or {}).get("PIP_AUDIT_TARGETS")
+            if isinstance(targets_val, str):
+                code = strip_shell_comments_and_heredocs(step["run"])
+                for loop_m in re.finditer(
+                    r"^\s*for\s+spec\s+in\s+\$\{PIP_AUDIT_TARGETS\}\s*;\s*do\s*\n(.*?)^\s*done\b",
+                    code,
+                    re.M | re.S,
+                ):
+                    body = loop_m.group(1)
+                    freeze_m = re.search(
+                        r"""docker\s+run\b.*?distributions\(path=\[sys\.argv\[1\]\]\).*?^\s*>\s*([^\s;&|]+)(?:\s|[;&|]|$)""",
+                        body,
+                        re.M | re.S,
+                    )
+                    audit_m = re.search(
+                        r"""^\s*/tmp/pip-audit-venv/bin/pip-audit\s+-r\s+([^\s;&|]+)(?:\s|[;&|]|$)""",
+                        body,
+                        re.M,
+                    )
+                    if freeze_m and audit_m and freeze_m.group(1).strip("\"'") == audit_m.group(1).strip("\"'"):
+                        audited_targets = set(targets_val.split())
+            if not audited_targets:
+                fail("S6", f"{rel(CI_BUILD)}: {step.get('name')!r} must declare env.PIP_AUDIT_TARGETS and loop "
+                           "`for spec in ${PIP_AUDIT_TARGETS}; do` into a `docker run` freezing "
+                           "distributions(path=[sys.argv[1]]) to a file that pip-audit -r reads")
             for base_py in ("/opt/conda/bin/python", "/opt/selkies/bin/python"):
                 expected_spec = f"{BASE_IMAGE}:ci:{base_py}"
                 if expected_spec not in audited:
@@ -602,6 +661,10 @@ def static():
                             expected_spec = f"{img}:ci:{venv_path}/bin/python"
                             if expected_spec not in audited:
                                 fail("S6", f"{rel(CI_BUILD)}: published image {img} adds {comp} (venv {venv_path}), but env.PIP_AUDIT_SPECS in {step.get('name')!r} omits {expected_spec}")
+                        for target_path in _shipped_pip_targets(df_path):
+                            expected_spec = f"{img}:ci:{target_path}"
+                            if expected_spec not in audited_targets:
+                                fail("S6", f"{rel(CI_BUILD)}: published image {img} adds {comp} (pip --target {target_path}), but env.PIP_AUDIT_TARGETS in {step.get('name')!r} omits {expected_spec}")
 
     # S6: every folder in images/ is a bake target of the same name in group
     # "default", built from that folder. The stage a domain image builds is
@@ -685,6 +748,38 @@ def static():
             if ins == "ENV" and JUPYTER_ENV.search(text):
                 fail("S8", f"{rel(df)}: sets a Jupyter path; a component registers itself through "
                            f"/{JUPYTER_PARTS}/<component>.py and /usr/local/share/jupyter: {text[:70]}")
+
+    # S6: test/image-smoke.sh runs test/flavour-smoke.sh on the images whose
+    # `surfaces` is 'flavour'. While that script exists, at least one image
+    # takes it, and it checks the manifest entries test/smoke.sh checks.
+    flavour_smoke = ROOT / "test" / "flavour-smoke.sh"
+    if flavour_smoke.is_file():
+        if all(image_surface(targets, name) == "full" for name in images if name in targets):
+            fail("S6", f"{rel(flavour_smoke)}: `contract.py surfaces` returns 'full' for every image, "
+                       "so no image runs it")
+        need_re = re.compile(r"^need = (\{.*\})$", re.M)
+        smoke_need = need_re.findall((ROOT / "test" / "smoke.sh").read_text())
+        flavour_need = need_re.findall(flavour_smoke.read_text())
+        if len(smoke_need) != 1 or len(flavour_need) != 1:
+            fail("S6", "test/smoke.sh and test/flavour-smoke.sh each need one `need = {...}` manifest set")
+        elif ast.literal_eval(smoke_need[0]) != ast.literal_eval(flavour_need[0]):
+            fail("S6", f"{rel(flavour_smoke)}: manifest set {flavour_need[0]} differs from test/smoke.sh's {smoke_need[0]}")
+
+    # S6: quality.yml runs `npm audit` on every component's package-lock.json.
+    quality_doc = yaml.safe_load(QUALITY.read_text()) if QUALITY.is_file() else None
+    npm_audited = set()
+    for job in ((quality_doc or {}).get("jobs") or {}).values():
+        for step in (job or {}).get("steps") or []:
+            run = step.get("run") if isinstance(step, dict) else None
+            if not isinstance(run, str):
+                continue
+            code = _strip_shell_comments_and_heredocs(run).replace("\\\n", " ")
+            for loop_m in re.finditer(r"^\s*for\s+pkg\s+in\s+([^;\n]*);\s*do\s*\n(.*?)^\s*done\b", code, re.M | re.S):
+                if re.search(r'^\s*npm\s+--prefix\s+"\$\{pkg\}"\s+audit\b', loop_m.group(2), re.M):
+                    npm_audited.update(loop_m.group(1).split())
+    for lock in sorted(COMPONENTS.rglob("package-lock.json")):
+        if "node_modules" not in lock.parts and str(rel(lock.parent)) not in npm_audited:
+            fail("S6", f"{rel(QUALITY)}: the `for pkg in ...; do npm --prefix \"${{pkg}}\" audit` loop omits {rel(lock.parent)}")
 
     # S8: one way to add to the notebook server's configuration. A component
     # ships /etc/scidesktop/jupyter_server_config.d/<component>.py, which adds
