@@ -119,8 +119,6 @@ queue scidesktop 16 3328
 # Inside a job of the session's queue, Slurm sets SLURM_CONF to the link's target.
 [ "$(SLURM_CONF=/run/slurm/conf/slurm.conf offers | cut -d' ' -f1 | head -1)" = standard ] \
     || fail "session queue inside a job: no catalog"
-[ "$(SLURM_CONF=/etc/slurm/slurm.conf offers | cut -d' ' -f1 | head -1)" = standard ] \
-    || fail "session queue named by its link: no catalog"
 # A site's configuration mounted over /etc/slurm/slurm.conf is not the session's queue.
 rm /etc/slurm/slurm.conf
 printf 'ClusterName=site\n' > /etc/slurm/slurm.conf

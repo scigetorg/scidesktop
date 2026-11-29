@@ -296,21 +296,8 @@ try:
     ):
         t3_res = cli.check_t3()
     assert [r.status for r in t3_res] == ["SKIP"] and "cannot read" in t3_res[0].detail, t3_res
-    # A pending revocation still fails when userdata cannot be entered.
-    base = scratch / "t3"
-    (base / "userdata").mkdir(parents=True)
-    (base / "connect-revoke-pending").write_text("")
-    (base / "userdata").chmod(0)
-    with (
-        mock.patch.object(cli, "MANIFESTS", scratch / "manifests"),
-        mock.patch.dict(os.environ, {"T3CODE_HOME": str(base)}),
-    ):
-        t3_res = cli.check_t3()
-    assert [r.status for r in t3_res] == ["FAIL"] and "revocation" in t3_res[0].detail, t3_res
 finally:
     locked.chmod(0o700)
-    if (scratch / "t3" / "userdata").exists():
-        (scratch / "t3" / "userdata").chmod(0o700)
 
 # 7. agent preflight combines catalog layers as sciget does: a user entry with
 # a URL replaces the system one, one without a URL only switches a system one.

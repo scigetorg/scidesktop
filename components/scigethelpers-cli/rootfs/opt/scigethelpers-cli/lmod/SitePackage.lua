@@ -36,22 +36,11 @@ local function is_tracked_module(fn)
    return false
 end
 
--- The module file a link points at, following up to 8 links. Narrowed
--- domain views (cvmfs-domain-modules) hold one link per module file, so
--- Lmod's path names the view while the file lives under /cvmfs.
+-- Narrowed domain views (cvmfs-domain-modules) link each module file to its
+-- file under /cvmfs, so Lmod's path names the view.
 local function link_target(fn)
-   local lfs = require("lfs")
-   for _ = 1, 8 do
-      local target = lfs.symlinkattributes(fn, "target")
-      if type(target) ~= "string" or target == "" then
-         return fn
-      end
-      if target:sub(1, 1) ~= "/" then
-         target = (fn:match("^(.*/)") or "") .. target
-      end
-      fn = target
-   end
-   return fn
+   local target = require("lfs").symlinkattributes(fn, "target")
+   return type(target) == "string" and target or fn
 end
 
 local function state_dir()

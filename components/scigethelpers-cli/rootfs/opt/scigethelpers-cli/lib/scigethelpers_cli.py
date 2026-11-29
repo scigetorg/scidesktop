@@ -373,22 +373,9 @@ def _cvmfs_results_from_probes(
 
 
 def _cvmfs_root_unmounted(timeout: float = 5) -> bool:
-    """True if /cvmfs is absent, or an empty directory that is not a mount point
-    (in the mount table, which also lists a bind mount on the same filesystem).
-
-    Checked in a bounded child process so a hung FUSE mount never blocks.
-    """
-    code = (
-        "import os, sys\n"
-        "root = sys.argv[1]\n"
-        "try:\n"
-        "    with open('/proc/self/mountinfo') as f:\n"
-        "        mounted = any(line.split()[4] == root for line in f)\n"
-        "except OSError:\n"
-        "    mounted = False\n"
-        "mounted = mounted or os.path.ismount(root)\n"
-        "print(int(not os.path.isdir(root) or (not mounted and not os.listdir(root))))\n"
-    )
+    """True if /cvmfs is absent, or an empty directory that is not a mount
+    point. Checked in a child process so a hung FUSE mount cannot block."""
+    code = "import os, sys; r = sys.argv[1]; print(int(not os.path.isdir(r) or not (os.path.ismount(r) or os.listdir(r))))"
     result = run([sys.executable, "-I", "-c", code, str(CVMFS_ROOT)], timeout)
     return result is not None and result.returncode == 0 and result.stdout.strip() == "1"
 
@@ -400,8 +387,8 @@ def check_cvmfs(deadline: float | None = None) -> list[Result]:
     repos = configured_cvmfs_repos()
     if not repos:
         return [Result("SKIP", "no CVMFS repository configured in this image")]
-    # In external mode the platform may mount no /cvmfs at all; 20-cvmfs then
-    # falls back to registry delivery.
+    # In external mode the platform may mount no /cvmfs; 20-cvmfs then falls
+    # back to registry delivery.
     if mode == "external" and _cvmfs_root_unmounted(_remaining(deadline, 5.0)):
         return [Result("SKIP", f"no CVMFS mounted at {CVMFS_ROOT} (SCIDESKTOP_CVMFS_MODE=external)")]
     budget = _remaining(deadline, 60.0)
@@ -608,16 +595,13 @@ def check_t3(_deadline: float | None = None) -> list[Result]:
     try:
         started = base.is_dir()
         revoke_pending = started and (base / "connect-revoke-pending").exists()
+        has_runtime = started and runtime_file.is_file()
     except OSError as error:
         return [Result("SKIP", f"cannot read {base}: {error.strerror or error}")]
     if not started:
         return [Result("SKIP", "T3 Code has not been started in this session; open scigent.ai or /t3-connect/")]
     if revoke_pending:
         return [Result("FAIL", "previous T3 Connect disconnect left a pending relay revocation; open /t3-connect/ to retry")]
-    try:
-        has_runtime = runtime_file.is_file()
-    except OSError as error:
-        return [Result("SKIP", f"cannot read {runtime_file.parent}: {error.strerror or error}")]
     running_pid: int | None = None
     if has_runtime:
         with suppress(OSError, ValueError):
@@ -993,47 +977,37 @@ def _probe_slurm_capacity(deadline: float | None = None) -> dict[str, object]:
     return {"installed": True, "available": True, "partitions": partitions, "error": None}
 
 
-def _read_catalog_layer(path: Path) -> dict[str, dict[str, object]]:
-    """Entries of one catalogs.json by name, first listing wins; unreadable is empty."""
-    try:
-        entries = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    layer: dict[str, dict[str, object]] = {}
-    for entry in entries if isinstance(entries, list) else []:
-        if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"]:
-            layer.setdefault(entry["name"], entry)
-    return layer
-
-
 def _configured_sciget_catalogs() -> list[dict[str, object]]:
     """Read active sciget catalog definitions offline (system + user layer).
 
-    As sciget combines them: a user entry with a URL replaces the system entry
-    of that name, and one without a URL only turns that system entry on or off.
+    As sciget combines them: an entry with a URL replaces any earlier one of
+    that name, and one without a URL only turns an earlier entry on or off.
     """
     config_base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    system = _read_catalog_layer(SYSTEM_CATALOGS)
-    user = _read_catalog_layer(config_base / "sciget/catalogs.json")
-
-    def has_url(entry: dict[str, object]) -> bool:
-        return isinstance(entry.get("url"), str) and bool(entry["url"])
-
-    def summary(entry: dict[str, object], use: object) -> dict[str, object]:
-        domain = entry.get("domain")
-        return {"name": entry["name"], "use": bool(use),
-                "domain": domain if isinstance(domain, str) and domain else None}
-
-    combined = [summary(entry, entry.get("use", True)) for entry in user.values() if has_url(entry)]
-    for name, entry in system.items():
-        if not has_url(entry):
+    by_name: dict[str, dict[str, object]] = {}
+    for path in (SYSTEM_CATALOGS, config_base / "sciget/catalogs.json"):
+        try:
+            entries = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             continue
-        toggle = user.get(name)
-        if toggle is not None and has_url(toggle):
+        if not isinstance(entries, list):
             continue
-        use = toggle["use"] if toggle is not None and "use" in toggle else entry.get("use", True)
-        combined.append(summary(entry, use))
-    return [c for c in combined if c["use"]]
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            has_url = isinstance(entry.get("url"), str) and bool(entry["url"])
+            prev = by_name.get(name)
+            if prev is None and not has_url:
+                continue
+            if has_url:
+                prev = {"name": name, "use": True, "domain": None}
+            use = bool(entry["use"]) if "use" in entry else bool(prev["use"])
+            domain = entry.get("domain") if isinstance(entry.get("domain"), str) else prev["domain"]
+            by_name[name] = {"name": name, "use": use, "domain": domain}
+    return [v for v in by_name.values() if v["use"]]
 
 
 def command_agent_preflight(args: Sequence[str]) -> int:

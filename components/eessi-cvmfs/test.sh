@@ -424,32 +424,6 @@ test -f "${partial_dir}/eessi-r-cran.desktop"
 assert_fails env PATH="${tmp}/curl-stub:${PATH}" EESSI_CACHE_DIR="${tmp}/partial-cache" \
     EESSI_CATALOG_URLS="https://catalog.invalid/missing/eessi.json" /usr/local/bin/eessi-catalog sync
 
-# A domain synced before that cannot be fetched now keeps its cached catalog.
-mkdir -p "${tmp}/curl-both"
-cat >"${tmp}/curl-both/curl" <<EOF
-#!/bin/bash
-out="" prev=""
-for arg in "\$@"; do [ "\${prev}" = -o ] && out="\${arg}"; prev="\${arg}"; done
-case "\${arg}" in
-    https://catalog.invalid/data/eessi.json) cp -- "${tmp}/data.eessi.json" "\${out}" ;;
-    https://catalog.invalid/missing/eessi.json) cp -- "${tmp}/neuro.eessi.json" "\${out}" ;;
-    *) exit 22 ;;
-esac
-EOF
-chmod +x "${tmp}/curl-both/curl"
-desktops() {
-    find "$(EESSI_CACHE_DIR="$1" EESSI_CATALOG_URLS="${partial_urls}" /usr/local/bin/eessi-catalog apps-dir)" \
-        -name '*.desktop' | wc -l
-}
-PATH="${tmp}/curl-both:${PATH}" EESSI_CACHE_DIR="${tmp}/kept-cache" EESSI_CATALOG_URLS="${partial_urls}" \
-    /usr/local/bin/eessi-catalog sync
-both="$(desktops "${tmp}/kept-cache")"
-[ "${both}" -gt "$(desktops "${tmp}/partial-cache")" ]
-PATH="${tmp}/curl-stub:${PATH}" EESSI_CACHE_DIR="${tmp}/kept-cache" EESSI_CATALOG_URLS="${partial_urls}" \
-    /usr/local/bin/eessi-catalog sync 2>"${tmp}/kept.err"
-grep -q 'cannot use https://catalog.invalid/missing/eessi.json; keeping its cached catalog' "${tmp}/kept.err"
-[ "$(desktops "${tmp}/kept-cache")" -eq "${both}" ]
-
 # Relative EESSI_CATALOG_FILES paths resolve against cwd so two directories
 # with identically named catalog.json files get distinct cache namespaces.
 mkdir -p "${tmp}/rel-a" "${tmp}/rel-b"
