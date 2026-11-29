@@ -10,6 +10,13 @@ runtime="$(mktemp -d)"
 export XDG_RUNTIME_DIR="${runtime}"
 trap 'rm -rf "${HOME}" "${stubs}" "${runtime}"' EXIT
 unset LC_COMPUTE_CONFIG SLURM_CONF
+# The slurm component's link to the configuration slurm-session writes.
+ln -sfn /run/slurm/conf/slurm.conf /etc/slurm/slurm.conf
+session_conf() {
+    printf '%s\n' '# Written by /opt/slurm/bin/slurm-session at each start. Do not edit.' 'ClusterName=scidesktop' \
+        > /run/slurm/conf/slurm.conf
+}
+session_conf
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -109,6 +116,26 @@ printf '#!/bin/sh\nexit 1\n' > "${stubs}/sinfo"
 queue scidesktop 16 3328
 [ "$(SLURM_CONF=/elsewhere/slurm.conf offers | cut -d' ' -f1)" = local ] || fail "host cluster: catalog written"
 [ "$(offers | cut -d' ' -f1 | head -1)" = standard ] || fail "session queue: no catalog"
+# Inside a job of the session's queue, Slurm sets SLURM_CONF to the link's target.
+[ "$(SLURM_CONF=/run/slurm/conf/slurm.conf offers | cut -d' ' -f1 | head -1)" = standard ] \
+    || fail "session queue inside a job: no catalog"
+[ "$(SLURM_CONF=/etc/slurm/slurm.conf offers | cut -d' ' -f1 | head -1)" = standard ] \
+    || fail "session queue named by its link: no catalog"
+# A site's configuration mounted over /etc/slurm/slurm.conf is not the session's queue.
+rm /etc/slurm/slurm.conf
+printf 'ClusterName=site\n' > /etc/slurm/slurm.conf
+[ "$(offers | cut -d' ' -f1)" = local ] || fail "site slurm.conf: catalog written"
+ln -sfn /run/slurm/conf/slurm.conf /etc/slurm/slurm.conf
+# A site file mounted on its own follows the link onto the session's path.
+printf 'ClusterName=site\n' > /run/slurm/conf/slurm.conf
+[ "$(offers | cut -d' ' -f1)" = local ] || fail "site slurm.conf on the session path: catalog written"
+session_conf
+# A home this user cannot enter still runs lc.
+locked="$(mktemp -d)"
+chmod 0 "${locked}"
+[ "$(HOME="${locked}" lc --version 2>/dev/null)" = "lc, version 0.5.0" ] || fail "unenterable home stopped lc"
+chmod 0700 "${locked}"
+rmdir "${locked}"
 rm -rf "${catalog}"
 mkdir -m 0777 "${catalog}"
 chmod 0777 "${catalog}"

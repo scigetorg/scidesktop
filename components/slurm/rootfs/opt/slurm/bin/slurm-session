@@ -85,6 +85,7 @@ write_configuration() {
     # Without cgroups Slurm does not confine a job to its share; the node's
     # size below only decides how many jobs run at once.
     echo "CgroupPlugin=disabled" > "${CONF}/cgroup.conf"
+    # lc (components/lightcone) recognises the session queue by the first line.
     cat > "${CONF}/slurm.conf" <<CONF
 # Written by /opt/slurm/bin/slurm-session at each start. Do not edit.
 ClusterName=scidesktop

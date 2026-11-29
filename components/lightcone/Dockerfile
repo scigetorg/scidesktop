@@ -38,6 +38,10 @@ COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 
 FROM os AS test
 COPY --from=component / /
+# /etc/slurm and /run/slurm/conf as the test user's, so test.sh can put the
+# slurm component's link and the session queue's configuration there, or a
+# site file in their place.
+RUN install -d -m 0755 -o "${NB_UID}" /etc/slurm /run/slurm/conf
 USER ${NB_UID}
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,source=test.sh,target=/tmp/test.sh bash /tmp/test.sh

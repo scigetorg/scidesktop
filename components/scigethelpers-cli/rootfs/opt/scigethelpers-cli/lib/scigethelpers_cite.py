@@ -10,6 +10,10 @@ line per loaded container module to the usage log. This command resolves those
 modules against the image's configured sciget catalogs (/etc/sciget/catalogs.json
 and ~/.config/sciget/catalogs.json) and writes CITATIONS.md with methods
 sentences and references grouped by tool.
+
+SCIGETHELPERS_CITE_CATALOGUE_URL replaces those catalogs with a comma-separated
+list of apps.json or catalog.json URLs; a domains.json URL names its domain
+after a #, as in https://example.org/domains.json#microscopy.
 """
 
 from __future__ import annotations
@@ -246,11 +250,12 @@ def configured_catalogue_sources() -> list[CatalogueSource]:
         or os.environ.get("NEURODESKTOP_CITE_CATALOGUE_URL")
     )
     if override:
-        return [
-            CatalogueSource(_normalize_source_url(u.strip()))
-            for u in override.split(",")
-            if u.strip()
-        ]
+        sources = []
+        for item in override.split(","):
+            raw_url, _, domain = item.strip().partition("#")
+            if raw_url:
+                sources.append(CatalogueSource(_normalize_source_url(raw_url), domain or None))
+        return sources
     config_base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     by_name: dict[str, tuple[bool, str, str | None]] = {}
     for path in (SYSTEM_CATALOGS, config_base / "sciget/catalogs.json"):
@@ -390,6 +395,13 @@ def load_one_source(
 
     doc = fetch_json_document(source.url, root / f"apps-{key}.json", memo)
     if doc is None:
+        return {}
+    if isinstance(doc, dict) and isinstance(doc.get("domains"), dict):
+        print(
+            f"Ignoring {source.url}: a domains index needs a domain (\"domain\" in "
+            "catalogs.json, or URL#<domain> in SCIGETHELPERS_CITE_CATALOGUE_URL).",
+            file=sys.stderr,
+        )
         return {}
     if (
         isinstance(doc, dict)

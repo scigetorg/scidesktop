@@ -126,6 +126,16 @@ cache_matches_sources_for() {
     [ "$(cat "${current_dir}/sources.txt")" = "${expected}" ]
 }
 
+# Copies source number $3's catalog from the active snapshot of sources $2
+# (namespace $1) to $4, if that snapshot holds a valid one.
+cached_catalog() {
+    local current="$1/current" cached
+    cached="${current}/catalogs/$(printf '%02d' "$3").json"
+    [ -f "${current}/sources.txt" ] && [ "$(cat "${current}/sources.txt")" = "$2" ] || return 1
+    [ -f "${cached}" ] && [ ! -L "${cached}" ] || return 1
+    cp -- "${cached}" "$4" && validate_catalog_json "$4" || { rm -f -- "$4"; return 1; }
+}
+
 active_apps_dir_for_sources() {
     local expected="$1"
     local ns_dir cached_apps resolved_apps
@@ -355,25 +365,34 @@ sync_catalogs() {
                 return 1
             fi
             cp -- "${target}" "${dest}"
+            if ! validate_catalog_json "${dest}"; then
+                echo "eessi-catalog: invalid EESSI catalog JSON from ${target}" >&2
+                return 1
+            fi
         elif [ "${kind}" = "url" ]; then
             if [[ ! "${target}" =~ ^https://[^[:space:]]+$ ]]; then
                 echo "eessi-catalog: refusing non-HTTPS catalog URL: ${target}" >&2
                 return 1
             fi
+            # A domain's catalog that cannot be fetched or read keeps the copy
+            # the last sync of these sources validated, or is left out; the
+            # other domains still get their launchers.
             if ! curl -fsSL --proto '=https' --tlsv1.2 \
                 --connect-timeout "${CONNECT_TIMEOUT}" \
                 --max-time "${MAX_TIME}" \
                 --max-filesize "${MAX_BYTES}" \
-                -o "${dest}" "${target}"; then
-                echo "eessi-catalog: failed to fetch ${target}" >&2
-                return 1
+                -o "${dest}" "${target}" \
+                || ! validate_catalog_json "${dest}"; then
+                rm -f -- "${dest}"
+                if cached_catalog "${ns_dir}" "${sources}" "${idx}" "${dest}"; then
+                    echo "eessi-catalog: cannot use ${target}; keeping its cached catalog" >&2
+                else
+                    echo "eessi-catalog: cannot use ${target}; leaving it out" >&2
+                    continue
+                fi
             fi
         else
             echo "eessi-catalog: invalid source: ${src}" >&2
-            return 1
-        fi
-        if ! validate_catalog_json "${dest}"; then
-            echo "eessi-catalog: invalid EESSI catalog JSON from ${target}" >&2
             return 1
         fi
         chmod 0644 "${dest}"
