@@ -1,27 +1,21 @@
-#!/bin/bash
-# End-to-end check of an image that copies the viash-hub component.
-#
-#   ./test/viash-hub-smoke.sh [image]
-#
-# Verifies offline (`--network none`):
-#   - `viash-catalog list`, `info`, `run-cmd`, `json` read the curated catalog
-#     and enforce architecture compatibility + package flag validation
-#   - `viash-catalog init --image` exports the exact supplied container via
-#     Viash's Nextflow `directives.container` (not `<name>:latest`)
-#   - `viash-catalog init --force` refuses to overwrite symlink targets
-#   - `viash test --engine native`, `viash run`, and `viash build --runner nextflow`
-#     compile and run cleanly offline with `/etc/scidesktop/nextflow/scidesktop.config`
+"""Viash Hub (components/viash-hub) as a terminal runs it, with no network:
+a login shell of the notebook user, after the image's start hooks.
 
-set -uo pipefail
+- `viash-catalog list`, `info`, `run-cmd` and `json` read the curated catalog,
+  check the architecture and validate the package flags.
+- `viash-catalog init --image` exports the container it is given through
+  Viash's Nextflow `directives.container` (not `<name>:latest`).
+- `viash-catalog init --force` does not write through a symlink.
+- `viash test --engine native`, `viash run` and `viash build --runner
+  nextflow` compile and run offline with `/etc/scidesktop/nextflow/scidesktop.config`.
 
-IMAGE="${1:-genomicsdesktop}"
-FAILED=0
+No network needs a container of its own (`docker run --rm`), and Nextflow
+writes its state to the home, so they do not run in the shared session.
+"""
+import pytest
+from harness.session import run_once
 
-pass() { printf '  ok    %s\n' "$1"; }
-fail() { printf '  FAIL  %s\n' "$1"; FAILED=$((FAILED + 1)); }
-
-echo "viash-hub smoke: ${IMAGE}"
-out=$(docker run --rm --network none -e SCIDESKTOP_SLURM=no "${IMAGE}" bash -lc '
+OFFLINE = r'''
     set -euo pipefail
     work="$(mktemp -d)"
     cd "${work}"
@@ -37,7 +31,7 @@ out=$(docker run --rm --network none -e SCIDESKTOP_SLURM=no "${IMAGE}" bash -lc 
         && grep -qi "warning:" "${work}/arm.err"; then
         echo "arch_guard=ok"
     fi
-    viash-catalog json | /opt/conda/bin/python3 -c '\''
+    viash-catalog json | /opt/conda/bin/python3 -c '
 import json, sys
 d = json.load(sys.stdin)
 assert d["schemaVersion"] == 1
@@ -45,7 +39,7 @@ ids = {p["id"] for p in d["packages"]}
 assert {"openpipelines", "openpipelines-spatial", "biobox", "openproblems-batch-integration"} <= ids, ids
 assert all(p["architectures"] for p in d["packages"])
 print("json=ok")
-'\''
+'
 
     # Symlink overwrite protection
     mkdir -p "${work}/sym_dir"
@@ -86,27 +80,40 @@ print("json=ok")
     grep -qxF "component=seq_qc" "${work}/nf_out/qc.txt" \
         && grep -qxF "lines=2" "${work}/nf_out/qc.txt" \
         && echo "viash_nextflow=ok"
-' 2>&1)
+'''
 
-has() { printf '%s\n' "${out}" | grep -qxF "$1"; }
 
-has "list_openpipelines=ok" && pass "viash-catalog lists openpipelines" || fail "viash-catalog lists openpipelines"
-has "list_biobox=ok" && pass "viash-catalog filters genomics domain (biobox)" || fail "viash-catalog filters genomics domain (biobox)"
-has "info=ok" && pass "viash-catalog info shows openpipelines metadata" || fail "viash-catalog info shows openpipelines metadata"
-has "run_cmd=ok" && pass "viash-catalog run-cmd emits Apptainer+Slurm Nextflow command" || fail "viash-catalog run-cmd emits Apptainer+Slurm Nextflow command"
-has "arch_guard=ok" && pass "viash-catalog rejects unsupported arch by default and warns on override" || fail "viash-catalog rejects unsupported arch by default and warns on override"
-has "json=ok" && pass "viash-catalog json emits valid v1 catalog with architectures" || fail "viash-catalog json emits valid v1 catalog with architectures"
-has "symlink_guard=ok" && pass "viash-catalog init --force refuses symlink overwrite" || fail "viash-catalog init --force refuses symlink overwrite"
-has "init_bridge=ok" && pass "viash-catalog init --image exports exact container directive in Nextflow main.nf" || fail "viash-catalog init --image exports exact container directive in Nextflow main.nf"
-has "viash_test=ok" && pass "viash test runs scaffolded component offline" || fail "viash test runs scaffolded component offline"
-has "viash_run=ok" && pass "viash run executes scaffolded component offline" || fail "viash run executes scaffolded component offline"
-has "viash_nextflow=ok" && pass "viash build -> nextflow run executes offline with scidesktop.config" || fail "viash build -> nextflow run executes offline with scidesktop.config"
+@pytest.fixture(scope="module")
+def offline(ref):
+    """With no network and no Slurm queue."""
+    run = run_once(ref, OFFLINE, options=["--network", "none", "-e", "SCIDESKTOP_SLURM=no"])
+    return (run.stdout + run.stderr).splitlines(), f"{run.stdout}{run.stderr}"
 
-echo
-if [ "${FAILED}" -eq 0 ]; then
-    echo "viash-hub smoke: all checks passed"
-else
-    echo "viash-hub smoke: ${FAILED} check(s) failed; output:"
-    printf '%s\n' "${out}" | sed 's/^/        /'
-fi
-exit "${FAILED}"
+
+@pytest.mark.parametrize("line", [
+    pytest.param("list_openpipelines=ok", id="list_openpipelines", marks=pytest.mark.ports(
+        "viash-hub-smoke.sh", "viash-catalog lists openpipelines")),
+    pytest.param("list_biobox=ok", id="list_biobox", marks=pytest.mark.ports(
+        "viash-hub-smoke.sh", "viash-catalog filters genomics domain (biobox)")),
+    pytest.param("info=ok", id="info", marks=pytest.mark.ports(
+        "viash-hub-smoke.sh", "viash-catalog info shows openpipelines metadata")),
+    pytest.param("run_cmd=ok", id="run_cmd", marks=pytest.mark.ports(
+        "viash-hub-smoke.sh", "viash-catalog run-cmd emits Apptainer+Slurm Nextflow command")),
+    pytest.param("arch_guard=ok", id="arch_guard", marks=pytest.mark.ports(
+        "viash-hub-smoke.sh", "viash-catalog rejects unsupported arch by default and warns on override")),
+    pytest.param("json=ok", id="json", marks=pytest.mark.ports(
+        "viash-hub-smoke.sh", "viash-catalog json emits valid v1 catalog with architectures")),
+    pytest.param("symlink_guard=ok", id="symlink_guard", marks=pytest.mark.ports(
+        "viash-hub-smoke.sh", "viash-catalog init --force refuses symlink overwrite")),
+    pytest.param("init_bridge=ok", id="init_bridge", marks=pytest.mark.ports(
+        "viash-hub-smoke.sh", "viash-catalog init --image exports exact container directive in Nextflow main.nf")),
+    pytest.param("viash_test=ok", id="viash_test", marks=pytest.mark.ports(
+        "viash-hub-smoke.sh", "viash test runs scaffolded component offline")),
+    pytest.param("viash_run=ok", id="viash_run", marks=pytest.mark.ports(
+        "viash-hub-smoke.sh", "viash run executes scaffolded component offline")),
+    pytest.param("viash_nextflow=ok", id="viash_nextflow", marks=pytest.mark.ports(
+        "viash-hub-smoke.sh", "viash build -> nextflow run executes offline with scidesktop.config")),
+])
+def test_viash_catalog_offline(offline, line):
+    lines, out = offline
+    assert line in lines, out
