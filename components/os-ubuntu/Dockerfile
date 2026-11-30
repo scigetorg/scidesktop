@@ -46,8 +46,15 @@ RUN --mount=type=bind,from=bootstrap-certs,source=/etc/ssl/certs/ca-certificates
     CVMFS_LIBS_SHA256_AMD64="${CVMFS_LIBS_SHA256_AMD64:?}" CVMFS_LIBS_SHA256_ARM64="${CVMFS_LIBS_SHA256_ARM64:?}" \
     CVMFS_FUSE3_SHA256_AMD64="${CVMFS_FUSE3_SHA256_AMD64:?}" CVMFS_FUSE3_SHA256_ARM64="${CVMFS_FUSE3_SHA256_ARM64:?}" \
     CVMFS_CONFIG_VERSION="${CVMFS_CONFIG_VERSION:?}" CVMFS_CONFIG_NONE_SHA256="${CVMFS_CONFIG_NONE_SHA256:?}" \
-    TARGETARCH="${TARGETARCH}" NB_USER="${NB_USER:?}" NB_UID="${NB_UID:?}" NB_GID="${NB_GID:?}" \
+    TARGETARCH="${TARGETARCH}" \
     /tmp/os-ubuntu/install
+
+# A step of its own, so a change to it reuses the packages above.
+RUN --mount=type=bind,source=configure,target=/tmp/os-ubuntu/configure \
+    --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
+    APT_SNAPSHOT="${APT_SNAPSHOT:?}" CVMFS_VERSION="${CVMFS_VERSION:?}" TARGETARCH="${TARGETARCH}" \
+    NB_USER="${NB_USER:?}" NB_UID="${NB_UID:?}" NB_GID="${NB_GID:?}" \
+    /tmp/os-ubuntu/configure
 
 ENV SHELL=/bin/bash \
     NB_USER="${NB_USER}" \

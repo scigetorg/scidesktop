@@ -1,0 +1,72 @@
+#!/bin/bash
+# Configures the OS layer once its packages are installed: locales, login
+# shells, the notebook and Slurm users, no setuid bits or file capabilities,
+# and the version manifest. Downloads nothing. Run by the Dockerfile with this
+# script mounted under /tmp/os-ubuntu and the build arguments in the environment.
+set -euo pipefail
+: "${APT_SNAPSHOT:?}" "${CVMFS_VERSION:?}" "${TARGETARCH:?}"
+: "${NB_USER:?}" "${NB_UID:?}" "${NB_GID:?}"
+. /etc/os-release
+
+# Locales, as docker-stacks generates them.
+printf '%s\n' "en_US.UTF-8 UTF-8" "C.UTF-8 UTF-8" > /etc/locale.gen
+locale-gen
+rm -rf /usr/bin/pebble /var/lib/pebble
+
+# Login shells from components/tcsh.
+for s in /bin/tcsh /usr/bin/tcsh /bin/csh /usr/bin/csh; do add-shell "${s}"; done
+
+# Notebook user. The image ships a default user on UID 1000; it is removed so
+# the notebook user can take that UID.
+if id -un "${NB_UID}" >/dev/null 2>&1; then
+    userdel --remove "$(id -un "${NB_UID}")"
+fi
+echo "auth requisite pam_deny.so" >> /etc/pam.d/su
+sed -i 's/^#force_color_prompt=yes/force_color_prompt=yes/' /etc/skel/.bashrc
+# Do not overwrite PS1 set by /etc/bash.bashrc.d/startup.sh when SCIDESKTOP_FLAVOUR is set.
+sed -i -E \
+    -e 's|^if \[ "\$color_prompt" = yes \]; then$|if [ -n "${SCIDESKTOP_FLAVOUR:-}" ]; then\n    :\nelif [ "$color_prompt" = yes ]; then|' \
+    -e 's|^case "\$TERM" in$|if [ -z "${SCIDESKTOP_FLAVOUR:-}" ]; then\ncase "$TERM" in|' \
+    /etc/skel/.bashrc
+# Close the guard around the xterm title block (only the second `case "$TERM"` block in /etc/skel/.bashrc).
+awk '
+    /^if \[ -z "\$\{SCIDESKTOP_FLAVOUR:-\}" \]; then$/ { in_guard = 1 }
+    { print }
+    in_guard && /^esac$/ { print "fi"; in_guard = 0 }
+' /etc/skel/.bashrc > /etc/skel/.bashrc.tmp
+mv /etc/skel/.bashrc.tmp /etc/skel/.bashrc
+grep -q 'SCIDESKTOP_FLAVOUR' /etc/skel/.bashrc
+bash -n /etc/skel/.bashrc
+useradd --no-log-init --create-home --shell /bin/bash --uid "${NB_UID}" \
+    --gid "${NB_GID}" --no-user-group "${NB_USER}"
+# Slurm's account, on the UID Debian's packages give it, for a site
+# slurm.conf that names SlurmUser=slurm.
+groupadd --system --gid 64030 slurm
+useradd --system --no-log-init --uid 64030 --gid slurm --home-dir /nonexistent \
+    --shell /usr/sbin/nologin slurm
+# start.sh registers unknown UIDs in /etc/passwd under Kubernetes foreign-UID
+# deployments (--user <uid>:0, required by PostgreSQL initdb in datadesktop).
+# Safe because every SUID/SGID bit and POSIX file capability is stripped below
+# and start.sh locks NoNewPrivs=1.
+chmod g+w /etc/passwd
+find / -xdev \( -perm -4000 -o -perm -2000 \) -type f -exec chmod u-s,g-s {} +
+while IFS= read -r -d '' f; do
+    if getfattr -n security.capability --only-values "${f}" >/dev/null 2>&1; then
+        setfattr -x security.capability "${f}"
+    fi
+done < <(find / -xdev -type f -perm /111 -print0)
+# Group-writable, as docker-stacks' fix-permissions leaves its home: start.sh
+# adds a remapped NB_UID to the users group (100).
+install -d -m 0775 -o "${NB_UID}" -g "${NB_GID}" "/home/${NB_USER}/.cache" "/home/${NB_USER}/work"
+
+# Interactive bash sources drop-in snippets from components (Lmod, mamba).
+install -d -m 0755 /etc/bash.bashrc.d
+printf '%s\n' '' '# Drop-in snippets from image components.' \
+    'for f in /etc/bash.bashrc.d/*.sh; do [ -r "${f}" ] && . "${f}"; done; unset f' \
+    >> /etc/bash.bashrc
+
+# This layer's entry in the image's version manifest.
+install -d -m 0755 /opt/scidesktop/manifest.d
+printf '{"id": "%s", "version": "%s", "arch": "%s", "package_snapshot": "%s", "cvmfs": "%s"}\n' \
+    "${ID}" "${VERSION_ID}" "$(target-arch uname)" "${APT_SNAPSHOT}" "${CVMFS_VERSION}" \
+    > /opt/scidesktop/manifest.d/os-ubuntu.json
