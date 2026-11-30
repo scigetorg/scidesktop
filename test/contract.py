@@ -314,8 +314,21 @@ def _copy_dest(text):
 
 def _shipped_venvs(df_path):
     """Return sorted shipped /opt/... venv paths created in non-test RUN stages."""
+    return _shipped_opt_paths(df_path, re.compile(
+        r"""-m\s+venv(?:\s+--\S+)*\s+['"]?(/(?:out/)?opt/[A-Za-z0-9._/-]+)['"]?"""))
+
+
+def _shipped_pip_targets(df_path):
+    """Return sorted shipped /opt/... folders that `pip install --target` fills
+    in non-test RUN stages."""
+    return _shipped_opt_paths(df_path, re.compile(
+        r"""\bpip3?\s+install\b(?:(?!&&|;|\|).)*?--target(?:=|\s+)['"]?(/(?:out/)?opt/[A-Za-z0-9._/-]+)['"]?"""))
+
+
+def _shipped_opt_paths(df_path, path_re):
+    """Return sorted /opt/... paths, as the component ships them, of the paths
+    path_re captures in non-test RUN stages."""
     stages = _component_stages(df_path)
-    venv_re = re.compile(r"""-m\s+venv(?:\s+--\S+)*\s+['"]?(/(?:out/)?opt/[A-Za-z0-9._/-]+)['"]?""")
     created = set()
     component_copies = []
     for stage, ins_list in stages:
@@ -324,7 +337,7 @@ def _shipped_venvs(df_path):
         for ins, text in ins_list:
             if ins == "RUN":
                 cleaned = _strip_shell_comments_and_heredocs(text)
-                for m in venv_re.finditer(cleaned):
+                for m in path_re.finditer(cleaned):
                     created.add(m.group(1).rstrip("/"))
             elif stage == "component" and ins == "COPY":
                 srcs, dest = _copy_args(text)
@@ -354,7 +367,8 @@ def image_surface(targets, name):
 
     Derived mechanically from:
     1. Any instruction in the domain image Dockerfile outside plain assembly
-       (FROM, LABEL, and `COPY --link --from=<component> / /`) -> 'full'.
+       (FROM, LABEL, `ENV SCIDESKTOP_FLAVOUR=<image>` and
+       `COPY --link --from=<component> / /`) -> 'full'.
     2. Any component the image adds on top of its base whose rootfs/ files,
        component-stage COPY destinations, or `/out/...` paths in non-test stages
        touch FULL_SMOKE_SURFACES -> 'full'.
@@ -365,7 +379,7 @@ def image_surface(targets, name):
     df = IMAGES / name / targets[name].get("dockerfile", "Dockerfile")
     if df.is_file():
         for ins, text in instructions(df):
-            if ins in ("FROM", "LABEL"):
+            if ins in ("FROM", "LABEL") or text == f"ENV SCIDESKTOP_FLAVOUR={name}":
                 continue
             m = re.fullmatch(r"COPY --link --from=(\S+) / /", text) if ins == "COPY" else None
             if m and m.group(1) in all_components:
@@ -549,7 +563,8 @@ def static():
 
         # Installed Python pip-audit step: must declare env.PIP_AUDIT_SPECS covering
         # every published image's domain *-env interpreter and shipped -m venv,
-        # and execute pip-audit in a loop over it.
+        # and env.PIP_AUDIT_TARGETS covering every shipped `pip install --target`
+        # folder.
         audit_step = None
         for step in (build_jobs.get("scan") or {}).get("steps") or []:
             if not (isinstance(step, dict) and isinstance(step.get("run"), str)):
@@ -584,6 +599,9 @@ def static():
         else:
             step, specs = audit_step
             audited = set(specs)
+            # `pip install --target` folders have no interpreter of their own;
+            # the same step freezes each from its image and audits that list.
+            audited_targets = set(str((step.get("env") or {}).get("PIP_AUDIT_TARGETS") or "").split())
             for base_py in ("/opt/conda/bin/python", "/opt/selkies/bin/python"):
                 expected_spec = f"{BASE_IMAGE}:ci:{base_py}"
                 if expected_spec not in audited:
@@ -602,6 +620,10 @@ def static():
                             expected_spec = f"{img}:ci:{venv_path}/bin/python"
                             if expected_spec not in audited:
                                 fail("S6", f"{rel(CI_BUILD)}: published image {img} adds {comp} (venv {venv_path}), but env.PIP_AUDIT_SPECS in {step.get('name')!r} omits {expected_spec}")
+                        for target_path in _shipped_pip_targets(df_path):
+                            expected_spec = f"{img}:ci:{target_path}"
+                            if expected_spec not in audited_targets:
+                                fail("S6", f"{rel(CI_BUILD)}: published image {img} adds {comp} (pip --target {target_path}), but env.PIP_AUDIT_TARGETS in {step.get('name')!r} omits {expected_spec}")
 
     # S6: every folder in images/ is a bake target of the same name in group
     # "default", built from that folder. The stage a domain image builds is

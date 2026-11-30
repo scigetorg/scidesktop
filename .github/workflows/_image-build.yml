@@ -541,6 +541,13 @@ jobs:
             datadesktop:ci:/opt/ai-ready/env/bin/python
             datadesktop:ci:/opt/ai-ready/airflow/bin/python
             neurodesktop:ci:/opt/neuroimaging-env/bin/python
+          # `pip install --target` folders: <image>:<tag>:<folder>, frozen with
+          # the image's /opt/conda/bin/python.
+          PIP_AUDIT_TARGETS: >-
+            scidesktop:ci:/opt/notebook-intelligence/lib
+            preclinicaldesktop:ci:/opt/jupyterlab-niivue/lib
+            moleculardesktop:ci:/opt/jupyterlab-niivue/lib
+            neurodesktop:ci:/opt/jupyterlab-niivue/lib
         run: |
           set -euo pipefail
           audit_dir="$(mktemp -d)"
@@ -734,15 +741,19 @@ jobs:
               cat "${audit_dir}/log-${idx}.txt" 2>/dev/null || true
               echo "::endgroup::"
           done
-          echo "::group::pip-audit scidesktop:ci /opt/notebook-intelligence/lib"
-          if docker run --rm --entrypoint /opt/conda/bin/python scidesktop:ci -c \
-              'import importlib.metadata as im; seen = set(); [print(n + "==" + d.version) for d in im.distributions(path=["/opt/notebook-intelligence/lib"]) if (n := d.metadata.get("Name")) and (n.lower(), d.version) not in seen and not seen.add((n.lower(), d.version))]' \
-              > "${audit_dir}/freeze-nbi.txt"; then
-              /tmp/pip-audit-venv/bin/pip-audit -r "${audit_dir}/freeze-nbi.txt" --cache-dir "${audit_dir}/cache" --no-deps --disable-pip || failed=1
-          else
-              failed=1
-          fi
-          echo "::endgroup::"
+          for spec in ${PIP_AUDIT_TARGETS}; do
+              img="${spec%:*}"
+              dir="${spec##*:}"
+              echo "::group::pip-audit ${img} ${dir}"
+              if docker run --rm --entrypoint /opt/conda/bin/python "${img}" -c \
+                  'import importlib.metadata as im, sys; seen = set(); [print(n + "==" + d.version) for d in im.distributions(path=[sys.argv[1]]) if (n := d.metadata.get("Name")) and (n.lower(), d.version) not in seen and not seen.add((n.lower(), d.version))]' "${dir}" \
+                  > "${audit_dir}/freeze-target.txt"; then
+                  /tmp/pip-audit-venv/bin/pip-audit -r "${audit_dir}/freeze-target.txt" --cache-dir "${audit_dir}/cache" --no-deps --disable-pip || failed=1
+              else
+                  failed=1
+              fi
+              echo "::endgroup::"
+          done
           exit "${failed}"
 
       - name: Remove local registry
