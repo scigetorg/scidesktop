@@ -43,6 +43,10 @@ class Session:
 
     def run(self, timeout=180):
         """Starts the container and waits up to `timeout` s for the notebook server."""
+        return self.launch().wait(timeout)
+
+    def launch(self):
+        """Starts the container, without waiting for the notebook server."""
         cmd = ["run", "-d", "--name", self.name, f"--shm-size={self.shm_size}", *self.options]
         if self.cpus:
             cmd.append(f"--cpus={self.cpus}")
@@ -57,7 +61,7 @@ class Session:
         server = [f"--ServerApp.base_url={self.base_url}"] if self.base_url != "/" else []
         server += self.args
         docker(*cmd, self.ref, *(["start-notebook.py", *server] if server else []))
-        return self.wait(timeout)
+        return self
 
     def wait(self, timeout=180):
         """Until the notebook server answers inside the container."""
