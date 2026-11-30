@@ -1,7 +1,8 @@
 """The genomics agent instructions (components/genomics-agents).
 
-- A new home, in the shared session, has the instructions for Codex, Claude
-  Code and OpenCode, and the coding agents' own settings unchanged.
+- A new home, in a session of its own with no network, has the instructions
+  for Codex, Claude Code and OpenCode, and the coding agents' own settings
+  unchanged.
 - Switching from another domain image on a persistent mounted home, as a
   foreign UID (12345:100): a dangling /opt/neurodesk-agents/AGENTS.md link is
   refreshed, while the user's own files and links are kept.
@@ -16,27 +17,41 @@ from harness.session import docker, run_once
 INSTRUCTIONS = (".codex/AGENTS.md", ".claude/CLAUDE.md", ".config/opencode/AGENTS.md")
 SETTINGS = (".codex/config.toml", ".claude/settings.json", ".config/opencode/opencode.json")
 
+NEW_HOME = """
+    for file in .codex/AGENTS.md .claude/CLAUDE.md .config/opencode/AGENTS.md; do
+        cmp -s "${HOME}/${file}" /opt/genomics-agents/AGENTS.md && echo "instructions=${file}"
+    done
+    for file in .codex/config.toml .claude/settings.json .config/opencode/opencode.json; do
+        cmp -s "${HOME}/${file}" "/etc/scidesktop/home-defaults/${file}" && echo "settings=${file}"
+    done
+    for text in viash-catalog /etc/scidesktop/nextflow/scidesktop.config; do
+        grep -q "${text}" /opt/genomics-agents/AGENTS.md && echo "mentions=${text}"
+    done
+"""
+
+
+@pytest.fixture(scope="module")
+def new_home(ref):
+    return run_once(ref, NEW_HOME, options=["--network", "none", "-e", "SCIDESKTOP_SLURM=no"]).stdout.splitlines()
+
 
 @pytest.mark.ports("genomics-agents-smoke.sh", "a new home gets ~/${file}")
 @pytest.mark.parametrize("file", INSTRUCTIONS)
-def test_new_home_gets_the_instructions(session, file):
-    run = session.sh(f'cmp "${{HOME}}/{file}" /opt/genomics-agents/AGENTS.md')
-    assert run.returncode == 0, run.stdout + run.stderr
+def test_new_home_gets_the_instructions(new_home, file):
+    assert f"instructions={file}" in new_home, new_home
 
 
 @pytest.mark.ports("genomics-agents-smoke.sh", "the agents' own ~/${file} is unchanged")
 @pytest.mark.parametrize("file", SETTINGS)
-def test_agents_own_settings_are_unchanged(session, file):
-    run = session.sh(f'cmp "${{HOME}}/{file}" "/etc/scidesktop/home-defaults/{file}"')
-    assert run.returncode == 0, run.stdout + run.stderr
+def test_agents_own_settings_are_unchanged(new_home, file):
+    assert f"settings={file}" in new_home, new_home
 
 
 @pytest.mark.ports("genomics-agents-smoke.sh", "instructions document viash-catalog",
                    "instructions document scidesktop Nextflow Apptainer config")
 @pytest.mark.parametrize("text", ["viash-catalog", "/etc/scidesktop/nextflow/scidesktop.config"])
-def test_instructions_document(session, text):
-    assert session.exec("grep", "-q", text, "/opt/genomics-agents/AGENTS.md").returncode == 0, \
-        f"/opt/genomics-agents/AGENTS.md does not mention {text}"
+def test_instructions_document(new_home, text):
+    assert f"mentions={text}" in new_home, new_home
 
 
 SWITCHED = """
