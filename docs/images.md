@@ -268,19 +268,22 @@ that list equal to the folders.
   retransferring shared `scidesktop` layers in Docker export tarballs on load
   into `dockerd` and lets Trivy scan via `--image-src remote` without full
   `docker save` tarballs. The build job uploads that registry as the
-  `images-<arch>` artifact, and one `smoke` job per image and architecture
-  pulls its image from it.
+  `images-<arch>` artifact. One `smoke` job per image and architecture pulls
+  its image from it, and one `scan` job per architecture pulls them all.
 - **Pull requests:** `.github/workflows/image.yml` invokes
   `.github/workflows/_image-build.yml` with `packages: read` (one build runner
-  per architecture, no emulation). The build job runs the contract checks,
-  builds every component, test and image (reading from the registry cache
-  without writing), and runs Trivy and `pip-audit`. The smoke jobs run
-  `test/image-smoke.sh` and browser smoke. Nothing is pushed and PR jobs never
+  per architecture, no emulation). The build job runs the static contract
+  checks and builds every component, test and image (reading from the
+  registry cache without writing). Once it has uploaded the images, the smoke
+  jobs run `test/image-smoke.sh` and browser smoke, and the scan jobs run
+  Trivy and `pip-audit`. The `layers` jobs run `contract.py layers` from the
+  start, alongside the build, rebuilding each component from the registry
+  cache. Nothing is pushed and PR jobs never
   hold package write credentials.
 - **Pushes to `main`:** the same jobs. Each build job also pushes the images
   named in `PUBLISH` to `ghcr.io/<owner>/<image>` under a candidate tag,
   `run-<run id>-<arch>`, before the smoke jobs run. When both architectures
-  have built and every smoke job has passed, the `publish`
+  have built and every smoke, scan and layers job has passed, the `publish`
   job joins the candidates into one multi-arch image and tags it
   `<short sha>`, `<YYYY-MM-DD>` (the commit's date) and `latest`. If either
   architecture fails, nothing is tagged. Every image gets its `<short sha>`

@@ -28,7 +28,7 @@ jobs:
   # One runner per architecture, each building its own: no emulation.
   # test/contract.py (S7) keeps this list equal to components/target-arch.
   build:
-    name: Build and scan (${{ matrix.arch }})
+    name: Build (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
@@ -78,16 +78,17 @@ jobs:
       - name: Mirror script
         run: ./test/mirror-manifests-test.sh
 
+      # In the background, alongside the build: the runner starts with room
+      # for it, and the removal took over 2 min in the foreground.
       - name: Free disk space (amd64)
         if: matrix.arch == 'amd64'
         run: |
-          sudo rm -rf \
+          sudo nohup rm -rf \
             /usr/share/dotnet \
             /usr/local/lib/android \
             /opt/ghc \
             /usr/local/share/boost \
-            /opt/hostedtoolcache/CodeQL
-          df -h /
+            /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
 
       # Ephemeral loopback registry on an OS-assigned port (reusing registry:2
       # already cached by the publish/mirror tests above) so BuildKit exports
@@ -293,12 +294,232 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-      # docs/components.md: what each component writes (no overlaps, no shadowing,
-      # no permission changes to shared folders, a manifest entry).
+      # Stop the local registry before candidate pushes (and on early failures).
+      - name: Remove local registry
+        if: always()
+        run: |
+          if [ -n "${LOCAL_REGISTRY_CID:-}" ]; then
+              docker rm -fv "${LOCAL_REGISTRY_CID}" >/dev/null 2>&1 || true
+          fi
+
+      # Pushed under a tag nothing deploys, before the smoke jobs run. The
+      # publish job gives the images their real tags once every smoke job has
+      # passed. (Already logged in to GHCR before the build step.)
+      - name: Push images as candidates
+        if: inputs.push-candidates
+        run: |
+          set -euo pipefail
+          push_with_retry() {
+              local ref="$1"
+              local attempt delay=5
+              for attempt in 1 2 3 4; do
+                  if docker push "${ref}"; then
+                      return 0
+                  fi
+                  if [ "${attempt}" -eq 4 ]; then
+                      echo "::error::Failed to push ${ref} after ${attempt} attempts."
+                      return 1
+                  fi
+                  echo "::warning::docker push ${ref} failed (attempt ${attempt}/4); retrying in ${delay}s..."
+                  sleep "${delay}"
+                  delay=$((delay * 2))
+              done
+          }
+
+          # Push scidesktop first so shared base layers are already in GHCR
+          # before domain images push concurrently.
+          domain_images=()
+          for image in ${PUBLISH}; do
+              ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${image}:${CANDIDATE}-${{ matrix.arch }}"
+              docker tag "${image}:ci" "${ref}"
+              if [ "${image}" = "scidesktop" ]; then
+                  echo "::group::push ${image}"
+                  base_rc=0
+                  push_with_retry "${ref}" || base_rc=$?
+                  echo "::endgroup::"
+                  [ "${base_rc}" -eq 0 ] || exit "${base_rc}"
+              else
+                  domain_images+=("${image}")
+              fi
+          done
+
+          max_workers=2
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+              max_workers=3
+          fi
+          log_dir="$(mktemp -d)"
+          declare -A pid_img=()
+          # shellcheck disable=SC2317,SC2329
+          cleanup_push() {
+              local p="" img=""
+              for p in "${!pid_img[@]}"; do
+                  pkill -TERM -P "${p}" 2>/dev/null || true
+                  kill -TERM "${p}" 2>/dev/null || true
+              done
+              for p in "${!pid_img[@]}"; do
+                  wait "${p}" 2>/dev/null || true
+                  img="${pid_img[${p}]}"
+                  echo "::group::push ${img} (unfinished)"
+                  cat "${log_dir}/${img}.log" 2>/dev/null || true
+                  echo "::endgroup::"
+              done
+              rm -rf "${log_dir}"
+          }
+          trap cleanup_push EXIT INT TERM
+
+          active=0
+          failed=0
+          reap_push_one() {
+              local done_pid="" rc=0 p=""
+              wait -n -p done_pid || rc=$?
+              if [ -z "${done_pid:-}" ]; then
+                  for p in "${!pid_img[@]}"; do
+                      done_pid="${p}"
+                      break
+                  done
+                  rc=0
+                  wait "${done_pid}" || rc=$?
+              fi
+              local done_img="${pid_img[${done_pid}]}"
+              unset "pid_img[${done_pid}]"
+              active=$((active - 1))
+              echo "::group::push ${done_img} (exit ${rc})"
+              cat "${log_dir}/${done_img}.log"
+              echo "::endgroup::"
+              if [ "${rc}" -ne 0 ]; then
+                  failed=1
+              fi
+          }
+
+          for image in "${domain_images[@]}"; do
+              while [ "${active}" -ge "${max_workers}" ]; do
+                  reap_push_one
+              done
+              ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${image}:${CANDIDATE}-${{ matrix.arch }}"
+              push_with_retry "${ref}" >"${log_dir}/${image}.log" 2>&1 &
+              pid=$!
+              pid_img["${pid}"]="${image}"
+              active=$((active + 1))
+          done
+
+          while [ "${active}" -gt 0 ]; do
+              reap_push_one
+          done
+          exit "${failed}"
+
+  # docs/components.md: what each component writes (no overlaps, no shadowing,
+  # no permission changes to shared folders, a manifest entry). It rebuilds
+  # each component from the GHCR registry cache rather than reading the built
+  # images, so it needs no build job and runs alongside the others.
+  layers:
+    name: Contract layers (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: blacksmith-8vcpu-ubuntu-2404-arm
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space (amd64)
+        if: matrix.arch == 'amd64'
+        run: |
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Contract (layers)
         env:
           PLATFORM: linux/${{ matrix.arch }}
-        run: python3 test/contract.py layers
+        run: |
+          set -euo pipefail
+          CONTRACT_BAKE_ARGS="$(.github/scripts/bake-args "${{ matrix.arch }}" ci read-cache | grep -- '\.cache-from=')"
+          export CONTRACT_BAKE_ARGS
+          python3 -u test/contract.py layers
+
+  # Scans the images the build job uploaded, alongside the smoke jobs, so a
+  # finding does not stop the smoke tests from running.
+  scan:
+    name: Scan (${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: blacksmith-8vcpu-ubuntu-2404-arm
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space (amd64)
+        if: matrix.arch == 'amd64'
+        run: |
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Download images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images-${{ matrix.arch }}
+          path: ${{ runner.temp }}/registry
+
+      # Trivy reads the images from the registry; pip-audit runs them in dockerd.
+      - name: Start local registry and pull the images
+        run: |
+          set -euo pipefail
+          cid="$(docker run -d --publish 127.0.0.1::5000 \
+              --volume "${RUNNER_TEMP}/registry:/var/lib/registry" registry:2)"
+          echo "LOCAL_REGISTRY_CID=${cid}" >> "${GITHUB_ENV}"
+          addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
+          registry="127.0.0.1:${addr##*:}"
+          echo "LOCAL_REGISTRY=${registry}" >> "${GITHUB_ENV}"
+          for _ in $(seq 1 30); do
+              curl -fsS --max-time 2 "http://${registry}/v2/" >/dev/null && break
+              sleep 0.5
+          done
+          for image in ${PUBLISH}; do
+              docker pull --quiet "${registry}/${image}:ci"
+              docker tag "${registry}/${image}:ci" "${image}:ci"
+          done
 
       # Vulnerability scan of built images (sequential Trivy pass per image
       # sharing its warmed layer-analysis cache, overlapped with parallel
@@ -524,118 +745,12 @@ jobs:
           echo "::endgroup::"
           exit "${failed}"
 
-      # Stop the local registry before candidate pushes (and on early failures).
       - name: Remove local registry
         if: always()
         run: |
           if [ -n "${LOCAL_REGISTRY_CID:-}" ]; then
               docker rm -fv "${LOCAL_REGISTRY_CID}" >/dev/null 2>&1 || true
           fi
-
-      # Pushed under a tag nothing deploys, before the smoke jobs run. The
-      # publish job gives the images their real tags once every smoke job has
-      # passed. (Already logged in to GHCR before the build step.)
-      - name: Push images as candidates
-        if: inputs.push-candidates
-        run: |
-          set -euo pipefail
-          push_with_retry() {
-              local ref="$1"
-              local attempt delay=5
-              for attempt in 1 2 3 4; do
-                  if docker push "${ref}"; then
-                      return 0
-                  fi
-                  if [ "${attempt}" -eq 4 ]; then
-                      echo "::error::Failed to push ${ref} after ${attempt} attempts."
-                      return 1
-                  fi
-                  echo "::warning::docker push ${ref} failed (attempt ${attempt}/4); retrying in ${delay}s..."
-                  sleep "${delay}"
-                  delay=$((delay * 2))
-              done
-          }
-
-          # Push scidesktop first so shared base layers are already in GHCR
-          # before domain images push concurrently.
-          domain_images=()
-          for image in ${PUBLISH}; do
-              ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${image}:${CANDIDATE}-${{ matrix.arch }}"
-              docker tag "${image}:ci" "${ref}"
-              if [ "${image}" = "scidesktop" ]; then
-                  echo "::group::push ${image}"
-                  base_rc=0
-                  push_with_retry "${ref}" || base_rc=$?
-                  echo "::endgroup::"
-                  [ "${base_rc}" -eq 0 ] || exit "${base_rc}"
-              else
-                  domain_images+=("${image}")
-              fi
-          done
-
-          max_workers=2
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-              max_workers=3
-          fi
-          log_dir="$(mktemp -d)"
-          declare -A pid_img=()
-          # shellcheck disable=SC2317,SC2329
-          cleanup_push() {
-              local p="" img=""
-              for p in "${!pid_img[@]}"; do
-                  pkill -TERM -P "${p}" 2>/dev/null || true
-                  kill -TERM "${p}" 2>/dev/null || true
-              done
-              for p in "${!pid_img[@]}"; do
-                  wait "${p}" 2>/dev/null || true
-                  img="${pid_img[${p}]}"
-                  echo "::group::push ${img} (unfinished)"
-                  cat "${log_dir}/${img}.log" 2>/dev/null || true
-                  echo "::endgroup::"
-              done
-              rm -rf "${log_dir}"
-          }
-          trap cleanup_push EXIT INT TERM
-
-          active=0
-          failed=0
-          reap_push_one() {
-              local done_pid="" rc=0 p=""
-              wait -n -p done_pid || rc=$?
-              if [ -z "${done_pid:-}" ]; then
-                  for p in "${!pid_img[@]}"; do
-                      done_pid="${p}"
-                      break
-                  done
-                  rc=0
-                  wait "${done_pid}" || rc=$?
-              fi
-              local done_img="${pid_img[${done_pid}]}"
-              unset "pid_img[${done_pid}]"
-              active=$((active - 1))
-              echo "::group::push ${done_img} (exit ${rc})"
-              cat "${log_dir}/${done_img}.log"
-              echo "::endgroup::"
-              if [ "${rc}" -ne 0 ]; then
-                  failed=1
-              fi
-          }
-
-          for image in "${domain_images[@]}"; do
-              while [ "${active}" -ge "${max_workers}" ]; do
-                  reap_push_one
-              done
-              ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${image}:${CANDIDATE}-${{ matrix.arch }}"
-              push_with_retry "${ref}" >"${log_dir}/${image}.log" 2>&1 &
-              pid=$!
-              pid_img["${pid}"]="${image}"
-              active=$((active + 1))
-          done
-
-          while [ "${active}" -gt 0 ]; do
-              reap_push_one
-          done
-          exit "${failed}"
 
   # One runner per image and architecture. Each pulls its image from the
   # registry the build job uploaded, so nothing is rebuilt.
