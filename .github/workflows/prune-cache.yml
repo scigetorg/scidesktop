@@ -1,0 +1,120 @@
+---
+name: Prune GHCR build cache
+
+on:
+  workflow_dispatch:
+    inputs:
+      retention_days:
+        description: Delete untagged scidesktop-cache versions older than this many days
+        type: string
+        default: '14'
+      dry_run:
+        description: List versions that would be deleted without deleting them
+        type: boolean
+        default: false
+  schedule:
+    - cron: '23 5 * * 0'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: prune-cache
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Prune untagged scidesktop-cache versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Delete stale untagged cache manifests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          PACKAGE: scidesktop-cache
+          RETENTION_DAYS: ${{ inputs.retention_days || '14' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import subprocess
+          import sys
+
+          owner = os.environ["OWNER"]
+          package = os.environ["PACKAGE"]
+          dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+          try:
+              retention_days = int(os.environ["RETENTION_DAYS"])
+          except ValueError:
+              sys.exit(f"Invalid retention_days: {os.environ['RETENTION_DAYS']!r}")
+          if retention_days < 1:
+              sys.exit(f"retention_days must be >= 1 (got {retention_days})")
+
+          cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=retention_days)
+          endpoint = f"/orgs/{owner}/packages/container/{package}/versions"
+
+          proc = subprocess.run(
+              ["gh", "api", "--paginate", "--slurp", f"{endpoint}?per_page=100"],
+              capture_output=True,
+              text=True,
+          )
+          if proc.returncode != 0:
+              sys.exit(f"Failed to list {package} versions:\n{proc.stderr}")
+
+          pages = json.loads(proc.stdout or "[]")
+          versions = [v for page in pages for v in (page if isinstance(page, list) else [page])]
+
+          tagged = 0
+          kept_recent = 0
+          stale = []
+          for v in versions:
+              tags = ((v.get("metadata") or {}).get("container") or {}).get("tags") or []
+              if tags:
+                  tagged += 1
+                  continue
+              ts_raw = v.get("updated_at") or v.get("created_at") or ""
+              ts = dt.datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+              if ts < cutoff:
+                  stale.append((v["id"], ts_raw))
+              else:
+                  kept_recent += 1
+
+          print(
+              f"{package}: {len(versions)} total ({tagged} tagged, "
+              f"{kept_recent} untagged newer than {retention_days}d, "
+              f"{len(stale)} untagged older than {retention_days}d)"
+          )
+          if dry_run:
+              print(f"DRY_RUN=true: would delete {len(stale)} version(s)")
+              sys.exit(0)
+
+          deleted = 0
+          for vid, ts_raw in stale:
+              res = subprocess.run(
+                  ["gh", "api", "-X", "DELETE", f"{endpoint}/{vid}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if res.returncode == 0:
+                  deleted += 1
+              elif "HTTP 404" in res.stderr:
+                  continue
+              elif "HTTP 403" in res.stderr or "Resource not accessible by integration" in res.stderr:
+                  print(
+                      f"::error::Cannot delete {package} version {vid}: grant this repository "
+                      f"Admin access under https://github.com/orgs/{owner}/packages/container/{package}/settings "
+                      f"(Manage Actions access).",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+              else:
+                  sys.exit(f"Failed to delete version {vid} ({ts_raw}):\n{res.stderr}")
+
+          print(f"Deleted {deleted} stale untagged version(s) from {package}.")
+          PY
