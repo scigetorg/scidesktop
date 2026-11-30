@@ -3,6 +3,7 @@ it: the patched /jupyterlab_slurm/user handler returns the OS user (and the
 numeric UID for a UID without a passwd entry), and /jupyterlab_slurm/squeue
 lists the session user's held job, both behind the notebook server's login."""
 import re
+import time
 import uuid
 
 import pytest
@@ -38,7 +39,14 @@ def slurm(ref):
     """A session of these tests' own: they submit Slurm jobs."""
     s = Session(ref, shm_size="2g", base_url=BASE_URL, env={"JUPYTERHUB_SERVICE_PREFIX": BASE_URL})
     try:
-        yield s.run()
+        s.run()
+        # Ready means the nested API answers 200 with the token, not a redirect.
+        for _ in range(60):
+            if http(s, "/api", user=None)[0] == "200":
+                break
+            time.sleep(1)
+        assert http(s, "/api", user=None)[0] == "200", "the nested /api did not answer 200 with the token"
+        yield s
     finally:
         s.remove()
 

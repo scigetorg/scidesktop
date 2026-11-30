@@ -38,7 +38,7 @@ class Session:
         self.shm_size = shm_size
         self.volumes = volumes      # "source:target[:ro]", as docker run -v takes them
         self.options = options      # any other docker run options, as written
-        self.base_url = base_url    # the notebook server's, as JupyterHub sets it
+        self.base_url = base_url.rstrip("/") + "/"    # the notebook server's, as JupyterHub sets it
         self.args = args            # start-notebook.py options, which replace the image's command
 
     def run(self):
