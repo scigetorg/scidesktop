@@ -47,3 +47,9 @@ RUN sciget --version \
     && [ -z "$(sciget catalog list)" ] && [ ! -e /etc/sciget/catalogs.json ] \
     && sciget config get display_start_command | grep -q /opt/scidesktop/start_desktop.sh \
     && test "$(stat -c %u /opt/sciget/applications)" = "${NB_UID}"
+# The start hook's refresh log goes to sciget's cache folder, which
+# XDG_CACHE_HOME moves out of the home.
+RUN XDG_CACHE_HOME=/tmp/xdg-cache /usr/local/bin/before-notebook.d/30-sciget \
+    && for _ in $(seq 100); do [ -e /tmp/xdg-cache/sciget/refresh.log ] && break; sleep 0.1; done \
+    && test -e /tmp/xdg-cache/sciget/refresh.log \
+    && test ! -e "$(getent passwd "${NB_USER}" | cut -d: -f6)/.cache/sciget"

@@ -36,6 +36,13 @@ local function is_tracked_module(fn)
    return false
 end
 
+-- Narrowed domain views (cvmfs-domain-modules) link each module file to its
+-- file under /cvmfs, so Lmod's path names the view.
+local function link_target(fn)
+   local target = require("lfs").symlinkattributes(fn, "target")
+   return type(target) == "string" and target or fn
+end
+
 local function state_dir()
    local state = os.getenv("XDG_STATE_HOME")
    if state == nil or state == "" then
@@ -62,7 +69,10 @@ end
 local function record_load(t)
    local fn = t.fn
    local full_name = t.modFullName
-   if type(fn) ~= "string" or type(full_name) ~= "string" or not is_tracked_module(fn) then
+   if type(fn) ~= "string" or type(full_name) ~= "string" then
+      return
+   end
+   if not is_tracked_module(fn) and not is_tracked_module(link_target(fn)) then
       return
    end
    local dir = state_dir()

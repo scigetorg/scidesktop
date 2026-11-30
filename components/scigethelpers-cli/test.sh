@@ -34,11 +34,17 @@ scigethelpers --version | grep -q '^scigethelpers {cli_sha256: [0-9a-f]\{64\}}$'
 [ "$(scigethelpers check gpu)" = "[SKIP] gpu    no NVIDIA GPU visible in this container" ]
 scigethelpers check cvmfs | grep -q '^\[SKIP\] cvmfs'
 scigethelpers check t3 | grep -q '^\[SKIP\] t3'
+# External mode (the default) with no /cvmfs mounted: registry delivery, not a failure.
+SCIDESKTOP_CVMFS_REPOSITORIES=neurodesk.ardc.edu.au scigethelpers check cvmfs >"${HOME}/cvmfs"
+grep -q '^\[SKIP\] cvmfs  no CVMFS mounted at /cvmfs' "${HOME}/cvmfs"
+# Internal mode mounts the repositories itself: one that is not there fails.
+export SCIDESKTOP_CVMFS_MODE=internal
 if SCIDESKTOP_CVMFS_REPOSITORIES=neurodesk.ardc.edu.au scigethelpers check cvmfs >"${HOME}/cvmfs"; then exit 1; fi
 grep -q '^\[FAIL\] cvmfs  neurodesk\.ardc\.edu\.au:' "${HOME}/cvmfs"
 # Multiple configured repos are each reported, deduplicated, and invalid names ignored.
 if SCIDESKTOP_CVMFS_REPOSITORIES="neurodesk.ardc.edu.au,software.eessi.io,neurodesk.ardc.edu.au,../bad" \
         scigethelpers check cvmfs >"${HOME}/cvmfs-multi"; then exit 1; fi
+unset SCIDESKTOP_CVMFS_MODE
 [ "$(wc -l < "${HOME}/cvmfs-multi")" -eq 2 ]
 grep -q '^\[FAIL\] cvmfs  neurodesk\.ardc\.edu\.au:' "${HOME}/cvmfs-multi"
 grep -q '^\[FAIL\] cvmfs  software\.eessi\.io:' "${HOME}/cvmfs-multi"
@@ -103,6 +109,13 @@ echo 'whatis("other")' > "${HOME}/other/othertool/1.0.lua"
 bash -lc "module use '${modules}' '${HOME}/other' && module load smoketool/1.2 othertool/1.0" >/dev/null 2>&1
 log="${HOME}/.local/state/scigethelpers/module-usage.tsv"
 [ "$(cut -f 1,2 "${log}")" = "$(printf 'smoketool\t1.2')" ]
+# A module reached through a link, as in a narrowed domain view, is recorded
+# when the link's target is under a tracked root.
+mkdir -p "${modules}/linktool" "${HOME}/view/linktool" "${HOME}/link-state"
+echo 'whatis("link")' > "${modules}/linktool/2.0.lua"
+ln -s "${modules}/linktool/2.0.lua" "${HOME}/view/linktool/2.0.lua"
+XDG_STATE_HOME="${HOME}/link-state" bash -lc "module use '${HOME}/view' && module load linktool/2.0" >/dev/null 2>&1
+[ "$(cut -f 1,2 "${HOME}/link-state/scigethelpers/module-usage.tsv")" = "$(printf 'linktool\t2.0')" ]
 cat > "${HOME}/apps.json" <<'JSON'
 {"smoketool": {"apps": {"smoketool 1.2": {"version": "20260101", "exec": "", "image": "smoketool_1.2"}},
                "categories": ["programming"], "citation": "Smoke, A. (2026). A tool. https://doi.org/10.0000/smoke"}}
@@ -129,6 +142,14 @@ JSON
 scigethelpers cite --output "${HOME}/CITATIONS-domains.md" >/dev/null
 grep -q 'smoketool (v1.2, built 2026-01-01) was run in Neurodesk/Scidesktop (Renton et al., 2024).' "${HOME}/CITATIONS-domains.md"
 grep -q 'https://doi.org/10.0000/smoke' "${HOME}/CITATIONS-domains.md"
+# The override names a domains.json domain after a #; without one it says so.
+SCIGETHELPERS_CITE_CATALOGUE_URL="file://${HOME}/domains.json#microscopy" \
+    scigethelpers cite --output "${HOME}/CITATIONS-override.md" >/dev/null
+grep -q 'https://doi.org/10.0000/smoke' "${HOME}/CITATIONS-override.md"
+SCIGETHELPERS_CITE_CATALOGUE_URL="file://${HOME}/domains.json" \
+    scigethelpers cite --output "${HOME}/CITATIONS-nodomain.md" >/dev/null 2>"${HOME}/error"
+grep -q 'a domains index needs a domain' "${HOME}/error"
+if grep -q 'https://doi.org/10.0000/smoke' "${HOME}/CITATIONS-nodomain.md"; then exit 1; fi
 
 # kernel: no container kernel yet, JSON list works, and an invalid module is
 # refused with a reason, without a traceback.
@@ -260,6 +281,48 @@ with (
 ):
     gpu_res = cli._gpu_result_from_probe("ok", ["GPU 0: NVIDIA L4"], "")
     assert len(gpu_res) == 1 and gpu_res[0].status == "PASS" and "compute available" in gpu_res[0].detail, gpu_res
+
+# 6. check t3 with a home this user cannot enter is a SKIP, not a traceback.
+import json, tempfile
+scratch = Path(tempfile.mkdtemp())
+(scratch / "manifests").mkdir()
+(scratch / "manifests" / "t3-code.json").write_text("{}")
+locked = scratch / "locked"
+locked.mkdir(mode=0)
+try:
+    with (
+        mock.patch.object(cli, "MANIFESTS", scratch / "manifests"),
+        mock.patch.dict(os.environ, {"T3CODE_HOME": str(locked / ".t3")}),
+    ):
+        t3_res = cli.check_t3()
+    assert [r.status for r in t3_res] == ["SKIP"] and "cannot read" in t3_res[0].detail, t3_res
+finally:
+    locked.chmod(0o700)
+
+# 7. agent preflight combines catalog layers as sciget does: a user entry with
+# a URL replaces the system one, one without a URL only switches a system one.
+system = scratch / "system-catalogs.json"
+system.write_text(json.dumps([
+    {"name": "neuroimaging", "url": "https://example.org/domains.json", "domain": "neuroimaging", "use": True},
+    {"name": "microscopy", "url": "https://example.org/domains.json", "domain": "microscopy", "use": True},
+    {"name": "genomics", "url": "https://example.org/domains.json", "domain": "genomics", "use": False},
+]))
+(scratch / "config" / "sciget").mkdir(parents=True)
+(scratch / "config" / "sciget" / "catalogs.json").write_text(json.dumps([
+    {"name": "neuroimaging", "url": "https://example.org/custom/apps.json", "use": True},
+    {"name": "microscopy", "use": False},
+    {"name": "genomics", "use": True},
+    {"name": "nonexistent-toggle", "use": True},
+]))
+with (
+    mock.patch.object(cli, "SYSTEM_CATALOGS", system),
+    mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(scratch / "config")}),
+):
+    active = cli._configured_sciget_catalogs()
+assert sorted(active, key=lambda c: c["name"]) == [
+    {"name": "genomics", "use": True, "domain": "genomics"},
+    {"name": "neuroimaging", "use": True, "domain": None},
+], active
 PY
 
 # Bash completion: stays in sync with --help and check --help, and prints no output on source.

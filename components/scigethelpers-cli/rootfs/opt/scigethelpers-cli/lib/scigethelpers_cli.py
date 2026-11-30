@@ -372,6 +372,14 @@ def _cvmfs_results_from_probes(
     return out
 
 
+def _cvmfs_root_unmounted(timeout: float = 5) -> bool:
+    """True if /cvmfs is absent, or an empty directory that is not a mount
+    point. Checked in a child process so a hung FUSE mount cannot block."""
+    code = "import os, sys; r = sys.argv[1]; print(int(not os.path.isdir(r) or not (os.path.ismount(r) or os.listdir(r))))"
+    result = run([sys.executable, "-I", "-c", code, str(CVMFS_ROOT)], timeout)
+    return result is not None and result.returncode == 0 and result.stdout.strip() == "1"
+
+
 def check_cvmfs(deadline: float | None = None) -> list[Result]:
     mode = os.environ.get("SCIDESKTOP_CVMFS_MODE") or "external"
     if mode == "disabled":
@@ -379,6 +387,10 @@ def check_cvmfs(deadline: float | None = None) -> list[Result]:
     repos = configured_cvmfs_repos()
     if not repos:
         return [Result("SKIP", "no CVMFS repository configured in this image")]
+    # In external mode the platform may mount no /cvmfs; 20-cvmfs then falls
+    # back to registry delivery.
+    if mode == "external" and _cvmfs_root_unmounted(_remaining(deadline, 5.0)):
+        return [Result("SKIP", f"no CVMFS mounted at {CVMFS_ROOT} (SCIDESKTOP_CVMFS_MODE=external)")]
     budget = _remaining(deadline, 60.0)
     return _cvmfs_results_from_probes(mode, repos, probe_cvmfs_repos(repos, timeout=budget))
 
@@ -579,13 +591,19 @@ def check_t3(_deadline: float | None = None) -> list[Result]:
     if not (MANIFESTS / "t3-code.json").is_file():
         return [Result("SKIP", "T3 Code is not installed")]
     base = _t3_base_dir()
-    if not base.is_dir():
-        return [Result("SKIP", "T3 Code has not been started in this session; open scigent.ai or /t3-connect/")]
-    if (base / "connect-revoke-pending").exists():
-        return [Result("FAIL", "previous T3 Connect disconnect left a pending relay revocation; open /t3-connect/ to retry")]
     runtime_file = base / "userdata" / "server-runtime.json"
+    try:
+        started = base.is_dir()
+        revoke_pending = started and (base / "connect-revoke-pending").exists()
+        has_runtime = started and runtime_file.is_file()
+    except OSError as error:
+        return [Result("SKIP", f"cannot read {base}: {error.strerror or error}")]
+    if not started:
+        return [Result("SKIP", "T3 Code has not been started in this session; open scigent.ai or /t3-connect/")]
+    if revoke_pending:
+        return [Result("FAIL", "previous T3 Connect disconnect left a pending relay revocation; open /t3-connect/ to retry")]
     running_pid: int | None = None
-    if runtime_file.is_file():
+    if has_runtime:
         with suppress(OSError, ValueError):
             data = json.loads(runtime_file.read_text(encoding="utf-8"))
             pid = data.get("pid") if isinstance(data, dict) else None
@@ -960,7 +978,11 @@ def _probe_slurm_capacity(deadline: float | None = None) -> dict[str, object]:
 
 
 def _configured_sciget_catalogs() -> list[dict[str, object]]:
-    """Read active sciget catalog definitions offline (system + user layer)."""
+    """Read active sciget catalog definitions offline (system + user layer).
+
+    As sciget combines them: an entry with a URL replaces any earlier one of
+    that name, and one without a URL only turns an earlier entry on or off.
+    """
     config_base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     by_name: dict[str, dict[str, object]] = {}
     for path in (SYSTEM_CATALOGS, config_base / "sciget/catalogs.json"):
@@ -976,7 +998,12 @@ def _configured_sciget_catalogs() -> list[dict[str, object]]:
             name = entry.get("name")
             if not isinstance(name, str) or not name:
                 continue
-            prev = by_name.get(name, {"name": name, "use": True, "domain": None})
+            has_url = isinstance(entry.get("url"), str) and bool(entry["url"])
+            prev = by_name.get(name)
+            if prev is None and not has_url:
+                continue
+            if has_url:
+                prev = {"name": name, "use": True, "domain": None}
             use = bool(entry["use"]) if "use" in entry else bool(prev["use"])
             domain = entry.get("domain") if isinstance(entry.get("domain"), str) else prev["domain"]
             by_name[name] = {"name": name, "use": use, "domain": domain}

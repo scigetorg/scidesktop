@@ -403,6 +403,27 @@ assert_fails env EESSI_CACHE_DIR="${cache}" EESSI_CATALOG_URLS="http://example.o
 # Previously synced cache remains intact after all rejected sync attempts.
 test -f "${apps_dir}/eessi-paraview.desktop"
 
+# A domain whose catalog cannot be fetched is left out and the others still get
+# launchers; every domain failing is an error. The stub curl serves one domain
+# and fails the other as a 404 does.
+mkdir -p "${tmp}/curl-stub"
+cat >"${tmp}/curl-stub/curl" <<EOF
+#!/bin/bash
+out="" prev=""
+for arg in "\$@"; do [ "\${prev}" = -o ] && out="\${arg}"; prev="\${arg}"; done
+[ "\${arg}" = https://catalog.invalid/data/eessi.json ] || exit 22
+cp -- "${tmp}/data.eessi.json" "\${out}"
+EOF
+chmod +x "${tmp}/curl-stub/curl"
+partial_urls="https://catalog.invalid/data/eessi.json https://catalog.invalid/missing/eessi.json"
+PATH="${tmp}/curl-stub:${PATH}" EESSI_CACHE_DIR="${tmp}/partial-cache" EESSI_CATALOG_URLS="${partial_urls}" \
+    /usr/local/bin/eessi-catalog sync 2>"${tmp}/partial.err"
+grep -q 'cannot use https://catalog.invalid/missing/eessi.json; leaving it out' "${tmp}/partial.err"
+partial_dir="$(EESSI_CACHE_DIR="${tmp}/partial-cache" EESSI_CATALOG_URLS="${partial_urls}" /usr/local/bin/eessi-catalog apps-dir)"
+test -f "${partial_dir}/eessi-r-cran.desktop"
+assert_fails env PATH="${tmp}/curl-stub:${PATH}" EESSI_CACHE_DIR="${tmp}/partial-cache" \
+    EESSI_CATALOG_URLS="https://catalog.invalid/missing/eessi.json" /usr/local/bin/eessi-catalog sync
+
 # Relative EESSI_CATALOG_FILES paths resolve against cwd so two directories
 # with identically named catalog.json files get distinct cache namespaces.
 mkdir -p "${tmp}/rel-a" "${tmp}/rel-b"

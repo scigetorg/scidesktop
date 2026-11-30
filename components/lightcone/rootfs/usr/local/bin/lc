@@ -21,6 +21,11 @@ import yaml
 LC = "/opt/lightcone/bin/lc"
 PYTHON = "/opt/lightcone/bin/python"
 SESSION_SLURM_CONF = "/etc/slurm/slurm.conf"
+# Where /etc/slurm/slurm.conf points in this image and where slurm-session
+# writes the queue's configuration; jobs see this path as SLURM_CONF.
+SESSION_QUEUE_CONF = "/run/slurm/conf/slurm.conf"
+# The first line of the configuration slurm-session writes.
+SESSION_QUEUE_HEADER = "# Written by /opt/slurm/bin/slurm-session"
 STANDARD_CPUS = 2
 STANDARD_MEMORY_MB = 8192
 
@@ -50,9 +55,19 @@ def catalog(cpus, memory_mb):
 
 def session_queue():
     """(CPUs, MB) of a node in the session queue's default partition, or None."""
-    # A cluster the session did not start (an HPC login node) has nodes
-    # without this image's Python; its catalog is the site's to write.
-    if os.environ.get("SLURM_CONF", SESSION_SLURM_CONF) != SESSION_SLURM_CONF:
+    # A cluster the session did not start (an HPC login node, or a site
+    # configuration mounted over /etc/slurm) has nodes without this image's
+    # Python; its catalog is the site's to write.
+    conf = os.environ.get("SLURM_CONF", SESSION_SLURM_CONF)
+    if os.path.realpath(conf) != SESSION_QUEUE_CONF:
+        return None
+    # A site file mounted on /etc/slurm/slurm.conf alone lands on the
+    # session's path through the link.
+    try:
+        with open(conf, encoding="utf-8", errors="replace") as handle:
+            if not handle.readline().startswith(SESSION_QUEUE_HEADER):
+                return None
+    except OSError:
         return None
     # sbatch, as lc runs it, sees neither SINFO_* selections nor SLURM_CLUSTERS,
     # so sinfo must not either, or it would size a queue lc does not submit to.
@@ -113,7 +128,11 @@ def write_catalog():
     """Write the session queue's catalog and return its path, or None to leave lc alone."""
     if "LC_COMPUTE_CONFIG" in os.environ:
         return None
-    if Path("~/.lightcone/compute.yaml").expanduser().exists():
+    try:
+        if Path("~/.lightcone/compute.yaml").expanduser().exists():
+            return None
+    except (OSError, RuntimeError):
+        # A home this user cannot enter, or no home at all: lc runs unchanged.
         return None
     queue = session_queue()
     if queue is None:

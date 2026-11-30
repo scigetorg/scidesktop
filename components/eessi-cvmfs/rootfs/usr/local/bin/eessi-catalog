@@ -355,25 +355,29 @@ sync_catalogs() {
                 return 1
             fi
             cp -- "${target}" "${dest}"
+            if ! validate_catalog_json "${dest}"; then
+                echo "eessi-catalog: invalid EESSI catalog JSON from ${target}" >&2
+                return 1
+            fi
         elif [ "${kind}" = "url" ]; then
             if [[ ! "${target}" =~ ^https://[^[:space:]]+$ ]]; then
                 echo "eessi-catalog: refusing non-HTTPS catalog URL: ${target}" >&2
                 return 1
             fi
+            # A domain's catalog that cannot be fetched or read is left out;
+            # the other domains still get their launchers.
             if ! curl -fsSL --proto '=https' --tlsv1.2 \
                 --connect-timeout "${CONNECT_TIMEOUT}" \
                 --max-time "${MAX_TIME}" \
                 --max-filesize "${MAX_BYTES}" \
-                -o "${dest}" "${target}"; then
-                echo "eessi-catalog: failed to fetch ${target}" >&2
-                return 1
+                -o "${dest}" "${target}" \
+                || ! validate_catalog_json "${dest}"; then
+                rm -f -- "${dest}"
+                echo "eessi-catalog: cannot use ${target}; leaving it out" >&2
+                continue
             fi
         else
             echo "eessi-catalog: invalid source: ${src}" >&2
-            return 1
-        fi
-        if ! validate_catalog_json "${dest}"; then
-            echo "eessi-catalog: invalid EESSI catalog JSON from ${target}" >&2
             return 1
         fi
         chmod 0644 "${dest}"
