@@ -88,7 +88,7 @@ docker-bake.hcl       component targets + images
 images/scidesktop/    the assembly (Dockerfile); domain images beside it
 test/
   os-contract.sh      asserts the OS layer's contract
-  smoke.sh            exists; runs against the assembled image
+  core/               pytest tests that run against the assembled image
 ```
 
 A future OS adds `components/os-<id>/` with the same capability file names.
@@ -235,8 +235,7 @@ Everything in layers 2 and 3, and every runtime script:
 
 - No `apt`, `dpkg`, `dnf` or `rpm` calls.
 - No Debian-only paths. Today's offenders:
-  `/usr/local/lib/python3*/dist-packages/selkies` in `Dockerfile:168` and
-  `test/smoke.sh:77`. They go away when Selkies moves into its own prefix.
+  `/usr/local/lib/python3*/dist-packages/selkies` in `Dockerfile:168`. It goes away when Selkies moves into its own prefix.
 - No multiarch library paths (`/usr/lib/x86_64-linux-gnu`); use `ldconfig -p`
   if a library has to be found.
 - Shell config through `/etc/profile.d`, which both families read.
@@ -276,7 +275,7 @@ manager, they follow the same capability-file pattern.
 
 - `test/os-contract.sh` runs at the end of layer 1 during the build and again
   in the smoke test.
-- `test/smoke.sh` runs unchanged on amd64 and arm64, and against every future
+- `test/core/test_smoke.py` runs unchanged on amd64 and arm64, and against every future
   matrix cell.
 - New: a JupyterHub spawn check (`start-singleuser.py` with Hub env vars),
   replacing the compatibility testing docker-stacks did for us.

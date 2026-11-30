@@ -7,8 +7,8 @@
                                              # a built image: the components it holds
     python3 test/contract.py added <image>   # the components the image adds to
                                              # the image it is FROM (all, for the base)
-    python3 test/contract.py surfaces <image># 'full' if the image needs full smoke.sh,
-                                             # 'flavour' if flavour-smoke.sh suffices
+    python3 test/contract.py surfaces <image># 'full' if the image needs test/core/test_smoke.py,
+                                             # 'flavour' if test/core/test_flavour.py suffices
 
 Exit status is non-zero when any rule is broken; each violation is printed
 with the rule it breaks.
@@ -151,7 +151,7 @@ def added_components(targets, name):
 
 
 # Runtime surfaces that affect base startup, shells, CVMFS, modulepath,
-# base Jupyter config, or desktop menus and therefore require full test/smoke.sh.
+# base Jupyter config, or desktop menus and therefore require test/core/test_smoke.py.
 FULL_SMOKE_SURFACES = (
     "/usr/local/bin/before-notebook.d/",
     "/usr/local/bin/start-notebook.d/",
@@ -363,7 +363,7 @@ def _shipped_opt_paths(df_path, path_re):
 
 
 def image_surface(targets, name):
-    """Return 'full' if the image must run full test/smoke.sh, else 'flavour'.
+    """Return 'full' if the image must run test/core/test_smoke.py, else 'flavour'.
 
     Derived mechanically from:
     1. Any instruction in the domain image Dockerfile outside plain assembly

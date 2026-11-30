@@ -92,7 +92,7 @@ component's test starts both against the agents in `coding-agents`.
 ## Checks
 
 `components/jupyter-env`'s test checks the extensions load, are compatible
-with this JupyterLab and carry the workarounds. `test/smoke.sh` checks on
+with this JupyterLab and carry the workarounds. `test/core/test_common.py` checks on
 every image that JupyterLab's page loads the chat extensions and the
 notebook server loads theirs. `test/acp-adapters-smoke.sh` starts each
 adapter in a session and speaks the protocol's first message to it. Opening

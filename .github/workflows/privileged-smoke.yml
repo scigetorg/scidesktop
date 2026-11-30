@@ -57,7 +57,14 @@ jobs:
           mapfile -t args < <(.github/scripts/bake-args amd64 privileged-smoke)
           docker buildx bake "${args[@]}" scidesktop
 
+      - name: Install the test packages
+        run: |
+          set -euo pipefail
+          python3 -m venv "${RUNNER_TEMP}/test-venv"
+          "${RUNNER_TEMP}/test-venv/bin/pip" install --quiet --require-hashes -r test/requirements.txt
+          echo "${RUNNER_TEMP}/test-venv/bin" >> "${GITHUB_PATH}"
+
       - name: Run privileged smoke test
         env:
           SMOKE_BUILD: '1'
-        run: ./test/smoke.sh scidesktop:privileged-smoke
+        run: python3 -m pytest test/core/test_common.py test/core/test_smoke.py --ref scidesktop:privileged-smoke

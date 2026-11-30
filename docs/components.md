@@ -218,13 +218,15 @@ too where it is used, so the file says what the component relies on.
 adds to the image it is `FROM` (`python3 test/contract.py added <image>`):
 the base tests its components, a domain image only its own, since it holds
 the base's layers unchanged. `python3 test/contract.py surfaces <image>`
-decides whether the image needs the full base session suite (`test/smoke.sh`
-when added components touch startup hooks, shell profiles, home defaults,
-modulepath, CVMFS, or desktop menus) or the lightweight base-integrity check
-(`test/flavour-smoke.sh`). Every image also runs its notebook/sciget checks
-(`test/notebook-and-sciget-smoke.sh`) and foreign-UID/loopback checks
-(`test/hpc-smoke.sh`). `SMOKE_ALL_COMPONENTS=1` tests every component an image
-holds, and `SMOKE_FULL_BASE=1` forces `test/smoke.sh` on any image.
+decides whether the image needs the full base session suite
+(`test/core/test_smoke.py` when added components touch startup hooks, shell
+profiles, home defaults, modulepath, CVMFS, or desktop menus) or the
+lightweight base-integrity check (`test/core/test_flavour.py`). Every image
+also runs the server and hygiene checks (`test/core/test_common.py`), its
+notebook/sciget checks (`test/core/test_notebook_sciget.py`) and
+foreign-UID/loopback checks (`test/core/test_hpc.py`).
+`SMOKE_ALL_COMPONENTS=1` tests every component an image holds, and
+`SMOKE_FULL_BASE=1` forces `test/core/test_smoke.py` on any image.
 
 ### Order and layers
 
