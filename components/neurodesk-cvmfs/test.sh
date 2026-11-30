@@ -1,6 +1,6 @@
 #!/bin/bash
 # The component's own test: runs on the OS layer with its CVMFS client. It
-# mounts nothing (a build has no FUSE); test/neurodesk-cvmfs-smoke.sh does.
+# mounts nothing (a build has no FUSE); the component's tests/ do.
 set -euo pipefail
 repository=neurodesk.ardc.edu.au
 
