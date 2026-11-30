@@ -85,7 +85,7 @@ else
         || { echo "  FAIL  cannot list the components ${image} adds"; exit 1; }
 fi
 
-# The ai-ready tests run ~7 min (in a container of their own, at --cpus=2
+# The ai-ready tests run ~11-12 min (in a container of their own, at --cpus=2
 # --memory=4g). Overlap them with the rest of this image's checks so they do
 # not sit on top of them on the critical path.
 ai_ready=(python3 -m pytest "${here}/../components" --ref "${ref}" --component ai-ready)

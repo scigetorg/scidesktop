@@ -6,7 +6,7 @@ and what the first run created must survive it.
 
 The checks are steps of one test, in order, on a container of its own: each
 stop, kill and restart is the state the next step checks. It runs about
-7 minutes; test/image-smoke.sh runs it beside the image's other tests.
+11 to 12 minutes; test/image-smoke.sh runs it beside the image's other tests.
 """
 import socket
 import subprocess
