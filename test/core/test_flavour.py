@@ -28,6 +28,6 @@ def test_version_manifest_complete(session):
 import glob, json, sys
 names = {p.split("/")[-1][:-5] for p in glob.glob("/opt/scidesktop/manifest.d/*.json")}
 [json.load(open(p)) for p in glob.glob("/opt/scidesktop/manifest.d/*.json")]
-need = {"os-ubuntu", "startup", "jupyter-env", "selkies", "apptainer", "lmod", "sciget", "slurm"}
+need = {"os-ubuntu", "startup", "jupyter-env", "selkies", "apptainer", "lmod", "sciget", "slurm", "launcher-links"}
 sys.exit(0 if need <= names else f"missing: {need - names}")""")
     assert run.returncode == 0, run.stderr
