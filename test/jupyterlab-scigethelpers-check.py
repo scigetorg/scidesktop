@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks jupyterlab-scigethelpers the way JupyterLab reaches it: through the
 notebook server under a nested base_url. Called by the component's test.sh and
-by test/jupyterlab-scigethelpers-smoke.sh.
+by its image test (components/jupyterlab-scigethelpers/tests/).
 
     jupyterlab-scigethelpers-check.py <base url> <token>
 
