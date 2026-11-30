@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks T3 Code the way its user reaches it: through the notebook server,
-under a nested URL. Called by t3-code-smoke.sh and by the t3-code component's
-test.
+under a nested URL. Called by the t3-code component's build test and by its
+tests/.
 
     t3-code-check.py <base url> <token>
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Checks the Agent Client Protocol adapters the way Jupyter AI uses them:
 it starts each as a subprocess and speaks the protocol's first message to it.
-Called by the acp-adapters component's test and by acp-adapters-smoke.sh,
-with the Jupyter environment's Python.
+Called by the acp-adapters component's build test and by its tests/, with the
+Jupyter environment's Python.
 
     acp-adapters-check.py
 
