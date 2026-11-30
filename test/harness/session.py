@@ -41,8 +41,8 @@ class Session:
         self.base_url = base_url.rstrip("/") + "/"    # the notebook server's, as JupyterHub sets it
         self.args = args            # start-notebook.py options, which replace the image's command
 
-    def run(self):
-        """Starts the container and waits for the notebook server."""
+    def run(self, timeout=180):
+        """Starts the container and waits up to `timeout` s for the notebook server."""
         cmd = ["run", "-d", "--name", self.name, f"--shm-size={self.shm_size}", *self.options]
         if self.cpus:
             cmd.append(f"--cpus={self.cpus}")
@@ -57,7 +57,7 @@ class Session:
         server = [f"--ServerApp.base_url={self.base_url}"] if self.base_url != "/" else []
         server += self.args
         docker(*cmd, self.ref, *(["start-notebook.py", *server] if server else []))
-        return self.wait()
+        return self.wait(timeout)
 
     def wait(self, timeout=180):
         """Until the notebook server answers inside the container."""
@@ -71,9 +71,10 @@ class Session:
             time.sleep(0.5)
         raise SessionError(f"Jupyter did not answer in {self.name} within {timeout} s:\n{self.logs()[-4000:]}")
 
-    def stop(self):
-        """Stops the container as Docker does, and returns its exit code."""
-        docker("stop", self.name)
+    def stop(self, grace=None):
+        """Stops the container as Docker does, waiting `grace` s (default:
+        Docker's) before it kills it, and returns its exit code."""
+        docker("stop", *([f"--time={grace}"] if grace else []), self.name)
         return int(docker("inspect", "-f", "{{.State.ExitCode}}", self.name).stdout)
 
     def start(self):
@@ -106,3 +107,16 @@ class Session:
         if run.returncode:
             raise SessionError(f"exit {run.returncode} from: {script}\n{run.stdout}{run.stderr}".rstrip())
         return run.stdout.strip()
+
+
+def run_once(ref, script, *, options=(), login=True, timeout=600):
+    """`bash -lc script` (`-c` if not login) in a container of its own, as
+    `docker run --rm` starts it: after the image's start hooks, with `options`
+    as written. The container is removed even when the run times out."""
+    name = f"sdtest-{uuid.uuid4().hex[:8]}"
+    try:
+        return docker("run", "--rm", "--name", name, *options, ref, "bash", "-lc" if login else "-c", script,
+                      check=False, timeout=timeout)
+    finally:
+        # A start that hangs outlives the killed docker client, and --rm with it.
+        docker("rm", "-f", name, check=False)

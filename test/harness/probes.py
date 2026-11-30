@@ -33,3 +33,11 @@ def jupyter_pid_has_no_new_privs(s, user=NB_USER):
     return s.sh("""pid=$(pgrep -o -f "[j]upyter-lab|[j]upyter lab")
         [ -n "${pid}" ] && grep -qx "NoNewPrivs:[[:space:]]*1" "/proc/${pid}/status" """,
                 user=user, login=False).returncode == 0
+
+
+def server_env(s):
+    """The Jupyter server's environment, which a JupyterLab terminal and what
+    the server starts inherit: the image's, with what its start hooks export."""
+    environ = s.out('tr "\\0" "\\n" </proc/$(pgrep -o -u "$(id -u)" -f "[j]upyter-lab|[j]upyter lab")/environ',
+                    login=False)
+    return dict(line.split("=", 1) for line in environ.splitlines() if "=" in line)
