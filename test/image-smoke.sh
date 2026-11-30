@@ -20,16 +20,16 @@
 #        (test/contract.py surfaces -> flavour). Set SMOKE_FULL_BASE=1 to force
 #        test_smoke.py on every image.
 #   3. The checks of each component the image adds to the image it is FROM
-#      (test/contract.py added): test/<component>-smoke.sh, or the pytest
-#      tests in components/<component>/tests/. A component is tested once, in
-#      the first image that holds it; the images built FROM that one hold the
+#      (test/contract.py added): the pytest tests in
+#      components/<component>/tests/. A component is tested once, in the
+#      first image that holds it; the images built FROM that one hold the
 #      same layer. SMOKE_ALL_COMPONENTS=1 tests every component the image
 #      holds instead.
 #      The pytest tests of steps 2 and 3 run in one python3 -m pytest, so they
 #      share one session (install test/requirements.txt first).
-#      When ai-ready is in the list, test/ai-ready-smoke.sh overlaps with the
-#      other checks by default (set SMOKE_PARALLEL_AI_READY=0 to run it
-#      sequentially).
+#      When ai-ready is in the list, its tests run in a second python3 -m
+#      pytest beside the first by default (set SMOKE_PARALLEL_AI_READY=0 to
+#      run them in the first).
 #   4. The image's own checks, images/<image>/smoke.sh, when it has them.
 #
 # A domain image lists nothing here: copying a component brings its checks.
@@ -70,14 +70,13 @@ else
         || { echo "  FAIL  cannot list the components ${image} adds"; exit 1; }
 fi
 
-# ai-ready-smoke.sh runs ~7 min (bounded at --cpus=2 --memory=4g on its own
-# host port). Overlap it with the rest of this image's smoke checks so it
-# does not sit on top of them on the critical path.
-if [ "${SMOKE_PARALLEL_AI_READY:-1}" = 1 ] \
-    && grep -qx 'ai-ready' <<<"${components}" \
-    && [ -x "${here}/ai-ready-smoke.sh" ]; then
+# The ai-ready tests run ~7 min (in a container of their own, at --cpus=2
+# --memory=4g). Overlap them with the rest of this image's checks so they do
+# not sit on top of them on the critical path.
+ai_ready=(python3 -m pytest "${here}/../components" --ref "${ref}" --component ai-ready)
+if [ "${SMOKE_PARALLEL_AI_READY:-1}" = 1 ] && grep -qx 'ai-ready' <<<"${components}"; then
     ai_ready_log="$(mktemp)"
-    "${here}/ai-ready-smoke.sh" "${ref}" >"${ai_ready_log}" 2>&1 &
+    "${ai_ready[@]}" >"${ai_ready_log}" 2>&1 &
     ai_ready_pid=$!
 fi
 
@@ -94,10 +93,6 @@ for component in ${components}; do
     if [ "${component}" = "ai-ready" ] && [ -n "${ai_ready_pid}" ]; then
         continue
     fi
-    smoke="${here}/${component}-smoke.sh"
-    if [ -x "${smoke}" ]; then
-        run "${smoke}" "${ref}"
-    fi
     if [ -d "${here}/../components/${component}/tests" ]; then
         pytest_args+=(--component "${component}")
     fi
@@ -110,7 +105,7 @@ if [ -x "${here}/../images/${image}/smoke.sh" ]; then
     run "${here}/../images/${image}/smoke.sh" "${ref}"
 fi
 if [ -n "${ai_ready_pid}" ]; then
-    echo "--- ${here}/ai-ready-smoke.sh ${ref}"
+    echo "--- ${ai_ready[*]}"
     ai_rc=0
     wait "${ai_ready_pid}" || ai_rc=$?
     ai_ready_pid=""

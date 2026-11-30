@@ -147,7 +147,7 @@ Check an image with:
 ```sh
 docker buildx bake datadesktop ai-ready-test
 ./test/image-smoke.sh datadesktop      # every check, or only the workshop's:
-./test/ai-ready-smoke.sh datadesktop
+python3 -m pytest components --ref datadesktop --component ai-ready
 ```
 
 The locks cover both architectures: a conda lock each, and pip locks whose

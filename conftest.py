@@ -6,6 +6,7 @@ test/image-smoke.sh chooses the components, by the same rule as for the
 shell suites, and passes each as --component.
 """
 import shutil
+import signal
 import sys
 import tempfile
 from pathlib import Path
@@ -22,6 +23,17 @@ def pytest_addoption(parser):
     parser.addoption("--ref", required=True, help="the built image to test")
     parser.addoption("--component", action="append", default=[],
                      help="a component whose tests run; repeatable")
+
+
+def _interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+def pytest_configure(config):
+    """A SIGTERM ends the run as Ctrl-C does, so the fixtures still remove
+    their containers: test/image-smoke.sh stops the tests it runs beside the
+    others that way."""
+    signal.signal(signal.SIGTERM, _interrupt)
 
 
 def pytest_ignore_collect(collection_path, config):

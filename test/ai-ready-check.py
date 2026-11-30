@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Checks an AI Ready session the way its user reaches it: through the
-notebook server, under a nested URL. Called by ai-ready-smoke.sh.
+notebook server, under a nested URL. Called by
+components/ai-ready/tests/test_ai_ready.py.
 
     ai-ready-check.py first     <base url> <token>   a session on a new home
     ai-ready-check.py again     <base url> <token>   restarted on the same home
