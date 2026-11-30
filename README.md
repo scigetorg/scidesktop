@@ -71,6 +71,7 @@ enough for a large virtual screen.
 | moleculardesktop | [images/moleculardesktop](images/moleculardesktop) | Molecular imaging: narrows sciget to the molecular-imaging catalog (`sciget-molecular-imaging`) and adds [NiiVue](docs/viewers.md) (`jupyterlab-niivue`, `vscode-niivue`) plus the locked `molecular-imaging` Python kernel (`molecular-imaging-env`: `nibabel`, `nilearn`, `SimpleITK`, `pydicom`, `highdicom`, `ipyniivue`, `scikit-image`, `scikit-learn`, `statsmodels`) |
 | genomicsdesktop | [images/genomicsdesktop](images/genomicsdesktop) | Genomics & single-cell: narrows sciget to the genomics catalog (`sciget-genomics`), adds the curated Viash Hub & OpenPipelines catalog (`viash-hub` / `viash-catalog`), coding-agent instructions (`genomics-agents`), EESSI genomics metadata/launchers, and the locked `genomics` Python kernel (`genomics-env`: `anndata`, `scanpy`, `mudata`, `biopython`, `polars`, `pyarrow`, `h5py`, `zarr`, `dask`, `xarray`, `igraph`, `leidenalg`, `umap-learn`, `pyyaml`, `jsonschema`, `nf-core`) |
 | neurodesktop | [images/neurodesktop](images/neurodesktop) | [Neuroimaging](docs/neurodesktop.md): narrows sciget to neuroimaging, and adds the Neurodesk CVMFS config, [NiiVue](docs/viewers.md) (`jupyterlab-niivue`, `vscode-niivue`), [FreeBrowse](docs/viewers.md) (`jupyterlab-freebrowse`), the neuroimaging Python kernel (`neuroimaging-env`), the Neurodesk compatibility layer (`neurodesk-compat`), Claude Code/Codex VS Code extensions (`vscode-coding-agents`) and Neurodesk's coding-agent defaults |
+| mrseqdesktop | [images/mrseqdesktop](images/mrseqdesktop) | MR sequence development: adds [NiiVue](docs/viewers.md) (`jupyterlab-niivue`, `vscode-niivue`), BART (`bart`), Julia 1.10 LTS + precompiled KomaMRI/IJulia kernel & KomaUI proxy (`julia`), and the locked Python 3.12 `mrseq` kernel (`mrseq-env`: `pypulseq`, `MRzeroCore`, CPU `torch`, `sigpy`, `finufft`, `mri-nufft`, `ismrmrd`, `dipy`, `SimpleITK`, `nibabel`, `pydicom`, `voxelmorph`, `neurite`, `medutils-mri`, `merlinpy-mri`, `merlinth-mri`, `ED_MRI`, `TADRED`, `jax`, `ipyniivue`, `ipympl`, `git-lfs`) for end-to-end MRI pipelines |
 
 Domain images build `FROM scidesktop` and add only their own files, like the
 [docker-stacks](https://github.com/jupyter/docker-stacks) images. Bake builds the
@@ -78,7 +79,7 @@ base alongside them, so nothing needs publishing first. To start a new one, or
 to build one for your own community in a fork, see [docs/images.md](docs/images.md).
 
 CI builds and tests every image on amd64 and arm64. On `main` it publishes
-scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop and neurodesktop as multi-arch images tagged with the commit's short SHA, the UTC date and `latest`:
+scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, neurodesktop and mrseqdesktop as multi-arch images tagged with the commit's short SHA, the UTC date and `latest`:
 
 - **GHCR** (primary, with build provenance attestations): `ghcr.io/scigetorg/<image>:<tag>`
 - **Quay.io** (optional mirror, populated for builds published after mirroring is configured): `quay.io/scigetorg/<image>:<tag>`
@@ -96,7 +97,7 @@ Any short-SHA tag (`<short sha>`) that has successfully mirrored can be pulled i
 | Streaming | Selkies from PyPI, in its own locked environment at `/opt/selkies` |
 | Containers | Apptainer built from source; sciget with all domain catalogs (`sciget-all`) by default |
 | Modules & EESSI | Lmod built from the upstream release; [EESSI](https://www.eessi.io/) CVMFS repository (`eessi-cvmfs`, `software.eessi.io`) wired into Lmod (`module load EESSI/2025.06`), `eessi-catalog` (syncing live curated `<domain>/eessi.json` catalogs from `apps-catalog` with built-in offline fallback), `eessi-launch`, and dedicated **EESSI** JupyterLab desktop launcher tiles (base `ParaView`, `Octave`, `Julia`, `R` plus domain launchers such as `napari` on `microdesktop` and `dermdesktop`, `R + CRAN` on `datadesktop`, `R + Bioconductor` on `neurodesktop`) when mounted |
-| Viewers | [Neuroglancer](docs/viewers.md) on `microdesktop` and `dermdesktop`; [NiiVue](docs/viewers.md) on `neurodesktop`, `preclinicaldesktop` and `moleculardesktop`; [FreeBrowse](docs/viewers.md) on `neurodesktop` |
+| Viewers | [Neuroglancer](docs/viewers.md) on `microdesktop` and `dermdesktop`; [NiiVue](docs/viewers.md) on `neurodesktop`, `preclinicaldesktop`, `moleculardesktop` and `mrseqdesktop`; [FreeBrowse](docs/viewers.md) on `neurodesktop` |
 | Coding agents | Codex, Claude Code and OpenCode for terminals: upstream release binaries, checksummed, at `/opt/coding-agents` |
 | AI chat | [Jupyter AI](docs/jupyter-ai.md) in JupyterLab with OpenCode, Codex and Claude personas (`acp-adapters`). No model, key or endpoint comes with it |
 | T3 Code | The T3 Code server behind the notebook server's login, opened from the **scigent.ai** launcher tile; at `/opt/t3-code`, with Google Antigravity ACP (`antigravity-acp`) at `/opt/antigravity-acp` for Gemini models |
@@ -121,6 +122,7 @@ the sciget catalog to their domain; [which image has which](docs/images.md)):
 | Neuroimaging Python | The `neuroimaging` Jupyter kernel (`nibabel`, `nipype`, `niwrap`, `pydra`, `nipoppy`, `ipyniivue`, `datalad`, `xnat`, `nf-core`) at `/opt/neuroimaging-env` |
 | Neurodesk | The Neurodesk CVMFS repository's mirrors and key (`neurodesk-cvmfs`), Neurodesk's coding-agent defaults (`neurodesk-agents`), Claude Code/Codex VS Code extensions (`vscode-coding-agents`), and FreeSurfer/nf-neuro compatibility (`neurodesk-compat`) |
 | AI Ready | A Python 3.12 kernel with the workshop's libraries and MLflow, Airflow in its own environment, PostgreSQL from conda-forge; all locked, at `/opt/ai-ready` |
+| MR Sequence Development | BART CLI + Python helpers at `/opt/bart`, Julia 1.10 LTS + precompiled KomaMRI/IJulia kernel & KomaUI proxy at `/opt/julia`, and the locked Python 3.12 `mrseq` kernel (`pypulseq`, `MRzeroCore`, CPU `torch`, `sigpy`, `finufft`, `mri-nufft`, `ismrmrd`, `dipy`, `SimpleITK`, `nibabel`, `pydicom`, `voxelmorph`, `neurite`, `medutils-mri`, `merlinpy-mri`, `merlinth-mri`, `ED_MRI`, `TADRED`, `jax`, `ipyniivue`, `ipympl`, `git-lfs`) at `/opt/mrseq-env` |
 
 `/opt/scidesktop/manifest.d/` holds one JSON file per component with its versions. Design and rationale:
 [docs/base-image.md](docs/base-image.md). **Contributing:** read [docs/components.md](docs/components.md)

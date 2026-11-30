@@ -1,0 +1,8 @@
+#!/bin/sh
+# Wrapper around /opt/julia/dist/bin/julia that stacks the user's writable
+# depot (~/.julia) in front of the precompiled system depot (/opt/julia/depot)
+# and exposes the locked KomaMRI environment (/opt/julia/env). Works for any
+# UID/HOME without mutating root-owned image files.
+export JULIA_DEPOT_PATH="${JULIA_DEPOT_PATH:-${HOME:-/tmp}/.julia:/opt/julia/depot:}"
+export JULIA_LOAD_PATH="${JULIA_LOAD_PATH:-@:@v#.#:/opt/julia/env:@stdlib}"
+exec /opt/julia/dist/bin/julia "$@"

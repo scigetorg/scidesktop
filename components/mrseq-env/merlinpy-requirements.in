@@ -1,0 +1,7 @@
+# MERLIN core utilities: installed with --no-deps because upstream pins
+# documentation tools (sphinx, sphinxjp.themes.basicstrap, sphinx-rtd-theme,
+# breathe) as runtime dependencies. All runtime dependencies (numpy, scipy,
+# scikit-image, matplotlib, pandas, pyyaml, xmltodict, joblib, tqdm) are
+# provided by environment.yml / requirements.in.
+# Run ./lock after changing a pin.
+merlinpy-mri==0.4.0

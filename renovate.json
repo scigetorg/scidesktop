@@ -29,6 +29,8 @@
       "/^components/molecular-imaging-env/requirements\\.in$/",
       "/^components/genomics-env/requirements\\.in$/",
       "/^components/neuroimaging-env/requirements\\.in$/",
+      "/^components/mrseq-env/requirements\\.in$/",
+      "/^components/mrseq-env/merlinpy-requirements\\.in$/",
       "/^components/notebook-intelligence/requirements\\.in$/"
     ]
   },
@@ -802,6 +804,91 @@
       "addLabels": [
         "component:slurm"
       ]
+    },
+    {
+      "description": "Component bart: its updates arrive together and run its own test. A version bump needs BART_SHA256 updated.",
+      "matchFileNames": [
+        "components/bart/**"
+      ],
+      "groupName": "component bart",
+      "addLabels": [
+        "component:bart"
+      ]
+    },
+    {
+      "description": "Component bart: its versions in docker-bake.hcl join the component's group.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "mrirecon/bart"
+      ],
+      "groupName": "component bart",
+      "addLabels": [
+        "component:bart"
+      ]
+    },
+    {
+      "description": "Component julia: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/julia/**"
+      ],
+      "groupName": "component julia",
+      "addLabels": [
+        "component:julia"
+      ]
+    },
+    {
+      "description": "Component julia: Julia 1.10 LTS version in docker-bake.hcl. A version bump needs both JULIA_SHA256 variables updated.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "JuliaLang/julia"
+      ],
+      "groupName": "component julia",
+      "addLabels": [
+        "component:julia"
+      ]
+    },
+    {
+      "description": "Component julia: Manifest.toml is locked to Julia 1.10 LTS; require approval for minor or major Julia bumps.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "JuliaLang/julia"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Component mrseq-env: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/mrseq-env/**"
+      ],
+      "groupName": "component mrseq-env",
+      "addLabels": [
+        "component:mrseq-env"
+      ]
+    },
+    {
+      "description": "Component mrseq-env: pinned git commits in docker-bake.hcl join the component's group.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "ed-mri",
+        "tadred",
+        "espirit-python"
+      ],
+      "groupName": "component mrseq-env",
+      "addLabels": [
+        "component:mrseq-env"
+      ]
     }
   ],
   "customManagers": [
@@ -898,6 +985,48 @@
       "packageNameTemplate": "https://github.com/nf-neuro/modules",
       "datasourceTemplate": "git-refs",
       "currentValueTemplate": "main"
+    },
+    {
+      "description": "ED_MRI commit bundled in mrseq-env.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^docker-bake\\.hcl$/"
+      ],
+      "matchStrings": [
+        "variable \"EDMRI_COMMIT\" \\{ default = \"(?<currentDigest>[0-9a-f]{40})\" \\}"
+      ],
+      "depNameTemplate": "ed-mri",
+      "packageNameTemplate": "https://github.com/sbb-gh/ED_MRI",
+      "datasourceTemplate": "git-refs",
+      "currentValueTemplate": "main"
+    },
+    {
+      "description": "TADRED commit bundled in mrseq-env.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^docker-bake\\.hcl$/"
+      ],
+      "matchStrings": [
+        "variable \"TADRED_COMMIT\" \\{ default = \"(?<currentDigest>[0-9a-f]{40})\" \\}"
+      ],
+      "depNameTemplate": "tadred",
+      "packageNameTemplate": "https://github.com/PaddySlator/tadred",
+      "datasourceTemplate": "git-refs",
+      "currentValueTemplate": "main"
+    },
+    {
+      "description": "mikgroup/espirit-python commit bundled in mrseq-env; a bump needs ESPIRIT_SHA256 updated.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^docker-bake\\.hcl$/"
+      ],
+      "matchStrings": [
+        "variable \"ESPIRIT_COMMIT\" \\{ default = \"(?<currentDigest>[0-9a-f]{40})\" \\}"
+      ],
+      "depNameTemplate": "espirit-python",
+      "packageNameTemplate": "https://github.com/mikgroup/espirit-python",
+      "datasourceTemplate": "git-refs",
+      "currentValueTemplate": "master"
     },
     {
       "description": "Exact pins in conda environment files; regenerate the lock with ./lock.",

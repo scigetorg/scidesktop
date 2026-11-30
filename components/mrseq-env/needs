@@ -1,0 +1,4 @@
+# The mrseq Python kernel registers with JupyterLab and adds /opt/bart/python
+# via bart.pth so `import bart, cfl` delegates to the bart component.
+jupyter-env
+bart
