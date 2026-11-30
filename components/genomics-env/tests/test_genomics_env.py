@@ -14,6 +14,7 @@ from harness.envs import run_kernels, servers_info, terminal_launchers_without_d
 # folder, removed on exit.
 CATALOG_FIXTURES = r"""
 set -euo pipefail
+trap 'echo "failed at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
 fx="$(mktemp -d)"
 trap 'rm -rf "${fx}"' EXIT
 # Cold-cache fallback shows bundled FastQC launcher and domain genomics notes.
@@ -105,8 +106,8 @@ hdir="$(EESSI_CACHE_DIR="${fx}/cache" EESSI_CATALOG_FILES="${fx}/hide-fastqc.ees
 [ ! -e "${hdir}/eessi-fastqc.desktop" ]
 [ ! -e "${hdir}/eessi-r-bioconductor.desktop" ]
 hlist="$(EESSI_CACHE_DIR="${fx}/cache" EESSI_CATALOG_FILES="${fx}/hide-fastqc.eessi.json" eessi-catalog list)"
-if grep -q "FastQC (EESSI)" <<<"${hlist}"; then exit 1; fi
-if grep -q "R + Bioconductor (EESSI)" <<<"${hlist}"; then exit 1; fi
+if grep -q "FastQC (EESSI)" <<<"${hlist}"; then echo "hidden FastQC (EESSI) still listed" >&2; exit 1; fi
+if grep -q "R + Bioconductor (EESSI)" <<<"${hlist}"; then echo "hidden R + Bioconductor (EESSI) still listed" >&2; exit 1; fi
 """
 
 KERNEL_CODE = """
