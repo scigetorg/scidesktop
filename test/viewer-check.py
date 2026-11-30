@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks a JupyterLab file viewer the way JupyterLab reaches it: through the
-notebook server, under a nested URL. Called by viewer-smoke.sh and by the
-viewer components' tests.
+notebook server, under a nested URL. Called by the viewer components' build
+tests (components/viewer-test) and image tests (test/harness/viewer.py).
 
     viewer-check.py <base url> <token> <jupyterlab-niivue|jupyterlab-freebrowse|jupyterlab-neuroglancer>
 
