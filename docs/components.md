@@ -59,9 +59,10 @@ components/<component>/
   the `rootfs`, `component` and `test` stages. Its manifest entry identifies
   what it ships (a key's fingerprint, a file's checksum) where there is no
   version to report.
-- **`test/<component>-smoke.sh` (optional):** end-to-end checks of the
-  component in an assembled image, taking the image as its argument.
-  `test/image-smoke.sh` runs it on each image that adds the component to the
+- **`components/<component>/tests/` (optional):** end-to-end pytest checks of
+  the component in an assembled image, or a shell suite
+  `test/<component>-smoke.sh` taking the image as its argument.
+  `test/image-smoke.sh` runs them on each image that adds the component to the
   image it is `FROM` (`SMOKE_ALL_COMPONENTS=1` runs it on every image that
   holds the component).
 - **Manifest entry (L4):** the component writes `/opt/scidesktop/manifest.d/<component>.json`
