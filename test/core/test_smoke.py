@@ -47,8 +47,10 @@ def until(test, tries, pause):
     return value
 
 
-def succeeds(s, script, **options):
-    return s.sh(script, **options).returncode == 0
+def succeeds(s, script, what, **options):
+    """Asserts the bash script exits 0, showing what it printed if not."""
+    run = s.sh(script, **options)
+    assert run.returncode == 0, f"{what}: {run.stdout}{run.stderr}".rstrip()
 
 
 # --- On the shared session -------------------------------------------------
@@ -65,8 +67,10 @@ def test_server_extensions_reach_what_they_wrap(session):
 
 @pytest.mark.ports("smoke.sh", "module available", "sciget applications on login-shell data path")
 def test_login_shell_has_module_and_sciget_data(session):
-    assert "function" in session.sh("type -t module").stdout
-    assert succeeds(session, 'case ":${XDG_DATA_DIRS}:" in *:/opt/sciget:*) exit 0;; *) exit 1;; esac')
+    module = session.sh("type -t module")
+    assert "function" in module.stdout, f"module available: {module.stdout}{module.stderr}"
+    data_dirs = session.out('echo "${XDG_DATA_DIRS}"')
+    assert "/opt/sciget" in data_dirs.split(":"), f"/opt/sciget not in XDG_DATA_DIRS={data_dirs}"
 
 
 @pytest.mark.ports("smoke.sh", "bash ${mode}: clean, module, ml, mamba and ll")
@@ -164,10 +168,10 @@ def test_apptainer_and_its_fallbacks(session):
     mksquashfs, fakeroot). Apptainer ships with setuid off and uses user
     namespaces, as on the Kubernetes deployment. The server, and everything it
     starts, names the home for Apptainer."""
-    assert succeeds(session, "apptainer --version")
+    succeeds(session, "apptainer --version", "apptainer runs")
     for path in ("/opt/apptainer/libexec/apptainer/bin/proot", "/opt/apptainer/libexec/apptainer/bin/mksquashfs"):
         assert session.exec("test", "-f", path).returncode == 0, f"{os.path.basename(path)} vendored"
-    assert succeeds(session, "command -v fakeroot", login=False)
+    succeeds(session, "command -v fakeroot", "fakeroot present", login=False)
     setuid = session.exec("awk", "-F", " = ", "/^allow setuid = / { print $2; exit }",
                           "/opt/apptainer/etc/apptainer/apptainer.conf").stdout.strip()
     assert setuid == "no", f"apptainer setuid off by default (got {setuid or 'missing'})"
@@ -181,12 +185,12 @@ def test_containers_unavailable_warning_where_userns_denied(session):
     warning must be there; the check against Apptainer itself is below."""
     if session.exec("unshare", "-U", "true").returncode == 0:
         return
-    assert session.exec("test", "-e", WARNING).returncode == 0
+    assert session.exec("test", "-e", WARNING).returncode == 0, f"no {WARNING} where user namespaces are denied"
 
 
 @pytest.mark.ports("smoke.sh", "cvmfs present")
 def test_cvmfs_present(session):
-    assert succeeds(session, "cvmfs2 --version")
+    succeeds(session, "cvmfs2 --version", "cvmfs present")
 
 
 @pytest.mark.ports("smoke.sh", "no neurodesk payload outside a neurodesk-* component")
@@ -211,7 +215,7 @@ def test_no_neurodesk_payload(session):
 # --- The desktop, in a container of its own --------------------------------
 
 @pytest.fixture(scope="module")
-def desktop(ref):
+def desktop_container(ref):
     s = Session(ref, shm_size="2g")
     try:
         yield s.run()
@@ -220,10 +224,18 @@ def desktop(ref):
 
 
 @pytest.fixture(scope="module")
-def selkies_py(desktop):
+def desktop(desktop_container):
+    """The container with its desktop session running: the route starts it."""
+    desktop_route(desktop_container)
+    return desktop_container
+
+
+@pytest.fixture(scope="module")
+def selkies_py(desktop_container):
     """Selkies' interpreter, read from its launcher, so the checks run wherever
     Selkies is installed."""
-    return desktop.out('head -1 "$(readlink -f "$(command -v selkies)")" | sed "s/^#! *//"', login=False) or "python3"
+    return desktop_container.out('head -1 "$(readlink -f "$(command -v selkies)")" | sed "s/^#! *//"',
+                                 login=False) or "python3"
 
 
 def desktop_route(s, timeout=180):
@@ -262,11 +274,11 @@ def session_back(s, selkies_py):
 
 
 @pytest.mark.ports("smoke.sh", "desktop route serves", "only 8888 listens externally")
-def test_desktop_route_serves_and_stays_on_loopback(desktop):
+def test_desktop_route_serves_and_stays_on_loopback(desktop_container):
     """The route spawns Selkies, so it is slow the first time; Selkies must
     stay on loopback."""
-    assert desktop_route(desktop) == "200"
-    assert external_ports(desktop) == "8888"
+    assert desktop_route(desktop_container) == "200"
+    assert external_ports(desktop_container) == "8888"
 
 
 @pytest.mark.ports("smoke.sh", "${proc} running", "pulseaudio socket up", "audio output present",
@@ -274,8 +286,9 @@ def test_desktop_route_serves_and_stays_on_loopback(desktop):
 def test_desktop_session_is_up(desktop):
     for proc in ("Xvfb", "icewm-session", "icewm", "xsettingsd", "pipewire", "wireplumber", "pipewire-pulse"):
         assert desktop.exec("pgrep", "-x", proc).returncode == 0, f"{proc} running"
-    assert succeeds(desktop, 'test -S "${XDG_RUNTIME_DIR:-/tmp/runtime-$(id -u)}/pulse/native"', login=False)
-    assert audio_ok(desktop)
+    succeeds(desktop, 'test -S "${XDG_RUNTIME_DIR:-/tmp/runtime-$(id -u)}/pulse/native"', "pulseaudio socket up",
+             login=False)
+    assert audio_ok(desktop), "no default audio sink (wpctl inspect @DEFAULT_AUDIO_SINK@)"
     resources = desktop.exec("xrdb", "-query").stdout
     assert re.search(r"^Xcursor.size:\s*24$", resources, re.M), resources
 
@@ -496,7 +509,8 @@ def test_framebuffer_and_encoders(desktop, selkies_py):
     for a stream, so the log check is a backstop rather than proof."""
     run = framebuffer(desktop, selkies_py)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert desktop.exec(selkies_py, "-c", "import pixelflux, pcmflux").returncode == 0
+    run = desktop.exec(selkies_py, "-c", "import pixelflux, pcmflux")
+    assert run.returncode == 0, f"encoders import: {run.stderr}"
     errors = [line for line in desktop.logs().splitlines()
               if re.search("failed to import|video pipeline did not start", line)]
     assert not errors, "\n".join(errors[-2:])
@@ -526,8 +540,8 @@ needs_apptainer_pull = pytest.mark.skipif(os.environ.get("SMOKE_APPTAINER", "1")
 
 @needs_apptainer_pull
 @pytest.mark.ports("smoke.sh", "containers-unavailable warning matches Apptainer (${c##*:} security, runs: ${runs})")
-def test_containers_warning_matches_apptainer_under_default_security(desktop):
-    warning_matches_apptainer(desktop, "default")
+def test_containers_warning_matches_apptainer_under_default_security(desktop_container):
+    warning_matches_apptainer(desktop_container, "default")
 
 
 @pytest.mark.ports("smoke.sh", "desktop returns after a container restart")
@@ -537,7 +551,7 @@ def test_desktop_returns_after_a_container_restart(desktop, selkies_py):
     desktop.wait()
     code = desktop_route(desktop)
     back = session_back(desktop, selkies_py)
-    assert (code, back) == ("200", "yes")
+    assert (code, back) == ("200", "yes"), f"HTTP {code}, session back: {back}"
 
 
 @pytest.mark.ports("smoke.sh", "desktop returns after its X server dies")
@@ -553,7 +567,7 @@ def test_desktop_returns_after_its_x_server_dies(desktop, selkies_py):
         if code == "200":
             break
         time.sleep(1)
-    assert (code, back) == ("200", "yes")
+    assert (code, back) == ("200", "yes"), f"HTTP {code}, session back: {back}"
 
 
 # --- Containers started differently ----------------------------------------

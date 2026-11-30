@@ -26,19 +26,14 @@ AI_READY_SKIP = ("strict HPC (no /etc/passwd): skipped on ai-ready image "
                  "(PostgreSQL initdb requires --user <uid>:0, tested above)")
 
 
-def home_volume(ref, owner):
-    """A fresh Docker volume for the home, owned by `owner`."""
-    volume = f"sdtest-home-{uuid.uuid4().hex[:8]}"
-    docker("volume", "create", volume)
-    docker("run", "--rm", "--user", "0", "-v", f"{volume}:/home/jovyan", "--entrypoint", "sh", ref,
-           "-c", f"chown {owner} /home/jovyan && chmod 0755 /home/jovyan")
-    return volume
-
-
 def foreign_session(ref, user, owner, **options):
-    volume = home_volume(ref, owner)
+    """A session as `user`, its home a fresh Docker volume owned by `owner`."""
+    volume = f"sdtest-home-{uuid.uuid4().hex[:8]}"
     s = Session(ref, user=user, cpus=2, memory="2g", volumes=[f"{volume}:/home/jovyan"], **options)
     try:
+        docker("volume", "create", volume)
+        docker("run", "--rm", "--user", "0", "-v", f"{volume}:/home/jovyan", "--entrypoint", "sh", ref,
+               "-c", f"chown {owner} /home/jovyan && chmod 0755 /home/jovyan")
         yield s.run()
     finally:
         s.remove()
@@ -68,7 +63,8 @@ def test_k8s_runs_as_the_foreign_uid(k8s):
     assert k8s.out("id -u", user=None, login=False) == "12345"
     assert k8s.out("awk '/^CapEff:/ { print $2 }' /proc/1/status", user=None, login=False) == "0000000000000000"
     assert jupyter_pid_has_no_new_privs(k8s, user=None)
-    assert k8s.exec("grep", "-q", ":12345:", "/etc/passwd", user=None).returncode == 0
+    assert k8s.exec("grep", "-q", ":12345:", "/etc/passwd", user=None).returncode == 0, \
+        "start.sh did not register UID 12345 in /etc/passwd"
 
 
 @pytest.mark.ports("hpc-smoke.sh", "k8s: slurm skips cleanly without hanging when /run/slurm is owned by another UID")
