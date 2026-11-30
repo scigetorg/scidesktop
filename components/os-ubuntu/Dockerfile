@@ -15,6 +15,27 @@ RUN apt-get update \
 # Packages from the dated snapshot, before the OS layer's runtime integration files.
 FROM ${UBUNTU_IMAGE} AS build
 ARG APT_SNAPSHOT
+ARG TARGETARCH
+ARG APT_CACHE_ID
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Layer 1: snapshot apt packages only. Kept separate from CVMFS and user/shell
+# configuration so non-package edits do not re-download packages from
+# snapshot.ubuntu.com.
+RUN --mount=type=bind,from=bootstrap-certs,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/bootstrap-ca.crt \
+    --mount=type=bind,source=install-packages,target=/tmp/os-ubuntu/install-packages \
+    --mount=type=bind,source=packages,target=/tmp/os-ubuntu/packages \
+    --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
+    --mount=type=bind,from=components,source=apt-retry,target=/usr/local/bin/apt-retry \
+    --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-${TARGETARCH},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
+    APT_SNAPSHOT="${APT_SNAPSHOT:?}" TARGETARCH="${TARGETARCH}" \
+    /tmp/os-ubuntu/install-packages
+
+# Layer 2: CVMFS client from CERN's packages (resolving any extra dependencies
+# from the dated snapshot). Declared before NB_* so user/shell edits stay
+# completely offline.
 ARG CVMFS_VERSION
 ARG CVMFS_SHA256_AMD64
 ARG CVMFS_SHA256_ARM64
@@ -24,30 +45,30 @@ ARG CVMFS_FUSE3_SHA256_AMD64
 ARG CVMFS_FUSE3_SHA256_ARM64
 ARG CVMFS_CONFIG_VERSION
 ARG CVMFS_CONFIG_NONE_SHA256
-ARG NB_USER
-ARG NB_UID
-ARG NB_GID
-ARG TARGETARCH
-ARG APT_CACHE_ID
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-ENV DEBIAN_FRONTEND=noninteractive
-
-RUN --mount=type=bind,from=bootstrap-certs,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/bootstrap-ca.crt \
-    # Only what the install reads, so edits elsewhere in this component (its
-    # Dockerfile, rootfs/) do not rebuild the OS layer.
-    --mount=type=bind,source=install,target=/tmp/os-ubuntu/install \
-    --mount=type=bind,source=packages,target=/tmp/os-ubuntu/packages \
+RUN --mount=type=bind,source=install-cvmfs,target=/tmp/os-ubuntu/install-cvmfs \
     --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
+    --mount=type=bind,from=components,source=apt-retry,target=/usr/local/bin/apt-retry \
     --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
-    APT_SNAPSHOT="${APT_SNAPSHOT:?}" CVMFS_VERSION="${CVMFS_VERSION:?}" \
+    CVMFS_VERSION="${CVMFS_VERSION:?}" \
     CVMFS_SHA256_AMD64="${CVMFS_SHA256_AMD64:?}" CVMFS_SHA256_ARM64="${CVMFS_SHA256_ARM64:?}" \
     CVMFS_LIBS_SHA256_AMD64="${CVMFS_LIBS_SHA256_AMD64:?}" CVMFS_LIBS_SHA256_ARM64="${CVMFS_LIBS_SHA256_ARM64:?}" \
     CVMFS_FUSE3_SHA256_AMD64="${CVMFS_FUSE3_SHA256_AMD64:?}" CVMFS_FUSE3_SHA256_ARM64="${CVMFS_FUSE3_SHA256_ARM64:?}" \
     CVMFS_CONFIG_VERSION="${CVMFS_CONFIG_VERSION:?}" CVMFS_CONFIG_NONE_SHA256="${CVMFS_CONFIG_NONE_SHA256:?}" \
+    TARGETARCH="${TARGETARCH}" \
+    /tmp/os-ubuntu/install-cvmfs
+
+# Layer 3: offline locales, accounts, shell defaults, security hardening, and
+# the OS manifest entry.
+ARG NB_USER
+ARG NB_UID
+ARG NB_GID
+RUN --mount=type=bind,source=configure,target=/tmp/os-ubuntu/configure \
+    --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
+    APT_SNAPSHOT="${APT_SNAPSHOT:?}" CVMFS_VERSION="${CVMFS_VERSION:?}" \
     TARGETARCH="${TARGETARCH}" NB_USER="${NB_USER:?}" NB_UID="${NB_UID:?}" NB_GID="${NB_GID:?}" \
-    /tmp/os-ubuntu/install
+    /tmp/os-ubuntu/configure
 
 ENV SHELL=/bin/bash \
     NB_USER="${NB_USER}" \
@@ -65,10 +86,11 @@ COPY rootfs/ /rootfs/
 RUN chmod -R a+rX,go-w /rootfs
 
 # The runtime OS layer: the snapshot build, the OS's own integration files (CVMFS hook,
-# desktop settings), and apt pointed back at the live archive.
+# desktop settings), build-only snapshot apt config removed, and apt pointed back at the live archive.
 FROM build AS os
 COPY --link --from=rootfs /rootfs/ /
-RUN for f in /etc/apt/sources.list.d/*.live; do mv "${f}" "${f%.live}"; done
+RUN rm -f /etc/apt/apt.conf.d/79-build-snapshot \
+    && for f in /etc/apt/sources.list.d/*.live; do mv "${f}" "${f%.live}"; done
 
 # The contract every OS layer must meet, checked by behaviour. `tests` is the
 # repository's test/ directory, passed as a named context by docker-bake.hcl.

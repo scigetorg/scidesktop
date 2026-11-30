@@ -1,0 +1,236 @@
+---
+name: Prune GHCR build cache
+
+on:
+  workflow_dispatch:
+    inputs:
+      retention_days:
+        description: Delete untagged scidesktop-cache versions created more than this many days ago (1-3650)
+        type: string
+        default: '14'
+      dry_run:
+        description: List candidate versions (id, digest, created_at) without deleting them
+        type: boolean
+        default: false
+  schedule:
+    # Twice daily with a bounded API-call budget (MAX_API_CALLS=850, <= 350
+    # deletions/run with 1s mutation pacing) so pruning keeps up with ~430 new
+    # untagged cache versions/day while staying within GITHUB_TOKEN's 1,000
+    # req/hr rate limit and GitHub's REST mutation pacing guidance.
+    - cron: '23 5,17 * * *'
+
+permissions:
+  packages: write
+
+# Workflow-level lock guarantees at most one prune run enters the shared
+# scidesktop-main-cache job group at a time; combined with image.yml's own
+# workflow-level lock on main, scidesktop-main-cache can have at most two
+# contenders total (one running, one pending), so neither workflow can ever
+# evict a pending run of the other under GitHub's single-pending queue.
+concurrency:
+  group: prune-cache
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Prune untagged scidesktop-cache versions
+    if: github.repository == 'scigetorg/scidesktop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: ${{ inputs.dry_run && 'prune-cache-dry-run' || 'scidesktop-main-cache' }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Delete stale untagged cache manifests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          PACKAGE: scidesktop-cache
+          RETENTION_DAYS: ${{ inputs.retention_days || '14' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          MAX_DELETES: '350'
+          MAX_LIST_PAGES: '100'
+          MAX_API_CALLS: '850'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import subprocess
+          import sys
+          import time
+
+          owner = os.environ["OWNER"]
+          package = os.environ["PACKAGE"]
+          dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+          max_deletes = int(os.environ.get("MAX_DELETES", "350"))
+          max_list_pages = int(os.environ.get("MAX_LIST_PAGES", "100"))
+          max_api_calls = int(os.environ.get("MAX_API_CALLS", "850"))
+
+          try:
+              retention_days = int(os.environ["RETENTION_DAYS"])
+          except ValueError:
+              sys.exit(f"Invalid retention_days: {os.environ['RETENTION_DAYS']!r}")
+          if not (1 <= retention_days <= 3650):
+              sys.exit(f"retention_days must be between 1 and 3650 (got {retention_days})")
+
+          def is_rate_limited(stderr: str) -> bool:
+              low = stderr.lower()
+              return (
+                  "http 429" in low
+                  or "rate limit" in low
+                  or "secondary rate" in low
+                  or "abuse detection" in low
+              )
+
+          cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=retention_days)
+          endpoint = f"/orgs/{owner}/packages/container/{package}/versions"
+
+          api_calls = 0
+          versions = []
+          truncated_listing = False
+          for page in range(1, max_list_pages + 1):
+              if api_calls >= max_api_calls:
+                  truncated_listing = True
+                  break
+              api_calls += 1
+              proc = subprocess.run(
+                  ["gh", "api", f"{endpoint}?per_page=100&page={page}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  if is_rate_limited(proc.stderr):
+                      print(
+                          f"::warning::Rate-limited while listing {package} page {page}; "
+                          f"will continue on next run.\n{proc.stderr}",
+                          file=sys.stderr,
+                      )
+                      sys.exit(0)
+                  sys.exit(f"Failed to list {package} versions (page {page}):\n{proc.stderr}")
+              items = json.loads(proc.stdout or "[]")
+              if not items:
+                  break
+              versions.extend(items)
+              if len(items) < 100:
+                  break
+          else:
+              truncated_listing = True
+
+          tagged = 0
+          kept_recent = 0
+          stale = []
+          for v in versions:
+              container_meta = (v.get("metadata") or {}).get("container")
+              tags = container_meta.get("tags") if isinstance(container_meta, dict) else None
+              # Require an explicitly empty tag list; never delete if metadata is missing.
+              if not isinstance(tags, list) or len(tags) > 0:
+                  tagged += 1
+                  continue
+              # On GHCR updated_at == created_at, so retention is age since push.
+              ts_raw = v.get("created_at") or ""
+              if not ts_raw:
+                  continue
+              ts = dt.datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+              if ts < cutoff:
+                  stale.append((v["id"], v.get("name") or "", ts_raw))
+              else:
+                  kept_recent += 1
+
+          # Oldest first so each bounded batch clears the oldest backlog first.
+          stale.sort(key=lambda item: item[2])
+          # Each deletion consumes 2 API calls (re-read GET + DELETE).
+          remaining_budget_deletes = max(0, (max_api_calls - api_calls) // 2)
+          batch_limit = min(max_deletes, remaining_budget_deletes)
+          batch = stale[:batch_limit]
+
+          print(
+              f"{package}: scanned {len(versions)} version(s) in {api_calls} page call(s)"
+              f"{' (listing capped)' if truncated_listing else ''} "
+              f"({tagged} tagged, {kept_recent} untagged created within {retention_days}d, "
+              f"{len(stale)} untagged created >{retention_days}d ago; processing {len(batch)} this run)"
+          )
+          if dry_run:
+              for vid, digest, ts_raw in batch:
+                  print(f"  candidate id={vid} digest={digest} created_at={ts_raw}")
+              print(f"DRY_RUN=true: would delete {len(batch)} of {len(stale)} stale version(s)")
+              sys.exit(0)
+
+          deleted = 0
+          skipped_retagged = 0
+          failed = 0
+          for vid, digest, ts_raw in batch:
+              # Belt-and-suspenders re-read before DELETE (concurrency group already
+              # serializes with main image.yml runs).
+              api_calls += 1
+              recheck = subprocess.run(
+                  ["gh", "api", f"{endpoint}/{vid}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if recheck.returncode != 0:
+                  if "HTTP 404" in recheck.stderr:
+                      continue
+                  if is_rate_limited(recheck.stderr):
+                      print(
+                          f"::warning::Hit GitHub API rate limit after deleting {deleted} version(s); "
+                          f"stopping cleanly so the next scheduled run continues.",
+                          file=sys.stderr,
+                      )
+                      sys.exit(0)
+                  print(f"::warning::Failed to re-read version {vid} ({digest}, {ts_raw}): {recheck.stderr.strip()}", file=sys.stderr)
+                  failed += 1
+                  continue
+
+              fresh = json.loads(recheck.stdout or "{}")
+              fresh_meta = (fresh.get("metadata") or {}).get("container")
+              fresh_tags = fresh_meta.get("tags") if isinstance(fresh_meta, dict) else None
+              if not isinstance(fresh_tags, list) or len(fresh_tags) > 0:
+                  skipped_retagged += 1
+                  continue
+
+              api_calls += 1
+              res = subprocess.run(
+                  ["gh", "api", "-X", "DELETE", f"{endpoint}/{vid}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if res.returncode == 0:
+                  deleted += 1
+              elif "HTTP 404" in res.stderr:
+                  pass
+              elif is_rate_limited(res.stderr):
+                  print(
+                      f"::warning::Hit GitHub API rate limit after deleting {deleted} version(s); "
+                      f"stopping cleanly so the next scheduled run continues.",
+                      file=sys.stderr,
+                  )
+                  sys.exit(0)
+              elif "HTTP 403" in res.stderr or "Resource not accessible by integration" in res.stderr:
+                  print(
+                      f"::error::Cannot delete {package} version {vid}: grant this repository "
+                      f"Admin access under https://github.com/orgs/{owner}/packages/container/{package}/settings "
+                      f"(Manage Actions access).",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+              else:
+                  print(
+                      f"::warning::Failed to delete version {vid} ({digest}, {ts_raw}): {res.stderr.strip()}",
+                      file=sys.stderr,
+                  )
+                  failed += 1
+              # Follow GitHub's 1-second pacing guidance between mutating REST calls
+              # (including 404 responses on already-deleted versions).
+              time.sleep(1.0)
+
+          print(
+              f"Deleted {deleted} stale untagged version(s) from {package} "
+              f"(api_calls={api_calls}, skipped_retagged={skipped_retagged}, "
+              f"failed={failed}, remaining={max(0, len(stale) - len(batch))})."
+          )
+          if failed > 0 and (deleted == 0 or failed > max(5, len(batch) // 20)):
+              sys.exit(f"Too many delete failures ({failed}/{len(batch)})")
+          PY
