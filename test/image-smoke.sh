@@ -8,23 +8,25 @@
 #
 #   1. The image holds the components its bake target names and nothing of
 #      any other component (test/contract.py image).
-#   2. Base-integrity checks:
-#      - test/smoke.sh on the base image and any domain image whose added
+#   2. Base-integrity checks, the pytest tests in test/core/:
+#      - test_common.py, test_notebook_sciget.py (whose catalog differs per
+#        image) and test_hpc.py (foreign-UID startup & loopback-only check) on
+#        every image.
+#      - test_smoke.py on the base image and any domain image whose added
 #        components touch startup hooks, shell profiles, home defaults,
 #        modulepath, CVMFS, or desktop menus (test/contract.py surfaces -> full).
-#      - test/flavour-smoke.sh on domain images whose added components only add
+#      - test_flavour.py on domain images whose added components only add
 #        kernels, catalogs, Jupyter config parts, or VS Code extensions
 #        (test/contract.py surfaces -> flavour). Set SMOKE_FULL_BASE=1 to force
-#        test/smoke.sh on every image.
-#      - test/notebook-and-sciget-smoke.sh (whose catalog differs per image)
-#        and test/hpc-smoke.sh (foreign-UID startup & loopback-only check) run
-#        on every image.
+#        test_smoke.py on every image.
 #   3. The checks of each component the image adds to the image it is FROM
 #      (test/contract.py added): test/<component>-smoke.sh, or the pytest
-#      tests in components/<component>/tests/ (python3 -m pytest; install
-#      test/requirements.txt first). A component is tested once, in the first
-#      image that holds it; the images built FROM that one hold the same layer.
-#      SMOKE_ALL_COMPONENTS=1 tests every component the image holds instead.
+#      tests in components/<component>/tests/. A component is tested once, in
+#      the first image that holds it; the images built FROM that one hold the
+#      same layer. SMOKE_ALL_COMPONENTS=1 tests every component the image
+#      holds instead.
+#      The pytest tests of steps 2 and 3 run in one python3 -m pytest, so they
+#      share one session (install test/requirements.txt first).
 #      When ai-ready is in the list, test/ai-ready-smoke.sh overlaps with the
 #      other checks by default (set SMOKE_PARALLEL_AI_READY=0 to run it
 #      sequentially).
@@ -79,13 +81,13 @@ if [ "${SMOKE_PARALLEL_AI_READY:-1}" = 1 ] \
     ai_ready_pid=$!
 fi
 
+pytest_paths=("${here}/core/test_common.py")
 if [ "${SMOKE_FULL_BASE:-0}" = 1 ] || [ "${surface}" = full ]; then
-    run "${here}/smoke.sh" "${ref}"
+    pytest_paths+=("${here}/core/test_smoke.py")
 else
-    run "${here}/flavour-smoke.sh" "${ref}"
+    pytest_paths+=("${here}/core/test_flavour.py")
 fi
-run "${here}/notebook-and-sciget-smoke.sh" "${ref}"
-run "${here}/hpc-smoke.sh" "${ref}"
+pytest_paths+=("${here}/core/test_notebook_sciget.py" "${here}/core/test_hpc.py")
 
 pytest_args=()
 for component in ${components}; do
@@ -101,8 +103,9 @@ for component in ${components}; do
     fi
 done
 if [ "${#pytest_args[@]}" -gt 0 ]; then
-    run python3 -m pytest "${here}/../components" --ref "${ref}" "${pytest_args[@]}"
+    pytest_paths+=("${here}/../components")
 fi
+run python3 -m pytest "${pytest_paths[@]}" --ref "${ref}" "${pytest_args[@]}"
 if [ -x "${here}/../images/${image}/smoke.sh" ]; then
     run "${here}/../images/${image}/smoke.sh" "${ref}"
 fi

@@ -223,18 +223,25 @@ A component it copies must be copied whole and be a bake context of the image.
 
 1. `test/contract.py image`: the image holds its components and nothing of any
    other (rule I1).
-2. Base-integrity, notebook/sciget, and foreign-UID checks:
-   - `test/smoke.sh` on the base image and any domain image whose added
+2. Base-integrity, notebook/sciget, and foreign-UID checks, the pytest tests
+   in `test/core/`:
+   - `test_common.py` on every image: the notebook server, its extensions and
+     settings, shared folders, and image hygiene (SUID/SGID, file
+     capabilities, `NoNewPrivs`, security package floors).
+   - `test_smoke.py` on the base image and any domain image whose added
      components touch startup hooks, shell profiles, home defaults, modulepath,
      CVMFS, or desktop menus (`python3 test/contract.py surfaces <image>`
-     returns `full`).
-   - `test/flavour-smoke.sh` on domain images whose added components only add
+     returns `full`): the desktop and its restarts, shells and prompts,
+     Apptainer, CVMFS modes, JupyterHub spawn and app tiles.
+     `SMOKE_APPTAINER=0` skips the Apptainer run, which pulls `SMOKE_ALPINE`
+     (default `alpine:3.22`); `SMOKE_BUILD=1` also builds a container in a
+     privileged one.
+   - `test_flavour.py` on domain images whose added components only add
      kernels, catalogs, Jupyter server config parts, or VS Code extensions
-     (`surfaces` returns `flavour`). Both share `test/hygiene-check.sh` for
-     SUID/SGID, file-capability, and `NoNewPrivs` enforcement. Set
-     `SMOKE_FULL_BASE=1` to force `test/smoke.sh` on any image.
-   - `test/notebook-and-sciget-smoke.sh` and `test/hpc-smoke.sh` run on every
-     image.
+     (`surfaces` returns `flavour`): the desktop route, loopback-only
+     listeners and the manifest. Set `SMOKE_FULL_BASE=1` to run
+     `test_smoke.py` on any image.
+   - `test_notebook_sciget.py` and `test_hpc.py` on every image.
 3. The checks of each component the image adds to the image it is `FROM`
    (`test/contract.py added`): `test/<component>-smoke.sh`, or the pytest tests
    in `components/<component>/tests/`. Set `SMOKE_ALL_COMPONENTS=1` to run the
@@ -242,8 +249,14 @@ A component it copies must be copied whole and be a bake context of the image.
    `/opt/scidesktop/manifest.d`).
 4. `images/<image>/smoke.sh`, when the image has checks of its own.
 
-The pytest tests need `pip install --require-hashes -r test/requirements.txt`
-in the environment whose `python3` runs `test/image-smoke.sh`.
+The pytest tests of steps 2 and 3 run in one `python3 -m pytest`, which needs
+`pip install --require-hashes -r test/requirements.txt` in the environment
+whose `python3` runs `test/image-smoke.sh`. To run some of them alone:
+
+```bash
+python3 -m pytest test/core/test_common.py test/core/test_smoke.py --ref scidesktop
+```
+
 They share one running session (the `session` fixture in `conftest.py`), and
 a test that stops, restarts or starts the image differently gets a container
 of its own (`new_session`). New component checks go in
