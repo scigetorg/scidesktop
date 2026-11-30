@@ -26,13 +26,15 @@ def pytest_addoption(parser):
 
 
 def _interrupt(signum, frame):
+    # Ignored from now on: a second SIGTERM would cut the teardown short.
+    signal.signal(signum, lambda *_: None)
     raise KeyboardInterrupt
 
 
 def pytest_configure(config):
-    """A SIGTERM ends the run as Ctrl-C does, so the fixtures still remove
-    their containers: test/image-smoke.sh stops the tests it runs beside the
-    others that way."""
+    """The first SIGTERM ends the run as Ctrl-C does, so the fixtures still
+    remove their containers and volumes; later ones are ignored until the
+    run ends. test/image-smoke.sh stops its pytest runs that way."""
     signal.signal(signal.SIGTERM, _interrupt)
 
 
