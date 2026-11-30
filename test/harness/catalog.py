@@ -8,24 +8,26 @@ tools. The catalog is downloaded from its publisher, as in every session.
 """
 import shutil
 import tempfile
+import uuid
 from pathlib import Path
 
 import pytest
 from harness.probes import http
 from harness.session import Session
 
-# Writes a module smoketool/1.0 into the catalog's folder of sciget's module
+# Writes a module <name>/1.0 into the catalog's folder of sciget's module
 # folder, and records the topmost folder it made; UNDO removes that folder.
+# The name is new each time, so no existing module is overwritten.
 MAKE_SMOKETOOL = """
-d="$(sciget config get module_dir)/{catalog}/smoketool"
+d="$(sciget config get module_dir)/{catalog}/{name}"
 top="${{d}}"
 while [ ! -e "$(dirname "${{top}}")" ]; do top="$(dirname "${{top}}")"; done
-[ ! -e "${{top}}" ] && echo "${{top}}" >/tmp/sdtest-smoketool-{catalog}
+echo "${{top}}" >/tmp/{name}
 mkdir -p "${{d}}" && echo 'whatis("smoke")' >"${{d}}/1.0.lua"
 """
 UNDO_SMOKETOOL = """
-[ ! -s /tmp/sdtest-smoketool-{catalog} ] || rm -rf "$(cat /tmp/sdtest-smoketool-{catalog})"
-rm -f /tmp/sdtest-smoketool-{catalog}
+[ ! -s /tmp/{name} ] || rm -rf "$(cat /tmp/{name})"
+rm -f /tmp/{name}
 """
 
 
@@ -70,11 +72,13 @@ class CatalogChecks:
 
     @pytest.mark.ports("sciget-catalog-check.sh", "sciget offers ${OFFERED} ($(cut -f 1 <<<\"${found}\"))")
     def test_offers_a_tool_of_the_catalog(self, session):
+        assert downloaded(session, self.catalog), "see ~/.cache/sciget/refresh.log"
         assert offered(session, self.offered, self.catalog), f"sciget offers no {self.offered} from {self.catalog}"
 
     @pytest.mark.ports("sciget-catalog-check.sh", "sciget offers no ${OTHER} and nothing outside ${CATALOG}",
                        "sciget offers nothing outside ${CATALOG}")
     def test_offers_nothing_outside_the_catalog(self, session):
+        assert downloaded(session, self.catalog), "see ~/.cache/sciget/refresh.log"
         run = session.exec("bash", "-lc", "sciget find")
         assert run.returncode == 0, "sciget find failed while checking catalog isolation"
         found = tools(run.stdout.rstrip("\n"))
@@ -85,21 +89,23 @@ class CatalogChecks:
 
     @pytest.fixture
     def smoketool(self, session):
-        session.out(MAKE_SMOKETOOL.format(catalog=self.catalog))
+        """A module of the catalog's: its name."""
+        name = f"sdtest-smoketool-{uuid.uuid4().hex[:8]}"
         try:
-            yield
+            session.out(MAKE_SMOKETOOL.format(catalog=self.catalog, name=name))
+            yield name
         finally:
-            session.out(UNDO_SMOKETOOL.format(catalog=self.catalog))
+            session.out(UNDO_SMOKETOOL.format(catalog=self.catalog, name=name))
 
     @pytest.mark.parametrize("mode", ["-lc", "-ic"])
     @pytest.mark.ports("sciget-catalog-check.sh", "sciget modules on the path (bash ${mode})")
     def test_sciget_modules_on_the_path(self, session, smoketool, mode):
         """New login shells (JupyterLab terminals) and other interactive shells
         (desktop terminals)."""
-        run = session.exec("bash", mode, "module -t avail smoketool")
+        run = session.exec("bash", mode, f"module -t avail {smoketool}")
         listed = run.stdout + run.stderr
-        assert any(line.startswith("smoketool/1.0") for line in listed.splitlines()), \
-            f"no smoketool/1.0 from bash {mode}: {listed[-2000:]}"
+        assert any(line.startswith(f"{smoketool}/1.0") for line in listed.splitlines()), \
+            f"no {smoketool}/1.0 from bash {mode}: {listed[-2000:]}"
 
     @pytest.mark.ports("sciget-catalog-check.sh", "sciget modules on the Jupyter server's path")
     def test_sciget_modules_on_the_jupyter_servers_path(self, session):
@@ -117,6 +123,7 @@ class CatalogChecks:
         would have. Yields the session and the tool/version."""
         if cls.catalog == "neuroimaging":
             pytest.skip("the neuroimaging catalog uses all of Neurodesk's CVMFS modules")
+        assert downloaded(session, cls.catalog), "see ~/.cache/sciget/refresh.log"
         sample = next(((name.split("/", 1)) for name, cat in tools(as_user(session, "sciget find"))
                        if cat == cls.catalog and name.find("/") > 0), None)
         assert sample and sample[1], f"could not pick a {cls.catalog} sample tool for CVMFS Lmod isolation check"

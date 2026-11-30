@@ -6,15 +6,17 @@ component's tests instead.
 """
 import pytest
 from harness.catalog import as_user, downloaded, offered
+from harness.session import docker
 
 CATALOGS = ["neuroimaging", "microscopy", "datascience", "dermatology", "preclinical", "molecular-imaging", "genomics"]
 TOOLS = {"neuroimaging": "niimath", "microscopy": "nextpyp", "datascience": "postgresanalytics",
          "dermatology": "qupath", "preclinical": "brkraw", "molecular-imaging": "stir", "genomics": "nextflow"}
 
 
-@pytest.fixture(autouse=True)
-def not_narrowed(session):
-    manifests = session.exec("ls", "/opt/scidesktop/manifest.d").stdout.split()
+@pytest.fixture(scope="module", autouse=True)
+def not_narrowed(ref):
+    """Read from the image, before any session starts."""
+    manifests = docker("run", "--rm", "--entrypoint", "ls", ref, "/opt/scidesktop/manifest.d", check=False).stdout.split()
     narrowing = [m for m in manifests if m in {f"sciget-{c}.json" for c in CATALOGS}]
     if narrowing:
         pytest.skip(f"narrowed by a domain catalog ({narrowing[0]}); checked by its own tests")
@@ -46,6 +48,7 @@ def test_catalog_is_downloaded_at_start(session, catalog):
                    'sciget offers nextflow ($(cut -f 1 <<<"${found_gen}"))')
 def test_offers_a_tool_of_each_catalog(session, catalog):
     tool = TOOLS[catalog]
+    assert downloaded(session, catalog), "see ~/.cache/sciget/refresh.log"
     assert offered(session, tool, catalog), f"sciget offers no {tool} from {catalog}"
 
 

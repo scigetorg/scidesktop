@@ -72,7 +72,10 @@ def execute(ws, code):
         raise AssertionError("; ".join(err))
     return "".join(out).strip()
 
-CLEANUP = "import shutil as _s\nif 'work' in globals(): _s.rmtree(str(work), ignore_errors=True)"
+# git-annex leaves read-only folders, which rmtree cannot empty until they are writable.
+CLEANUP = ("import os as _o, shutil as _s\nif 'work' in globals():\n"
+           "    for _r, _d, _f in _o.walk(str(work)): _o.chmod(_r, 0o700)\n"
+           "    _s.rmtree(str(work), ignore_errors=True)")
 
 def run_code(kernel_name, code):
     k = req("POST", "/api/kernels", {"name": kernel_name})
