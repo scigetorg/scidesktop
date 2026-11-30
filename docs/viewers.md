@@ -64,12 +64,13 @@ installs exact lock files for Neuroglancer and its JupyterLab extension.
 
 ```sh
 docker buildx bake jupyterlab-niivue-test jupyterlab-freebrowse-test jupyterlab-neuroglancer-test
-./test/jupyterlab-niivue-smoke.sh neurodesktop
-./test/jupyterlab-freebrowse-smoke.sh neurodesktop
-./test/jupyterlab-neuroglancer-smoke.sh microdesktop
+python3 -m pytest components --ref neurodesktop --component jupyterlab-niivue --component jupyterlab-freebrowse
+python3 -m pytest components --ref microdesktop --component jupyterlab-neuroglancer
 ```
 
-The checks cover what JupyterLab needs to open a file or OME-Zarr store: the
+The build tests and the image tests run the same checks, `test/viewer-check.py`;
+the image tests run them in a session under a nested URL with JupyterHub's
+Content-Security-Policy. The checks cover what JupyterLab needs to open a file or OME-Zarr store: the
 extension is offered to the page, its code and application assets are served,
 and a NIfTI file (plus an OME-Zarr v0.4 store with `.zattrs`/`.zgroup`/`.zarray`
 dotfiles for Neuroglancer) comes back unchanged behind the login. End-to-end

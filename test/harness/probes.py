@@ -19,10 +19,11 @@ def external_ports(s, user=NB_USER):
 
 def http(s, path, *curl, token=TOKEN, timeout=30, user=NB_USER):
     """curl of the notebook server from inside the container: (HTTP code, body).
-    `token` None sends no Authorization header."""
+    `path` is below the server's base URL; `token` None sends no Authorization
+    header."""
     auth = ["-H", f"Authorization: token {token}"] if token else []
     run = s.exec("curl", "-s", "-m", str(timeout), "-w", "\\n%{http_code}", *auth, *curl,
-                 f"http://127.0.0.1:8888{path}", user=user, timeout=timeout + 30)
+                 f"http://127.0.0.1:8888{s.base_url.rstrip('/')}{path}", user=user, timeout=timeout + 30)
     body, _, code = run.stdout.rpartition("\n")
     return code, body
 

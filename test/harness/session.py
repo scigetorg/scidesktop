@@ -19,8 +19,8 @@ class SessionError(AssertionError):
     pass
 
 
-def docker(*args, check=True, timeout=None):
-    run = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+def docker(*args, check=True, timeout=None, input=None):
+    run = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, input=input)
     if check and run.returncode:
         raise SessionError(f"docker {' '.join(args[:3])} ... failed ({run.returncode}):\n{run.stderr.strip()}")
     return run
@@ -28,7 +28,7 @@ def docker(*args, check=True, timeout=None):
 
 class Session:
     def __init__(self, ref, *, user=None, env=None, cpus=None, memory=None, shm_size="1g",
-                 volumes=(), options=()):
+                 volumes=(), options=(), base_url="/", args=()):
         self.ref = ref
         self.name = f"sdtest-{uuid.uuid4().hex[:8]}"
         self.user = user
@@ -38,6 +38,8 @@ class Session:
         self.shm_size = shm_size
         self.volumes = volumes      # "source:target[:ro]", as docker run -v takes them
         self.options = options      # any other docker run options, as written
+        self.base_url = base_url.rstrip("/") + "/"    # the notebook server's, as JupyterHub sets it
+        self.args = args            # start-notebook.py options, which replace the image's command
 
     def run(self):
         """Starts the container and waits for the notebook server."""
@@ -52,7 +54,9 @@ class Session:
             cmd += ["-v", volume]
         for key, value in self.env.items():
             cmd += ["-e", f"{key}={value}"]
-        docker(*cmd, self.ref)
+        server = [f"--ServerApp.base_url={self.base_url}"] if self.base_url != "/" else []
+        server += self.args
+        docker(*cmd, self.ref, *(["start-notebook.py", *server] if server else []))
         return self.wait()
 
     def wait(self, timeout=180):
@@ -60,7 +64,7 @@ class Session:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if docker("exec", self.name, "curl", "-fsS", "--max-time", "5", "-o", "/dev/null",
-                      "http://127.0.0.1:8888/api", check=False).returncode == 0:
+                      f"http://127.0.0.1:8888{self.base_url}api", check=False).returncode == 0:
                 return self
             if docker("inspect", "-f", "{{.State.Running}}", self.name, check=False).stdout.strip() != "true":
                 raise SessionError(f"{self.name} exited before Jupyter answered:\n{self.logs()[-4000:]}")
@@ -83,13 +87,14 @@ class Session:
         run = docker("logs", self.name, check=False)
         return run.stdout + run.stderr
 
-    def exec(self, *argv, user=NB_USER, env=None, workdir="/tmp", timeout=600):
+    def exec(self, *argv, user=NB_USER, env=None, workdir="/tmp", timeout=600, input=None):
         """Runs a command as `user` (None: the container's own user and groups)
-        in `workdir`, with `env` added; never raises on its exit code."""
-        opts = ["-w", workdir] + (["-u", user] if user else [])
+        in `workdir`, with `env` added and `input` on its stdin; never raises
+        on its exit code."""
+        opts = ["-w", workdir] + (["-u", user] if user else []) + (["-i"] if input is not None else [])
         for key, value in (env or {}).items():
             opts += ["-e", f"{key}={value}"]
-        return docker("exec", *opts, self.name, *argv, check=False, timeout=timeout)
+        return docker("exec", *opts, self.name, *argv, check=False, timeout=timeout, input=input)
 
     def sh(self, script, user=NB_USER, login=True, timeout=600):
         """Runs a bash script as `user`, in a login shell by default, in /tmp."""

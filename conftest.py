@@ -68,6 +68,37 @@ def eessi_session(ref):
         shutil.rmtree(stub, ignore_errors=True)
 
 
+VIEWER_URL = "/user/viewer-smoke/"
+HUB_CSP = "default-src 'self', frame-ancestors 'none'; report-uri /hub/security/csp-report"
+
+
+@pytest.fixture(scope="module")
+def viewer_session(ref):
+    """A session under a nested URL, with JupyterHub's service prefix and its
+    Content-Security-Policy, as JupyterHub serves it. Each viewer component's
+    tests get their own, so a failed save leaves nothing for another."""
+    shared = Session(ref, base_url=VIEWER_URL, env={"JUPYTERHUB_SERVICE_PREFIX": VIEWER_URL},
+                     args=['--ServerApp.tornado_settings={"headers":{"Content-Security-Policy":"' + HUB_CSP + '"}}'])
+    try:
+        yield shared.run()
+    finally:
+        shared.remove()
+
+
+@pytest.fixture(scope="module")
+def vscode_session(ref):
+    """A session under a nested URL, with JupyterHub's service prefix, and no
+    network, so an extension that had to be downloaded is missing. Each VS Code
+    extension component's tests get their own, so each opens a fresh
+    code-server; opening the VS Code tile starts it."""
+    shared = Session(ref, base_url="/user/vscode-smoke/", env={"JUPYTERHUB_SERVICE_PREFIX": "/user/vscode-smoke/"},
+                     options=["--network", "none"])
+    try:
+        yield shared.run()
+    finally:
+        shared.remove()
+
+
 @pytest.fixture
 def new_session(ref):
     """Containers of the test's own, removed after it: new_session(user=..., env=...)."""
