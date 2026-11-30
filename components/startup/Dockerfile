@@ -109,3 +109,20 @@ RUN printf '#!/bin/bash\necho hook-ran\n' > /usr/local/bin/before-notebook.d/10-
     && grep -qxF 'PS1=custom> ' <<<"${out}" \
     # The OS layer has no Python; the smoke test parses these with Jupyter's.
     && test -x /usr/local/bin/start-notebook.py && test -x /usr/local/bin/start-singleuser.py
+# The prompt hook stays callable after its first run and PROMPT_COMMAND stays
+# valid, when ~/.bashrc appends to it and when a saved copy runs (VS Code).
+RUN set -e \
+    && append_home=$(mktemp -d) && cp /etc/skel/.profile "${append_home}/.profile" \
+    && printf '%s\n' 'PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND;}echo appended"' > "${append_home}/.bashrc" \
+    && chown -R "${NB_UID}:${NB_GID}" "${append_home}" \
+    && out=$(runuser -u "${NB_USER}" -- env HOME="${append_home}" SCIDESKTOP_FLAVOUR=scidesktop TERM=dumb \
+        bash -lic 'saved="${PROMPT_COMMAND}"; eval "${PROMPT_COMMAND}"; eval "${PROMPT_COMMAND}"; eval "${saved}"' 2>&1) \
+    && rm -rf "${append_home}" \
+    && echo "${out}" \
+    && [ "$(grep -cx appended <<<"${out}")" = 3 ] \
+    && ! grep -qE 'command not found|syntax error' <<<"${out}"
+# Started as root with another NB_UID, the notebook user can write the cache
+# and work folders the OS layer creates in its home.
+RUN out=$(NB_UID=2000 CHOWN_HOME=yes start.sh bash -c 'touch ~/.cache/probe ~/work/probe && id -u' 2>&1) \
+    && echo "${out}" \
+    && [ "$(tail -1 <<<"${out}")" = 2000 ]

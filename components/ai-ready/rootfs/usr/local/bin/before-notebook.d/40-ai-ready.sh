@@ -7,7 +7,9 @@
 # this shell's process group: when the container stops, tini signals the
 # group and the supervisor shuts the services down in order.
 
-_ai_ready=(/opt/scidesktop/run-as-user /opt/ai-ready/env/bin/python /opt/ai-ready/lib/ai_ready_services.py)
+# Isolated mode (-I): no user site directory or PYTHON* variables, so no
+# notebook user code runs while this hook is root.
+_ai_ready=(/opt/scidesktop/run-as-user /opt/ai-ready/env/bin/python -I /opt/ai-ready/lib/ai_ready_services.py)
 
 # The supervisor owns these values; nothing is repeated here.
 eval "$("${_ai_ready[@]}" env)"

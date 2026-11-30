@@ -88,7 +88,19 @@ COPY --from=kernel /opt/ai-ready /opt/ai-ready
 COPY --from=kernel /out/ /
 COPY --from=upstream /out/ /
 
+# On the OS layer with startup's run-as-user, which the hook runs the
+# supervisor through.
 FROM os AS test
+COPY --from=startup / /
 COPY --from=component / /
 USER ${NB_UID}
 RUN --mount=type=bind,source=test.sh,target=/tmp/test.sh bash /tmp/test.sh
+# Sourced as root, the hook runs none of the notebook user's Python startup
+# (a .pth file in the user site).
+USER root
+RUN site="$(/opt/scidesktop/run-as-user /opt/ai-ready/env/bin/python -c 'import site; print(site.getusersitepackages())')" \
+    && /opt/scidesktop/run-as-user mkdir -p "${site}" \
+    && echo 'import os; open("/tmp/pth-ran", "w").close()' | /opt/scidesktop/run-as-user tee "${site}/probe.pth" >/dev/null \
+    && bash -ec '. /usr/local/bin/before-notebook.d/40-ai-ready.sh >/dev/null; kill "${AI_READY_SUPERVISOR_PID}"; wait || true' \
+    && test ! -e /tmp/pth-ran \
+    && rm -f "${site}/probe.pth"

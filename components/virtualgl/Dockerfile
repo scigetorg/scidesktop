@@ -51,6 +51,7 @@ COPY --from=build /out/ /
 
 FROM os AS test
 ARG TARGETARCH
+COPY --from=startup / /
 COPY --from=component / /
 USER ${NB_UID}
 RUN set -eu \
@@ -103,4 +104,15 @@ RUN set -eu \
     && env -u APPTAINERENV_VGL_DISPLAY VGL_DISPLAY=egl0 \
         SCIDESKTOP_SYS_ROOT="${mock}/sys" SCIDESKTOP_DEV_ROOT="${mock}/dev" SCIDESKTOP_PROC_ROOT="${mock}/proc" \
         bash -ec '. /usr/local/bin/before-notebook.d/13-virtualgl-env.sh; [ "${VGL_DISPLAY}" = egl0 ] && [ "${APPTAINERENV_VGL_DISPLAY}" = egl0 ]' \
+    && rm -rf "${mock}"
+# Sourced as root, the hook selects only a card the notebook user can read.
+USER root
+RUN mock="$(mktemp -d)" && chmod 755 "${mock}" \
+    && mkdir -p "${mock}/sys/bus/pci/drivers/nvidia/0000:00:05.0" "${mock}/dev/dri/by-path" \
+    && install -m 0600 /dev/null "${mock}/dev/dri/card1" \
+    && ln -s ../card1 "${mock}/dev/dri/by-path/pci-0000:00:05.0-card" \
+    && vgl() { env -u VGL_DISPLAY SCIDESKTOP_SYS_ROOT="${mock}/sys" SCIDESKTOP_DEV_ROOT="${mock}/dev" \
+        SCIDESKTOP_PROC_ROOT="${mock}/proc" bash -ec '. /usr/local/bin/before-notebook.d/13-virtualgl-env.sh; echo "${VGL_DISPLAY:-none}"'; } \
+    && [ "$(vgl)" = none ] \
+    && chmod 0644 "${mock}/dev/dri/card1" && [ "$(vgl)" = "${mock}/dev/dri/card1" ] \
     && rm -rf "${mock}"

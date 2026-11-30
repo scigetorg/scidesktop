@@ -45,7 +45,7 @@ if [ -n "${SCIDESKTOP_FLAVOUR:-}" ]; then
 
     # On an existing PVC carrying an older unmodified Ubuntu ~/.bashrc, that
     # file runs after /etc/bash.bashrc.d and overwrites PS1 with \u@\h. Run a
-    # one-shot PROMPT_COMMAND hook after ~/.bashrc finishes: replace only the
+    # PROMPT_COMMAND hook once after ~/.bashrc finishes: replace only the
     # exact stock Ubuntu PS1 patterns while preserving any custom user PS1.
     _scidesktop_prompt_init() {
         local _sd_cur="${PS1:-}"
@@ -59,25 +59,10 @@ if [ -n "${SCIDESKTOP_FLAVOUR:-}" ]; then
                 PS1="${_SCIDESKTOP_DEFAULT_PS1}"
                 ;;
         esac
-        # Remove this one-shot hook from PROMPT_COMMAND (array or string).
-        if declare -p PROMPT_COMMAND 2>/dev/null | grep -q 'declare -a'; then
-            local -a _sd_next=()
-            local _sd_item
-            for _sd_item in "${PROMPT_COMMAND[@]}"; do
-                [ "${_sd_item}" = "_scidesktop_prompt_init" ] || _sd_next+=("${_sd_item}")
-            done
-            PROMPT_COMMAND=("${_sd_next[@]}")
-        else
-            # Bash 5.1+ allows PROMPT_COMMAND to be either an array or a scalar string.
-            # shellcheck disable=SC2178,SC2128
-            PROMPT_COMMAND="${PROMPT_COMMAND//_scidesktop_prompt_init; /}"
-            # shellcheck disable=SC2178,SC2128
-            PROMPT_COMMAND="${PROMPT_COMMAND//; _scidesktop_prompt_init/}"
-            # shellcheck disable=SC2178,SC2128
-            PROMPT_COMMAND="${PROMPT_COMMAND//_scidesktop_prompt_init/}"
-        fi
-        unset -f _scidesktop_prompt_init
         unset _SCIDESKTOP_DEFAULT_PS1
+        # Stays in PROMPT_COMMAND as a no-op: ~/.bashrc may have appended to
+        # it, and VS Code's shell integration keeps a copy it runs.
+        _scidesktop_prompt_init() { :; }
     }
 
     if declare -p PROMPT_COMMAND 2>/dev/null | grep -q 'declare -a'; then
