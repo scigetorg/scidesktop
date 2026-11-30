@@ -19,7 +19,40 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PASS = re.compile(r"""\bpass\s+(?:"((?:[^"\\]|\\.)*)"|'([^']*)')""")
+PASS = re.compile(r"""\bpass\s+(["'])""")
+
+
+def _command(text, i):
+    """The index after the `)` that closes a `$(` command starting at i."""
+    depth = 1
+    while i < len(text):
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == '"':
+            i = _double(text, i + 1)
+            continue
+        if c == "'":
+            i = text.index("'", i + 1) + 1
+            continue
+        depth += (c == "(") - (c == ")")
+        i += 1
+        if depth == 0:
+            return i
+    raise ValueError("unclosed $(")
+
+
+def _double(text, i):
+    """The index after the `"` that closes a double-quoted string starting at i."""
+    while text[i] != '"':
+        if text[i] == "\\":
+            i += 2
+        elif text.startswith("$(", i):
+            i = _command(text, i + 2)
+        else:
+            i += 1
+    return i + 1
 
 
 def git(*args):
@@ -32,7 +65,14 @@ def deleted_suites(base):
 
 
 def messages(base, path):
-    return {a or b for a, b in PASS.findall(git("show", f"{base}:{path}"))}
+    """Each `pass` message as written: the quoted word, quotes removed."""
+    text = git("show", f"{base}:{path}")
+    found = set()
+    for m in PASS.finditer(text):
+        start = m.end()
+        end = _double(text, start) if m.group(1) == '"' else text.index("'", start) + 1
+        found.add(text[start:end - 1])
+    return found
 
 
 def ported():

@@ -161,7 +161,7 @@ sys.exit(0 if need <= names else f"missing: {need - names}")""")
     assert run.returncode == 0, run.stderr
 
 
-@pytest.mark.ports("smoke.sh", "apptainer runs", "$(basename ", "fakeroot present", "apptainer setuid off by default",
+@pytest.mark.ports("smoke.sh", "apptainer runs", '$(basename "${f}") vendored', "fakeroot present", "apptainer setuid off by default",
                    "APPTAINER_HOME set for the Jupyter server")
 def test_apptainer_and_its_fallbacks(session):
     """Apptainer, and the pieces unprivileged builds fall back to (proot,
