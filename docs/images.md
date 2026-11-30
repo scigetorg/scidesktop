@@ -163,24 +163,18 @@ over `/etc/sciget/catalogs.json`:
 | `sciget-genomics` | `genomics` | |
 
 `scidesktop` therefore offers neuroimaging, microscopy, datascience, dermatology, preclinical, molecular-imaging and genomics tools out
-of the box (`test/sciget-all-smoke.sh`). An image with `sciget-microscopy`
+of the box (`components/sciget-all/tests/`). An image with `sciget-microscopy`
 overrides `/etc/sciget/catalogs.json` so only the `microscopy` catalog is
-configured and every offered tool comes from it
-(`test/sciget-microscopy-smoke.sh`); `sciget-neuroimaging` configures only the
-`neuroimaging` catalog (`test/sciget-neuroimaging-smoke.sh`); `sciget-datascience`
-configures only the `datascience` catalog (`test/sciget-datascience-smoke.sh`);
-`sciget-dermatology` configures only the `dermatology` catalog
-(`test/sciget-dermatology-smoke.sh`); `sciget-preclinical` configures only the
-`preclinical` catalog (`test/sciget-preclinical-smoke.sh`);
-`sciget-molecular-imaging` configures only the `molecular-imaging` catalog
-(`test/sciget-molecular-imaging-smoke.sh`); and `sciget-genomics` configures
-only the `genomics` catalog (`test/sciget-genomics-smoke.sh`). Copying two domain catalog components into
+configured and every offered tool comes from it; each `sciget-<domain>`
+component likewise configures only its own catalog, and its tests
+(`components/sciget-<domain>/tests/`, the checks in `test/harness/catalog.py`)
+check that sciget offers that catalog's tools and nothing outside it. Copying two domain catalog components into
 one image still fails rule L1.
 
 These catalogs are published by the
 [sciget catalog service](https://apps-catalog.scigetorg.workers.dev/domains.json).
 A new domain there becomes an image here with a component like
-`components/sciget-microscopy` (one JSON file) and its two-line smoke test.
+`components/sciget-microscopy` (one JSON file) and its two-line test class.
 
 ## What a domain image may do
 
@@ -259,8 +253,10 @@ python3 -m pytest test/core/test_common.py test/core/test_smoke.py --ref scidesk
 
 They share one running session (the `session` fixture in `conftest.py`), and
 a test that stops, restarts or starts the image differently gets a container
-of its own (`new_session`). New component checks go in
-`components/<component>/tests/`.
+of its own (`new_session`). The domain environment tests
+(`components/<domain>-env/tests/`) share a second session, `eessi_session`,
+started with a stub EESSI module tree mounted so the domain's EESSI launchers
+register. New component checks go in `components/<component>/tests/`.
 
 An image therefore lists no smoke tests. Copying `ai-ready` into an image is
 what makes `test/ai-ready-smoke.sh` run on it.

@@ -5,7 +5,9 @@
 test/image-smoke.sh chooses the components, by the same rule as for the
 shell suites, and passes each as --component.
 """
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -48,6 +50,22 @@ def session(ref):
         yield shared.run()
     finally:
         shared.remove()
+
+
+@pytest.fixture(scope="session")
+def eessi_session(ref):
+    """A session started with an empty EESSI module tree mounted read-only at
+    /cvmfs/software.eessi.io/init/modules, so the EESSI launchers register at
+    start, and 2 GB of shared memory. The domain environment tests share it
+    and work in folders of their own."""
+    stub = tempfile.mkdtemp(prefix="sdtest-eessi-")
+    Path(stub).chmod(0o755)
+    shared = Session(ref, shm_size="2g", volumes=[f"{stub}:/cvmfs/software.eessi.io/init/modules:ro"])
+    try:
+        yield shared.run()
+    finally:
+        shared.remove()
+        shutil.rmtree(stub, ignore_errors=True)
 
 
 @pytest.fixture

@@ -76,9 +76,10 @@ def messages(base, path):
 
 
 def ported():
-    """(script, message) pairs from the ports markers of every test file."""
+    """(script, message) pairs from the ports markers of every test file and test/harness."""
     pairs = {}
-    for path in [*ROOT.glob("components/*/tests/**/test_*.py"), *ROOT.glob("test/**/test_*.py")]:
+    for path in [*ROOT.glob("components/*/tests/**/test_*.py"), *ROOT.glob("test/**/test_*.py"),
+                 *ROOT.glob("test/harness/*.py")]:
         for node in ast.walk(ast.parse(path.read_text(), str(path))):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "ports"):
