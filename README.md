@@ -22,6 +22,8 @@ docker buildx bake test                      # every component's own test
 docker run --rm -p 8888:8888 --shm-size=2g -e JUPYTER_TOKEN=scidesktop \
     --cap-drop ALL --security-opt no-new-privileges:true \
     --security-opt seccomp=unconfined --security-opt apparmor=unconfined scidesktop
+python3 -m venv /tmp/scidesktop-test && . /tmp/scidesktop-test/bin/activate
+pip install --require-hashes -r test/requirements.txt   # pytest and PyYAML
 ./test/image-smoke.sh scidesktop             # end-to-end checks
 ```
 

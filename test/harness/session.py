@@ -1,0 +1,90 @@
+"""A running image, as the tests drive it.
+
+    s = Session("scidesktop:ci", cpus=2, memory="2g").run()
+    s.out("sinfo -h")          # a login shell of the notebook user, in /tmp
+    s.stop()                   # the exit code
+
+Every action is a `docker` command, so a test reads like the shell a person
+would type to check the same thing.
+"""
+import subprocess
+import time
+import uuid
+
+NB_USER = "jovyan"
+TOKEN = "scidesktop-test"
+
+
+class SessionError(AssertionError):
+    pass
+
+
+def docker(*args, check=True, timeout=None):
+    run = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+    if check and run.returncode:
+        raise SessionError(f"docker {' '.join(args[:3])} ... failed ({run.returncode}):\n{run.stderr.strip()}")
+    return run
+
+
+class Session:
+    def __init__(self, ref, *, user=None, env=None, cpus=None, memory=None):
+        self.ref = ref
+        self.name = f"sdtest-{uuid.uuid4().hex[:8]}"
+        self.user = user
+        self.env = {"JUPYTER_TOKEN": TOKEN, **(env or {})}
+        self.cpus = cpus
+        self.memory = memory
+
+    def run(self):
+        """Starts the container and waits for the notebook server."""
+        cmd = ["run", "-d", "--name", self.name, "--shm-size=1g"]
+        if self.cpus:
+            cmd.append(f"--cpus={self.cpus}")
+        if self.memory:
+            cmd.append(f"--memory={self.memory}")
+        if self.user:
+            cmd += ["--user", self.user]
+        for key, value in self.env.items():
+            cmd += ["-e", f"{key}={value}"]
+        docker(*cmd, self.ref)
+        return self.wait()
+
+    def wait(self, timeout=180):
+        """Until the notebook server answers inside the container."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if docker("exec", self.name, "curl", "-fsS", "--max-time", "5", "-o", "/dev/null",
+                      "http://127.0.0.1:8888/api", check=False).returncode == 0:
+                return self
+            if docker("inspect", "-f", "{{.State.Running}}", self.name, check=False).stdout.strip() != "true":
+                raise SessionError(f"{self.name} exited before Jupyter answered:\n{self.logs()[-4000:]}")
+            time.sleep(0.5)
+        raise SessionError(f"Jupyter did not answer in {self.name} within {timeout} s:\n{self.logs()[-4000:]}")
+
+    def stop(self):
+        """Stops the container as Docker does, and returns its exit code."""
+        docker("stop", self.name)
+        return int(docker("inspect", "-f", "{{.State.ExitCode}}", self.name).stdout)
+
+    def start(self):
+        docker("start", self.name)
+        return self.wait()
+
+    def remove(self):
+        docker("rm", "-f", self.name, check=False)
+
+    def logs(self):
+        run = docker("logs", self.name, check=False)
+        return run.stdout + run.stderr
+
+    def sh(self, script, user=NB_USER, login=True, timeout=600):
+        """Runs a bash script as `user`, in a login shell by default, in /tmp."""
+        return docker("exec", "-u", user, "-w", "/tmp", self.name,
+                      "bash", "-lc" if login else "-c", script, check=False, timeout=timeout)
+
+    def out(self, script, user=NB_USER, login=True, timeout=600):
+        """The script's output, stripped. A failure raises with what it printed."""
+        run = self.sh(script, user=user, login=login, timeout=timeout)
+        if run.returncode:
+            raise SessionError(f"exit {run.returncode} from: {script}\n{run.stdout}{run.stderr}".rstrip())
+        return run.stdout.strip()
