@@ -159,7 +159,7 @@ NF
     fi
 ' 2>&1)
 
-has() { printf '%s\n%s\n' "${out}" "${slurm_out}" | grep -qxF "$1"; }
+has() { grep -qxF "$1" <<<"${out}"$'\n'"${slurm_out}"; }
 
 has "python=/opt/conda/bin/python" \
     && pass "the session's Python is still the Jupyter environment's" \
