@@ -19,84 +19,24 @@ on:
     # req/hr rate limit and GitHub's REST mutation pacing guidance.
     - cron: '23 5,17 * * *'
 
-permissions: {}
+permissions:
+  packages: write
 
-# Workflow-level lock prevents overlapping prune runs without entering
-# scidesktop-main-cache until preflight confirms no main Image run is active
-# or pending (so a scheduled prune can never evict a pending main publish).
+# Workflow-level lock guarantees at most one prune run enters the shared
+# scidesktop-main-cache job group at a time; combined with image.yml's own
+# workflow-level lock on main, scidesktop-main-cache can have at most two
+# contenders total (one running, one pending), so neither workflow can ever
+# evict a pending run of the other under GitHub's single-pending queue.
 concurrency:
   group: prune-cache
   cancel-in-progress: false
 
 jobs:
-  preflight:
-    name: Check for active main Image runs
-    if: github.repository == 'scigetorg/scidesktop'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    outputs:
-      should_prune: ${{ steps.check.outputs.should_prune }}
-
-    steps:
-      - name: Skip mutating prune while main Image runs are active or queued
-        id: check
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          DRY_RUN: ${{ inputs.dry_run || false }}
-        run: |
-          set -euo pipefail
-          if [ "${DRY_RUN}" = "true" ]; then
-            echo "DRY_RUN=true: read-only run does not contend with main cache exports."
-            echo "should_prune=true" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-          python3 - <<'PY'
-          import json
-          import os
-          import subprocess
-          import sys
-
-          repo = os.environ["REPO"]
-          active_states = {"in_progress", "queued", "waiting", "requested", "pending"}
-          proc = subprocess.run(
-              ["gh", "api", f"/repos/{repo}/actions/workflows/image.yml/runs?branch=main&per_page=20"],
-              capture_output=True,
-              text=True,
-          )
-          if proc.returncode != 0:
-              print(
-                  f"::warning::Failed to inspect active main Image runs; skipping prune safely.\n{proc.stderr}",
-                  file=sys.stderr,
-              )
-              should_prune = "false"
-          else:
-              runs = json.loads(proc.stdout or "{}").get("workflow_runs") or []
-              active = [r for r in runs if r.get("status") in active_states]
-              if active:
-                  summary = ", ".join(f"#{r.get('id')} ({r.get('status')})" for r in active)
-                  print(f"Skipping cache prune because main Image run(s) are active/pending: {summary}")
-                  should_prune = "false"
-              else:
-                  print("No active or pending main Image runs; proceeding to prune.")
-                  should_prune = "true"
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write(f"should_prune={should_prune}\n")
-          PY
-
   prune:
     name: Prune untagged scidesktop-cache versions
-    needs: preflight
-    if: github.repository == 'scigetorg/scidesktop' && needs.preflight.outputs.should_prune == 'true'
+    if: github.repository == 'scigetorg/scidesktop'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    permissions:
-      packages: write
-    # Shared with main runs of image.yml for mutating prunes only (entered only
-    # after preflight sees no active/pending main run), so cache exports that
-    # start during pruning queue cleanly behind prune instead of racing DELETE.
     concurrency:
       group: ${{ inputs.dry_run && 'prune-cache-dry-run' || 'scidesktop-main-cache' }}
       cancel-in-progress: false

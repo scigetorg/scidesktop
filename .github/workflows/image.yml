@@ -11,10 +11,8 @@ on:
 permissions:
   contents: read
 
-# Main runs share a concurrency group with prune-cache.yml so BuildKit cache
-# exports and stale-manifest pruning never run concurrently.
 concurrency:
-  group: ${{ github.ref == 'refs/heads/main' && 'scidesktop-main-cache' || format('image-{0}-{1}', github.workflow, github.ref) }}
+  group: image-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
@@ -45,9 +43,15 @@ jobs:
 
   # Main pushes (and workflow_dispatch on main) receive packages: write to
   # update GHCR build cache tags and push candidate images for publishing.
+  # Job-level concurrency on scidesktop-main-cache serializes cache exports
+  # with prune-cache.yml while workflow-level concurrency keeps at most one
+  # main run inside this job group (so prune can never evict a pending main run).
   build:
     name: Main
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: scidesktop-main-cache
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
