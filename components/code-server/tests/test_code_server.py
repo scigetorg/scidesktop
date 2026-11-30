@@ -6,6 +6,8 @@ the container.
 Only test_first_request_starts_code_server opens the tile: code-server not
 running before it is part of what it checks.
 """
+from urllib.parse import urlsplit
+
 import pytest
 from harness.probes import http
 from harness.session import Session
@@ -64,6 +66,13 @@ def code_server(ref):
         s.remove()
 
 
+def refused(code, target):
+    """Refused by the notebook server: 401, 403, or a redirect to its own
+    login page."""
+    return code in ("401", "403") or (
+        code == "302" and urlsplit(target)[:3] == ("http", "127.0.0.1:8888", f"{BASE_URL}login"))
+
+
 def running(s):
     return s.sh(RUNNING, user=None, login=False).returncode == 0
 
@@ -102,9 +111,7 @@ def test_editor_needs_the_login(code_server):
     redirect (to its folder) means the request reached it."""
     answer = code_server.exec("curl", "-s", "-o", "/dev/null", "-w", "%{http_code} %{redirect_url}",
                               f"http://127.0.0.1:8888{BASE_URL}vscode/", user=None).stdout.split()
-    code, target = (answer + ["", ""])[:2]
-    assert code in ("401", "403") or (code == "302" and f"{BASE_URL}login" in target), \
-        f"a request without the login: HTTP {' '.join(answer)}"
+    assert refused(*(answer + ["", ""])[:2]), f"a request without the login: HTTP {' '.join(answer)}"
 
 
 @pytest.mark.ports("code-server-smoke.sh", "a new home gets code-server's settings")
