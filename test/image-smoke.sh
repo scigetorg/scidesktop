@@ -41,23 +41,38 @@ ref="${2:-${image}}"
 here="$(dirname "$0")"
 failed=0
 
+# Each check runs as a job of this script and is waited for, so a signal to
+# the script stops it at once: INT and TERM end the script (130, 143), and the
+# exit trap sends SIGTERM to the jobs still running and waits for them, which
+# lets pytest remove its containers.
+running=""
 run() {
     echo "--- $*"
-    "$@" || failed=1
+    "$@" &
+    running=$!
+    wait "${running}" || failed=1
+    running=""
 }
 
 ai_ready_pid=""
 ai_ready_log=""
 cleanup() {
-    if [ -n "${ai_ready_pid}" ]; then
-        kill "${ai_ready_pid}" 2>/dev/null || true
-        wait "${ai_ready_pid}" 2>/dev/null || true
-    fi
+    trap '' INT TERM
+    for pid in ${running} ${ai_ready_pid}; do
+        kill -TERM "${pid}" 2>/dev/null
+    done
+    for pid in ${running} ${ai_ready_pid}; do
+        wait "${pid}" 2>/dev/null
+    done
     if [ -n "${ai_ready_log}" ]; then
+        echo "--- ${ai_ready[*]} (stopped)"
+        cat "${ai_ready_log}"
         rm -f "${ai_ready_log}"
     fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 run python3 "${here}/contract.py" image "${image}" "${ref}"
 surface="$(python3 "${here}/contract.py" surfaces "${image}")" \
