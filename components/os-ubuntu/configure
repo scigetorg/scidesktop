@@ -1,65 +1,18 @@
 #!/bin/bash
-# Installs the OS layer. Run by the Dockerfile with this script and packages/
-# mounted under /tmp/os-ubuntu and the build arguments in the environment.
+# Layer 3 of the OS build (fully offline): locales, notebook/Slurm accounts,
+# shell defaults, security hardening, and the OS manifest entry. Runs on top of
+# the cached `install-packages` and `install-cvmfs` layers with no network or
+# apt access.
 set -euo pipefail
-HERE=/tmp/os-ubuntu
-: "${APT_SNAPSHOT:?}" "${CVMFS_VERSION:?}" "${CVMFS_CONFIG_VERSION:?}"
-: "${TARGETARCH:?}" "${NB_USER:?}" "${NB_UID:?}" "${NB_GID:?}"
-# First, so an unsupported architecture stops before anything is downloaded.
-deb_arch="$(target-arch deb)"
+: "${APT_SNAPSHOT:?}" "${CVMFS_VERSION:?}" "${TARGETARCH:?}"
+: "${NB_USER:?}" "${NB_UID:?}" "${NB_GID:?}"
 
-echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
-# The build caches /var/cache/apt; the image's docker-clean hook would empty it.
-rm -f /etc/apt/apt.conf.d/docker-clean
-
-# Packages come from a dated snapshot. The live sources are kept beside it and
-# restored by the Dockerfile's runtime "os" stage, so apt at runtime sees the
-# live archive.
-sources=/etc/apt/sources.list.d/ubuntu.sources
-cp "${sources}" "${sources}.live"
-# The snapshot service has every architecture under /ubuntu, including the
-# ones the live archive serves from ports.ubuntu.com/ubuntu-ports.
-sed -i -E "s#^URIs: https?://((archive|security)\.ubuntu\.com/ubuntu|ports\.ubuntu\.com/ubuntu-ports)/?#URIs: https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}#" "${sources}"
-grep -q "snapshot.ubuntu.com" "${sources}"
-
-apt_get() { apt-get -o Acquire::https::CAInfo=/tmp/bootstrap-ca.crt "$@"; }
-# Any index that fails to download (after the retries above) fails the build;
-# by default apt only warns and installs from whatever indexes it got.
-apt_get update -o APT::Update::Error-Mode=any
-apt_get upgrade --yes
-# shellcheck disable=SC2046
-apt_get install --yes --no-install-recommends \
-    $(sed -e 's/#.*//' "${HERE}"/packages/*.txt | tr -s '[:space:]' ' ')
-
-# CVMFS client from CERN's packages for this release and architecture,
-# SHA-256 verified before installation.
 . /etc/os-release
-arch_upper="${TARGETARCH^^}"
-cvmfs_tmp=$(mktemp -d)
-for p in cvmfs cvmfs-libs cvmfs-fuse3; do
-    case "${p}" in
-        cvmfs)       sha_var="CVMFS_SHA256_${arch_upper}" ;;
-        cvmfs-libs)  sha_var="CVMFS_LIBS_SHA256_${arch_upper}" ;;
-        cvmfs-fuse3) sha_var="CVMFS_FUSE3_SHA256_${arch_upper}" ;;
-    esac
-    fetch \
-        "https://ecsft.cern.ch/dist/cvmfs/cvmfs-${CVMFS_VERSION}/${p}_${CVMFS_VERSION}+ubuntu${VERSION_ID}_${deb_arch}.deb" \
-        "${!sha_var:?missing ${sha_var}}" \
-        "${cvmfs_tmp}/${p}.deb"
-done
-fetch \
-    "https://ecsft.cern.ch/dist/cvmfs/cvmfs-config/cvmfs-config-none_${CVMFS_CONFIG_VERSION}_all.deb" \
-    "${CVMFS_CONFIG_NONE_SHA256:?}" \
-    "${cvmfs_tmp}/cvmfs-config-none.deb"
-apt_get install --yes --no-install-recommends "${cvmfs_tmp}"/*.deb
-rm -rf "${cvmfs_tmp}"
-# Debug-instrumented CVMFS libraries (~32 MB) are unused at runtime.
-rm -f /usr/lib/libcvmfs_*_debug.so*
+
 # vim-tiny installs /usr/bin/vim.tiny and registers vi; provide vim as well.
 if [ -x /usr/bin/vim.tiny ] && [ ! -e /usr/bin/vim ]; then
     ln -s /usr/bin/vim.tiny /usr/bin/vim
 fi
-cvmfs2 --version
 
 # Locales, as docker-stacks generates them.
 printf '%s\n' "en_US.UTF-8 UTF-8" "C.UTF-8 UTF-8" > /etc/locale.gen

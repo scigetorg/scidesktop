@@ -34,15 +34,17 @@ hook=/usr/local/bin/before-notebook.d/45-neurodesk-agents.sh
 . "${hook}"
 # OpenCode gives its own start-up a fixed time ("Location plugins did not
 # finish activating"), which a builder running every component's test at once
-# can exceed. Only that error is tried again.
+# can exceed during a cold OS rebuild. Only that error is tried again, with
+# backoff so retries outlast the CPU saturation window.
 list_models() {
     local out="$1"; shift
-    for attempt in 1 2 3 4 5; do
+    for attempt in 1 2 3 4 5 6; do
         "$@" opencode models --standalone > "${out}" 2>&1 && return 0
-        if [ "${attempt}" = 5 ] || ! grep -q 'did not finish activating' "${out}"; then
+        if [ "${attempt}" = 6 ] || ! grep -q 'did not finish activating' "${out}"; then
             cat "${out}" >&2
             return 1
         fi
+        sleep $((attempt * 10))
     done
 }
 list_models "${HOME}/models"

@@ -64,7 +64,15 @@ jobs:
           "${RUNNER_TEMP}/test-venv/bin/pip" install --quiet --require-hashes -r test/requirements.txt
           echo "${RUNNER_TEMP}/test-venv/bin" >> "${GITHUB_PATH}"
 
+      # The Ubuntu 24.04 runner restricts unprivileged user namespaces through
+      # AppArmor, which refuses Apptainer's user mapping. Lifting it matches
+      # _image-build.yml and the clusters' `notebook` AppArmor profile.
       - name: Run privileged smoke test
         env:
           SMOKE_BUILD: '1'
-        run: python3 -m pytest test/core/test_common.py test/core/test_smoke.py --ref scidesktop:privileged-smoke
+        run: |
+          set -euo pipefail
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          python3 -m pytest test/core/test_common.py test/core/test_smoke.py --ref scidesktop:privileged-smoke

@@ -1,0 +1,39 @@
+#!/bin/bash
+# Layer 2 of the OS build: fetches CERN's SHA-256-verified CVMFS packages and
+# installs them (resolving any additional dependencies from the dated Ubuntu
+# snapshot). Kept separate from `configure` so notebook-user and shell edits
+# never need apt or snapshot.ubuntu.com.
+set -euo pipefail
+: "${CVMFS_VERSION:?}" "${CVMFS_CONFIG_VERSION:?}" "${TARGETARCH:?}"
+deb_arch="$(target-arch deb)"
+
+. /etc/os-release
+arch_upper="${TARGETARCH^^}"
+cvmfs_tmp=$(mktemp -d)
+trap 'rm -rf "${cvmfs_tmp}"' EXIT
+
+for p in cvmfs cvmfs-libs cvmfs-fuse3; do
+    case "${p}" in
+        cvmfs)       sha_var="CVMFS_SHA256_${arch_upper}" ;;
+        cvmfs-libs)  sha_var="CVMFS_LIBS_SHA256_${arch_upper}" ;;
+        cvmfs-fuse3) sha_var="CVMFS_FUSE3_SHA256_${arch_upper}" ;;
+    esac
+    fetch \
+        "https://ecsft.cern.ch/dist/cvmfs/cvmfs-${CVMFS_VERSION}/${p}_${CVMFS_VERSION}+ubuntu${VERSION_ID}_${deb_arch}.deb" \
+        "${!sha_var:?missing ${sha_var}}" \
+        "${cvmfs_tmp}/${p}.deb"
+done
+fetch \
+    "https://ecsft.cern.ch/dist/cvmfs/cvmfs-config/cvmfs-config-none_${CVMFS_CONFIG_VERSION}_all.deb" \
+    "${CVMFS_CONFIG_NONE_SHA256:?}" \
+    "${cvmfs_tmp}/cvmfs-config-none.deb"
+
+# /var/lib/apt/lists is a BuildKit cache mount, so it starts empty when the
+# previous `install-packages` layer comes from the GHCR registry cache.
+apt-retry update -o APT::Update::Error-Mode=any
+apt-retry install --yes --no-install-recommends --download-only "${cvmfs_tmp}"/*.deb
+apt-get install --yes --no-install-recommends "${cvmfs_tmp}"/*.deb
+rm -rf "${cvmfs_tmp}"
+# Debug-instrumented CVMFS libraries (~32 MB) are unused at runtime.
+rm -f /usr/lib/libcvmfs_*_debug.so*
+cvmfs2 --version

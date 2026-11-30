@@ -1,0 +1,147 @@
+#!/bin/bash
+# Layer 1 of the OS build: pins apt to the dated Ubuntu archive snapshot and
+# installs the packages listed in packages/*.txt. Kept separate from CVMFS
+# (`install-cvmfs`) and user/shell setup (`configure`) so non-package edits do
+# not re-download packages from snapshot.ubuntu.com.
+set -euo pipefail
+HERE=/tmp/os-ubuntu
+: "${APT_SNAPSHOT:?}" "${TARGETARCH:?}"
+# Fail early on an unsupported architecture before downloading anything.
+target-arch deb >/dev/null
+
+# Runtime apt retry setting.
+echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
+# Build-only snapshot tuning (removed in the final `os` stage so users' runtime
+# apt against the live archive keeps default pipelining/timeouts).
+cat > /etc/apt/apt.conf.d/79-build-snapshot <<'EOF'
+Acquire::http::Pipeline-Depth "0";
+Acquire::https::Pipeline-Depth "0";
+Acquire::http::Timeout "60";
+Acquire::https::Timeout "60";
+EOF
+# The build caches /var/cache/apt; the image's docker-clean hook would empty it.
+rm -f /etc/apt/apt.conf.d/docker-clean
+
+# Packages come from a dated snapshot. The live sources are kept beside it and
+# restored by the Dockerfile's runtime "os" stage, so apt at runtime sees the
+# live archive.
+sources=/etc/apt/sources.list.d/ubuntu.sources
+cp "${sources}" "${sources}.live"
+# The snapshot service has every architecture under /ubuntu, including the
+# ones the live archive serves from ports.ubuntu.com/ubuntu-ports.
+sed -i -E "s#^URIs: https?://((archive|security)\.ubuntu\.com/ubuntu|ports\.ubuntu\.com/ubuntu-ports)/?#URIs: https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}#" "${sources}"
+grep -q "snapshot.ubuntu.com" "${sources}"
+
+ca_opt=(-o Acquire::https::CAInfo=/tmp/bootstrap-ca.crt)
+mapfile -t pkgs < <(sed -e 's/#.*//' "${HERE}"/packages/*.txt | tr -s '[:space:]' '\n' | sed '/^$/d')
+[ "${#pkgs[@]}" -gt 0 ] || { echo "install-packages: no packages found in ${HERE}/packages/*.txt" >&2; exit 1; }
+
+prefetch_tmp=""
+trap 'rm -rf "${prefetch_tmp}"' EXIT
+
+# Prefetch .deb archives into /var/cache/apt/archives/ over parallel HTTP/1.1
+# connections. With Pipeline-Depth "0", apt-get uses a single connection per
+# host and can take ~2h when snapshot.ubuntu.com has high per-request latency;
+# parallel HTTP/1.1 curl workers avoid both HTTP/1.1 pipelining and HTTP/2
+# single-connection 503 poisoning. Every prefetched file is verified against
+# the SHA-256 hash emitted by apt-get --print-uris (-o Acquire::ForceHash=SHA256)
+# before it is moved into /var/cache/apt/archives/. Setup errors (--print-uris)
+# fail fast; per-package download or checksum failures fall through to
+# apt-retry --download-only below (which also validates all cached archives).
+prefetch_packages() {
+    local jobs="${APT_PREFETCH_JOBS:-8}"
+    local budget="${APT_PREFETCH_MAX_SECONDS:-3600}"
+    local prefix="https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}/"
+    local uri_file nul_file worker total=0
+    local line url file _size hash _rest sha
+
+    mkdir -p /var/cache/apt/archives/partial
+    # Clean any stale staging directory left behind by a prior SIGKILL.
+    rm -rf /var/cache/apt/archives/partial/prefetch.*
+    prefetch_tmp="$(mktemp -d /var/cache/apt/archives/partial/prefetch.XXXXXX)"
+    mkdir -p "${prefetch_tmp}/empty-archives/partial"
+    uri_file="${prefetch_tmp}/uris.txt"
+    nul_file="${prefetch_tmp}/work.nul"
+
+    # Point Dir::Cache::Archives at an empty dir so --print-uris lists every
+    # package and its SHA-256 (allowing worker.sh to verify cached hits and
+    # skip valid files without downloading).
+    apt-get "${ca_opt[@]}" \
+        -o Acquire::ForceHash=SHA256 \
+        -o "Dir::Cache::Archives=${prefetch_tmp}/empty-archives" \
+        install --yes --no-install-recommends --print-uris "$@" > "${uri_file}"
+
+    : > "${nul_file}"
+    while IFS= read -r line; do
+        case "${line}" in
+            "'https://"*) ;;
+            *) continue ;;
+        esac
+        read -r url file _size hash _rest <<< "${line}"
+        url="${url#\'}"
+        url="${url%\'}"
+        [[ "${url}" == "${prefix}"* ]] || continue
+        [[ -n "${file}" && "${file}" != "." && "${file}" != ".." && "${file}" != */* ]] || continue
+        [[ "${hash}" == SHA256:* ]] || continue
+        sha="${hash#SHA256:}"
+        sha="${sha,,}"
+        [[ "${sha}" =~ ^[0-9a-f]{64}$ ]] || continue
+        printf '%s\0%s\0%s\0' "${url}" "${file}" "${sha}" >> "${nul_file}"
+        total=$((total + 1))
+    done < "${uri_file}"
+
+    if [ "${total}" -gt 0 ]; then
+        worker="${prefetch_tmp}/worker.sh"
+        cat > "${worker}" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+tmp="$1"
+url="$2"
+file="$3"
+sha="$4"
+dest="/var/cache/apt/archives/${file}"
+if [ -f "${dest}" ]; then
+    if printf '%s  %s\n' "${sha}" "${dest}" | sha256sum -c - >/dev/null 2>&1; then
+        exit 0
+    fi
+    rm -f "${dest}"
+fi
+part="${tmp}/${file}"
+if curl -fsSL --http1.1 --proto '=https' \
+    --connect-timeout 30 --speed-limit 1024 --speed-time 60 --max-time 300 \
+    --retry 5 --retry-delay 3 --retry-all-errors \
+    -o "${part}" "${url}"; then
+    if printf '%s  %s\n' "${sha}" "${part}" | sha256sum -c - >/dev/null 2>&1; then
+        mv -f "${part}" "${dest}"
+        printf 'apt-prefetch: %s\n' "${file}"
+    else
+        echo "apt-prefetch: checksum mismatch for ${file}; leaving for apt-get" >&2
+        rm -f "${part}"
+    fi
+else
+    echo "apt-prefetch: failed to fetch ${file}; leaving for apt-get" >&2
+    rm -f "${part}"
+fi
+EOF
+        echo "apt-prefetch: prefetching up to ${total} packages (${jobs} parallel HTTP/1.1 workers)"
+        timeout -k 10 "${budget}" xargs -0 -r -n 3 -P "${jobs}" bash "${worker}" "${prefetch_tmp}" < "${nul_file}" \
+            || echo "apt-prefetch: finished with non-zero status; leaving any remaining packages for apt-get" >&2
+    fi
+
+    rm -rf "${prefetch_tmp}"
+    prefetch_tmp=""
+}
+
+# Retry only network operations (index update and --download-only) so already
+# completed .deb downloads in /var/cache/apt/archives are reused across retries,
+# then run each dpkg transaction once.
+apt-retry "${ca_opt[@]}" update -o APT::Update::Error-Mode=any
+apt-retry "${ca_opt[@]}" upgrade --yes --download-only
+apt-get "${ca_opt[@]}" upgrade --yes
+# Bootstrap ca-certificates and curl (both in packages/core.txt) from the dated
+# snapshot first so the bulk package set can be prefetched in parallel.
+apt-retry "${ca_opt[@]}" install --yes --no-install-recommends --download-only ca-certificates curl
+apt-get "${ca_opt[@]}" install --yes --no-install-recommends ca-certificates curl
+prefetch_packages "${pkgs[@]}"
+apt-retry "${ca_opt[@]}" install --yes --no-install-recommends --download-only "${pkgs[@]}"
+apt-get "${ca_opt[@]}" install --yes --no-install-recommends "${pkgs[@]}"
