@@ -7,6 +7,7 @@ scigethelpers-cli is in the image). The container has relaxed seccomp and
 AppArmor, and /dev/fuse when the host has it.
 """
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -44,7 +45,7 @@ print("NIIMATH_MATH_OK")
 
 @pytest.fixture(scope="module")
 def notebook(ref):
-    fuse = ["--device", "/dev/fuse"] if os.path.exists("/dev/fuse") else []
+    fuse = ["--device", "/dev/fuse"] if os.path.exists("/dev/fuse") and stat.S_ISCHR(os.stat("/dev/fuse").st_mode) else []
     s = Session(ref, options=[*fuse, "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"])
     try:
         yield s.run()

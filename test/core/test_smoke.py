@@ -25,7 +25,7 @@ import pytest
 from harness.probes import external_ports, http
 from harness.session import NB_USER, TOKEN, Session, docker
 
-ALPINE = os.environ.get("SMOKE_ALPINE", "alpine:3.22")
+ALPINE = os.environ.get("SMOKE_ALPINE") or "alpine:3.22"
 WARNING = "/tmp/.scidesktop-containers-unavailable"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -226,7 +226,9 @@ def desktop_container(ref):
 @pytest.fixture(scope="module")
 def desktop(desktop_container):
     """The container with its desktop session running: the route starts it."""
-    desktop_route(desktop_container)
+    code = desktop_route(desktop_container)
+    assert code == "200", f"desktop route serves (HTTP {code})"
+    assert desktop_container.exec("pgrep", "-x", "Xvfb").returncode == 0, "Xvfb running"
     return desktop_container
 
 
@@ -534,7 +536,7 @@ def warning_matches_apptainer(s, security):
         f"containers-unavailable warning matches Apptainer ({security} security, runs: {runs}, warned: {warned})"
 
 
-needs_apptainer_pull = pytest.mark.skipif(os.environ.get("SMOKE_APPTAINER", "1") != "1",
+needs_apptainer_pull = pytest.mark.skipif((os.environ.get("SMOKE_APPTAINER") or "1") != "1",
                                           reason="SMOKE_APPTAINER=0")
 
 
@@ -559,7 +561,7 @@ def test_desktop_returns_after_its_x_server_dies(desktop, selkies_py):
     """When the X server dies in a running container (an out-of-memory kill,
     say), the session ends and Selkies' launcher starts a new one; the route
     answers once Selkies is back."""
-    desktop.exec("pkill", "-x", "Xvfb")
+    assert desktop.exec("pkill", "-x", "Xvfb").returncode == 0, "no Xvfb to kill"
     until(lambda: desktop.exec("pgrep", "-x", "pipewire").returncode != 0, 100, 0.1)
     back = session_back(desktop, selkies_py)
     for _ in range(30):
@@ -578,8 +580,13 @@ def test_desktop_returns_after_its_x_server_dies(desktop, selkies_py):
 def test_cvmfs_mode_reaches_the_command(ref, mode):
     """Every CVMFS mode lets start.sh reach its command and reports the
     decision it made. Disabled mode is silent."""
-    run = docker("run", "--rm", "--name", f"sdtest-cvmfs-{uuid.uuid4().hex[:8]}", "-e", f"SCIDESKTOP_CVMFS_MODE={mode}",
-                 ref, "bash", "-lc", "echo scidesktop-smoke-command-ran", check=False, timeout=300)
+    name = f"sdtest-cvmfs-{uuid.uuid4().hex[:8]}"
+    try:
+        run = docker("run", "--rm", "--name", name, "-e", f"SCIDESKTOP_CVMFS_MODE={mode}",
+                     ref, "bash", "-lc", "echo scidesktop-smoke-command-ran", check=False, timeout=300)
+    finally:
+        # A start that hangs outlives the killed docker client, and --rm with it.
+        docker("rm", "-f", name, check=False)
     log = run.stdout + run.stderr
     assert run.returncode == 0 and "scidesktop-smoke-command-ran" in log.splitlines(), log
     decision = {
@@ -722,11 +729,16 @@ def test_app_tile_starts_its_application_maximised(tile):
 def test_app_tile_after_a_container_restart(tile):
     """After a restart the tile, not the desktop route, is the first to find
     the stale session."""
+    if not maximised(tile):
+        launch_tile(tile)
+        until(lambda: maximised(tile) >= 1, 60, 0.5)
+    before = maximised(tile)
+    assert before >= 1, f"the tile did not start before the restart\n{desktop_app_log(tile)}"
     docker("restart", tile.name)
     tile.wait()
     code = launch_tile(tile)
-    until(lambda: maximised(tile) >= 2, 60, 0.5)
-    assert code == "200" and maximised(tile) >= 2, f"HTTP {code}\n{desktop_app_log(tile)}"
+    until(lambda: maximised(tile) > before, 60, 0.5)
+    assert code == "200" and maximised(tile) > before, f"HTTP {code}\n{desktop_app_log(tile)}"
 
 
 @needs_apptainer_pull
