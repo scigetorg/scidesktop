@@ -53,7 +53,7 @@ done
 # MPI steps get PMIx, output comes as YAML, and srun knows --x11 (which
 # needs a DISPLAY to forward, and a site cluster with PrologFlags=X11).
 [ "$(srun --mpi=pmix --ntasks=1 printenv PMIX_RANK)" = 0 ]
-sinfo --yaml | grep -q '^%YAML'
+sinfo --yaml | grep '^%YAML' >/dev/null
 (unset DISPLAY; srun --x11 --ntasks=1 true 2>&1 || true) | grep -q 'No DISPLAY variable set'
 
 # SIGTERM stops the worker, then the controller, and the supervisor exits.
