@@ -240,13 +240,16 @@ A component it copies must be copied whole and be a bake context of the image.
      `test_smoke.py` on any image.
    - `test_notebook_sciget.py` and `test_hpc.py` on every image.
 3. The checks of each component the image adds to the image it is `FROM`
-   (`test/contract.py added`): `test/<component>-smoke.sh`, or the pytest tests
-   in `components/<component>/tests/`. Set `SMOKE_ALL_COMPONENTS=1` to run the
+   (`test/contract.py added`): the pytest tests in
+   `components/<component>/tests/`. Set `SMOKE_ALL_COMPONENTS=1` to run the
    checks of every component the image holds (read from
    `/opt/scidesktop/manifest.d`).
 4. `images/<image>/smoke.sh`, when the image has checks of its own.
 
-The pytest tests of steps 2 and 3 run in one `python3 -m pytest`, which needs
+The pytest tests of steps 2 and 3 run in one `python3 -m pytest`, except
+`components/ai-ready/tests/`: its one test takes about 7 minutes, so it runs
+in a second `python3 -m pytest` beside the first (`SMOKE_PARALLEL_AI_READY=0`
+runs it in the first). Both need
 `pip install --require-hashes -r test/requirements.txt` in the environment
 whose `python3` runs `test/image-smoke.sh`. To run some of them alone:
 
@@ -263,14 +266,22 @@ register. The JupyterLab viewer tests share `viewer_session` (a nested URL
 with JupyterHub's Content-Security-Policy) and the VS Code extension tests
 share `vscode_session` (a nested URL and no network). A check that starts
 an agent, which writes its state to the home, runs in a container of its own
-(`run_once`, `docker run --rm` after the start hooks). The CVMFS tests
+(`run_once`, `docker run --rm` after the start hooks), and so do the
+workflow engine and Viash Hub checks, with no network. The AI Ready test
+publishes its session on a free port of the host and reaches it from there
+under a name that is not loopback. The CVMFS tests
 (`components/{eessi,neurodesk}-cvmfs/tests/`) start one that mounts the
 repository itself; they need `/dev/fuse` and the network to the mirrors, and
 skip the mount (`NOT TESTED`) without `/dev/fuse` or with `SMOKE_CVMFS_MOUNT=0`.
-New component checks go in `components/<component>/tests/`.
+
+The component shell suites (`test/<component>-smoke.sh`) are gone: every
+component's end-to-end checks are pytest tests in
+`components/<component>/tests/`, and contract rule S10 fails a new
+`test/*-smoke.sh` other than `image-smoke.sh` and `browser-smoke.sh`, which
+check a whole image.
 
 An image therefore lists no smoke tests. Copying `ai-ready` into an image is
-what makes `test/ai-ready-smoke.sh` run on it.
+what makes `components/ai-ready/tests/` run on it.
 
 ## CI and publishing
 
