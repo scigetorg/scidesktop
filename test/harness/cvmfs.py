@@ -10,6 +10,7 @@ mount are skipped and say NOT TESTED in capitals.
 import os
 import re
 import stat
+import time
 
 import pytest
 from harness.probes import server_env
@@ -36,12 +37,14 @@ def default_mode(s, repository):
     return repositories, config.splitlines(), log
 
 
-def internal_session(ref, what, env=None):
+def internal_session(ref, repository, what, env=None, diagnose=None):
     """A session that mounts its repositories at start: root start, SYS_ADMIN,
     /dev/fuse, seccomp and AppArmor relaxed (Apptainer needs them too to run
     a tool) and a low open-file limit, as some container runtimes set. The
-    mount comes before the notebook server, so the wait is the script's 180 s
-    for the mount and 120 s for the server. For a module-scoped fixture."""
+    mount comes before the notebook server: the start hook has 180 s to say
+    whether it mounted `repository`, then the server 120 s to answer. A failed
+    mount fails the fixture with the hook's [cvmfs] lines and what the
+    `diagnose` script printed as root. For a module-scoped fixture."""
     reason = mount_unavailable(what)
     if reason:
         pytest.skip(reason)
@@ -49,7 +52,18 @@ def internal_session(ref, what, env=None):
                 options=["--cap-add", "SYS_ADMIN", "--device", "/dev/fuse", "--ulimit", "nofile=1024:4096",
                          "--security-opt", "apparmor=unconfined", "--security-opt", "seccomp=unconfined"])
     try:
-        yield s.run(timeout=300)
+        s.launch()
+        said = rf"^\[cvmfs\] (mounted|failed to mount) {re.escape(repository)}"
+        deadline = time.monotonic() + 180
+        while not re.search(said, s.logs(), re.M) and time.monotonic() < deadline:
+            time.sleep(1)
+        found = mounted(s, repository)
+        if found is not True:
+            if diagnose:
+                run = s.sh(diagnose, user="root", login=False)
+                found += "\n" + run.stdout + run.stderr
+            pytest.fail(f"{repository} did not mount in internal mode:\n{found}")
+        yield s.wait(120)
     finally:
         s.remove()
 

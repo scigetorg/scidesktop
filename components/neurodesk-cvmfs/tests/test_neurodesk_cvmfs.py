@@ -42,8 +42,8 @@ def test_repository_is_configured_and_not_mounted(session):
 
 @pytest.fixture(scope="module")
 def neurodesk(ref):
-    yield from internal_session(ref, f"MOUNTING {REPOSITORY.upper()} AND LOADING A NEURODESK MODULE. "
-                                     "Only the configuration was checked")
+    yield from internal_session(ref, REPOSITORY, f"MOUNTING {REPOSITORY.upper()} AND LOADING A NEURODESK MODULE. "
+                                                 "Only the configuration was checked", diagnose=DIAGNOSE)
 
 
 @pytest.fixture(scope="module")
@@ -60,9 +60,8 @@ def niimath(neurodesk):
 
 @pytest.mark.ports("neurodesk-cvmfs-smoke.sh", "${REPOSITORY} mounts in internal mode")
 def test_mounts_in_internal_mode(neurodesk):
+    """The fixture checked the mount, and diagnosed a failed one."""
     found = mounted(neurodesk, REPOSITORY)
-    if found is not True:
-        found += "\n" + neurodesk.sh(DIAGNOSE, user="root", login=False).stdout
     assert found is True, found
 
 

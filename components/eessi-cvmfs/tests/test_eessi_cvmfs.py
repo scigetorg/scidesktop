@@ -42,14 +42,15 @@ def test_terminal_launchers_disable_server(session):
 
 @pytest.fixture(scope="module")
 def eessi(ref):
-    yield from internal_session(ref, f"MOUNTING {REPOSITORY.upper()}, LOADING EESSI/2025.06 AND EESSI LAUNCHER TILES",
+    yield from internal_session(ref, REPOSITORY,
+                                f"MOUNTING {REPOSITORY.upper()}, LOADING EESSI/2025.06 AND EESSI LAUNCHER TILES",
                                 env={"SCIDESKTOP_CVMFS_REPOSITORIES": REPOSITORY})
 
 
 @pytest.mark.ports("eessi-cvmfs-smoke.sh", "${REPOSITORY} mounts in internal mode",
                    "notebook server responded after mounting ${REPOSITORY}")
 def test_mounts_in_internal_mode(eessi):
-    """The fixture waited for the notebook server."""
+    """The fixture checked the mount, then waited for the notebook server."""
     found = mounted(eessi, REPOSITORY)
     assert found is True, found
 
