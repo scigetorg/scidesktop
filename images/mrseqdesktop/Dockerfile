@@ -13,7 +13,7 @@
 #   vscode-niivue      NiiVue VS Code extension for NIfTI and medical images
 #   jupyterlab-niivue  NiiVue JupyterLab viewer (default for NIfTI files)
 #   bart               Berkeley Advanced Reconstruction Toolbox (BART) CLI + Python bindings
-#   julia              Julia 1.10 LTS + precompiled KomaMRI/IJulia kernel and KomaUI proxy
+#   julia              Julia 1.13 + precompiled KomaMRI/IJulia kernel and KomaUI proxy
 #   mrseq-env          locked Python 3.12 MR sequence development kernel (PyPulseq,
 #                      MRzeroCore, PyTorch CPU, SigPy, FINUFFT, MRI-NUFFT, DIPY,
 #                      SimpleITK, NiBabel, pydicom, ISMRMRD, VoxelMorph, Neurite,

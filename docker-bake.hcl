@@ -187,12 +187,12 @@ variable "VIASH_SHA256" { default = "63f282fa1d49bc6a52fe2e25e265bce8b4223f0d8f5
 variable "BART_VERSION" { default = "1.0.00" }
 variable "BART_SHA256" { default = "cf8ae4ba5d8152d269b059342e57df4e4a303cae15a122095141d69fddeaf9df" }
 
-# Julia 1.10 LTS for KomaMRI simulation (components/julia). Minor/major bumps
-# are gated in renovate.json because Manifest.toml is locked to Julia 1.10.
+# Julia 1.13 for KomaMRI simulation (components/julia). Minor/major bumps
+# are gated in renovate.json because Manifest.toml is locked to Julia 1.13.
 # renovate: datasource=github-releases depName=JuliaLang/julia extractVersion=^v(?<version>.*)$
-variable "JULIA_VERSION" { default = "1.10.14" }
-variable "JULIA_SHA256_AMD64" { default = "6fd79bad660a4e34205da931bdd3afc6d86613a8189b76acecb26e6f06a67386" }
-variable "JULIA_SHA256_ARM64" { default = "7bdd277c5c4a6069a35f303b0944e374908ccc9ff4cfb5df1478a047120264a8" }
+variable "JULIA_VERSION" { default = "1.13.4" }
+variable "JULIA_SHA256_AMD64" { default = "cf1658f13b91facccd57d41464d7125a0e48a1d24f49062d71532d04d4ec4130" }
+variable "JULIA_SHA256_ARM64" { default = "d1814cb51e49a1ecd0c95ff0e4ac267ec5ddaba051f5eed2d866d55e40274de5" }
 
 # The notebook user, set in the OS layer and used by components that own files.
 variable "NB_USER" { default = "jovyan" }
@@ -1384,7 +1384,7 @@ target "bart-test" {
   output   = ["type=cacheonly"]
 }
 
-# Optional: Julia 1.10 LTS + precompiled KomaMRI/IJulia kernel and KomaUI
+# Optional: Julia 1.13 + precompiled KomaMRI/IJulia kernel and KomaUI
 # jupyter-server-proxy tile. Copied by mrseqdesktop.
 target "julia" {
   inherits = ["_component"]

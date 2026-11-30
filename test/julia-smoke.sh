@@ -1,7 +1,7 @@
 #!/bin/bash
 # End-to-end check of the julia component inside an assembled image:
 #   - Julia CLI + Pkg.activate("/opt/julia/env") + KomaMRI simulation
-#   - JupyterLab julia-1.10 kernel execution via WebSocket
+#   - JupyterLab julia-1.13 kernel execution via WebSocket
 #   - KomaUI server-proxy launcher registration (without listening on 9384 at boot)
 # Usage: ./test/julia-smoke.sh [image]
 set -euo pipefail
@@ -56,9 +56,9 @@ def req(method, path, body=None):
         return json.loads(raw) if raw else None
 
 specs = req("GET", "/api/kernelspecs")["kernelspecs"]
-assert "julia-1.10" in specs, sorted(specs)
+assert "julia-1.13" in specs, sorted(specs)
 
-k = req("POST", "/api/kernels", {"name": "julia-1.10"})
+k = req("POST", "/api/kernels", {"name": "julia-1.13"})
 kid = k["id"]
 try:
     ws = websocket.create_connection(
@@ -117,9 +117,9 @@ println("JULIA_KOMAMRI_OK ", VERSION, " ", pkgversion(KomaMRI), " ", length(raw.
 finally:
     req("DELETE", f"/api/kernels/{kid}")
 PY
-    pass "julia-1.10 kernel runs Pkg.activate('/opt/julia/env') and KomaMRI Bloch simulation"
+    pass "julia-1.13 kernel runs Pkg.activate('/opt/julia/env') and KomaMRI Bloch simulation"
 else
-    fail "julia-1.10 kernel runs Pkg.activate('/opt/julia/env') and KomaMRI Bloch simulation"
+    fail "julia-1.13 kernel runs Pkg.activate('/opt/julia/env') and KomaMRI Bloch simulation"
 fi
 
 servers="$(docker exec "${NAME}" curl -fsS -H "Authorization: token ${TOKEN}" \

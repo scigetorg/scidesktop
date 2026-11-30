@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
-# Julia LTS and KomaMRI at /opt/julia: the official Julia binary, a precompiled
+# Julia 1.13 and KomaMRI at /opt/julia: the official Julia binary, a precompiled
 # KomaMRI + IJulia environment at /opt/julia/env (matching day2/simulation/setup.jl's
-# Pkg.activate("/opt/julia/env")) and depot at /opt/julia/depot, the Julia 1.10
+# Pkg.activate("/opt/julia/env")) and depot at /opt/julia/depot, the Julia 1.13
 # Jupyter kernel, and a jupyter-server-proxy tile for KomaUI on port 9384.
 # Optional component; copied by mrseqdesktop.
 
@@ -51,7 +51,12 @@ RUN install -d -m 0755 /out/usr/local/bin /out/usr/local/share/jupyter/kernels /
     && ln -s /opt/julia/bin/julia /out/usr/local/bin/julia \
     && python3 -c 'import json, tomllib; m = tomllib.load(open("/opt/julia/env/Manifest.toml", "rb")); deps = m["deps"]; out = {"julia": m["julia_version"], **{k: deps[k][0]["version"] for k in ("IJulia", "KomaMRI", "KomaMRIBase", "KomaMRICore", "KomaMRIFiles", "KomaMRIPlots")}}; json.dump(out, open("/out/opt/scidesktop/manifest.d/julia.json", "w"))' \
     && cat /out/opt/scidesktop/manifest.d/julia.json \
-    && rm -rf /opt/julia/depot/logs \
+    # Drop Julia's own test suite and non-active package dev/docs/benchmark
+    # Manifest.toml files (only /opt/julia/env/Manifest.toml defines the active
+    # environment; package tarballs only use Project.toml / Artifacts.toml).
+    && rm -rf /opt/julia/depot/logs /opt/julia/dist/share/julia/test \
+    && find /opt/julia/dist /opt/julia/depot/packages \
+        -name 'Manifest.toml' -delete \
     && chmod -R a+rX,go-w /opt/julia /out
 
 FROM ${UBUNTU_IMAGE} AS rootfs
@@ -70,6 +75,6 @@ USER ${NB_UID}
 RUN julia --version \
     && julia -e 'import Pkg; Pkg.activate("/opt/julia/env"); Pkg.instantiate(); using Downloads, p7zip_jll, KomaMRI, KomaMRICore, KomaMRIFiles, KomaMRIFiles.MAT; sys = Scanner(); seq = PulseDesigner.EPI_example(); obj = brain_phantom2D()[1:50:end]; raw = simulate(obj, seq, sys); @assert length(raw.profiles) > 0; println("julia-komamri ok: ", VERSION, " KomaMRI=", pkgversion(KomaMRI), " profiles=", length(raw.profiles))' \
     && test -x /opt/julia/bin/julia \
-    && test -r /usr/local/share/jupyter/kernels/julia-1.10/kernel.json \
-    && grep -q '"/opt/julia/bin/julia"' /usr/local/share/jupyter/kernels/julia-1.10/kernel.json \
+    && test -r /usr/local/share/jupyter/kernels/julia-1.13/kernel.json \
+    && grep -q '"/opt/julia/bin/julia"' /usr/local/share/jupyter/kernels/julia-1.13/kernel.json \
     && test -r /opt/scidesktop/manifest.d/julia.json
