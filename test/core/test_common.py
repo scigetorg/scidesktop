@@ -1,0 +1,109 @@
+"""The notebook server and image hygiene, on every image.
+
+The full and the flavour checks both run these, on the shared session: the
+server answers and loads its extensions and settings, the shared folders stay
+traversable, and the image keeps its security baseline.
+"""
+import re
+
+import pytest
+from harness.probes import http, jupyter_pid_has_no_new_privs
+
+
+JUPYTER_AI_SERVER = re.compile(
+    r"(jupyter_ai_acp_client|jupyter_ai_persona_manager|jupyter_ai_router|jupyterlab_chat|jupyter_live_content) .*OK")
+
+# Run as root: no apt lists, no sudo or starter-suid, security packages above
+# their patched floors, and no SUID/SGID binary or file capability on /.
+HYGIENE_PY = r'''
+import errno, glob, importlib.metadata as im, os, re, stat
+assert not glob.glob("/var/lib/apt/lists/*_Packages*"), "leftover apt package lists"
+assert not os.path.exists("/usr/bin/sudo"), "sudo should not be installed"
+assert not os.path.exists("/opt/apptainer/libexec/apptainer/bin/starter-suid"), "starter-suid should not be installed"
+def ver(pkg, n=2):
+    nums = [int(m.group(0)) for m in re.finditer(r"\d+", im.version(pkg))]
+    return tuple(nums[:n])
+assert ver("PyJWT") >= (2, 10), im.version("PyJWT")
+assert ver("cryptography") >= (44, 0), im.version("cryptography")
+assert ver("tornado") >= (6, 5), im.version("tornado")
+assert ver("fastmcp", 3) >= (3, 4, 10), im.version("fastmcp")
+root_dev = os.stat("/").st_dev
+suid, caps = [], []
+def onerror(err):
+    if err.errno != errno.ENOENT:
+        raise err
+for root, dirs, files in os.walk("/", onerror=onerror):
+    kept = []
+    for d in dirs:
+        dp = os.path.join(root, d)
+        try:
+            st = os.lstat(dp)
+        except FileNotFoundError:
+            continue
+        if st.st_dev == root_dev and not stat.S_ISLNK(st.st_mode):
+            kept.append(d)
+    dirs[:] = kept
+    for f in files:
+        p = os.path.join(root, f)
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(st.st_mode) or st.st_dev != root_dev:
+            continue
+        if st.st_mode & (stat.S_ISUID | stat.S_ISGID):
+            suid.append(p)
+        try:
+            if "security.capability" in os.listxattr(p):
+                caps.append(p)
+        except OSError as exc:
+            if exc.errno not in (errno.ENOENT, errno.EOPNOTSUPP):
+                raise
+assert not suid, f"unexpected SUID/SGID binaries: {suid}"
+assert not caps, f"unexpected POSIX file capabilities: {caps}"
+'''
+
+
+@pytest.mark.ports("smoke.sh", "jupyter responds", "hidden files served (server settings loaded)")
+@pytest.mark.ports("flavour-smoke.sh", "jupyter responds", "hidden files served (server settings loaded)")
+def test_server_answers_with_its_settings(session):
+    assert session.exec("curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8888/api").returncode == 0
+    # The server settings are in effect: hidden files are served.
+    code, _ = http(session, "/api/contents/.bashrc?content=0")
+    assert code == "200"
+
+
+@pytest.mark.ports("smoke.sh", "JupyterLab's page loads the Jupyter AI chat extensions",
+                   "the notebook server loads the Jupyter AI extensions")
+@pytest.mark.ports("flavour-smoke.sh", "JupyterLab's page loads the Jupyter AI chat extensions",
+                   "the notebook server loads the Jupyter AI extensions")
+def test_jupyter_ai_extensions_load(session):
+    """Jupyter AI's chat is part of the page JupyterLab loads, in every image.
+    A persona appears in it for each coding agent an image has."""
+    # NOT TESTED: OPENING A JUPYTER AI CHAT AND ITS AGENT PERSONAS. THAT NEEDS A BROWSER.
+    _, page = http(session, "/lab")
+    missing = [name for name in ("jupyterlab-chat-extension", "@jupyter-ai/acp-client", "@jupyter-ai/persona-manager")
+               if f'"name": "{name}"' not in page]
+    assert not missing, f"/lab does not load {missing}"
+
+    run = session.sh("jupyter server extension list")
+    listing = run.stdout + run.stderr
+    loaded = [line for line in listing.splitlines() if JUPYTER_AI_SERVER.search(line)]
+    assert len(loaded) == 5, f"5 Jupyter AI server extensions OK, got:\n{listing}"
+
+
+@pytest.mark.ports("smoke.sh", "shared folders traversable")
+@pytest.mark.ports("flavour-smoke.sh", "shared folders traversable")
+def test_shared_folders_traversable(session):
+    """A linked layer once made /usr/local/share unreadable."""
+    folders = ["/usr/local/share", "/usr/local/bin", "/usr/local/etc", "/etc/profile.d", "/opt"]
+    closed = session.out(f'for d in {" ".join(folders)}; do [ -x "$d" ] || echo "$d"; done', login=False)
+    assert closed == ""
+
+
+@pytest.mark.ports("hygiene-check.sh", "image hygiene (no apt lists, zero SUID/SGID/file-caps, security package floors)",
+                   "Jupyter server runs with NoNewPrivs=1")
+def test_image_hygiene(session):
+    run = session.exec("/opt/conda/bin/python", "-c", HYGIENE_PY, user="root")
+    assert run.returncode == 0, f"image hygiene: {run.stdout}{run.stderr}"
+    assert jupyter_pid_has_no_new_privs(session)
