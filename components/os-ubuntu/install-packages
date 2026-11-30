@@ -34,6 +34,7 @@ grep -q "snapshot.ubuntu.com" "${sources}"
 
 ca_opt=(-o Acquire::https::CAInfo=/tmp/bootstrap-ca.crt)
 mapfile -t pkgs < <(sed -e 's/#.*//' "${HERE}"/packages/*.txt | tr -s '[:space:]' '\n' | sed '/^$/d')
+[ "${#pkgs[@]}" -gt 0 ] || { echo "install-packages: no packages found in ${HERE}/packages/*.txt" >&2; exit 1; }
 
 prefetch_tmp=""
 trap 'rm -rf "${prefetch_tmp}"' EXIT
@@ -43,96 +44,54 @@ trap 'rm -rf "${prefetch_tmp}"' EXIT
 # host and can take ~2h when snapshot.ubuntu.com has high per-request latency;
 # parallel HTTP/1.1 curl workers avoid both HTTP/1.1 pipelining and HTTP/2
 # single-connection 503 poisoning. Every prefetched file is verified against
-# the SHA-256 hash in APT's GPG-signed Packages indexes before it is moved into
-# /var/cache/apt/archives/; any skipped or failed package falls through to
-# apt-retry --download-only below.
+# the SHA-256 hash emitted by apt-get --print-uris (-o Acquire::ForceHash=SHA256)
+# before it is moved into /var/cache/apt/archives/. Setup errors (--print-uris)
+# fail fast; per-package download or checksum failures fall through to
+# apt-retry --download-only below (which also validates all cached archives).
 prefetch_packages() {
     local jobs="${APT_PREFETCH_JOBS:-8}"
     local budget="${APT_PREFETCH_MAX_SECONDS:-3600}"
     local prefix="https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}/"
-    local uri_file pfiles=() total=0
+    local uri_file nul_file worker total=0
+    local line url file _size hash _rest sha
 
     mkdir -p /var/cache/apt/archives/partial
+    # Clean any stale staging directory left behind by a prior SIGKILL.
+    rm -rf /var/cache/apt/archives/partial/prefetch.*
     prefetch_tmp="$(mktemp -d /var/cache/apt/archives/partial/prefetch.XXXXXX)"
     mkdir -p "${prefetch_tmp}/empty-archives/partial"
     uri_file="${prefetch_tmp}/uris.txt"
+    nul_file="${prefetch_tmp}/work.nul"
 
     # Point Dir::Cache::Archives at an empty dir so --print-uris lists every
-    # package (allowing worker.sh to SHA-256-verify any pre-existing cached .deb
-    # and skip valid hits without downloading).
-    apt-get "${ca_opt[@]}" -o "Dir::Cache::Archives=${prefetch_tmp}/empty-archives" \
+    # package and its SHA-256 (allowing worker.sh to verify cached hits and
+    # skip valid files without downloading).
+    apt-get "${ca_opt[@]}" \
+        -o Acquire::ForceHash=SHA256 \
+        -o "Dir::Cache::Archives=${prefetch_tmp}/empty-archives" \
         install --yes --no-install-recommends --print-uris "$@" > "${uri_file}"
-    mapfile -t pfiles < <(apt-get indextargets "Created-By: Packages" --format '$(FILENAME)')
-    if [ "${#pfiles[@]}" -eq 0 ]; then
-        rm -rf "${prefetch_tmp}"
-        prefetch_tmp=""
-        return 0
-    fi
 
-    local work_file="${prefetch_tmp}/work.tsv"
-    /usr/lib/apt/apt-helper cat-file "${pfiles[@]}" | awk -v uri_file="${uri_file}" -v prefix="${prefix}" '
-function hexval(c) { return index("0123456789abcdef", tolower(c)) - 1 }
-function urldecode(s,    out, i, h1, h2) {
-    out = ""
-    for (i = 1; i <= length(s); i++) {
-        if (substr(s, i, 1) == "%" && i + 2 <= length(s)) {
-            h1 = hexval(substr(s, i + 1, 1))
-            h2 = hexval(substr(s, i + 2, 1))
-            if (h1 >= 0 && h2 >= 0) {
-                out = out sprintf("%c", h1 * 16 + h2)
-                i += 2
-                continue
-            }
-        }
-        out = out substr(s, i, 1)
-    }
-    return out
-}
-function record(    k) {
-    if (fn != "" && sz != "" && md5 != "" && sha != "") {
-        k = fn SUBSEP sz SUBSEP md5
-        if (k in map && map[k] != sha) map[k] = ""
-        else map[k] = sha
-    }
-    fn = sz = md5 = sha = ""
-}
-/^Package: /  { record() }
-/^Filename: / { fn = $2 }
-/^Size: /     { sz = $2 }
-/^MD5sum: /   { md5 = tolower($2) }
-/^SHA256: /   { sha = tolower($2) }
-/^$/          { record() }
-END {
-    record()
-    while ((getline line < uri_file) > 0) {
-        if (substr(line, 1, 5) != "\047http") continue
-        n = split(line, f, /[ \t]+/)
-        if (n < 4) continue
-        url = f[1]
-        if (substr(url, 1, 1) == "\047") url = substr(url, 2)
-        if (substr(url, length(url), 1) == "\047") url = substr(url, 1, length(url) - 1)
-        if (index(url, prefix) != 1) continue
-        file = f[2]
-        sz = f[3]
-        h = f[4]
-        sha = ""
-        if (index(h, "SHA256:") == 1) {
-            sha = tolower(substr(h, 8))
-        } else if (index(h, "MD5Sum:") == 1) {
-            md5 = tolower(substr(h, 8))
-            rel = urldecode(substr(url, length(prefix) + 1))
-            sha = map[rel SUBSEP sz SUBSEP md5]
-        }
-        if (sha ~ /^[0-9a-f]{64}$/ && file != "" && file != "." && file != ".." && index(file, "/") == 0) {
-            printf "%s\t%s\t%s\n", url, file, sha
-        }
-    }
-}
-' > "${work_file}"
+    : > "${nul_file}"
+    while IFS= read -r line; do
+        case "${line}" in
+            "'https://"*) ;;
+            *) continue ;;
+        esac
+        read -r url file _size hash _rest <<< "${line}"
+        url="${url#\'}"
+        url="${url%\'}"
+        [[ "${url}" == "${prefix}"* ]] || continue
+        [[ -n "${file}" && "${file}" != "." && "${file}" != ".." && "${file}" != */* ]] || continue
+        [[ "${hash}" == SHA256:* ]] || continue
+        sha="${hash#SHA256:}"
+        sha="${sha,,}"
+        [[ "${sha}" =~ ^[0-9a-f]{64}$ ]] || continue
+        printf '%s\0%s\0%s\0' "${url}" "${file}" "${sha}" >> "${nul_file}"
+        total=$((total + 1))
+    done < "${uri_file}"
 
-    total="$(wc -l < "${work_file}")"
     if [ "${total}" -gt 0 ]; then
-        local worker="${prefetch_tmp}/worker.sh"
+        worker="${prefetch_tmp}/worker.sh"
         cat > "${worker}" <<'EOF'
 #!/bin/bash
 set -euo pipefail
@@ -148,7 +107,7 @@ if [ -f "${dest}" ]; then
     rm -f "${dest}"
 fi
 part="${tmp}/${file}"
-if curl -fsSL --http1.1 \
+if curl -fsSL --http1.1 --proto '=https' \
     --connect-timeout 30 --speed-limit 1024 --speed-time 60 --max-time 300 \
     --retry 5 --retry-delay 3 --retry-all-errors \
     -o "${part}" "${url}"; then
@@ -164,10 +123,6 @@ else
     rm -f "${part}"
 fi
 EOF
-        local nul_file="${prefetch_tmp}/work.nul"
-        while IFS=$'\t' read -r url file sha; do
-            printf '%s\0%s\0%s\0' "${url}" "${file}" "${sha}"
-        done < "${work_file}" > "${nul_file}"
         echo "apt-prefetch: prefetching up to ${total} packages (${jobs} parallel HTTP/1.1 workers)"
         timeout -k 10 "${budget}" xargs -0 -r -n 3 -P "${jobs}" bash "${worker}" "${prefetch_tmp}" < "${nul_file}" \
             || echo "apt-prefetch: finished with non-zero status; leaving any remaining packages for apt-get" >&2

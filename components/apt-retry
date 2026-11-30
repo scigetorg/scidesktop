@@ -3,11 +3,17 @@
 # Never wrap dpkg/install mutations with this helper; download first, then run
 # the package transaction once.
 #
+# When --download-only (or -d) is passed, pre-existing cached .deb files in
+# /var/cache/apt/archives/ are verified against APT's GPG-signed SHA-256 hashes
+# before downloading, and any unverified or corrupted file is evicted so APT's
+# size-only cache check cannot reuse a bad archive.
+#
 #   apt-retry <apt-get-args...>
 #
 # Environment:
 #   APT_RETRY_MAX_ATTEMPTS  maximum attempts (default: 6)
-#   APT_RETRY_MAX_SECONDS   wall-clock budget across attempts (default: 3600)
+#   APT_RETRY_MAX_SECONDS   wall-clock budget across attempts (default: 3600;
+#                           timeout adds a 10s SIGKILL grace after SIGTERM)
 #   APT_RETRY_DELAY_STEP    backoff increment in seconds (default: 15)
 set -euo pipefail
 
@@ -17,6 +23,48 @@ delay_step="${APT_RETRY_DELAY_STEP:-15}"
 deadline=$((SECONDS + max_seconds))
 attempt=1
 delay="${delay_step}"
+
+empty_archives=""
+trap 'rm -rf "${empty_archives}"' EXIT
+
+verify_cached_archives() {
+    empty_archives="$(mktemp -d)"
+    mkdir -p "${empty_archives}/partial"
+    local uris
+    uris="$(apt-get -o Acquire::ForceHash=SHA256 -o "Dir::Cache::Archives=${empty_archives}" --print-uris "$@")"
+    rm -rf "${empty_archives}"
+    empty_archives=""
+
+    local line _url file _size hash _rest sha dest
+    while IFS= read -r line; do
+        case "${line}" in
+            "'http://"*|"'https://"*) ;;
+            *) continue ;;
+        esac
+        read -r _url file _size hash _rest <<< "${line}"
+        if [ -z "${file}" ] || [ "${file}" = "." ] || [ "${file}" = ".." ] || [[ "${file}" == */* ]]; then
+            continue
+        fi
+        dest="/var/cache/apt/archives/${file}"
+        [ -f "${dest}" ] || continue
+        if [[ "${hash}" == SHA256:* ]]; then
+            sha="${hash#SHA256:}"
+            sha="${sha,,}"
+            if [[ "${sha}" =~ ^[0-9a-f]{64}$ ]] && printf '%s  %s\n' "${sha}" "${dest}" | sha256sum -c - >/dev/null 2>&1; then
+                continue
+            fi
+        fi
+        echo "apt-retry: evicting unverified or corrupt cached archive ${file}" >&2
+        rm -f "${dest}"
+    done <<< "${uris}"
+}
+
+for arg in "$@"; do
+    if [ "${arg}" = "--download-only" ] || [ "${arg}" = "-d" ]; then
+        verify_cached_archives "$@"
+        break
+    fi
+done
 
 while true; do
     remaining=$((deadline - SECONDS))

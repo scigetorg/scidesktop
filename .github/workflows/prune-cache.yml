@@ -19,21 +19,87 @@ on:
     # req/hr rate limit and GitHub's REST mutation pacing guidance.
     - cron: '23 5,17 * * *'
 
-permissions:
-  packages: write
+permissions: {}
 
-# Shared with main runs of image.yml so cache pruning and main BuildKit cache
-# exports never run concurrently (preventing re-tag races during deletion).
+# Workflow-level lock prevents overlapping prune runs without entering
+# scidesktop-main-cache until preflight confirms no main Image run is active
+# or pending (so a scheduled prune can never evict a pending main publish).
 concurrency:
-  group: scidesktop-main-cache
+  group: prune-cache
   cancel-in-progress: false
 
 jobs:
-  prune:
-    name: Prune untagged scidesktop-cache versions
+  preflight:
+    name: Check for active main Image runs
     if: github.repository == 'scigetorg/scidesktop'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      should_prune: ${{ steps.check.outputs.should_prune }}
+
+    steps:
+      - name: Skip mutating prune while main Image runs are active or queued
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          if [ "${DRY_RUN}" = "true" ]; then
+            echo "DRY_RUN=true: read-only run does not contend with main cache exports."
+            echo "should_prune=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          repo = os.environ["REPO"]
+          active_states = {"in_progress", "queued", "waiting", "requested", "pending"}
+          proc = subprocess.run(
+              ["gh", "api", f"/repos/{repo}/actions/workflows/image.yml/runs?branch=main&per_page=20"],
+              capture_output=True,
+              text=True,
+          )
+          if proc.returncode != 0:
+              print(
+                  f"::warning::Failed to inspect active main Image runs; skipping prune safely.\n{proc.stderr}",
+                  file=sys.stderr,
+              )
+              should_prune = "false"
+          else:
+              runs = json.loads(proc.stdout or "{}").get("workflow_runs") or []
+              active = [r for r in runs if r.get("status") in active_states]
+              if active:
+                  summary = ", ".join(f"#{r.get('id')} ({r.get('status')})" for r in active)
+                  print(f"Skipping cache prune because main Image run(s) are active/pending: {summary}")
+                  should_prune = "false"
+              else:
+                  print("No active or pending main Image runs; proceeding to prune.")
+                  should_prune = "true"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"should_prune={should_prune}\n")
+          PY
+
+  prune:
+    name: Prune untagged scidesktop-cache versions
+    needs: preflight
+    if: github.repository == 'scigetorg/scidesktop' && needs.preflight.outputs.should_prune == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      packages: write
+    # Shared with main runs of image.yml for mutating prunes only (entered only
+    # after preflight sees no active/pending main run), so cache exports that
+    # start during pruning queue cleanly behind prune instead of racing DELETE.
+    concurrency:
+      group: ${{ inputs.dry_run && 'prune-cache-dry-run' || 'scidesktop-main-cache' }}
+      cancel-in-progress: false
 
     steps:
       - name: Delete stale untagged cache manifests
@@ -194,7 +260,7 @@ jobs:
               if res.returncode == 0:
                   deleted += 1
               elif "HTTP 404" in res.stderr:
-                  continue
+                  pass
               elif is_rate_limited(res.stderr):
                   print(
                       f"::warning::Hit GitHub API rate limit after deleting {deleted} version(s); "
@@ -216,7 +282,8 @@ jobs:
                       file=sys.stderr,
                   )
                   failed += 1
-              # Follow GitHub's 1-second pacing guidance between mutating REST calls.
+              # Follow GitHub's 1-second pacing guidance between mutating REST calls
+              # (including 404 responses on already-deleted versions).
               time.sleep(1.0)
 
           print(
