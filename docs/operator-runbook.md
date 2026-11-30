@@ -31,10 +31,11 @@ CI writes BuildKit layer caches on `main` pushes to
 private by default: after the first `main` push creates `scidesktop-cache`,
 an org admin should set its visibility to **Public** and grant the
 `scigetorg/scidesktop` repository **Admin** access under Package Settings
--> Manage Actions access (so fork pull requests and local developers can read
-the cache anonymously, `main` builds can write tags, and
-`.github/workflows/prune-cache.yml` can delete stale untagged cache manifests
-older than 14 days).
+-> Manage Actions access. **Public** visibility lets fork pull requests and
+local developers read the cache anonymously; **Write** is enough for `main`
+builds to push cache tags, while **Admin** is required for
+`.github/workflows/prune-cache.yml` to delete stale untagged cache manifests
+created more than 14 days ago.
 
 ## Platform requirements
 

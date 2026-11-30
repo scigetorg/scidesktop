@@ -5,18 +5,21 @@ on:
   workflow_dispatch:
     inputs:
       retention_days:
-        description: Delete untagged scidesktop-cache versions older than this many days
+        description: Delete untagged scidesktop-cache versions created more than this many days ago (1-3650)
         type: string
         default: '14'
       dry_run:
-        description: List versions that would be deleted without deleting them
+        description: List candidate versions (id, digest, created_at) without deleting them
         type: boolean
         default: false
   schedule:
-    - cron: '23 5 * * 0'
+    # Twice daily with a bounded per-run batch (MAX_DELETES=400, <= ~820 API
+    # calls/run) so pruning keeps up with ~430 new untagged cache versions/day
+    # while staying within GITHUB_TOKEN's 1,000 req/hr rate limit.
+    - cron: '23 5,17 * * *'
 
 permissions:
-  contents: read
+  actions: read
   packages: write
 
 concurrency:
@@ -26,6 +29,7 @@ concurrency:
 jobs:
   prune:
     name: Prune untagged scidesktop-cache versions
+    if: github.repository == 'scigetorg/scidesktop'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -34,9 +38,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.repository }}
           PACKAGE: scidesktop-cache
           RETENTION_DAYS: ${{ inputs.retention_days || '14' }}
           DRY_RUN: ${{ inputs.dry_run || false }}
+          MAX_DELETES: '400'
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -45,16 +51,49 @@ jobs:
           import os
           import subprocess
           import sys
+          import time
 
           owner = os.environ["OWNER"]
+          repo = os.environ["REPO"]
           package = os.environ["PACKAGE"]
           dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+          max_deletes = int(os.environ.get("MAX_DELETES", "400"))
+
           try:
               retention_days = int(os.environ["RETENTION_DAYS"])
           except ValueError:
               sys.exit(f"Invalid retention_days: {os.environ['RETENTION_DAYS']!r}")
-          if retention_days < 1:
-              sys.exit(f"retention_days must be >= 1 (got {retention_days})")
+          if not (1 <= retention_days <= 3650):
+              sys.exit(f"retention_days must be between 1 and 3650 (got {retention_days})")
+
+          def is_rate_limited(stderr: str) -> bool:
+              low = stderr.lower()
+              return (
+                  "http 429" in low
+                  or "rate limit" in low
+                  or "secondary rate" in low
+                  or "abuse detection" in low
+              )
+
+          # Serialize against active main image builds so pruning cannot race with
+          # a BuildKit cache export that re-tags an existing digest.
+          if not dry_run:
+              for status in ("in_progress", "queued"):
+                  check = subprocess.run(
+                      ["gh", "api", f"/repos/{repo}/actions/workflows/image.yml/runs?branch=main&status={status}&per_page=1"],
+                      capture_output=True,
+                      text=True,
+                  )
+                  if check.returncode != 0:
+                      if is_rate_limited(check.stderr):
+                          print(f"::warning::Rate-limited while checking active main builds; will retry on next run.\n{check.stderr}", file=sys.stderr)
+                          sys.exit(0)
+                      sys.exit(f"Failed to check active image.yml runs ({status}):\n{check.stderr}")
+                  active_runs = json.loads(check.stdout or "{}").get("workflow_runs") or []
+                  if active_runs:
+                      run_id = active_runs[0].get("id")
+                      print(f"::notice::Skipping cache prune while main image.yml run {run_id} is {status}; next scheduled run will prune.")
+                      sys.exit(0)
 
           cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=retention_days)
           endpoint = f"/orgs/{owner}/packages/container/{package}/versions"
@@ -65,6 +104,9 @@ jobs:
               text=True,
           )
           if proc.returncode != 0:
+              if is_rate_limited(proc.stderr):
+                  print(f"::warning::Rate-limited while listing {package} versions; will retry on next run.\n{proc.stderr}", file=sys.stderr)
+                  sys.exit(0)
               sys.exit(f"Failed to list {package} versions:\n{proc.stderr}")
 
           pages = json.loads(proc.stdout or "[]")
@@ -74,28 +116,70 @@ jobs:
           kept_recent = 0
           stale = []
           for v in versions:
-              tags = ((v.get("metadata") or {}).get("container") or {}).get("tags") or []
-              if tags:
+              container_meta = (v.get("metadata") or {}).get("container")
+              tags = container_meta.get("tags") if isinstance(container_meta, dict) else None
+              # Require an explicitly empty tag list; never delete if metadata is missing.
+              if not isinstance(tags, list) or len(tags) > 0:
                   tagged += 1
                   continue
-              ts_raw = v.get("updated_at") or v.get("created_at") or ""
+              # On GHCR updated_at == created_at, so retention is age since push.
+              ts_raw = v.get("created_at") or ""
+              if not ts_raw:
+                  continue
               ts = dt.datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
               if ts < cutoff:
-                  stale.append((v["id"], ts_raw))
+                  stale.append((v["id"], v.get("name") or "", ts_raw))
               else:
                   kept_recent += 1
 
+          # Oldest first so a bounded batch always clears the oldest backlog.
+          stale.sort(key=lambda item: item[2])
+          batch = stale[:max_deletes]
+
           print(
               f"{package}: {len(versions)} total ({tagged} tagged, "
-              f"{kept_recent} untagged newer than {retention_days}d, "
-              f"{len(stale)} untagged older than {retention_days}d)"
+              f"{kept_recent} untagged created within {retention_days}d, "
+              f"{len(stale)} untagged created >{retention_days}d ago; "
+              f"processing {len(batch)} this run)"
           )
           if dry_run:
-              print(f"DRY_RUN=true: would delete {len(stale)} version(s)")
+              for vid, digest, ts_raw in batch:
+                  print(f"  candidate id={vid} digest={digest} created_at={ts_raw}")
+              print(f"DRY_RUN=true: would delete {len(batch)} of {len(stale)} stale version(s)")
               sys.exit(0)
 
           deleted = 0
-          for vid, ts_raw in stale:
+          skipped_retagged = 0
+          failed = 0
+          for vid, digest, ts_raw in batch:
+              # Re-read the version immediately before deleting so a concurrent
+              # cache push that re-tagged this digest is never deleted.
+              recheck = subprocess.run(
+                  ["gh", "api", f"{endpoint}/{vid}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if recheck.returncode != 0:
+                  if "HTTP 404" in recheck.stderr:
+                      continue
+                  if is_rate_limited(recheck.stderr):
+                      print(
+                          f"::warning::Hit GitHub API rate limit after deleting {deleted} version(s); "
+                          f"stopping cleanly so the next scheduled run continues.",
+                          file=sys.stderr,
+                      )
+                      sys.exit(0)
+                  print(f"::warning::Failed to re-read version {vid} ({digest}, {ts_raw}): {recheck.stderr.strip()}", file=sys.stderr)
+                  failed += 1
+                  continue
+
+              fresh = json.loads(recheck.stdout or "{}")
+              fresh_meta = (fresh.get("metadata") or {}).get("container")
+              fresh_tags = fresh_meta.get("tags") if isinstance(fresh_meta, dict) else None
+              if not isinstance(fresh_tags, list) or len(fresh_tags) > 0:
+                  skipped_retagged += 1
+                  continue
+
               res = subprocess.run(
                   ["gh", "api", "-X", "DELETE", f"{endpoint}/{vid}"],
                   capture_output=True,
@@ -105,6 +189,13 @@ jobs:
                   deleted += 1
               elif "HTTP 404" in res.stderr:
                   continue
+              elif is_rate_limited(res.stderr):
+                  print(
+                      f"::warning::Hit GitHub API rate limit after deleting {deleted} version(s); "
+                      f"stopping cleanly so the next scheduled run continues.",
+                      file=sys.stderr,
+                  )
+                  sys.exit(0)
               elif "HTTP 403" in res.stderr or "Resource not accessible by integration" in res.stderr:
                   print(
                       f"::error::Cannot delete {package} version {vid}: grant this repository "
@@ -114,7 +205,17 @@ jobs:
                   )
                   sys.exit(1)
               else:
-                  sys.exit(f"Failed to delete version {vid} ({ts_raw}):\n{res.stderr}")
+                  print(
+                      f"::warning::Failed to delete version {vid} ({digest}, {ts_raw}): {res.stderr.strip()}",
+                      file=sys.stderr,
+                  )
+                  failed += 1
+              time.sleep(0.5)
 
-          print(f"Deleted {deleted} stale untagged version(s) from {package}.")
+          print(
+              f"Deleted {deleted} stale untagged version(s) from {package} "
+              f"(skipped_retagged={skipped_retagged}, failed={failed}, remaining={max(0, len(stale) - len(batch))})."
+          )
+          if failed > 0 and (deleted == 0 or failed > max(5, len(batch) // 20)):
+              sys.exit(f"Too many delete failures ({failed}/{len(batch)})")
           PY

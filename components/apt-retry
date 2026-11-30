@@ -1,0 +1,42 @@
+#!/bin/bash
+# Bounded retry wrapper for apt-get network operations (update / --download-only).
+# Never wrap dpkg/install mutations with this helper; download first, then run
+# the package transaction once.
+#
+#   apt-retry <apt-get-args...>
+#
+# Environment:
+#   APT_RETRY_MAX_ATTEMPTS  maximum attempts (default: 6)
+#   APT_RETRY_MAX_SECONDS   wall-clock budget across attempts (default: 1200)
+#   APT_RETRY_DELAY_STEP    backoff increment in seconds (default: 15)
+set -euo pipefail
+
+max_attempts="${APT_RETRY_MAX_ATTEMPTS:-6}"
+max_seconds="${APT_RETRY_MAX_SECONDS:-1200}"
+delay_step="${APT_RETRY_DELAY_STEP:-15}"
+deadline=$((SECONDS + max_seconds))
+attempt=1
+delay="${delay_step}"
+
+while true; do
+    if apt-get "$@"; then
+        exit 0
+    fi
+    if [ "${attempt}" -ge "${max_attempts}" ]; then
+        echo "apt-retry: failed after ${attempt} attempts: apt-get $*" >&2
+        exit 1
+    fi
+    remaining=$((deadline - SECONDS))
+    if [ "${remaining}" -le 0 ]; then
+        echo "apt-retry: exceeded ${max_seconds}s budget after ${attempt} attempt(s): apt-get $*" >&2
+        exit 1
+    fi
+    sleep_for="${delay}"
+    if [ "${sleep_for}" -gt "${remaining}" ]; then
+        sleep_for="${remaining}"
+    fi
+    echo "apt-retry: attempt ${attempt}/${max_attempts} failed; retrying in ${sleep_for}s..." >&2
+    sleep "${sleep_for}"
+    attempt=$((attempt + 1))
+    delay=$((delay + delay_step))
+done

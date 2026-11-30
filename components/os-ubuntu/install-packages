@@ -1,0 +1,45 @@
+#!/bin/bash
+# Layer 1 of the OS build: pins apt to the dated Ubuntu archive snapshot and
+# installs the packages listed in packages/*.txt. Kept separate from CVMFS
+# (`install-cvmfs`) and user/shell setup (`configure`) so non-package edits do
+# not re-download packages from snapshot.ubuntu.com.
+set -euo pipefail
+HERE=/tmp/os-ubuntu
+: "${APT_SNAPSHOT:?}" "${TARGETARCH:?}"
+# Fail early on an unsupported architecture before downloading anything.
+target-arch deb >/dev/null
+
+# Runtime apt retry setting.
+echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
+# Build-only snapshot tuning (removed in the final `os` stage so users' runtime
+# apt against the live archive keeps default pipelining/timeouts).
+cat > /etc/apt/apt.conf.d/79-build-snapshot <<'EOF'
+Acquire::http::Pipeline-Depth "0";
+Acquire::https::Pipeline-Depth "0";
+Acquire::http::Timeout "60";
+Acquire::https::Timeout "60";
+EOF
+# The build caches /var/cache/apt; the image's docker-clean hook would empty it.
+rm -f /etc/apt/apt.conf.d/docker-clean
+
+# Packages come from a dated snapshot. The live sources are kept beside it and
+# restored by the Dockerfile's runtime "os" stage, so apt at runtime sees the
+# live archive.
+sources=/etc/apt/sources.list.d/ubuntu.sources
+cp "${sources}" "${sources}.live"
+# The snapshot service has every architecture under /ubuntu, including the
+# ones the live archive serves from ports.ubuntu.com/ubuntu-ports.
+sed -i -E "s#^URIs: https?://((archive|security)\.ubuntu\.com/ubuntu|ports\.ubuntu\.com/ubuntu-ports)/?#URIs: https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}#" "${sources}"
+grep -q "snapshot.ubuntu.com" "${sources}"
+
+ca_opt=(-o Acquire::https::CAInfo=/tmp/bootstrap-ca.crt)
+mapfile -t pkgs < <(sed -e 's/#.*//' "${HERE}"/packages/*.txt | tr -s '[:space:]' '\n' | sed '/^$/d')
+
+# Retry only network operations (index update and --download-only) so already
+# completed .deb downloads in /var/cache/apt/archives are reused across retries,
+# then run each dpkg transaction once.
+apt-retry "${ca_opt[@]}" update -o APT::Update::Error-Mode=any
+apt-retry "${ca_opt[@]}" upgrade --yes --download-only
+apt-get "${ca_opt[@]}" upgrade --yes
+apt-retry "${ca_opt[@]}" install --yes --no-install-recommends --download-only "${pkgs[@]}"
+apt-get "${ca_opt[@]}" install --yes --no-install-recommends "${pkgs[@]}"
