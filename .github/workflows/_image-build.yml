@@ -121,8 +121,9 @@ jobs:
 
       # Build every component's test stage and the base image first, push
       # deduplicated layers to the runner-local registry (without default
-      # provenance attestation indexes), pull scidesktop once into dockerd,
-      # then bake all domain images together and pull their deltas in parallel.
+      # provenance attestation indexes), then bake all domain images together.
+      # Runs that push candidates pull the images into dockerd for the push:
+      # scidesktop once, then the domain images' deltas in parallel.
       # Only main runs (inputs.write-cache=true) write GHCR registry cache tags,
       # with separate export modes so `test` writes only `*-test-<arch>` tags
       # and `scidesktop` writes only component + `scidesktop-<arch>` tags.
@@ -130,6 +131,7 @@ jobs:
         env:
           PLATFORM: linux/${{ matrix.arch }}
           WRITE_CACHE: ${{ inputs.write-cache }}
+          PUSH_CANDIDATES: ${{ inputs.push-candidates }}
           BUILDX_NO_DEFAULT_ATTESTATIONS: '1'
         run: |
           # The build's own exit status, not tee's.
@@ -187,10 +189,12 @@ jobs:
           run_bake "${base_cache_mode}" scidesktop
           echo "Timing: bake scidesktop -> local registry = $((SECONDS - t0))s"
 
-          t0=$SECONDS
-          docker pull --quiet "${LOCAL_REGISTRY}/scidesktop:ci"
-          docker tag "${LOCAL_REGISTRY}/scidesktop:ci" scidesktop:ci
-          echo "Timing: pull scidesktop -> dockerd = $((SECONDS - t0))s"
+          if [ "${PUSH_CANDIDATES}" = true ]; then
+              t0=$SECONDS
+              docker pull --quiet "${LOCAL_REGISTRY}/scidesktop:ci"
+              docker tag "${LOCAL_REGISTRY}/scidesktop:ci" scidesktop:ci
+              echo "Timing: pull scidesktop -> dockerd = $((SECONDS - t0))s"
+          fi
 
           domain_images=()
           for dockerfile in images/*/Dockerfile; do
@@ -207,7 +211,9 @@ jobs:
               # needs cache-from for base components too.
               run_bake read-cache "${domain_images[@]}"
               echo "Timing: bake ${#domain_images[@]} domain images -> local registry = $((SECONDS - t0))s"
+          fi
 
+          if [ "${#domain_images[@]}" -gt 0 ] && [ "${PUSH_CANDIDATES}" = true ]; then
               t0=$SECONDS
               max_pull_workers=2
               pull_log_dir="$(mktemp -d)"
