@@ -31,9 +31,16 @@ def terminal(ref):
         s.remove()
 
 
+def terminal_run(s, script):
+    """The script in a login shell: its exit status and what a terminal shows,
+    stdout and stderr together (the login shell's own stderr after it),
+    stripped."""
+    run = s.sh(f"{{\n{script}\n}} 2>&1")
+    return run.returncode, (run.stdout + run.stderr).strip()
+
+
 def run(s, script):
-    """What a terminal shows: stdout and stderr together, stripped."""
-    return s.sh(f"{{\n{script}\n}} 2>&1").stdout.strip()
+    return terminal_run(s, script)[1]
 
 
 @pytest.mark.ports("scigethelpers-cli-smoke.sh", "scigethelpers --help lists the commands")
@@ -61,8 +68,8 @@ def test_command_answers(terminal, command, expected):
 
 @pytest.mark.ports("scigethelpers-cli-smoke.sh", "scigethelpers check t3 skips before T3 Code is started")
 def test_check_t3_skips_before_t3_starts(terminal):
-    out = run(terminal, "scigethelpers check t3")
-    assert any(line.startswith("[SKIP] t3 ") for line in out.splitlines()), out
+    code, out = terminal_run(terminal, "scigethelpers check t3")
+    assert code == 0 and any(line.startswith("[SKIP] t3 ") for line in out.splitlines()), f"exit {code}:\n{out}"
 
 
 @pytest.mark.ports("scigethelpers-cli-smoke.sh",

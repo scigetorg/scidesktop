@@ -27,9 +27,10 @@ def test_faker_libraries(session):
     """libvglfaker-opencl.so only on amd64. The image's architecture is the one buildx built."""
     arch = docker("image", "inspect", "-f", "{{.Architecture}}", session.ref).stdout.strip()
     libs = FAKERS + (["libvglfaker-opencl.so"] if arch == "amd64" else [])
-    missing = session.sh(f'for lib in {" ".join(libs)}; do test -r "/usr/lib/${{lib}}" || echo "${{lib}}"; done',
-                         login=False).stdout.split()
-    assert not missing, f"not readable in /usr/lib: {missing}"
+    run = session.sh(f'for lib in {" ".join(libs)}; do test -r "/usr/lib/${{lib}}" || echo "${{lib}}"; done',
+                     login=False)
+    assert run.returncode == 0 and not run.stdout.split(), \
+        f"not readable in /usr/lib (exit {run.returncode}): {run.stdout.split()} {run.stderr.strip()}"
 
 
 @pytest.mark.ports("virtualgl-smoke.sh", "VirtualGL libraries and glxspheres64 resolve all shared libs")
