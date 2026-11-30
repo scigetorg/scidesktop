@@ -11,8 +11,10 @@ on:
 permissions:
   contents: read
 
+# Main runs share a concurrency group with prune-cache.yml so BuildKit cache
+# exports and stale-manifest pruning never run concurrently.
 concurrency:
-  group: image-${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.ref == 'refs/heads/main' && 'scidesktop-main-cache' || format('image-{0}-{1}', github.workflow, github.ref) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:

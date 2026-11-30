@@ -13,17 +13,19 @@ on:
         type: boolean
         default: false
   schedule:
-    # Twice daily with a bounded per-run batch (MAX_DELETES=400, <= ~820 API
-    # calls/run) so pruning keeps up with ~430 new untagged cache versions/day
-    # while staying within GITHUB_TOKEN's 1,000 req/hr rate limit.
+    # Twice daily with a bounded API-call budget (MAX_API_CALLS=850, <= 350
+    # deletions/run with 1s mutation pacing) so pruning keeps up with ~430 new
+    # untagged cache versions/day while staying within GITHUB_TOKEN's 1,000
+    # req/hr rate limit and GitHub's REST mutation pacing guidance.
     - cron: '23 5,17 * * *'
 
 permissions:
-  actions: read
   packages: write
 
+# Shared with main runs of image.yml so cache pruning and main BuildKit cache
+# exports never run concurrently (preventing re-tag races during deletion).
 concurrency:
-  group: prune-cache
+  group: scidesktop-main-cache
   cancel-in-progress: false
 
 jobs:
@@ -38,11 +40,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OWNER: ${{ github.repository_owner }}
-          REPO: ${{ github.repository }}
           PACKAGE: scidesktop-cache
           RETENTION_DAYS: ${{ inputs.retention_days || '14' }}
           DRY_RUN: ${{ inputs.dry_run || false }}
-          MAX_DELETES: '400'
+          MAX_DELETES: '350'
+          MAX_LIST_PAGES: '100'
+          MAX_API_CALLS: '850'
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -54,10 +57,11 @@ jobs:
           import time
 
           owner = os.environ["OWNER"]
-          repo = os.environ["REPO"]
           package = os.environ["PACKAGE"]
           dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
-          max_deletes = int(os.environ.get("MAX_DELETES", "400"))
+          max_deletes = int(os.environ.get("MAX_DELETES", "350"))
+          max_list_pages = int(os.environ.get("MAX_LIST_PAGES", "100"))
+          max_api_calls = int(os.environ.get("MAX_API_CALLS", "850"))
 
           try:
               retention_days = int(os.environ["RETENTION_DAYS"])
@@ -75,42 +79,39 @@ jobs:
                   or "abuse detection" in low
               )
 
-          # Serialize against active main image builds so pruning cannot race with
-          # a BuildKit cache export that re-tags an existing digest.
-          if not dry_run:
-              for status in ("in_progress", "queued"):
-                  check = subprocess.run(
-                      ["gh", "api", f"/repos/{repo}/actions/workflows/image.yml/runs?branch=main&status={status}&per_page=1"],
-                      capture_output=True,
-                      text=True,
-                  )
-                  if check.returncode != 0:
-                      if is_rate_limited(check.stderr):
-                          print(f"::warning::Rate-limited while checking active main builds; will retry on next run.\n{check.stderr}", file=sys.stderr)
-                          sys.exit(0)
-                      sys.exit(f"Failed to check active image.yml runs ({status}):\n{check.stderr}")
-                  active_runs = json.loads(check.stdout or "{}").get("workflow_runs") or []
-                  if active_runs:
-                      run_id = active_runs[0].get("id")
-                      print(f"::notice::Skipping cache prune while main image.yml run {run_id} is {status}; next scheduled run will prune.")
-                      sys.exit(0)
-
           cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=retention_days)
           endpoint = f"/orgs/{owner}/packages/container/{package}/versions"
 
-          proc = subprocess.run(
-              ["gh", "api", "--paginate", "--slurp", f"{endpoint}?per_page=100"],
-              capture_output=True,
-              text=True,
-          )
-          if proc.returncode != 0:
-              if is_rate_limited(proc.stderr):
-                  print(f"::warning::Rate-limited while listing {package} versions; will retry on next run.\n{proc.stderr}", file=sys.stderr)
-                  sys.exit(0)
-              sys.exit(f"Failed to list {package} versions:\n{proc.stderr}")
-
-          pages = json.loads(proc.stdout or "[]")
-          versions = [v for page in pages for v in (page if isinstance(page, list) else [page])]
+          api_calls = 0
+          versions = []
+          truncated_listing = False
+          for page in range(1, max_list_pages + 1):
+              if api_calls >= max_api_calls:
+                  truncated_listing = True
+                  break
+              api_calls += 1
+              proc = subprocess.run(
+                  ["gh", "api", f"{endpoint}?per_page=100&page={page}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  if is_rate_limited(proc.stderr):
+                      print(
+                          f"::warning::Rate-limited while listing {package} page {page}; "
+                          f"will continue on next run.\n{proc.stderr}",
+                          file=sys.stderr,
+                      )
+                      sys.exit(0)
+                  sys.exit(f"Failed to list {package} versions (page {page}):\n{proc.stderr}")
+              items = json.loads(proc.stdout or "[]")
+              if not items:
+                  break
+              versions.extend(items)
+              if len(items) < 100:
+                  break
+          else:
+              truncated_listing = True
 
           tagged = 0
           kept_recent = 0
@@ -132,15 +133,18 @@ jobs:
               else:
                   kept_recent += 1
 
-          # Oldest first so a bounded batch always clears the oldest backlog.
+          # Oldest first so each bounded batch clears the oldest backlog first.
           stale.sort(key=lambda item: item[2])
-          batch = stale[:max_deletes]
+          # Each deletion consumes 2 API calls (re-read GET + DELETE).
+          remaining_budget_deletes = max(0, (max_api_calls - api_calls) // 2)
+          batch_limit = min(max_deletes, remaining_budget_deletes)
+          batch = stale[:batch_limit]
 
           print(
-              f"{package}: {len(versions)} total ({tagged} tagged, "
-              f"{kept_recent} untagged created within {retention_days}d, "
-              f"{len(stale)} untagged created >{retention_days}d ago; "
-              f"processing {len(batch)} this run)"
+              f"{package}: scanned {len(versions)} version(s) in {api_calls} page call(s)"
+              f"{' (listing capped)' if truncated_listing else ''} "
+              f"({tagged} tagged, {kept_recent} untagged created within {retention_days}d, "
+              f"{len(stale)} untagged created >{retention_days}d ago; processing {len(batch)} this run)"
           )
           if dry_run:
               for vid, digest, ts_raw in batch:
@@ -152,8 +156,9 @@ jobs:
           skipped_retagged = 0
           failed = 0
           for vid, digest, ts_raw in batch:
-              # Re-read the version immediately before deleting so a concurrent
-              # cache push that re-tagged this digest is never deleted.
+              # Belt-and-suspenders re-read before DELETE (concurrency group already
+              # serializes with main image.yml runs).
+              api_calls += 1
               recheck = subprocess.run(
                   ["gh", "api", f"{endpoint}/{vid}"],
                   capture_output=True,
@@ -180,6 +185,7 @@ jobs:
                   skipped_retagged += 1
                   continue
 
+              api_calls += 1
               res = subprocess.run(
                   ["gh", "api", "-X", "DELETE", f"{endpoint}/{vid}"],
                   capture_output=True,
@@ -210,11 +216,13 @@ jobs:
                       file=sys.stderr,
                   )
                   failed += 1
-              time.sleep(0.5)
+              # Follow GitHub's 1-second pacing guidance between mutating REST calls.
+              time.sleep(1.0)
 
           print(
               f"Deleted {deleted} stale untagged version(s) from {package} "
-              f"(skipped_retagged={skipped_retagged}, failed={failed}, remaining={max(0, len(stale) - len(batch))})."
+              f"(api_calls={api_calls}, skipped_retagged={skipped_retagged}, "
+              f"failed={failed}, remaining={max(0, len(stale) - len(batch))})."
           )
           if failed > 0 and (deleted == 0 or failed > max(5, len(batch) // 20)):
               sys.exit(f"Too many delete failures ({failed}/{len(batch)})")
