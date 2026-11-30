@@ -1,0 +1,140 @@
+"""Checks the domain environment components share (components/<domain>-env/tests/).
+
+A domain environment adds a Jupyter kernel and EESSI desktop launchers. Its
+tests run in eessi_session (conftest.py): a session started with a stub EESSI
+module tree mounted, so the launchers of the domain register at start.
+"""
+import json
+
+from harness.session import TOKEN
+
+# Run in the container by the Jupyter environment's Python:
+#   python - <token> <kernel> <code> [<kernel> <code> ...]
+# Asserts the kernelspecs list <kernel> and python3 runs from /opt/conda, then
+# executes each code in a fresh kernel and prints one JSON line of what each
+# printed. A kernel's `work` folder, when its code made one, is removed before
+# the kernel is.
+KERNEL_RUNNER = r"""
+import json
+import sys
+import urllib.request
+import uuid
+import websocket
+
+token = sys.argv[1]
+base = "http://127.0.0.1:8888"
+headers = {"Authorization": f"token {token}"}
+
+def req(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    r = urllib.request.Request(base + path, data=data, method=method, headers=headers)
+    if data is not None:
+        r.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(r, timeout=30) as resp:
+        raw = resp.read()
+        return json.loads(raw) if raw else None
+
+def execute(ws, code):
+    msg_id = uuid.uuid4().hex
+    ws.send(json.dumps({
+        "header": {
+            "msg_id": msg_id,
+            "username": "smoke",
+            "session": uuid.uuid4().hex,
+            "msg_type": "execute_request",
+            "version": "5.3",
+        },
+        "parent_header": {},
+        "metadata": {},
+        "content": {
+            "code": code,
+            "silent": False,
+            "store_history": False,
+            "user_expressions": {},
+            "allow_stdin": False,
+        },
+        "buffers": [],
+        "channel": "shell",
+    }))
+    out, err = [], []
+    while True:
+        msg = json.loads(ws.recv())
+        if msg.get("parent_header", {}).get("msg_id") != msg_id:
+            continue
+        mtype = msg["msg_type"]
+        if mtype == "stream":
+            out.append(msg["content"]["text"])
+        elif mtype == "error":
+            err.append(f'{msg["content"]["ename"]}: {msg["content"]["evalue"]}')
+        elif mtype == "status" and msg["content"]["execution_state"] == "idle":
+            break
+    if err:
+        raise AssertionError("; ".join(err))
+    return "".join(out).strip()
+
+CLEANUP = "import shutil as _s\nif 'work' in globals(): _s.rmtree(str(work), ignore_errors=True)"
+
+def run_code(kernel_name, code):
+    k = req("POST", "/api/kernels", {"name": kernel_name})
+    kid = k["id"]
+    try:
+        ws = websocket.create_connection(
+            f"ws://127.0.0.1:8888/api/kernels/{kid}/channels?token={token}",
+            timeout=120,
+        )
+        try:
+            return execute(ws, code)
+        finally:
+            try:
+                execute(ws, CLEANUP)
+            except Exception:
+                pass
+            ws.close()
+    finally:
+        req("DELETE", f"/api/kernels/{kid}")
+
+specs = req("GET", "/api/kernelspecs")["kernelspecs"]
+args = sys.argv[2:]
+for name in args[0::2]:
+    assert name in specs, f"missing {name} kernel: {list(specs)}"
+assert specs["python3"]["spec"]["argv"][0].startswith("/opt/conda/"), specs["python3"]["spec"]["argv"]
+print(json.dumps([run_code(name, code) for name, code in zip(args[0::2], args[1::2])]))
+"""
+
+# The Exec line of each xfce4-terminal EESSI launcher without --disable-server.
+TERMINAL_WITHOUT_DISABLE_SERVER = r"""
+for f in /etc/scidesktop/eessi-apps.d/*.desktop; do
+    [ -f "${f}" ] || continue
+    exec_line="$(sed -n "s/^Exec=//p" "${f}" | head -n 1)"
+    case "${exec_line}" in
+        *xfce4-terminal*)
+            case "${exec_line}" in
+                *--disable-server*) ;;
+                *) echo "${f}: ${exec_line}" ;;
+            esac
+            ;;
+    esac
+done
+"""
+
+
+def run_kernels(s, *pairs):
+    """Runs each (kernel, code) in a fresh kernel of the session, as the
+    container's user; returns what each printed. Fails with the kernel's error
+    or the runner's assertion (kernel not registered, python3 not /opt/conda)."""
+    argv = [arg for pair in pairs for arg in pair]
+    run = s.exec("/opt/conda/bin/python", "-c", KERNEL_RUNNER, TOKEN, *argv, user=None, timeout=900)
+    assert run.returncode == 0, f"kernel check failed (exit {run.returncode}):\n{(run.stdout + run.stderr)[-4000:]}"
+    return json.loads(run.stdout.strip().splitlines()[-1])
+
+
+def servers_info(s):
+    """jupyter-server-proxy's list of registered servers, as text."""
+    run = s.exec("curl", "-fsS", "-H", f"Authorization: token {TOKEN}",
+                 "http://127.0.0.1:8888/server-proxy/servers-info", user=None)
+    return run.stdout if run.returncode == 0 else ""
+
+
+def terminal_launchers_without_disable_server(s):
+    run = s.exec("bash", "-c", TERMINAL_WITHOUT_DISABLE_SERVER, user=None)
+    return (run.stdout + run.stderr).strip()
