@@ -256,7 +256,9 @@ a test that stops, restarts or starts the image differently gets a container
 of its own (`new_session`). The domain environment tests
 (`components/<domain>-env/tests/`) share a second session, `eessi_session`,
 started with a stub EESSI module tree mounted so the domain's EESSI launchers
-register. New component checks go in `components/<component>/tests/`.
+register. The JupyterLab viewer tests share `viewer_session` (a nested URL
+with JupyterHub's Content-Security-Policy) and the VS Code extension tests
+share `vscode_session` (a nested URL and no network). New component checks go in `components/<component>/tests/`.
 
 An image therefore lists no smoke tests. Copying `ai-ready` into an image is
 what makes `test/ai-ready-smoke.sh` run on it.
