@@ -319,10 +319,10 @@ docker buildx bake neurodesktop code-server-test datalad-test neurodesk-cvmfs-te
 ./test/image-smoke.sh neurodesktop
 ```
 
-`test/neurodesk-cvmfs-smoke.sh` mounts the repository, loads a module and
+`components/neurodesk-cvmfs/tests/` mounts the repository, loads a module and
 runs its tool. It needs `/dev/fuse` on the host and the network to the
-Neurodesk mirrors. On a host without `/dev/fuse` it prints `NOT TESTED` and
-checks only the configuration.
+Neurodesk mirrors. On a host without `/dev/fuse`, or with `SMOKE_CVMFS_MOUNT=0`,
+it skips the mount (`NOT TESTED`) and checks only the configuration.
 
 ## Licences
 
