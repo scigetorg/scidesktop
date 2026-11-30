@@ -337,6 +337,21 @@ jobs:
               docker rm -fv "${LOCAL_REGISTRY_CID}" >/dev/null 2>&1 || true
           fi
 
+      # On PR runs (write-cache=false), verify the layers contract against this
+      # runner's warm BuildKit daemon so changed components are not rebuilt a
+      # second time on a separate runner. On main runs, the dedicated `layers`
+      # job runs in parallel with `scan` and `smoke` after `build` exports the
+      # updated GHCR cache tags.
+      - name: Contract (layers)
+        if: ${{ !inputs.write-cache }}
+        env:
+          PLATFORM: linux/${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          CONTRACT_BAKE_ARGS="$(.github/scripts/bake-args "${{ matrix.arch }}" ci read-cache | grep -- '\.cache-from=')"
+          export CONTRACT_BAKE_ARGS
+          python3 -u test/contract.py layers
+
       # Pushed under a tag nothing deploys, before the smoke jobs run. The
       # publish job gives the images their real tags once every smoke job has
       # passed. (Already logged in to GHCR before the build step.)
@@ -440,11 +455,15 @@ jobs:
           exit "${failed}"
 
   # docs/components.md: what each component writes (no overlaps, no shadowing,
-  # no permission changes to shared folders, a manifest entry). It rebuilds
-  # each component from the GHCR registry cache rather than reading the built
-  # images, so it needs no build job and runs alongside the others.
+  # no permission changes to shared folders, a manifest entry). On main runs
+  # (write-cache=true), runs after `build` alongside `scan` and `smoke` using
+  # the freshly exported GHCR cache tags instead of racing `build` against
+  # snapshot.ubuntu.com. PR runs execute this step directly inside `build`
+  # against that runner's warm BuildKit daemon.
   layers:
     name: Contract layers (${{ matrix.arch }})
+    needs: build
+    if: ${{ inputs.write-cache }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:

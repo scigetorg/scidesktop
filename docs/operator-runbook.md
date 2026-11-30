@@ -29,10 +29,13 @@ architecture.
 CI writes BuildKit layer caches on `main` pushes to
 `ghcr.io/scigetorg/scidesktop-cache`. New organisation packages on GHCR start
 private by default: after the first `main` push creates `scidesktop-cache`,
-an org admin should set its visibility to **Public** (and confirm the
-`scigetorg/scidesktop` repository has **Write** access under Package Settings
--> Manage Actions access) so fork pull requests and local developers can read
-the cache anonymously without hitting a cold rebuild.
+an org admin should set its visibility to **Public** and grant the
+`scigetorg/scidesktop` repository **Admin** access under Package Settings
+-> Manage Actions access. **Public** visibility lets fork pull requests and
+local developers read the cache anonymously; **Write** is enough for `main`
+builds to push cache tags, while **Admin** is required for
+`.github/workflows/prune-cache.yml` to delete stale untagged cache manifests
+created more than 14 days ago.
 
 ## Platform requirements
 
