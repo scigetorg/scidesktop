@@ -67,6 +67,27 @@ jobs:
 
       # docs/components.md: the assembly only assembles, one copy of each version,
       # every component has a target and a test.
+      # The OS layer's apt downloads from earlier runs (.github/scripts/apt-cache),
+      # so rebuilding its packages fetches only new ones from the snapshot service.
+      - name: Apt cache key
+        id: apt-key
+        run: |
+          set -euo pipefail
+          key="$(.github/scripts/apt-cache key "${{ matrix.arch }}")"
+          echo "key=${key}" >> "${GITHUB_OUTPUT}"
+          echo "prefix=${key%-*-*}-" >> "${GITHUB_OUTPUT}"
+
+      - name: Restore apt downloads
+        id: apt-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-cache
+          key: ${{ steps.apt-key.outputs.key }}
+          restore-keys: ${{ steps.apt-key.outputs.prefix }}
+
+      - name: Load apt downloads
+        run: .github/scripts/apt-cache load "${{ matrix.arch }}" "${RUNNER_TEMP}/apt-cache"
+
       - name: Contract (static)
         run: python3 test/contract.py static
 
@@ -284,6 +305,18 @@ jobs:
           echo "Local registry cross-repo blob mounts (HTTP 201): ${mounts}"
           df -h /
 
+      # Also after a failed build, so a rerun keeps what it had downloaded.
+      - name: Collect apt downloads
+        if: always() && steps.apt-key.outputs.key != '' && steps.apt-restore.outputs.cache-hit != 'true'
+        run: .github/scripts/apt-cache save "${{ matrix.arch }}" "${RUNNER_TEMP}/apt-cache"
+
+      - name: Save apt downloads
+        if: always() && steps.apt-key.outputs.key != '' && steps.apt-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-cache
+          key: ${{ steps.apt-key.outputs.key }}
+
       # The registry's layers are already compressed and shared between images.
       - name: Upload images for the smoke jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -451,6 +484,27 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The OS layer's apt downloads from earlier runs (.github/scripts/apt-cache),
+      # so rebuilding its packages fetches only new ones from the snapshot service.
+      - name: Apt cache key
+        id: apt-key
+        run: |
+          set -euo pipefail
+          key="$(.github/scripts/apt-cache key "${{ matrix.arch }}")"
+          echo "key=${key}" >> "${GITHUB_OUTPUT}"
+          echo "prefix=${key%-*-*}-" >> "${GITHUB_OUTPUT}"
+
+      - name: Restore apt downloads
+        id: apt-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-cache
+          key: ${{ steps.apt-key.outputs.key }}
+          restore-keys: ${{ steps.apt-key.outputs.prefix }}
+
+      - name: Load apt downloads
+        run: .github/scripts/apt-cache load "${{ matrix.arch }}" "${RUNNER_TEMP}/apt-cache"
 
       - name: Contract (layers)
         env:
