@@ -7,12 +7,12 @@
 #
 # Environment:
 #   APT_RETRY_MAX_ATTEMPTS  maximum attempts (default: 6)
-#   APT_RETRY_MAX_SECONDS   wall-clock budget across attempts (default: 6600)
+#   APT_RETRY_MAX_SECONDS   wall-clock budget across attempts (default: 3600)
 #   APT_RETRY_DELAY_STEP    backoff increment in seconds (default: 15)
 set -euo pipefail
 
 max_attempts="${APT_RETRY_MAX_ATTEMPTS:-6}"
-max_seconds="${APT_RETRY_MAX_SECONDS:-6600}"
+max_seconds="${APT_RETRY_MAX_SECONDS:-3600}"
 delay_step="${APT_RETRY_DELAY_STEP:-15}"
 deadline=$((SECONDS + max_seconds))
 attempt=1
@@ -24,7 +24,7 @@ while true; do
         echo "apt-retry: exceeded ${max_seconds}s budget before attempt ${attempt}: apt-get $*" >&2
         exit 1
     fi
-    if timeout "${remaining}" apt-get "$@"; then
+    if timeout -k 10 "${remaining}" apt-get "$@"; then
         exit 0
     fi
     if [ "${attempt}" -ge "${max_attempts}" ]; then
