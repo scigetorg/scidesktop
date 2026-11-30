@@ -74,7 +74,7 @@ class Session:
     def stop(self, grace=None):
         """Stops the container as Docker does, waiting `grace` s (default:
         Docker's) before it kills it, and returns its exit code."""
-        docker("stop", *([f"--time={grace}"] if grace else []), self.name)
+        docker("stop", *([f"--time={grace}"] if grace is not None else []), self.name)
         return int(docker("inspect", "-f", "{{.State.ExitCode}}", self.name).stdout)
 
     def start(self):
