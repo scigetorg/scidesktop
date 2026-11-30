@@ -38,7 +38,7 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
-            runner: blacksmith-8vcpu-ubuntu-2404-arm
+            runner: ubuntu-24.04-arm
 
     steps:
       - name: Checkout
@@ -80,8 +80,7 @@ jobs:
 
       # In the background, alongside the build: the runner starts with room
       # for it, and the removal took over 2 min in the foreground.
-      - name: Free disk space (amd64)
-        if: matrix.arch == 'amd64'
+      - name: Free disk space
         run: |
           sudo nohup rm -rf \
             /usr/share/dotnet \
@@ -211,9 +210,6 @@ jobs:
 
               t0=$SECONDS
               max_pull_workers=2
-              if [ "${{ matrix.arch }}" = "arm64" ]; then
-                  max_pull_workers=3
-              fi
               pull_log_dir="$(mktemp -d)"
               declare -A pull_pid_img=()
               # shellcheck disable=SC2317,SC2329
@@ -344,9 +340,6 @@ jobs:
           done
 
           max_workers=2
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-              max_workers=3
-          fi
           log_dir="$(mktemp -d)"
           declare -A pid_img=()
           # shellcheck disable=SC2317,SC2329
@@ -422,7 +415,7 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
-            runner: blacksmith-8vcpu-ubuntu-2404-arm
+            runner: ubuntu-24.04-arm
 
     steps:
       - name: Checkout
@@ -430,8 +423,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Free disk space (amd64)
-        if: matrix.arch == 'amd64'
+      - name: Free disk space
         run: |
           sudo rm -rf \
             /usr/share/dotnet \
@@ -477,7 +469,7 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
-            runner: blacksmith-4vcpu-ubuntu-2404-arm
+            runner: ubuntu-24.04-arm
 
     steps:
       - name: Checkout
@@ -485,8 +477,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Free disk space (amd64)
-        if: matrix.arch == 'amd64'
+      - name: Free disk space
         run: |
           sudo rm -rf \
             /usr/share/dotnet \
@@ -780,7 +771,7 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
-            runner: blacksmith-4vcpu-ubuntu-2404-arm
+            runner: ubuntu-24.04-arm
     env:
       IMAGE: ${{ matrix.image }}
 
