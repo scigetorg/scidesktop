@@ -27,23 +27,29 @@ def docker(*args, check=True, timeout=None):
 
 
 class Session:
-    def __init__(self, ref, *, user=None, env=None, cpus=None, memory=None):
+    def __init__(self, ref, *, user=None, env=None, cpus=None, memory=None, shm_size="1g",
+                 volumes=(), options=()):
         self.ref = ref
         self.name = f"sdtest-{uuid.uuid4().hex[:8]}"
         self.user = user
         self.env = {"JUPYTER_TOKEN": TOKEN, **(env or {})}
         self.cpus = cpus
         self.memory = memory
+        self.shm_size = shm_size
+        self.volumes = volumes      # "source:target[:ro]", as docker run -v takes them
+        self.options = options      # any other docker run options, as written
 
     def run(self):
         """Starts the container and waits for the notebook server."""
-        cmd = ["run", "-d", "--name", self.name, "--shm-size=1g"]
+        cmd = ["run", "-d", "--name", self.name, f"--shm-size={self.shm_size}", *self.options]
         if self.cpus:
             cmd.append(f"--cpus={self.cpus}")
         if self.memory:
             cmd.append(f"--memory={self.memory}")
         if self.user:
             cmd += ["--user", self.user]
+        for volume in self.volumes:
+            cmd += ["-v", volume]
         for key, value in self.env.items():
             cmd += ["-e", f"{key}={value}"]
         docker(*cmd, self.ref)
@@ -77,10 +83,17 @@ class Session:
         run = docker("logs", self.name, check=False)
         return run.stdout + run.stderr
 
+    def exec(self, *argv, user=NB_USER, env=None, workdir="/tmp", timeout=600):
+        """Runs a command as `user` (None: the container's own user and groups)
+        in `workdir`, with `env` added; never raises on its exit code."""
+        opts = ["-w", workdir] + (["-u", user] if user else [])
+        for key, value in (env or {}).items():
+            opts += ["-e", f"{key}={value}"]
+        return docker("exec", *opts, self.name, *argv, check=False, timeout=timeout)
+
     def sh(self, script, user=NB_USER, login=True, timeout=600):
         """Runs a bash script as `user`, in a login shell by default, in /tmp."""
-        return docker("exec", "-u", user, "-w", "/tmp", self.name,
-                      "bash", "-lc" if login else "-c", script, check=False, timeout=timeout)
+        return self.exec("bash", "-lc" if login else "-c", script, user=user, timeout=timeout)
 
     def out(self, script, user=NB_USER, login=True, timeout=600):
         """The script's output, stripped. A failure raises with what it printed."""
