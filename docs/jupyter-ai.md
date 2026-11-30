@@ -94,9 +94,9 @@ component's test starts both against the agents in `coding-agents`.
 `components/jupyter-env`'s test checks the extensions load, are compatible
 with this JupyterLab and carry the workarounds. `test/core/test_common.py` checks on
 every image that JupyterLab's page loads the chat extensions and the
-notebook server loads theirs. `test/acp-adapters-smoke.sh` starts each
+notebook server loads theirs. `components/acp-adapters/tests/` starts each
 adapter in a session and speaks the protocol's first message to it. Opening
-a chat needs a browser, and the smoke tests say so (`NOT TESTED`).
+a chat needs a browser, which the tests note (`NOT TESTED`).
 
 ## Licences
 

@@ -1,0 +1,45 @@
+"""The Neurodesk agent setup (components/neurodesk-agents), as a terminal runs
+it: a login shell of the notebook user, after the image's start hooks.
+OpenCode lists its models, which asks no model anything and needs no key.
+
+OpenCode writes its state to the home and /tmp when it starts, so the session
+is a container of its own (`docker run --rm`), not the shared one.
+"""
+import pytest
+from harness.session import run_once
+
+SESSION = """
+    echo "config=${OPENCODE_CONFIG:-}"
+    echo "key=${NEURODESK_API_KEY:-unset}"
+    for file in .codex/AGENTS.md .claude/CLAUDE.md .config/opencode/AGENTS.md; do
+        cmp -s "${HOME}/${file}" /opt/neurodesk-agents/AGENTS.md && echo "instructions=${file}"
+    done
+    for file in .codex/config.toml .claude/settings.json .config/opencode/opencode.json; do
+        cmp -s "${HOME}/${file}" "/etc/scidesktop/home-defaults/${file}" && echo "settings=${file}"
+    done
+    cd /tmp && opencode models --standalone 2>&1 | grep "^neurodesk/"
+"""
+
+
+@pytest.fixture(scope="module")
+def printed(ref):
+    return run_once(ref, SESSION).stdout.splitlines()
+
+
+@pytest.mark.ports("neurodesk-agents-smoke.sh", "the session points OpenCode at the Neurodesk provider",
+                   "OpenCode offers the Neurodesk model", "no Neurodesk key is preset")
+@pytest.mark.parametrize("line", ["config=/opt/neurodesk-agents/opencode.json", "neurodesk/neurodesk", "key=unset"])
+def test_opencode_offers_the_neurodesk_model(printed, line):
+    assert line in printed, printed
+
+
+@pytest.mark.ports("neurodesk-agents-smoke.sh", "a new home gets ~/${file}")
+@pytest.mark.parametrize("file", [".codex/AGENTS.md", ".claude/CLAUDE.md", ".config/opencode/AGENTS.md"])
+def test_new_home_gets_the_instructions(printed, file):
+    assert f"instructions={file}" in printed, printed
+
+
+@pytest.mark.ports("neurodesk-agents-smoke.sh", "the agents' own ~/${file} is unchanged")
+@pytest.mark.parametrize("file", [".codex/config.toml", ".claude/settings.json", ".config/opencode/opencode.json"])
+def test_agents_own_settings_are_unchanged(printed, file):
+    assert f"settings={file}" in printed, printed

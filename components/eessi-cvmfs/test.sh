@@ -1,6 +1,6 @@
 #!/bin/bash
 # Component test for eessi-cvmfs: runs on the OS layer with its CVMFS client.
-# Mounts nothing (a build has no FUSE); test/eessi-cvmfs-smoke.sh tests the live mount.
+# Mounts nothing (a build has no FUSE); the component's tests/ test the live mount.
 set -euo pipefail
 repository=software.eessi.io
 

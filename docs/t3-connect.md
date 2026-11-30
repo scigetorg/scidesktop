@@ -104,7 +104,7 @@ neurodesktop's integration has more than this component:
 
 ```sh
 docker buildx bake t3-connect-test
-./test/t3-connect-smoke.sh microdesktop
+python3 -m pytest components --ref microdesktop --component t3-connect
 ```
 
 The component's test drives the device authorization with a stand-in for the

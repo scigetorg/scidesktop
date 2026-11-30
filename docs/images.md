@@ -258,7 +258,13 @@ of its own (`new_session`). The domain environment tests
 started with a stub EESSI module tree mounted so the domain's EESSI launchers
 register. The JupyterLab viewer tests share `viewer_session` (a nested URL
 with JupyterHub's Content-Security-Policy) and the VS Code extension tests
-share `vscode_session` (a nested URL and no network). New component checks go in `components/<component>/tests/`.
+share `vscode_session` (a nested URL and no network). A check that starts
+an agent, which writes its state to the home, runs in a container of its own
+(`run_once`, `docker run --rm` after the start hooks). The CVMFS tests
+(`components/{eessi,neurodesk}-cvmfs/tests/`) start one that mounts the
+repository itself; they need `/dev/fuse` and the network to the mirrors, and
+skip the mount (`NOT TESTED`) without `/dev/fuse` or with `SMOKE_CVMFS_MOUNT=0`.
+New component checks go in `components/<component>/tests/`.
 
 An image therefore lists no smoke tests. Copying `ai-ready` into an image is
 what makes `test/ai-ready-smoke.sh` run on it.
