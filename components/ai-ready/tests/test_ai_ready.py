@@ -17,12 +17,14 @@ from pathlib import Path
 
 import pytest
 from harness.probes import external_ports
-from harness.session import TOKEN, Session, docker
+from harness.session import TOKEN, Session, SessionError, docker
 
 CHECK = Path(__file__).resolve().parents[3] / "test" / "ai-ready-check.py"
 BASE_URL = "/user/ai-ready-smoke/"
 RECOVERY = ("database system was interrupted", "database system was not properly shut down")
 TASK_LOGS = 'find ~/.ai-ready/airflow/logs -path "*task_id*" -type f -exec tail -n 20 {} \\;'
+# What docker run says when another process took the chosen port first.
+PORT_TAKEN = ("address already in use", "port is already allocated")
 
 
 def free_port():
@@ -31,22 +33,43 @@ def free_port():
         return s.getsockname()[1]
 
 
+def launch(ref, volume, tries=5):
+    """The session on `volume`, started and published on a free port of this
+    machine, and the address its user reaches it at. A port taken between
+    free_port() and docker run: its container is removed and the next free
+    port tried."""
+    for _ in range(tries):
+        port = free_port()
+        public = f"http://ai-ready.test:{port}"
+        s = Session(ref, cpus=2, memory="4g", shm_size="2g", volumes=[f"{volume}:/home/jovyan"], base_url=BASE_URL,
+                    env={"JUPYTERHUB_SERVICE_PREFIX": BASE_URL, "AI_READY_PUBLIC_ORIGIN": public},
+                    options=["-p", f"127.0.0.1:{port}:8888"])
+        try:
+            return s.launch(), public
+        except SessionError as error:
+            s.remove()
+            if not any(text in str(error) for text in PORT_TAKEN):
+                raise
+        except BaseException:
+            s.remove()
+            raise
+    raise SessionError(f"no free port for the session in {tries} tries")
+
+
 @pytest.fixture
 def ai_ready(ref):
-    """The session, published on a port of this machine, and the address its
-    user reaches it at. Not a loopback name, as on a hub: ai-ready-check.py
-    resolves names under .test to this machine."""
-    port = free_port()
-    public = f"http://ai-ready.test:{port}"
+    """The session and the address its user reaches it at. Not a loopback
+    name, as on a hub: ai-ready-check.py resolves names under .test to this
+    machine."""
     volume = f"sdtest-home-{uuid.uuid4().hex[:8]}"
-    s = Session(ref, cpus=2, memory="4g", shm_size="2g", volumes=[f"{volume}:/home/jovyan"], base_url=BASE_URL,
-                env={"JUPYTERHUB_SERVICE_PREFIX": BASE_URL, "AI_READY_PUBLIC_ORIGIN": public},
-                options=["-p", f"127.0.0.1:{port}:8888"])
+    s = None
     try:
         docker("volume", "create", volume)
-        yield s.run(timeout=300), public + BASE_URL
+        s, public = launch(ref, volume)
+        yield s.wait(timeout=300), public + BASE_URL
     finally:
-        s.remove()
+        if s:
+            s.remove()
         docker("volume", "rm", "-f", volume, check=False)
 
 
@@ -146,7 +169,7 @@ def service_dies(s):
 def test_ai_ready_session(ai_ready):
     """In order: the first session, a restart on the same home, the notebook
     server's own shutdown, a kill, and a service that dies. A failure shows
-    the end of the Airflow task logs."""
+    the end of the Airflow task logs and of the container's log."""
     s, url = ai_ready
     try:
         first_session(s, url)
@@ -154,6 +177,9 @@ def test_ai_ready_session(ai_ready):
         server_shutdown(s, url)
         kill(s, url)
         service_dies(s)
-    except AssertionError as failure:
-        logs = s.sh(TASK_LOGS, user=None, login=False).stdout.splitlines()[-60:]
-        raise AssertionError("\n".join([str(failure), "Airflow task logs:", *logs])) from None
+    except (AssertionError, subprocess.TimeoutExpired) as failure:
+        tasks = s.sh(TASK_LOGS, user=None, login=False).stdout.splitlines()[-60:]
+        container = subprocess.run(["docker", "logs", "--tail", "40", s.name], stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True).stdout.splitlines()
+        raise AssertionError("\n".join([str(failure), "Airflow task logs:", *tasks,
+                                         f"Container log ({s.name}):", *container])) from None
