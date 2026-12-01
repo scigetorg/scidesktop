@@ -20,16 +20,16 @@
 #        (test/contract.py surfaces -> flavour). Set SMOKE_FULL_BASE=1 to force
 #        test_smoke.py on every image.
 #   3. The checks of each component the image adds to the image it is FROM
-#      (test/contract.py added): test/<component>-smoke.sh, or the pytest
-#      tests in components/<component>/tests/. A component is tested once, in
-#      the first image that holds it; the images built FROM that one hold the
+#      (test/contract.py added): the pytest tests in
+#      components/<component>/tests/. A component is tested once, in the
+#      first image that holds it; the images built FROM that one hold the
 #      same layer. SMOKE_ALL_COMPONENTS=1 tests every component the image
 #      holds instead.
 #      The pytest tests of steps 2 and 3 run in one python3 -m pytest, so they
 #      share one session (install test/requirements.txt first).
-#      When ai-ready is in the list, test/ai-ready-smoke.sh overlaps with the
-#      other checks by default (set SMOKE_PARALLEL_AI_READY=0 to run it
-#      sequentially).
+#      When ai-ready is in the list, its tests run in a second python3 -m
+#      pytest beside the first by default (set SMOKE_PARALLEL_AI_READY=0 to
+#      run them in the first).
 #   4. The image's own checks, images/<image>/smoke.sh, when it has them.
 #
 # A domain image lists nothing here: copying a component brings its checks.
@@ -41,23 +41,38 @@ ref="${2:-${image}}"
 here="$(dirname "$0")"
 failed=0
 
+# Each check runs as a job of this script and is waited for, so a signal to
+# the script stops it at once: INT and TERM end the script (130, 143), and the
+# exit trap sends SIGTERM to the jobs still running and waits for them, which
+# lets pytest remove its containers.
+running=""
 run() {
     echo "--- $*"
-    "$@" || failed=1
+    "$@" &
+    running=$!
+    wait "${running}" || failed=1
+    running=""
 }
 
 ai_ready_pid=""
 ai_ready_log=""
 cleanup() {
-    if [ -n "${ai_ready_pid}" ]; then
-        kill "${ai_ready_pid}" 2>/dev/null || true
-        wait "${ai_ready_pid}" 2>/dev/null || true
-    fi
+    trap '' INT TERM
+    for pid in ${running} ${ai_ready_pid}; do
+        kill -TERM "${pid}" 2>/dev/null
+    done
+    for pid in ${running} ${ai_ready_pid}; do
+        wait "${pid}" 2>/dev/null
+    done
     if [ -n "${ai_ready_log}" ]; then
+        echo "--- ${ai_ready[*]} (stopped)"
+        cat "${ai_ready_log}"
         rm -f "${ai_ready_log}"
     fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 run python3 "${here}/contract.py" image "${image}" "${ref}"
 surface="$(python3 "${here}/contract.py" surfaces "${image}")" \
@@ -70,14 +85,13 @@ else
         || { echo "  FAIL  cannot list the components ${image} adds"; exit 1; }
 fi
 
-# ai-ready-smoke.sh runs ~7 min (bounded at --cpus=2 --memory=4g on its own
-# host port). Overlap it with the rest of this image's smoke checks so it
-# does not sit on top of them on the critical path.
-if [ "${SMOKE_PARALLEL_AI_READY:-1}" = 1 ] \
-    && grep -qx 'ai-ready' <<<"${components}" \
-    && [ -x "${here}/ai-ready-smoke.sh" ]; then
+# The ai-ready tests run ~11-12 min (in a container of their own, at --cpus=2
+# --memory=4g). Overlap them with the rest of this image's checks so they do
+# not sit on top of them on the critical path.
+ai_ready=(python3 -m pytest "${here}/../components" --ref "${ref}" --component ai-ready)
+if [ "${SMOKE_PARALLEL_AI_READY:-1}" = 1 ] && grep -qx 'ai-ready' <<<"${components}"; then
     ai_ready_log="$(mktemp)"
-    "${here}/ai-ready-smoke.sh" "${ref}" >"${ai_ready_log}" 2>&1 &
+    "${ai_ready[@]}" >"${ai_ready_log}" 2>&1 &
     ai_ready_pid=$!
 fi
 
@@ -94,10 +108,6 @@ for component in ${components}; do
     if [ "${component}" = "ai-ready" ] && [ -n "${ai_ready_pid}" ]; then
         continue
     fi
-    smoke="${here}/${component}-smoke.sh"
-    if [ -x "${smoke}" ]; then
-        run "${smoke}" "${ref}"
-    fi
     if [ -d "${here}/../components/${component}/tests" ]; then
         pytest_args+=(--component "${component}")
     fi
@@ -110,7 +120,7 @@ if [ -x "${here}/../images/${image}/smoke.sh" ]; then
     run "${here}/../images/${image}/smoke.sh" "${ref}"
 fi
 if [ -n "${ai_ready_pid}" ]; then
-    echo "--- ${here}/ai-ready-smoke.sh ${ref}"
+    echo "--- ${ai_ready[*]}"
     ai_rc=0
     wait "${ai_ready_pid}" || ai_rc=$?
     ai_ready_pid=""

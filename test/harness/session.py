@@ -7,12 +7,80 @@
 Every action is a `docker` command, so a test reads like the shell a person
 would type to check the same thing.
 """
+import contextlib
+import signal
 import subprocess
+import sys
 import time
 import uuid
 
 NB_USER = "jovyan"
 TOKEN = "scidesktop-test"
+
+_teardown_depth = 0
+_cleanup_depth = 0
+_sigterm_received = False
+_pytest_session = None
+
+
+def _on_sigterm(signum, frame):
+    global _sigterm_received
+    # Ignore later SIGTERMs so teardown cannot be cut short twice.
+    signal.signal(signum, signal.SIG_IGN)
+    if _teardown_depth > 0 or _cleanup_depth > 0:
+        _sigterm_received = True
+        if _pytest_session is not None:
+            _pytest_session.shouldstop = "terminated by SIGTERM"
+        return
+    raise KeyboardInterrupt
+
+
+def install_sigterm_handler():
+    """Turn the first SIGTERM into KeyboardInterrupt while tests run, defer it
+    while pytest is tearing down or running a cleanup block so every finalizer
+    finishes, and ignore later SIGTERMs."""
+    signal.signal(signal.SIGTERM, _on_sigterm)
+
+
+def bind_pytest_session(pytest_session):
+    global _pytest_session, _sigterm_received
+    _pytest_session = pytest_session
+    _sigterm_received = False
+
+
+def sigterm_received():
+    return _sigterm_received
+
+
+@contextlib.contextmanager
+def in_pytest_teardown():
+    """Mark pytest's own teardown phase (pytest_runtest_teardown /
+    pytest_sessionfinish). SIGTERM arriving here sets session.shouldstop and
+    is not raised as KeyboardInterrupt, so pytest runs every pending finalizer
+    to completion before exiting with ExitCode.INTERRUPTED."""
+    global _teardown_depth
+    _teardown_depth += 1
+    try:
+        yield
+    finally:
+        _teardown_depth -= 1
+
+
+@contextlib.contextmanager
+def defer_sigterm():
+    """Shield cleanup (e.g. Session.remove() / run_once cleanup) from a first
+    SIGTERM. Inside pytest teardown or an active exception-unwinding finally
+    block, stopping is handled via session.shouldstop so sibling cleanup steps
+    and finalizers still run; otherwise raise KeyboardInterrupt once the
+    outermost cleanup block exits."""
+    global _cleanup_depth
+    _cleanup_depth += 1
+    try:
+        yield
+    finally:
+        _cleanup_depth -= 1
+        if _cleanup_depth == 0 and _teardown_depth == 0 and _sigterm_received and sys.exc_info()[0] is None:
+            raise KeyboardInterrupt
 
 
 class SessionError(AssertionError):
@@ -20,7 +88,30 @@ class SessionError(AssertionError):
 
 
 def docker(*args, check=True, timeout=None, input=None):
-    run = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, input=input)
+    # Isolate cleanup docker commands in their own session/process group so a
+    # process-group SIGTERM aimed at pytest cannot kill `docker rm` / `volume rm`,
+    # and retry if a SIGTERM hit the child in the fork()->setsid() window.
+    is_cleanup = (
+        _teardown_depth > 0
+        or _cleanup_depth > 0
+        or args[:1] == ("rm",)
+        or args[:2] == ("volume", "rm")
+    )
+    if is_cleanup:
+        with defer_sigterm():
+            for _ in range(3):
+                run = subprocess.run(
+                    ["docker", *args],
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    input=input,
+                    start_new_session=True,
+                )
+                if run.returncode != -signal.SIGTERM:
+                    break
+    else:
+        run = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, input=input)
     if check and run.returncode:
         raise SessionError(f"docker {' '.join(args[:3])} ... failed ({run.returncode}):\n{run.stderr.strip()}")
     return run
@@ -86,7 +177,8 @@ class Session:
         return self.wait()
 
     def remove(self):
-        docker("rm", "-f", self.name, check=False)
+        with defer_sigterm():
+            docker("rm", "-f", self.name, check=False)
 
     def logs(self):
         run = docker("logs", self.name, check=False)
@@ -123,4 +215,5 @@ def run_once(ref, script, *, options=(), login=True, timeout=600):
                       check=False, timeout=timeout)
     finally:
         # A start that hangs outlives the killed docker client, and --rm with it.
-        docker("rm", "-f", name, check=False)
+        with defer_sigterm():
+            docker("rm", "-f", name, check=False)

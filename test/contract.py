@@ -752,6 +752,13 @@ def static():
                 if n in names and n not in held:
                     fail("S9", f"{image}: holds {u}, which needs {n} (components/{u}/needs), but not {n}")
 
+    # S10: a component's end-to-end checks are pytest tests in
+    # components/<component>/tests/. The shell suites left in test/ check a
+    # whole image.
+    for path in sorted((ROOT / "test").glob("*-smoke.sh")):
+        if path.name not in ("image-smoke.sh", "browser-smoke.sh"):
+            fail("S10", f"{rel(path)}: a component's checks go in components/<component>/tests/, as pytest tests")
+
     # S5: every bake variable is one line, and tracked by Renovate unless
     # listed in NOT_RENOVATED.
     lines = BAKE.read_text().splitlines()

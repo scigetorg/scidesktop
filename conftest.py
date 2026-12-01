@@ -15,13 +15,46 @@ import pytest
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "test"))
 
-from harness.session import Session  # noqa: E402
+from harness.session import (  # noqa: E402
+    Session,
+    bind_pytest_session,
+    defer_sigterm,
+    in_pytest_teardown,
+    install_sigterm_handler,
+    sigterm_received,
+)
 
 
 def pytest_addoption(parser):
     parser.addoption("--ref", required=True, help="the built image to test")
     parser.addoption("--component", action="append", default=[],
                      help="a component whose tests run; repeatable")
+
+
+def pytest_configure(config):
+    """The first SIGTERM ends the run as Ctrl-C does (deferred if pytest is
+    already tearing down fixtures so every finalizer finishes before stopping);
+    later ones are ignored until the run ends. test/image-smoke.sh stops its
+    pytest runs that way."""
+    install_sigterm_handler()
+
+
+def pytest_sessionstart(session):
+    bind_pytest_session(session)
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_runtest_teardown(item, nextitem):
+    with in_pytest_teardown():
+        yield
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_sessionfinish(session, exitstatus):
+    with in_pytest_teardown():
+        yield
+    if sigterm_received():
+        session.exitstatus = pytest.ExitCode.INTERRUPTED
 
 
 def pytest_ignore_collect(collection_path, config):
@@ -64,8 +97,9 @@ def eessi_session(ref):
     try:
         yield shared.run()
     finally:
-        shared.remove()
-        shutil.rmtree(stub, ignore_errors=True)
+        with defer_sigterm():
+            shared.remove()
+            shutil.rmtree(stub, ignore_errors=True)
 
 
 VIEWER_URL = "/user/viewer-smoke/"
@@ -111,5 +145,6 @@ def new_session(ref):
     try:
         yield make
     finally:
-        for s in made:
-            s.remove()
+        with defer_sigterm():
+            for s in made:
+                s.remove()

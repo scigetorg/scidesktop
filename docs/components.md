@@ -16,7 +16,7 @@ python3 test/contract.py layers                # the rules below, after building
 ```
 
 CI runs all of these on every pull request, once on amd64 and once on arm64.
-A pull request that breaks a rule fails with the rule's code (S1-S8, L1-L5, I1)
+A pull request that breaks a rule fails with the rule's code (S1-S10, L1-L5, I1)
 and what to change.
 
 ## The rules
@@ -59,12 +59,12 @@ components/<component>/
   the `rootfs`, `component` and `test` stages. Its manifest entry identifies
   what it ships (a key's fingerprint, a file's checksum) where there is no
   version to report.
-- **`components/<component>/tests/` (optional):** end-to-end pytest checks of
-  the component in an assembled image, or a shell suite
-  `test/<component>-smoke.sh` taking the image as its argument.
-  `test/image-smoke.sh` runs them on each image that adds the component to the
-  image it is `FROM` (`SMOKE_ALL_COMPONENTS=1` runs it on every image that
-  holds the component).
+- **`components/<component>/tests/` (optional, S10):** end-to-end pytest
+  checks of the component in an assembled image. `test/image-smoke.sh` runs
+  them on each image that adds the component to the image it is `FROM`
+  (`SMOKE_ALL_COMPONENTS=1` runs them on every image that holds the
+  component). `test/` holds no component's shell suite: its only `*-smoke.sh`
+  are `image-smoke.sh` and `browser-smoke.sh`, which check a whole image.
 - **Manifest entry (L4):** the component writes `/opt/scidesktop/manifest.d/<component>.json`
   with its versions, detected from what was built.
 - **Build `FROM ${UBUNTU_IMAGE}`** (plain Ubuntu of the OS layer's release) and
@@ -215,7 +215,7 @@ too where it is used, so the file says what the component relies on.
 
 ### Each component is tested once
 
-`test/image-smoke.sh <image>` runs the smoke test of each component the image
+`test/image-smoke.sh <image>` runs the tests of each component the image
 adds to the image it is `FROM` (`python3 test/contract.py added <image>`):
 the base tests its components, a domain image only its own, since it holds
 the base's layers unchanged. `python3 test/contract.py surfaces <image>`
@@ -248,7 +248,7 @@ in that order.
    If only some images want it (an optional component, see
    [images.md](images.md#optional-components)): add the context and the `COPY`
    line to those images instead. Nothing else: its Jupyter part, kernels,
-   hooks and smoke test come with it.
+   hooks and tests come with it.
 4. A Renovate group for `components/<component>/**` and its dependency names.
 5. `python3 test/contract.py static`, build, `python3 test/contract.py layers`,
    `./test/image-smoke.sh <image>`.
