@@ -98,12 +98,12 @@ class _RpcChannel:
                 if len(line) > MAX_LINE_BYTES:
                     return f"stdout frame exceeded {MAX_LINE_BYTES} bytes during {method}"
                 message = json.loads(line.decode("utf-8"))
-                if isinstance(message, dict) and message.get("id") == request_id:
-                    return message
                 if time.monotonic() >= deadline:
                     self._drain_stderr_briefly()
                     err = self.stderr_tail.decode("utf-8", errors="replace").strip()
                     return f"no answer to {method} within {int(timeout)} s: {err}"
+                if isinstance(message, dict) and message.get("id") == request_id:
+                    return message
                 continue
             if len(self.stdout_buf) > MAX_LINE_BYTES:
                 return f"stdout frame exceeded {MAX_LINE_BYTES} bytes during {method}"
