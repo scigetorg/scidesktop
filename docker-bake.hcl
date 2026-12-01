@@ -182,6 +182,18 @@ variable "NF_TEST_SHA256" { default = "b7679eb90cdc9642bfa89e9634db02ce6e699de53
 variable "VIASH_VERSION" { default = "0.9.7" }
 variable "VIASH_SHA256" { default = "63f282fa1d49bc6a52fe2e25e265bce8b4223f0d8f521d38094942deb5a1ccc4" }
 
+# Berkeley Advanced Reconstruction Toolbox (BART) for MR sequence development (components/bart).
+# renovate: datasource=github-releases depName=mrirecon/bart extractVersion=^v(?<version>.*)$
+variable "BART_VERSION" { default = "1.0.00" }
+variable "BART_SHA256" { default = "cf8ae4ba5d8152d269b059342e57df4e4a303cae15a122095141d69fddeaf9df" }
+
+# Julia 1.13 for KomaMRI simulation (components/julia). Minor/major bumps
+# are gated in renovate.json because Manifest.toml is locked to Julia 1.13.
+# renovate: datasource=github-releases depName=JuliaLang/julia extractVersion=^v(?<version>.*)$
+variable "JULIA_VERSION" { default = "1.13.4" }
+variable "JULIA_SHA256_AMD64" { default = "cf1658f13b91facccd57d41464d7125a0e48a1d24f49062d71532d04d4ec4130" }
+variable "JULIA_SHA256_ARM64" { default = "d1814cb51e49a1ecd0c95ff0e4ac267ec5ddaba051f5eed2d866d55e40274de5" }
+
 # The notebook user, set in the OS layer and used by components that own files.
 variable "NB_USER" { default = "jovyan" }
 variable "NB_UID" { default = "1000" }
@@ -205,6 +217,7 @@ variable "PRECLINICALDESKTOP_IMAGE" { default = "preclinicaldesktop:latest" }
 variable "MOLECULARDESKTOP_IMAGE" { default = "moleculardesktop:latest" }
 variable "GENOMICSDESKTOP_IMAGE" { default = "genomicsdesktop:latest" }
 variable "NEURODESKTOP_IMAGE" { default = "neurodesktop:latest" }
+variable "MRSEQDESKTOP_IMAGE" { default = "mrseqdesktop:latest" }
 # sciget is built from source at this commit until it publishes an image
 # (Renovate tracks its main branch). For local sciget development, build your
 # working copy instead: SCIGET_SRC=../sciget docker buildx bake --allow=fs.read=..
@@ -236,9 +249,18 @@ variable "JUPYTERLAB_SLURM_SRC" { default = "https://github.com/NERSC/jupyterlab
 variable "NF_NEURO_MODULES_COMMIT" { default = "98234c97094e4632b5c910141ae34c779196b2fb" }
 variable "NF_NEURO_MODULES_SRC" { default = "https://github.com/nf-neuro/modules.git#${NF_NEURO_MODULES_COMMIT}" }
 
+# ED_MRI and TADRED for MRI protocol optimisation (mrseq-env), cloned at pinned
+# commits (Renovate tracks their main branches), plus mikgroup/espirit-python.
+variable "EDMRI_COMMIT" { default = "070c387d673618c66d76f02b42950afbb9acf565" }
+variable "EDMRI_SRC" { default = "https://github.com/sbb-gh/ED_MRI.git#${EDMRI_COMMIT}" }
+variable "TADRED_COMMIT" { default = "781ab5eb9301d2a01dd1065b9d9de7d3a8c9a003" }
+variable "TADRED_SRC" { default = "https://github.com/PaddySlator/tadred.git#${TADRED_COMMIT}" }
+variable "ESPIRIT_COMMIT" { default = "dedabac4e0ecc1b1b94830fa8bd4b32cec36ca9a" }
+variable "ESPIRIT_SHA256" { default = "442bf2f4740d2acaee88375685b06634ed783cd1586a7aa851bdd76ea31333ed" }
+
 # Every image in images/; building one builds the images it is FROM.
 group "default" {
-  targets = ["scidesktop", "microdesktop", "datadesktop", "dermdesktop", "preclinicaldesktop", "moleculardesktop", "genomicsdesktop", "neurodesktop"]
+  targets = ["scidesktop", "microdesktop", "datadesktop", "dermdesktop", "preclinicaldesktop", "moleculardesktop", "genomicsdesktop", "neurodesktop", "mrseqdesktop"]
 }
 
 group "test" {
@@ -295,6 +317,9 @@ group "test" {
     "genomics-agents-test",
     "neuroimaging-env-test",
     "neurodesk-compat-test",
+    "bart-test",
+    "julia-test",
+    "mrseq-env-test",
     "rclone-test",
     "gh-test",
     "aria2-test",
@@ -1341,6 +1366,70 @@ target "neurodesk-compat-test" {
   output   = ["type=cacheonly"]
 }
 
+# Optional: Berkeley Advanced Reconstruction Toolbox (BART) CLI + bundled
+# runtime shared libraries + Python bindings. Copied by mrseqdesktop.
+target "bart" {
+  inherits = ["_component"]
+  context  = "components/bart"
+  target   = "component"
+  args = {
+    BART_VERSION = BART_VERSION
+    BART_SHA256  = BART_SHA256
+  }
+}
+
+target "bart-test" {
+  inherits = ["bart"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+# Optional: Julia 1.13 + precompiled KomaMRI/IJulia kernel and KomaUI
+# jupyter-server-proxy tile. Copied by mrseqdesktop.
+target "julia" {
+  inherits = ["_component"]
+  context  = "components/julia"
+  target   = "component"
+  args = {
+    JULIA_VERSION      = JULIA_VERSION
+    JULIA_SHA256_AMD64 = JULIA_SHA256_AMD64
+    JULIA_SHA256_ARM64 = JULIA_SHA256_ARM64
+  }
+}
+
+target "julia-test" {
+  inherits = ["julia"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+# Optional: MR Sequence Development Python 3.12 kernel (PyPulseq, MRzeroCore,
+# PyTorch CPU, SigPy, FINUFFT, MRI-NUFFT, BART/ESPIRiT Python bindings, DIPY,
+# SimpleITK, NiBabel, pydicom, ISMRMRD, VoxelMorph, Neurite, MERLIN, ED_MRI,
+# TADRED, JAX, ipyniivue, ipympl, git-lfs). Copied by mrseqdesktop.
+target "mrseq-env" {
+  inherits = ["_component"]
+  context  = "components/mrseq-env"
+  target   = "component"
+  contexts = {
+    ed-mri-src = EDMRI_SRC
+    tadred-src = TADRED_SRC
+    bart       = "target:bart"
+  }
+  args = {
+    EDMRI_COMMIT   = EDMRI_COMMIT
+    TADRED_COMMIT  = TADRED_COMMIT
+    ESPIRIT_COMMIT = ESPIRIT_COMMIT
+    ESPIRIT_SHA256 = ESPIRIT_SHA256
+  }
+}
+
+target "mrseq-env-test" {
+  inherits = ["mrseq-env"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 # --- Images -----------------------------------------------------------------
 
 # The base: the components assembled on the OS layer.
@@ -1488,5 +1577,22 @@ target "neurodesktop" {
     neurodesk-compat      = "target:neurodesk-compat"
   }
   tags   = [NEURODESKTOP_IMAGE]
+  output = ["type=docker"]
+}
+
+# scidesktop for MR sequence development: Pulseq, MRzero, KomaMRI (Julia),
+# BART, SigPy, FINUFFT, DIPY, ED_MRI/TADRED and NiiVue viewers.
+target "mrseqdesktop" {
+  inherits = ["_common"]
+  context  = "images/mrseqdesktop"
+  contexts = {
+    scidesktop-base   = "target:scidesktop"
+    vscode-niivue     = "target:vscode-niivue"
+    jupyterlab-niivue = "target:jupyterlab-niivue"
+    bart              = "target:bart"
+    julia             = "target:julia"
+    mrseq-env         = "target:mrseq-env"
+  }
+  tags   = [MRSEQDESKTOP_IMAGE]
   output = ["type=docker"]
 }

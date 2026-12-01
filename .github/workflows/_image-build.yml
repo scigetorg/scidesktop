@@ -15,7 +15,7 @@ on:
 
 env:
   # Must match env.PUBLISH in .github/workflows/image.yml (enforced by test/contract.py S6).
-  PUBLISH: scidesktop microdesktop datadesktop dermdesktop preclinicaldesktop moleculardesktop genomicsdesktop neurodesktop
+  PUBLISH: scidesktop microdesktop datadesktop dermdesktop preclinicaldesktop moleculardesktop genomicsdesktop neurodesktop mrseqdesktop
   # Shared BuildKit registry cache package (lowercased in .github/scripts/bake-args).
   CACHE_REPO: ghcr.io/${{ github.repository_owner }}/scidesktop-cache
   # This run's images before they are published: <candidate>-<arch>.
@@ -611,6 +611,7 @@ jobs:
             datadesktop:ci:/opt/ai-ready/env/bin/python
             datadesktop:ci:/opt/ai-ready/airflow/bin/python
             neurodesktop:ci:/opt/neuroimaging-env/bin/python
+            mrseqdesktop:ci:/opt/mrseq-env/bin/python
           # `pip install --target` folders: <image>:<tag>:<folder>, frozen with
           # the image's /opt/conda/bin/python.
           PIP_AUDIT_TARGETS: >-
@@ -618,6 +619,7 @@ jobs:
             preclinicaldesktop:ci:/opt/jupyterlab-niivue/lib
             moleculardesktop:ci:/opt/jupyterlab-niivue/lib
             neurodesktop:ci:/opt/jupyterlab-niivue/lib
+            mrseqdesktop:ci:/opt/jupyterlab-niivue/lib
         run: |
           set -euo pipefail
           audit_dir="$(mktemp -d)"
@@ -844,7 +846,7 @@ jobs:
       fail-fast: false
       matrix:
         # test/contract.py (S6) keeps this list equal to the folders in images/.
-        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, neurodesktop]
+        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, neurodesktop, mrseqdesktop]
         arch: [amd64, arm64]
         include:
           - arch: amd64

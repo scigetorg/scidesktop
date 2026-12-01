@@ -1,0 +1,62 @@
+# Isolated Python 3.12 interpreter for the MR Sequence Development notebook
+# kernel at /opt/mrseq-env. Covers Pulseq, MRzero, PyTorch (CPU), SigPy,
+# FINUFFT, DIPY, SimpleITK, JAX, Hydra/OmegaConf, PyTorch Lightning, Optuna,
+# OpenCV, Jupytext, nbstripout, and git-lfs across linux-64 and linux-aarch64.
+# After changing this file, run ./lock.
+name: mrseq
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip==26.2.2
+  - setuptools
+  - wheel
+  - setuptools-scm
+  - numpy>=2.2
+  - scipy>=1.15
+  - pandas>=2.3
+  - matplotlib-base>=3.10
+  - seaborn>=0.13
+  - statsmodels>=0.14
+  - scikit-image>=0.25
+  - scikit-learn>=1.6
+  - imageio>=2.37
+  - tifffile>=2025.1
+  - h5py>=3.13
+  - numba>=0.65
+  - pywavelets>=1.8
+  - lxml>=5.3
+  - pyyaml>=6.0
+  - xmltodict>=0.14
+  - joblib>=1.4
+  - pkgconfig>=1.5
+  - py-opencv>=4.11
+  - simpleitk>=2.5
+  - nibabel>=5.3
+  - dipy>=1.11
+  - finufft==2.5.1
+  - runstats==2.0.0
+  # CPU-only PyTorch stack (no CUDA runtime bloat); required by MRzeroCore,
+  # VoxelMorph, Neurite, MERLIN, ED_MRI, and TADRED.
+  - pytorch-cpu==2.14.1
+  - torchvision
+  - torchaudio
+  - pytorch-lightning>=2.5
+  - torchmetrics>=1.7
+  - optuna>=4.3
+  - tensorboard>=2.19
+  # CPU-only JAX stack (required by TADRED / protocol optimisation).
+  - jax>=0.6
+  - jaxlib>=0.6
+  - pingouin>=0.5.5
+  # Held on 6.31.0 (matching neuroimaging-env and preclinical-env) to keep
+  # widget comms off ipykernel 7's experimental subshell execution path.
+  - ipykernel==6.31.0
+  - ipywidgets==8.1.9
+  - anywidget==0.11.0
+  - ipycanvas==0.14.3
+  - ipympl>=0.9.7
+  - jupytext>=1.17
+  - nbstripout>=0.8
+  - git-lfs>=3.6
+  - python-dateutil==2.9.0.post0

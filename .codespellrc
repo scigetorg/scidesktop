@@ -1,4 +1,4 @@
 [codespell]
-skip = .git,*.pdf,*.svg,rc.xml,package-lock.json
-#
-# ignore-words-list =
+skip = .git,*.pdf,*.svg,rc.xml,package-lock.json,Manifest.toml
+# NVIDIA Carmel ARM64 CPU target name in JULIA_CPU_TARGET.
+ignore-words-list = carmel
