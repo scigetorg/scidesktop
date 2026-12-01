@@ -78,12 +78,22 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && rm -rf /tmp/mamba-root /opt/mrseq-env/conda-meta/history \
     && chmod -R a+rX,go-w /opt/mrseq-env /out
 
+FROM build AS examples
+COPY --from=mritogetherthon-src / /examples/etc/scidesktop/home-defaults/mritogetherthon-pipeline/
+RUN --mount=type=bind,source=prepare-examples.py,target=/tmp/prepare-examples.py \
+    rm -rf /examples/etc/scidesktop/home-defaults/mritogetherthon-pipeline/.git \
+           /examples/etc/scidesktop/home-defaults/mritogetherthon-pipeline/.github \
+    && /opt/mrseq-env/bin/python /tmp/prepare-examples.py \
+        /examples/etc/scidesktop/home-defaults/mritogetherthon-pipeline \
+    && chmod -R a+rX,go-w /examples
+
 FROM ${UBUNTU_IMAGE} AS rootfs
 COPY rootfs/ /rootfs/
 RUN chmod -R a+rX,go-w /rootfs
 
 FROM scratch AS component
 COPY --from=rootfs /rootfs/ /
+COPY --from=examples /examples/ /
 COPY --from=build /opt/mrseq-env /opt/mrseq-env
 COPY --from=build /out/ /
 
@@ -96,4 +106,6 @@ RUN /opt/mrseq-env/bin/python /tmp/test.py \
     && git-lfs --version \
     && edmri-optimise --help >/dev/null \
     && edmri-apply --help >/dev/null \
-    && test -r /opt/scidesktop/manifest.d/mrseq-env.json
+    && test -r /opt/scidesktop/manifest.d/mrseq-env.json \
+    && test -r /etc/scidesktop/home-defaults/mritogetherthon-pipeline/day1/placenta_b_optimisation.ipynb \
+    && test -r /etc/scidesktop/home-defaults/mritogetherthon-pipeline/day2/simulation/day2_dwi_epi_simulation.ipynb

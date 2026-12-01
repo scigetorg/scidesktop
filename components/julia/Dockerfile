@@ -61,7 +61,7 @@ RUN install -d -m 0755 /out/usr/local/bin /out/usr/local/share/jupyter/kernels /
 
 FROM ${UBUNTU_IMAGE} AS rootfs
 COPY rootfs/ /rootfs/
-RUN chmod 0755 /rootfs/opt/julia/bin/julia \
+RUN chmod 0755 /rootfs/opt/julia/bin/julia /rootfs/opt/julia/bin/komaui-server \
     && chmod -R a+rX,go-w /rootfs
 
 FROM scratch AS component
@@ -75,6 +75,7 @@ USER ${NB_UID}
 RUN julia --version \
     && julia -e 'import Pkg; Pkg.activate("/opt/julia/env"); Pkg.instantiate(); using Downloads, p7zip_jll, KomaMRI, KomaMRICore, KomaMRIFiles, KomaMRIFiles.MAT; sys = Scanner(); seq = PulseDesigner.EPI_example(); obj = brain_phantom2D()[1:50:end]; raw = simulate(obj, seq, sys); @assert length(raw.profiles) > 0; println("julia-komamri ok: ", VERSION, " KomaMRI=", pkgversion(KomaMRI), " profiles=", length(raw.profiles))' \
     && test -x /opt/julia/bin/julia \
+    && test -x /opt/julia/bin/komaui-server \
     && test -r /usr/local/share/jupyter/kernels/julia-1.13/kernel.json \
     && grep -q '"/opt/julia/bin/julia"' /usr/local/share/jupyter/kernels/julia-1.13/kernel.json \
     && test -r /opt/scidesktop/manifest.d/julia.json

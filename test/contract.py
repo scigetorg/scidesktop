@@ -85,6 +85,8 @@ NOT_RENOVATED = {
     "TADRED_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
     "TADRED_SRC": "built from TADRED_COMMIT",
     "ESPIRIT_COMMIT": "tracked by its own Renovate rule (git-refs on master)",
+    "MRTOGETHERTHON_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
+    "MRTOGETHERTHON_SRC": "built from MRTOGETHERTHON_COMMIT",
     "ANTIGRAVITY_ACP_VERSION": "pinned to T3 Code's embedded antigravityRelease.ts table (no public feed)",
     "ANTIGRAVITY_ACP_SHA256_AMD64": "pinned to T3 Code's embedded antigravityRelease.ts table",
     "ANTIGRAVITY_ACP_SHA256_ARM64": "pinned to T3 Code's embedded antigravityRelease.ts table",

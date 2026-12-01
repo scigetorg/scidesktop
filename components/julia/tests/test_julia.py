@@ -1,10 +1,13 @@
 """Julia (components/julia) in a dedicated session (Slurm disabled, no memory
 cap, disposable home): the julia-1.13 kernel running Pkg.activate("/opt/julia/env")
-and a KomaMRI Bloch simulation, and the KomaUI jupyter-server-proxy launcher
-registration.
+and a KomaMRI Bloch simulation, and the on-demand KomaUI jupyter-server-proxy
+launcher tile under a nested JupyterHub-like base URL.
 """
+import re
+
 import pytest
 from harness.envs import run_kernels, servers_info
+from harness.probes import external_ports, http
 from harness.session import Session, defer_sigterm
 
 KERNEL_CODE = """
@@ -33,6 +36,21 @@ def julia_session(ref):
             s.remove()
 
 
+def _assert_komaui_serves(session):
+    code, html = http(session, "/komaui/", timeout=120)
+    assert code == "200", f"GET /komaui/ returned HTTP {code}: {html[:300]}"
+    assert "<title>KomaUI</title>" in html, html[:500]
+    base = session.base_url.rstrip("/")
+    expected_prefix = f"{base}/komaui/assets/"
+    assets = re.findall(r'(?:src|href)="([^"]+)"', html)
+    prefixed = [a for a in assets if a.startswith(expected_prefix)]
+    assert prefixed, f"expected assets under {expected_prefix}; got {assets[:10]}"
+    rel_asset = prefixed[0].removeprefix(base)
+    asset_code, _ = http(session, rel_asset, timeout=30)
+    assert asset_code == "200", f"GET {rel_asset} returned HTTP {asset_code}"
+    assert external_ports(session) == "8888"
+
+
 @pytest.mark.ports(
     "julia-smoke.sh",
     "Jupyter server ready",
@@ -44,5 +62,18 @@ def test_julia_kernel(julia_session):
 
 
 @pytest.mark.ports("julia-smoke.sh", "JupyterLab launcher registers KomaUI proxy on port 9384")
-def test_komaui_launcher_registers(julia_session):
+def test_komaui_launcher_starts_and_serves(julia_session):
     assert '"komaui"' in servers_info(julia_session)
+    _assert_komaui_serves(julia_session)
+
+
+def test_komaui_serves_under_nested_base_url(ref):
+    """KomaUI behind a JupyterHub-style /user/<name>/ base URL serves HTML and
+    assets prefixed under /user/<name>/komaui/assets/ with no 500 or 404."""
+    s = Session(ref, base_url="/user/test/", env={"SCIDESKTOP_SLURM": "no"})
+    try:
+        s.run()
+        _assert_komaui_serves(s)
+    finally:
+        with defer_sigterm():
+            s.remove()

@@ -1,0 +1,20 @@
+#!/bin/bash
+# Start KomaUI's Bonito web UI on a loopback port allocated by
+# jupyter-server-proxy, with proxy_url set before binding so assets and
+# WebSockets resolve cleanly behind any JupyterHub base URL.
+set -euo pipefail
+
+port="${1:?usage: komaui-server <port> <proxy_prefix>}"
+prefix="${2:-/komaui}"
+
+exec /opt/julia/bin/julia --startup-file=no -e '
+import Pkg
+Pkg.activate("/opt/julia/env")
+using KomaMRI
+using KomaMRI: Bonito
+port = parse(Int, ARGS[1])
+prefix = rstrip(ARGS[2], '\''/'\'')
+w = KomaUI(; return_window=true, show_window=false)
+w.server[] = Bonito.Server(w.app, "127.0.0.1", port; proxy_url=isempty(prefix) ? "." : prefix)
+wait(w)
+' -- "${port}" "${prefix}"
