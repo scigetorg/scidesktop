@@ -6,6 +6,7 @@ tools. The catalog is downloaded from its publisher, as in every session.
     class TestScigetMicroscopy(CatalogChecks):
         catalog, offered, other = "microscopy", "nextpyp", None
 """
+import re
 import shutil
 import tempfile
 import uuid
@@ -116,14 +117,14 @@ class CatalogChecks:
     @pytest.fixture(scope="class")
     @classmethod
     def cvmfs(cls, ref, session):
-        """A session with a mock Neurodesk CVMFS repository: afni in its
-        neurodesk-modules tree and its containers' modules, and a tool of the
-        catalog in its containers' modules. The jupyterlmod avail cache is read
-        before `sciget refresh` makes the catalog's modules, as a running panel
-        would have. Yields the session and the tool/version."""
-        if cls.catalog == "neuroimaging":
-            pytest.skip("the neuroimaging catalog uses all of Neurodesk's CVMFS modules")
+        """A session with a mock Neurodesk CVMFS repository: a foreign tool
+        (cls.other or afni) in its neurodesk-modules tree and its containers'
+        modules, and a tool of the catalog in its containers' modules. The
+        jupyterlmod avail cache is read before `sciget refresh` makes the
+        catalog's modules, as a running panel would have. Yields the session,
+        the catalog tool/version, and the excluded foreign tool name."""
         assert downloaded(session, cls.catalog), "see ~/.cache/sciget/refresh.log"
+        excluded = cls.other or "afni"
         sample = next(((name.split("/", 1)) for name, cat in tools(as_user(session, "sciget find"))
                        if cat == cls.catalog and name.find("/") > 0), None)
         assert sample and sample[1], f"could not pick a {cls.catalog} sample tool for CVMFS Lmod isolation check"
@@ -131,10 +132,13 @@ class CatalogChecks:
         mock = Path(tempfile.mkdtemp(prefix="sdtest-cvmfs-"))
         s = None
         try:
-            for d in ("neurodesk-modules/functional_imaging/afni", "containers/modules/afni", f"containers/modules/{tool}"):
+            for d in (f"neurodesk-modules/functional_imaging/{excluded}",
+                      f"containers/modules/{excluded}",
+                      f"containers/modules/{tool}"):
                 (mock / d).mkdir(parents=True)
-            (mock / "neurodesk-modules/functional_imaging/afni/26.0.lua").write_text('whatis("afni")\n')
-            (mock / "containers/modules/afni/26.0.lua").write_text('whatis("afni")\n')
+            (mock / f"neurodesk-modules/functional_imaging/{excluded}/26.0.lua").write_text(
+                f'whatis("{excluded}")\n')
+            (mock / f"containers/modules/{excluded}/26.0.lua").write_text(f'whatis("{excluded}")\n')
             (mock / f"containers/modules/{tool}/{version}.lua").write_text(
                 f'whatis("{tool}")\nsetenv("SCIDESKTOP_CVMFS_MOD_LOADED", "1")\n')
             for p in [mock, *mock.rglob("*")]:
@@ -144,7 +148,7 @@ class CatalogChecks:
             s.run()
             http(s, "/module/modules", user=None)
             s.sh("sciget refresh >/dev/null")
-            yield s, f"{tool}/{version}"
+            yield s, f"{tool}/{version}", excluded
         finally:
             if s:
                 s.remove()
@@ -153,15 +157,18 @@ class CatalogChecks:
     @pytest.mark.ports("sciget-catalog-check.sh",
                        "Jupyter Lmod shows ${CATALOG} CVMFS module (${sample_tool}/${sample_ver}) and excludes afni")
     def test_jupyter_lmod_shows_only_the_catalogs_cvmfs_modules(self, cvmfs):
-        """Narrowed catalogs do not expose all of Neurodesk's CVMFS
-        neurodesk-modules tree; Lmod sees only the catalog's own CVMFS tools,
-        and the running panel picks them up without a restart of Jupyter."""
-        s, spec = cvmfs
+        """Every domain catalog (including neuroimaging in neurodesktop) avoids
+        the unfiltered neurodesk-modules tree; Lmod sees only the catalog's own
+        CVMFS tools, and the running panel picks them up without a restart."""
+        s, spec, excluded = cvmfs
+        paths = http(s, "/module/paths", user=None)[1]
+        assert re.search(rf"cvmfs-modules/[^/]+/{re.escape(self.catalog)}-", paths) \
+            and "neurodesk-modules/" not in paths, f"got: {paths[:500]}"
         modules = http(s, "/module/modules", user=None)[1]
-        assert f'"{spec}"' in modules and '"afni/' not in modules, f"got: {modules[:200]}"
+        assert f'"{spec}"' in modules and f'"{excluded}/' not in modules, f"got: {modules[:200]}"
 
     @pytest.mark.ports("sciget-catalog-check.sh", "symlinked ${CATALOG} CVMFS module (${sample_tool}/${sample_ver}) loads via Lmod")
     def test_symlinked_cvmfs_module_loads(self, cvmfs):
-        s, spec = cvmfs
+        s, spec, _ = cvmfs
         run = s.sh(f"module load '{spec}' && [ \"${{SCIDESKTOP_CVMFS_MOD_LOADED:-}}\" = 1 ]")
         assert run.returncode == 0, (run.stdout + run.stderr)[-2000:]

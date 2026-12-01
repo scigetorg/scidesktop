@@ -16,9 +16,9 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from harness.session import run_once
+from harness.session import docker, run_once
 
-CVMFS_DEMO = "/cvmfs/neurodesk.ardc.edu.au/neurodesk-modules/demo"
+CVMFS_MODULES = "/cvmfs/neurodesk.ardc.edu.au/containers/modules"
 
 LOGIN = """
     set -euo pipefail
@@ -29,6 +29,11 @@ LOGIN = """
     [ "$(git -c safe.directory=/opt/nf-neuro/modules -C /opt/nf-neuro/modules rev-parse --is-inside-work-tree)" = "true" ] \\
         && echo "nf_neuro_git=ok"
     test -f "${HOME}/getting-started.ipynb" && echo "getting_started=ok"
+    mkdir -p "${HOME}/.cache/sciget/catalogs/${TEST_CAT_DIR}"
+    printf '{"duptool":{"apps":{"duptool 1.0":{"image":"duptool_1.0"}}}}\\n' \\
+        > "${HOME}/.cache/sciget/catalogs/${TEST_CAT_DIR}/apps.json"
+    /opt/scidesktop/cvmfs-domain-modules --sync
+    test -L "${TEST_CVMFS_VIEW}/duptool/1.0.lua"
     module load duptool/1.0 >/dev/null 2>&1
     [ "${DUPTOOL_SRC:-}" = "local" ] && echo "local_precedence=ok"
     grep -q "^duptool	1.0	" "${HOME}/.local/state/scigethelpers/module-usage.tsv" && echo "local_citation=ok"
@@ -36,9 +41,10 @@ LOGIN = """
 
 
 @pytest.fixture(scope="module")
-def modules():
-    """A module duptool/1.0 in a CVMFS folder and in local storage, each
-    setting DUPTOOL_SRC to where it is from: (cvmfs, local) host folders."""
+def modules(ref):
+    """A module duptool/1.0 in a CVMFS containers/modules folder and in local
+    storage, each setting DUPTOOL_SRC to where it is from, plus the filtered
+    CVMFS view path that 60-neurodesk-cvmfs resolves for this image."""
     root = Path(tempfile.mkdtemp(prefix="sdtest-compat-"))
     try:
         for where, folder in (("cvmfs", "cvmfs/duptool"), ("local", "local/modules/duptool")):
@@ -46,16 +52,23 @@ def modules():
             (root / folder / "1.0.lua").write_text(f'setenv("DUPTOOL_SRC", "{where}")\n')
         for path in [root, *root.rglob("*")]:
             path.chmod(0o755 if path.is_dir() else 0o644)
-        yield root / "cvmfs", root / "local"
+        cvmfs_dir = root / "cvmfs"
+        view = docker(
+            "run", "--rm", "--entrypoint", "/etc/scidesktop/modulepath.d/60-neurodesk-cvmfs",
+            "-v", f"{cvmfs_dir}:{CVMFS_MODULES}:ro", ref,
+        ).stdout.splitlines()[0].strip()
+        assert view and "cvmfs-modules/" in view, f"unexpected 60-neurodesk-cvmfs output: {view!r}"
+        yield cvmfs_dir, root / "local", view
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
 
 def mounted(modules):
     """The docker run options that mount both, CVMFS first in MODULEPATH."""
-    cvmfs, local = modules
-    return ["-v", f"{cvmfs}:{CVMFS_DEMO}:ro", "-v", f"{local}:/neurodesktop-storage/containers:ro",
-            "-e", f"MODULEPATH={CVMFS_DEMO}"]
+    cvmfs, local, view = modules
+    return ["-v", f"{cvmfs}:{CVMFS_MODULES}:ro", "-v", f"{local}:/neurodesktop-storage/containers:ro",
+            "-e", "SCIDESKTOP_SCIGET_REFRESH=no", "-e", f"MODULEPATH={view}",
+            "-e", f"TEST_CVMFS_VIEW={view}", "-e", f"TEST_CAT_DIR={Path(view).name}"]
 
 
 @pytest.fixture(scope="module")
@@ -67,8 +80,9 @@ def login(ref, modules):
 @pytest.mark.ports("neurodesk-compat-smoke.sh", "Jupyter startup hook (35-lmod-modulepath.sh) puts local modules ahead of CVMFS")
 def test_startup_hook_puts_local_modules_ahead_of_cvmfs(ref, modules):
     """Without a login shell, when CVMFS was already in MODULEPATH."""
+    _, _, view = modules
     out = run_once(ref, 'echo "startup_mp=${MODULEPATH:-}"', options=mounted(modules), login=False).stdout
-    assert re.search(r"^startup_mp=.*/neurodesktop-storage/containers/modules:.*" + re.escape(CVMFS_DEMO), out, re.M), out
+    assert re.search(r"^startup_mp=.*/neurodesktop-storage/containers/modules:.*" + re.escape(view), out, re.M), out
 
 
 @pytest.mark.ports("neurodesk-compat-smoke.sh",
@@ -112,7 +126,7 @@ def test_root_started_renamed_user(ref):
                    "explicit non-empty APPTAINER_BINDPATH override is preserved verbatim")
 @pytest.mark.parametrize("value", ["", "/tmp:ro"])
 def test_deployment_bindpath_is_kept(ref, modules, value):
-    _, local = modules
+    _, local, _ = modules
     out = run_once(ref, 'echo "bind=${APPTAINER_BINDPATH+set}:${APPTAINER_BINDPATH}"',
                    options=["-v", f"{local}:/neurodesktop-storage/containers:ro", "-e", f"APPTAINER_BINDPATH={value}"],
                    login=False).stdout

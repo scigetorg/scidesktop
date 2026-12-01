@@ -3,19 +3,14 @@
 # CVMFS store (/cvmfs/neurodesk.ardc.edu.au).
 #
 #   cvmfs-domain-modules            sync if needed and print MODULEPATH dirs
-#   cvmfs-domain-modules --sync     force-sync narrowed domain symlink views
-#   cvmfs-domain-modules --ensure   sync narrowed domain views only when stale
+#   cvmfs-domain-modules --sync     force-sync per-catalog symlink views
+#   cvmfs-domain-modules --ensure   sync per-catalog views only when stale
 #
-# When the active sciget catalogs include `neuroimaging` (scidesktop with
-# sciget-all, or neurodesktop with sciget-neuroimaging), prints the canonical
-# /cvmfs/neurodesk.ardc.edu.au/neurodesk-modules/*/ category folders as before.
-#
-# When active catalogs are narrowed to non-neuroimaging domain(s) (e.g.
-# microscopy in microdesktop), never exposes the full Neurodesk module tree;
-# instead maintains an architecture- and mount-scoped symlink view under
-# <cache_dir>/cvmfs-modules/<arch>-<root_hash>/<catalog>-<cat_hash> pointing at
-# only the catalog-listed tool versions compatible with the host architecture
-# under /cvmfs/neurodesk.ardc.edu.au/containers/modules.
+# Never exposes the unfiltered /cvmfs/neurodesk.ardc.edu.au/neurodesk-modules/*
+# tree; instead maintains an architecture- and mount-scoped symlink view under
+# <cache_dir>/cvmfs-modules/<arch>-<root_hash>/<catalog>-<cat_hash> for each
+# active catalog, pointing only at that catalog's tool versions compatible with
+# the host architecture under /cvmfs/neurodesk.ardc.edu.au/containers/modules.
 set -uo pipefail
 
 MODE=paths
@@ -100,28 +95,7 @@ mapfile -t CATALOG_ROWS < <(jq -rn \
 
 [ "${#CATALOG_ROWS[@]}" -gt 0 ] || exit 0
 
-# Base scidesktop (sciget-all) and neurodesktop (sciget-neuroimaging) keep the
-# full Neurodesk CVMFS category tree.
-has_neuroimaging=0
-for row in "${CATALOG_ROWS[@]}"; do
-    IFS=$'\t' read -r cat _url dom <<<"${row}"
-    if [ "${cat}" = "neuroimaging" ] || [ "${dom}" = "neuroimaging" ]; then
-        has_neuroimaging=1
-        break
-    fi
-done
-
-if [ "${has_neuroimaging}" -eq 1 ]; then
-    [ "${MODE}" != "paths" ] && exit 0
-    root="${CVMFS_ROOT}/neurodesk-modules"
-    ls "${root}" >/dev/null 2>&1 || exit 0
-    for d in "${root}"/*/; do
-        [ -d "${d}" ] && printf '%s\n' "${d%/}"
-    done
-    exit 0
-fi
-
-# Narrowed non-neuroimaging domain image: trigger autofs and check containers/modules.
+# Trigger autofs and check containers/modules.
 cvmfs_modules="${CVMFS_ROOT}/containers/modules"
 ls "${cvmfs_modules}" >/dev/null 2>&1 || exit 0
 
@@ -181,7 +155,7 @@ sync_catalog() {
         if [ -r "${stamp_file}" ] \
             || [ -n "$(find "${view_dir}" -mindepth 2 -maxdepth 2 -type l -print -quit 2>/dev/null)" ]; then
             (
-                flock -w 10 9 || exit 0
+                flock -w 30 9 || exit 0
                 if [ ! -r "${apps_json}" ]; then
                     prune_all_links "${view_dir}"
                     rm -f "${stamp_file}"
@@ -199,7 +173,7 @@ sync_catalog() {
     fi
 
     (
-        flock -w 10 9 || exit 0
+        flock -w 30 9 || exit 0
         if [ ! -r "${apps_json}" ]; then
             prune_all_links "${view_dir}"
             rm -f "${stamp_file}"
@@ -253,8 +227,10 @@ sync_catalog() {
 
             rel="${mod_dir}/${mod_ver}${ext}"
             printf '%s\n' "${rel}" >> "${keep_list}"
-            mkdir -p "${view_dir}/${mod_dir}" 2>/dev/null || continue
-            if [ "$(readlink "${view_dir}/${rel}" 2>/dev/null || true)" != "${src}" ]; then
+            [ -d "${view_dir}/${mod_dir}" ] || mkdir -p "${view_dir}/${mod_dir}" 2>/dev/null || continue
+            if [ ! -L "${view_dir}/${rel}" ] && [ ! -e "${view_dir}/${rel}" ]; then
+                ln -s "${src}" "${view_dir}/${rel}" 2>/dev/null || true
+            elif [ "$(readlink "${view_dir}/${rel}" 2>/dev/null || true)" != "${src}" ]; then
                 tmp_link="${view_dir}/${mod_dir}/.${mod_ver}${ext}.tmp.$$"
                 if ln -s "${src}" "${tmp_link}" 2>/dev/null; then
                     mv -fT "${tmp_link}" "${view_dir}/${rel}" 2>/dev/null || rm -f "${tmp_link}"
@@ -267,7 +243,9 @@ sync_catalog() {
                 [ -f "${meta_src}" ] || continue
                 meta_rel="${mod_dir}/${meta}"
                 printf '%s\n' "${meta_rel}" >> "${keep_list}"
-                if [ "$(readlink "${view_dir}/${meta_rel}" 2>/dev/null || true)" != "${meta_src}" ]; then
+                if [ ! -L "${view_dir}/${meta_rel}" ] && [ ! -e "${view_dir}/${meta_rel}" ]; then
+                    ln -s "${meta_src}" "${view_dir}/${meta_rel}" 2>/dev/null || true
+                elif [ "$(readlink "${view_dir}/${meta_rel}" 2>/dev/null || true)" != "${meta_src}" ]; then
                     tmp_link="${view_dir}/${mod_dir}/${meta}.tmp.$$"
                     if ln -s "${meta_src}" "${tmp_link}" 2>/dev/null; then
                         mv -fT "${tmp_link}" "${view_dir}/${meta_rel}" 2>/dev/null || rm -f "${tmp_link}"
@@ -350,10 +328,10 @@ sync_catalog() {
         local existing_rel
         while IFS= read -r existing_rel; do
             [ -n "${existing_rel}" ] || continue
-            if ! grep -Fxq "${existing_rel}" "${keep_list}"; then
-                rm -f "${view_dir}/${existing_rel}"
-            fi
-        done < <(cd "${view_dir}" && find . -mindepth 2 -maxdepth 2 -type l | sed 's|^\./||')
+            rm -f "${view_dir}/${existing_rel}"
+        done < <(LC_ALL=C comm -23 \
+            <(cd "${view_dir}" && find . -mindepth 2 -maxdepth 2 -type l | sed 's|^\./||' | LC_ALL=C sort) \
+            <(LC_ALL=C sort -u "${keep_list}"))
         find "${view_dir}" -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null || true
 
         printf '%s\n' "${want_stamp}" > "${stamp_file}.tmp.$$" \

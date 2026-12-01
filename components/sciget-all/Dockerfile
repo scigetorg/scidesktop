@@ -38,27 +38,35 @@ RUN [ "$(sciget catalog list | cut -f 1-3)" = "$(printf 'neuroimaging\t1\tsystem
     && test -x /opt/scidesktop/cvmfs-domain-modules \
     && [ -z "$(SCIDESKTOP_CVMFS_MODE=disabled /etc/scidesktop/modulepath.d/60-neurodesk-cvmfs)" ] \
     && /etc/scidesktop/modulepath.d/60-neurodesk-cvmfs \
-    # Narrowed non-neuroimaging catalog exposes only catalog-listed CVMFS modules, never neurodesk-modules/*,
-    # respects use:false, exact source hash, explicit architecture, key-derived image, and stale-cache cleanup.
+    # Every active catalog (including neuroimaging in neurodesktop) exposes only
+    # catalog-listed CVMFS modules, never neurodesk-modules/*, and respects
+    # use:false, exact source hash, explicit architecture, key-derived image,
+    # custom cache_dir, and stale-cache cleanup.
     && work="$(mktemp -d)" \
     && url="https://example.invalid/domains.json" \
     && cat_hash="$(printf '%s\n%s' "${url}" "microscopy" | sha256sum | cut -c1-12)" \
+    && neuro_hash="$(printf '%s\n%s' "${url}" "neuroimaging" | sha256sum | cut -c1-12)" \
     && mkdir -p "${work}/cvmfs/neurodesk-modules/functional_imaging/afni" \
+        "${work}/cvmfs/neurodesk-modules/microscopy/cellpose" \
         "${work}/cvmfs/containers/modules/afni" \
         "${work}/cvmfs/containers/modules/cellpose" \
         "${work}/cvmfs/containers/modules/armtool" \
         "${work}/cvmfs/containers/modules/x86tool" \
         "${work}/cvmfs/containers/modules/keytool" \
         "${work}/cache/sciget/catalogs/microscopy-${cat_hash}" \
+        "${work}/cache/sciget/catalogs/neuroimaging-${neuro_hash}" \
         "${work}/cache/sciget/catalogs/microscopy-other-deadbeef1234" \
     && printf 'whatis("afni")\n' > "${work}/cvmfs/neurodesk-modules/functional_imaging/afni/26.0.lua" \
+    && printf 'whatis("cellpose")\n' > "${work}/cvmfs/neurodesk-modules/microscopy/cellpose/4.2.1.1.lua" \
     && printf 'whatis("afni")\n' > "${work}/cvmfs/containers/modules/afni/26.0.lua" \
     && printf 'whatis("cellpose")\n' > "${work}/cvmfs/containers/modules/cellpose/4.2.1.1.lua" \
     && printf 'whatis("armtool")\n' > "${work}/cvmfs/containers/modules/armtool/1.0.lua" \
     && printf 'whatis("x86tool")\n' > "${work}/cvmfs/containers/modules/x86tool/1.0.lua" \
     && printf 'whatis("keytool")\n' > "${work}/cvmfs/containers/modules/keytool/2.0" \
     && printf '[{"name":"microscopy","url":"%s","domain":"microscopy","use":true,"dir":"%s/cvmfs/containers"},{"name":"disabledcat","url":"%s","domain":"disabled","use":false,"dir":"%s/cvmfs/containers"}]\n' "${url}" "${work}" "${url}" "${work}" > "${work}/catalogs.json" \
+    && printf '[{"name":"neuroimaging","url":"%s","domain":"neuroimaging","use":true,"dir":"%s/cvmfs/containers"}]\n' "${url}" "${work}" > "${work}/neuro-catalogs.json" \
     && printf '{"cellpose":{"apps":{"cellpose 4.2.1.1":{"image":"cellpose_4.2.1.1"}}},"armtool":{"apps":{"armtool 1.0":{"image":"armtool_1.0","architecture":"aarch64"},"armtoolGUI 1.0":{"image":"armtool_1.0"}}},"x86tool":{"apps":{"x86tool 1.0":{"image":"x86tool_1.0","architecture":"linux/amd64"}}},"keytool":{"apps":{"keytool 2.0":{"version":"20260101"}}}}\n' > "${work}/cache/sciget/catalogs/microscopy-${cat_hash}/apps.json" \
+    && printf '{"afni":{"apps":{"afni 26.0":{"image":"afni_26.0"}}}}\n' > "${work}/cache/sciget/catalogs/neuroimaging-${neuro_hash}/apps.json" \
     && printf '{"afni":{"apps":{"afni 26.0":{"image":"afni_26.0"}}}}\n' > "${work}/cache/sciget/catalogs/microscopy-other-deadbeef1234/apps.json" \
     && mkdir -p "${work}/custom-cfg" "${work}/custom-cache/catalogs/microscopy-${cat_hash}" \
     && printf '{"cache_dir":"%s/custom-cache"}\n' "${work}" > "${work}/custom-cfg/config.json" \
@@ -73,6 +81,11 @@ RUN [ "$(sciget catalog list | cut -f 1-3)" = "$(printf 'neuroimaging\t1\tsystem
          arm64) test -L "${filtered}/armtool/1.0.lua" && ! test -e "${filtered}/x86tool" ;; \
          *) test -L "${filtered}/x86tool/1.0.lua" && ! test -e "${filtered}/armtool" ;; \
        esac \
+    && neuro_filtered="$(SCIGET_SYSTEM_CATALOGS="${work}/neuro-catalogs.json" NEURODESK_CVMFS_ROOT="${work}/cvmfs" XDG_CACHE_HOME="${work}/cache" XDG_CONFIG_HOME="${work}/cfg" /etc/scidesktop/modulepath.d/60-neurodesk-cvmfs)" \
+    && [ "$(printf '%s\n' "${neuro_filtered}" | wc -l)" -eq 1 ] \
+    && [[ "${neuro_filtered}" == "${work}/cache/sciget/cvmfs-modules/"*"/neuroimaging-${neuro_hash}" ]] \
+    && test -L "${neuro_filtered}/afni/26.0.lua" \
+    && ! test -e "${neuro_filtered}/cellpose" \
     && custom_filtered="$(SCIGET_SYSTEM_CATALOGS="${work}/catalogs.json" SCIGET_CONFIG="${work}/custom-cfg/config.json" NEURODESK_CVMFS_ROOT="${work}/cvmfs" XDG_CACHE_HOME="${work}/empty-cache" /etc/scidesktop/modulepath.d/60-neurodesk-cvmfs)" \
     && [[ "${custom_filtered}" == "${work}/custom-cache/cvmfs-modules/"*"/microscopy-${cat_hash}" ]] \
     && test -L "${custom_filtered}/cellpose/4.2.1.1.lua" \

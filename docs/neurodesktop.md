@@ -45,9 +45,10 @@ reads the container over the network and can take minutes.
 Where the modules come from depends on the deployment:
 
 - **`/cvmfs/neurodesk.ardc.edu.au` is mounted** (by the platform, or inside
-  the container; see [CVMFS](#cvmfs)): every Neurodesk tool is a module at
-  once. Nothing is downloaded until a tool runs, and then only the files it
-  reads.
+  the container; see [CVMFS](#cvmfs)): every neuroimaging tool from the
+  `neuroimaging` catalog compatible with the host architecture is exposed as a
+  module (tools from other domains are filtered out). Nothing is downloaded
+  until a tool runs, and then only the files it reads.
 - **It is not mounted:** `sciget find fsl` searches the same catalog, and
   `sciget install fsl/6.0.7.16` downloads that container and writes its
   module. A new terminal finds it. The sciget button on the desktop's taskbar
@@ -228,7 +229,7 @@ earlier review of what belongs in the base is in
 | Apptainer, `singularity` command, GPU binding (`APPTAINER_NV`) | `apptainer` |
 | CVMFS client and its mount at start | the OS layer's client and `20-cvmfs` hook |
 | Lmod, the module panel in JupyterLab (`jupyterlmod`) | `lmod`, `jupyter-env` |
-| `MODULEPATH` with one folder per Neurodesk category | `sciget-all`'s `/etc/scidesktop/modulepath.d/60-neurodesk-cvmfs` (exposes all categories when `neuroimaging` is configured, and filters to domain-only CVMFS modules on narrowed non-neuroimaging images) |
+| `MODULEPATH` with Neurodesk CVMFS modules | `sciget-all`'s `/etc/scidesktop/modulepath.d/60-neurodesk-cvmfs` (exposes a per-catalog, architecture-filtered symlink view of `/cvmfs/neurodesk.ardc.edu.au/containers/modules`, so `neurodesktop` lists only `neuroimaging` tools in Lmod instead of every domain under `neurodesk-modules/*`) |
 | Offline modules in `/neurodesktop-storage/containers` when CVMFS is missing | `sciget install` into the home |
 | neurocommand: the application menu, launchers and `fetch_and_run.sh` | sciget with `sciget-neuroimaging`'s `neuroimaging` catalog (built from the same `apps.json`): `sciget ui` on the taskbar, and a launcher tile per installed graphical application |
 | Home defaults restored at start | `startup`'s `/etc/scidesktop/home-defaults` |
