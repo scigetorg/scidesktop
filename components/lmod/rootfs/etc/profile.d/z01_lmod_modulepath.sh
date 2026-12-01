@@ -5,6 +5,11 @@
 # Keep `module avail` focused on loadable modules; users can opt back in with
 # LMOD_AVAIL_EXTENSIONS=yes.
 export LMOD_AVAIL_EXTENSIONS="${LMOD_AVAIL_EXTENSIONS:-no}"
+# Prevent interactive `module avail` from writing a user spider cache over
+# local sciget or EESSI directories (which would hide newly installed tools for
+# 24 h). `/opt/scidesktop/warm-lmod-cache` builds a CVMFS-only spider cache
+# with LMOD_SHORT_TIME=0 so CVMFS stays cached while local/EESSI stay live.
+export LMOD_SHORT_TIME="${LMOD_SHORT_TIME:-86400}"
 if [ -x /opt/scidesktop/module-dirs ]; then
     _scidesktop_dirs=$(/opt/scidesktop/module-dirs)
     _scidesktop_ifs=$IFS

@@ -4,10 +4,32 @@
 # catalogs are sciget's system layer (/etc/sciget), read on every run under
 # the user's own; nothing is copied into the home.
 #
-# SCIDESKTOP_SCIGET_REFRESH: yes (default) | no
+# After catalog refresh (or directly when SCIDESKTOP_SCIGET_REFRESH=no), syncs
+# any narrowed domain CVMFS module view and warms the CVMFS-only Lmod spider
+# cache in order inside one privilege-dropped background worker.
+#
+# SCIDESKTOP_SCIGET_REFRESH:    yes (default) | no
+# SCIDESKTOP_LMOD_CACHE_WARMUP: auto (default) | yes | no
 set -u
 
-[ "${SCIDESKTOP_SCIGET_REFRESH:-yes}" = yes ] || exit 0
+refresh="${SCIDESKTOP_SCIGET_REFRESH:-yes}"
+warmup="${SCIDESKTOP_LMOD_CACHE_WARMUP:-auto}"
+do_refresh=0
+do_warmup=0
+
+[ "${refresh}" = yes ] && do_refresh=1
+case "${warmup}" in
+    no | NO | No | 0 | false | FALSE | off | OFF) ;;
+    *)
+        if [ -x /opt/scidesktop/warm-lmod-cache ] && [ "${SCIDESKTOP_CVMFS_MODE:-external}" != disabled ]; then
+            do_warmup=1
+        fi
+        ;;
+esac
+
+if [ "${do_refresh}" -eq 0 ] && [ "${do_warmup}" -eq 0 ]; then
+    exit 0
+fi
 
 if [ "$(/usr/bin/id -u)" -eq 0 ]; then
     user="${NB_USER:-jovyan}"
@@ -19,23 +41,45 @@ fi
 cache="${XDG_CACHE_HOME:-${home}/.cache}"
 
 # Run via run-as-user (or setpriv fallback in standalone component tests) so
-# the background refresh inherits NoNewPrivs=1 and zero capabilities, and the
-# log is opened by the notebook user so root never owns it. After refreshing
-# catalogs, sync any narrowed domain CVMFS module view so Lmod sees new tools.
-refresh_cmd='mkdir -p "$1" && timeout 300 sciget refresh >"$1/refresh.log" 2>&1; rc=$?; [ -x /opt/scidesktop/cvmfs-domain-modules ] && /opt/scidesktop/cvmfs-domain-modules --sync >>"$1/refresh.log" 2>&1 || true; exit "$rc"'
+# the background worker inherits NoNewPrivs=1 and zero capabilities, and logs
+# and caches are opened by the notebook user so root never owns them.
+worker_cmd='
+    cache_dir="$1"
+    do_refresh="$2"
+    do_warmup="$3"
+    rc=0
+    mkdir -p "${cache_dir}" 2>/dev/null || true
+    if [ "${do_refresh}" -eq 1 ]; then
+        timeout 300 sciget refresh >"${cache_dir}/refresh.log" 2>&1
+        rc=$?
+        [ -x /opt/scidesktop/cvmfs-domain-modules ] && /opt/scidesktop/cvmfs-domain-modules --sync >>"${cache_dir}/refresh.log" 2>&1 || true
+    else
+        [ -x /opt/scidesktop/cvmfs-domain-modules ] && /opt/scidesktop/cvmfs-domain-modules --ensure >>"${cache_dir}/refresh.log" 2>&1 || true
+    fi
+    if [ "${do_warmup}" -eq 1 ] && [ -x /opt/scidesktop/warm-lmod-cache ]; then
+        /opt/scidesktop/warm-lmod-cache >>"${cache_dir}/refresh.log" 2>&1 || true
+    fi
+    exit "${rc}"
+'
+
 if [ -x /opt/scidesktop/run-as-user ]; then
-    /opt/scidesktop/run-as-user bash -c "${refresh_cmd}" \
-        _ "${cache}/sciget" </dev/null &
+    /opt/scidesktop/run-as-user bash -c "${worker_cmd}" \
+        _ "${cache}/sciget" "${do_refresh}" "${do_warmup}" </dev/null &
 elif [ "$(/usr/bin/id -u)" -eq 0 ]; then
     /usr/bin/env "HOME=${home}" "USER=${user}" /usr/bin/setpriv \
         --reuid "$(/usr/bin/id -u "${user}")" --regid "$(/usr/bin/id -g "${user}")" \
         --init-groups --no-new-privs --inh-caps -all --ambient-caps -all -- \
-        bash -c "${refresh_cmd}" \
-        _ "${cache}/sciget" </dev/null &
+        bash -c "${worker_cmd}" \
+        _ "${cache}/sciget" "${do_refresh}" "${do_warmup}" </dev/null &
 else
     /usr/bin/setpriv --no-new-privs --inh-caps -all --ambient-caps -all -- \
-        bash -c "${refresh_cmd}" \
-        _ "${cache}/sciget" </dev/null &
+        bash -c "${worker_cmd}" \
+        _ "${cache}/sciget" "${do_refresh}" "${do_warmup}" </dev/null &
 fi
-echo "[sciget] refreshing catalogs in the background"
+
+if [ "${do_refresh}" -eq 1 ]; then
+    echo "[sciget] refreshing catalogs in the background"
+else
+    echo "[sciget] catalog refresh disabled; warming Lmod CVMFS cache in the background"
+fi
 exit 0

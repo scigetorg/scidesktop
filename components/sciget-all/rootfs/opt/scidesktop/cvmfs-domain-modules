@@ -62,7 +62,8 @@ if [ -r "${SYS_CATALOGS}" ] && jq -e 'type == "array"' "${SYS_CATALOGS}" >/dev/n
     sys_json="$(cat "${SYS_CATALOGS}")"
 fi
 
-# Emit CVMFS-backed catalogs as: name<TAB>url<TAB>domain<TAB>use
+# Emit CVMFS-backed catalogs as: name<US>url<US>domain<US>use (ASCII 0x1F avoids
+# Bash IFS whitespace-collapsing when `domain` is empty).
 mapfile -t CATALOG_ROWS < <(jq -rn \
     --arg root "${CVMFS_ROOT}" \
     --argjson user "${user_json}" \
@@ -89,7 +90,7 @@ mapfile -t CATALOG_ROWS < <(jq -rn \
     | .[]
     | select((.dir // "") | (. == $root or startswith($root + "/")))
     | select((.name // "") != "" and (.url // "") != "")
-    | "\(.name)\t\(.url)\t\(.domain // "")\t\(.use)"
+    | "\(.name)\u001f\(.url)\u001f\(.domain // "")\u001f\(.use)"
 ' 2>/dev/null || true)
 
 [ "${#CATALOG_ROWS[@]}" -gt 0 ] || exit 0
@@ -143,10 +144,23 @@ acquire_lock() {
     fi
 }
 
+invalidate_lmod_cache() {
+    local lmod_cache="${NEURODESKTOP_LMOD_USER_CACHE_DIR:-${HOME}/.cache/lmod}"
+    if [ -d "${lmod_cache}" ] && [ -w "${lmod_cache}" ] \
+        && find "${lmod_cache}" -maxdepth 1 -name 'spiderT.*' -print -quit 2>/dev/null | grep -q .; then
+        (umask 077 && : > "${lmod_cache}/invalidated") 2>/dev/null || true
+    fi
+}
+
 prune_all_links() {
     local dir="$1"
+    local had_links=0
+    if [ -n "$(find "${dir}" -mindepth 2 -maxdepth 2 -type l -print -quit 2>/dev/null)" ]; then
+        had_links=1
+    fi
     find "${dir}" -mindepth 2 -maxdepth 2 -type l -delete 2>/dev/null || true
     find "${dir}" -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null || true
+    [ "${had_links}" -eq 1 ] && invalidate_lmod_cache
 }
 
 prune_disabled_catalog() {
@@ -189,8 +203,10 @@ sync_catalog() {
         return 0
     fi
 
-    local want_stamp
-    want_stamp="${arch}|${cvmfs_modules}|${cvmfs_state}|${apps_json}|$(stat -c '%Y:%s' "${apps_json}" 2>/dev/null || echo 0)"
+    local apps_hash want_stamp
+    apps_hash="$(sha256sum "${apps_json}" 2>/dev/null | cut -d ' ' -f 1)"
+    [ -n "${apps_hash}" ] || return 0
+    want_stamp="${arch}|${cvmfs_modules}|${cvmfs_state}|${apps_json}|${apps_hash}"
     if [ "${MODE}" != "sync" ] && [ -r "${stamp_file}" ] \
         && [ "$(cat "${stamp_file}" 2>/dev/null)" = "${want_stamp}" ]; then
         return 0
@@ -203,21 +219,100 @@ sync_catalog() {
             rm -f "${stamp_file}"
             exit 0
         fi
+        apps_hash="$(sha256sum "${apps_json}" 2>/dev/null | cut -d ' ' -f 1)"
+        [ -n "${apps_hash}" ] || exit 0
+        want_stamp="${arch}|${cvmfs_modules}|${cvmfs_state}|${apps_json}|${apps_hash}"
         if [ "${MODE}" != "sync" ] && [ -r "${stamp_file}" ] \
             && [ "$(cat "${stamp_file}" 2>/dev/null)" = "${want_stamp}" ]; then
+            exit 0
+        fi
+
+        # Parse and validate the full catalog before touching any symlinks so a
+        # malformed or truncated apps.json preserves the last good view.
+        local jq_out
+        if ! jq_out="$(jq -r --arg host_arch "${arch}" '
+            def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+            def normalize_arch:
+                (ascii_downcase | trim) as $raw
+                | if $raw == "" then ""
+                  else
+                    ($raw | contains("/")) as $has_slash
+                    | (if $has_slash then
+                         ($raw | split("/")) as $parts
+                         | if ($parts | any(. == "" or (. | trim) != .)) then $raw
+                           elif ($parts[0] | IN("linux", "darwin", "windows", "freebsd", "openbsd", "netbsd")) then $parts[1]
+                           else $parts[0]
+                           end
+                       else $raw
+                       end) as $a
+                    | if ($a | IN("all", "any", "noarch")) then
+                        if $has_slash then $raw else "any" end
+                      elif ($a | IN("amd64", "x86_64", "x86-64", "x64")) then "x86_64"
+                      elif ($a | IN("arm64", "aarch64")) then "aarch64"
+                      elif ($a | IN("386", "i386", "i686")) then "386"
+                      elif ($a | IN("arm", "armv7", "armv7l", "armhf")) then "arm"
+                      else $a
+                      end
+                  end;
+            def infer_arch($tool; $ver):
+                (($tool | test("(^|[._+-])(arm64|aarch64)($|[._+-])"; "i"))
+                 or ($ver | test("(^|[._+-])(arm64|aarch64)($|[._+-])"; "i"))) as $arm
+                | (($tool | test("(^|[._+-])(x86[_-]64|amd64|x64)($|[._+-])"; "i"))
+                   or ($ver | test("(^|[._+-])(x86[_-]64|amd64|x64)($|[._+-])"; "i"))) as $x86
+                | if ($arm and ($x86 | not)) then "aarch64"
+                  elif ($x86 and ($arm | not)) then "x86_64"
+                  else ""
+                  end;
+            if type != "object" then error("catalog root must be an object") else . end
+            | [
+                to_entries[]
+                | .key as $tool
+                | (.value.apps // {})
+                | to_entries[]
+                | .key as $app_key
+                | .value as $app
+                | (if ($app.image // "") != "" then $app.image
+                   else
+                     ($app_key | rindex(" ")) as $idx
+                     | if $idx != null then "\($tool)_\($app_key[$idx + 1:])" else "" end
+                   end) as $img
+                | select($img != "" and ($img | startswith($tool + "_")))
+                | ($img[($tool | length) + 1:]) as $ver
+                | select($ver != "")
+                | {
+                    tool: $tool,
+                    img: $img,
+                    ver: $ver,
+                    arch: (if ($app.architecture // "") != "" then ($app.architecture | normalize_arch) else "" end)
+                  }
+              ]
+            | group_by([.tool, .img])
+            | .[]
+            | .[0].tool as $tool
+            | .[0].img as $img
+            | .[0].ver as $ver
+            | ([ .[] | select(.arch != "") | .arch ] | unique) as $explicit
+            | if ($explicit | length) > 1 then empty
+              else
+                (if ($explicit | length) == 1 then $explicit[0]
+                 else infer_arch($tool; $ver)
+                 end) as $eff_arch
+                | select($eff_arch == "" or $eff_arch == "any" or $eff_arch == $host_arch)
+                | "\($tool)\t\($img)"
+              end
+        ' "${apps_json}" 2>/dev/null)"; then
             exit 0
         fi
 
         # Snapshot current symlinks once so unchanged links require zero forks
         # and removed links are whatever keys remain after the loop.
         declare -A existing_targets=()
-        local cur_rel cur_tgt
+        local cur_rel cur_tgt changed=0
         while IFS=$'\t' read -r cur_rel cur_tgt; do
             [ -n "${cur_rel}" ] && existing_targets["${cur_rel}"]="${cur_tgt}"
         done < <(find "${view_dir}" -mindepth 2 -maxdepth 2 -type l -printf '%P\t%l\n' 2>/dev/null)
 
         local tool img mod_dir mod_ver src ext rel tmp_link meta meta_src meta_rel
-        # Parse apps.json using sciget's parseCatalog + effectiveArch + compatibleWithHost rules.
         while IFS=$'\t' read -r tool img; do
             [ -n "${tool}" ] && [ -n "${img}" ] || continue
 
@@ -258,18 +353,28 @@ sync_catalog() {
                 if [ "${existing_targets[${rel}]}" != "${src}" ]; then
                     tmp_link="${view_dir}/${mod_dir}/.${mod_ver}${ext}.tmp.$$"
                     if ln -s "${src}" "${tmp_link}" 2>/dev/null; then
-                        mv -fT "${tmp_link}" "${view_dir}/${rel}" 2>/dev/null || rm -f "${tmp_link}"
+                        if mv -fT "${tmp_link}" "${view_dir}/${rel}" 2>/dev/null; then
+                            changed=1
+                        else
+                            rm -f "${tmp_link}"
+                        fi
                     fi
                 fi
                 unset "existing_targets[${rel}]"
             elif [ ! -L "${view_dir}/${rel}" ] && [ ! -e "${view_dir}/${rel}" ]; then
                 [ -d "${view_dir}/${mod_dir}" ] || mkdir -p "${view_dir}/${mod_dir}" 2>/dev/null || continue
-                ln -s "${src}" "${view_dir}/${rel}" 2>/dev/null || true
+                if ln -s "${src}" "${view_dir}/${rel}" 2>/dev/null; then
+                    changed=1
+                fi
             else
                 [ -d "${view_dir}/${mod_dir}" ] || mkdir -p "${view_dir}/${mod_dir}" 2>/dev/null || continue
                 tmp_link="${view_dir}/${mod_dir}/.${mod_ver}${ext}.tmp.$$"
                 if ln -s "${src}" "${tmp_link}" 2>/dev/null; then
-                    mv -fT "${tmp_link}" "${view_dir}/${rel}" 2>/dev/null || rm -f "${tmp_link}"
+                    if mv -fT "${tmp_link}" "${view_dir}/${rel}" 2>/dev/null; then
+                        changed=1
+                    else
+                        rm -f "${tmp_link}"
+                    fi
                 fi
             fi
 
@@ -282,106 +387,53 @@ sync_catalog() {
                     if [ "${existing_targets[${meta_rel}]}" != "${meta_src}" ]; then
                         tmp_link="${view_dir}/${mod_dir}/${meta}.tmp.$$"
                         if ln -s "${meta_src}" "${tmp_link}" 2>/dev/null; then
-                            mv -fT "${tmp_link}" "${view_dir}/${meta_rel}" 2>/dev/null || rm -f "${tmp_link}"
+                            if mv -fT "${tmp_link}" "${view_dir}/${meta_rel}" 2>/dev/null; then
+                                changed=1
+                            else
+                                rm -f "${tmp_link}"
+                            fi
                         fi
                     fi
                     unset "existing_targets[${meta_rel}]"
                 elif [ ! -L "${view_dir}/${meta_rel}" ] && [ ! -e "${view_dir}/${meta_rel}" ]; then
                     [ -d "${view_dir}/${mod_dir}" ] || mkdir -p "${view_dir}/${mod_dir}" 2>/dev/null || continue
-                    ln -s "${meta_src}" "${view_dir}/${meta_rel}" 2>/dev/null || true
+                    if ln -s "${meta_src}" "${view_dir}/${meta_rel}" 2>/dev/null; then
+                        changed=1
+                    fi
                 else
                     [ -d "${view_dir}/${mod_dir}" ] || mkdir -p "${view_dir}/${mod_dir}" 2>/dev/null || continue
                     tmp_link="${view_dir}/${mod_dir}/${meta}.tmp.$$"
                     if ln -s "${meta_src}" "${tmp_link}" 2>/dev/null; then
-                        mv -fT "${tmp_link}" "${view_dir}/${meta_rel}" 2>/dev/null || rm -f "${tmp_link}"
+                        if mv -fT "${tmp_link}" "${view_dir}/${meta_rel}" 2>/dev/null; then
+                            changed=1
+                        else
+                            rm -f "${tmp_link}"
+                        fi
                     fi
                 fi
             done
-        done < <(jq -r --arg host_arch "${arch}" '
-            def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
-            def normalize_arch:
-                (ascii_downcase | trim) as $raw
-                | if $raw == "" then ""
-                  else
-                    ($raw | contains("/")) as $has_slash
-                    | (if $has_slash then
-                         ($raw | split("/")) as $parts
-                         | if ($parts | any(. == "" or (. | trim) != .)) then $raw
-                           elif ($parts[0] | IN("linux", "darwin", "windows", "freebsd", "openbsd", "netbsd")) then $parts[1]
-                           else $parts[0]
-                           end
-                       else $raw
-                       end) as $a
-                    | if ($a | IN("all", "any", "noarch")) then
-                        if $has_slash then $raw else "any" end
-                      elif ($a | IN("amd64", "x86_64", "x86-64", "x64")) then "x86_64"
-                      elif ($a | IN("arm64", "aarch64")) then "aarch64"
-                      elif ($a | IN("386", "i386", "i686")) then "386"
-                      elif ($a | IN("arm", "armv7", "armv7l", "armhf")) then "arm"
-                      else $a
-                      end
-                  end;
-            def infer_arch($tool; $ver):
-                (($tool | test("(^|[._+-])(arm64|aarch64)($|[._+-])"; "i"))
-                 or ($ver | test("(^|[._+-])(arm64|aarch64)($|[._+-])"; "i"))) as $arm
-                | (($tool | test("(^|[._+-])(x86[_-]64|amd64|x64)($|[._+-])"; "i"))
-                   or ($ver | test("(^|[._+-])(x86[_-]64|amd64|x64)($|[._+-])"; "i"))) as $x86
-                | if ($arm and ($x86 | not)) then "aarch64"
-                  elif ($x86 and ($arm | not)) then "x86_64"
-                  else ""
-                  end;
-            if type == "object" then . else {} end
-            | [
-                to_entries[]
-                | .key as $tool
-                | (.value.apps // {})
-                | to_entries[]
-                | .key as $app_key
-                | .value as $app
-                | (if ($app.image // "") != "" then $app.image
-                   else
-                     ($app_key | rindex(" ")) as $idx
-                     | if $idx != null then "\($tool)_\($app_key[$idx + 1:])" else "" end
-                   end) as $img
-                | select($img != "" and ($img | startswith($tool + "_")))
-                | ($img[($tool | length) + 1:]) as $ver
-                | select($ver != "")
-                | {
-                    tool: $tool,
-                    img: $img,
-                    ver: $ver,
-                    arch: (if ($app.architecture // "") != "" then ($app.architecture | normalize_arch) else "" end)
-                  }
-              ]
-            | group_by([.tool, .img])
-            | .[]
-            | .[0].tool as $tool
-            | .[0].img as $img
-            | .[0].ver as $ver
-            | ([ .[] | select(.arch != "") | .arch ] | unique) as $explicit
-            | if ($explicit | length) > 1 then empty
-              else
-                (if ($explicit | length) == 1 then $explicit[0]
-                 else infer_arch($tool; $ver)
-                 end) as $eff_arch
-                | select($eff_arch == "" or $eff_arch == "any" or $eff_arch == $host_arch)
-                | "\($tool)\t\($img)"
-              end
-        ' "${apps_json}" 2>/dev/null)
+        done <<<"${jq_out}"
 
         # Prune symlinks removed from the catalog, then empty tool directories.
         for cur_rel in "${!existing_targets[@]}"; do
             rm -f "${view_dir}/${cur_rel}"
+            changed=1
         done
         find "${view_dir}" -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null || true
 
-        printf '%s\n' "${want_stamp}" > "${stamp_file}.tmp.$$" \
-            && mv -f "${stamp_file}.tmp.$$" "${stamp_file}" || rm -f "${stamp_file}.tmp.$$"
+        if [ "${changed}" -eq 1 ]; then
+            invalidate_lmod_cache
+        fi
+        if [ "${changed}" -eq 1 ] || [ ! -r "${stamp_file}" ] \
+            || [ "$(cat "${stamp_file}" 2>/dev/null)" != "${want_stamp}" ]; then
+            printf '%s\n' "${want_stamp}" > "${stamp_file}.tmp.$$" \
+                && mv -f "${stamp_file}.tmp.$$" "${stamp_file}" || rm -f "${stamp_file}.tmp.$$"
+        fi
     ) 9>"${lock_file}"
 }
 
 for row in "${CATALOG_ROWS[@]}"; do
-    IFS=$'\t' read -r cat url dom use <<<"${row}"
+    IFS=$'\x1f' read -r cat url dom use <<<"${row}"
     [[ "${cat}" =~ ^[A-Za-z0-9._-]+$ ]] || continue
     cat_hash="$(printf '%s\n%s' "${url}" "${dom}" | sha256sum | cut -c1-12)"
     view_dir="${view_base}/${arch_scope}/${cat}-${cat_hash}"

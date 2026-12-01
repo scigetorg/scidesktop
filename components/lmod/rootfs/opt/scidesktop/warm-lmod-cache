@@ -1,0 +1,176 @@
+#!/bin/bash
+# Pre-read CVMFS modulefiles in parallel and build a CVMFS-only Lmod user
+# spider cache so interactive `module avail` / `module spider` stay fast while
+# local sciget-installed modules and EESSI directories remain live (uncached).
+#
+# Usage:
+#   warm-lmod-cache [--force] [MODULE_DIR ...]
+#
+# Environment:
+#   SCIDESKTOP_LMOD_CACHE_WARMUP          auto (default) | yes | no
+#   SCIDESKTOP_LMOD_CACHE_WARMUP_TIMEOUT  seconds (default 900)
+#   SCIDESKTOP_LMOD_CACHE_WARMUP_JOBS     parallel modulefile readers (default 16)
+set -uo pipefail
+
+log() { echo "[lmod-warmup] $*"; }
+
+case "${SCIDESKTOP_LMOD_CACHE_WARMUP:-auto}" in
+    no | NO | No | 0 | false | FALSE | off | OFF)
+        exit 0
+        ;;
+esac
+
+[ "${SCIDESKTOP_CVMFS_MODE:-external}" = disabled ] && exit 0
+
+# Never create root-owned caches or locks; drop privileges to the notebook user.
+if [ "$(/usr/bin/id -u)" -eq 0 ]; then
+    if [ -x /opt/scidesktop/run-as-user ]; then
+        exec /opt/scidesktop/run-as-user "$0" "$@"
+    fi
+    log "refusing to run as root without /opt/scidesktop/run-as-user; skipping."
+    exit 0
+fi
+
+FORCE=0
+if [ "${1:-}" = "--force" ]; then
+    FORCE=1
+    shift
+fi
+
+TIMEOUT="${SCIDESKTOP_LMOD_CACHE_WARMUP_TIMEOUT:-900}"
+if ! [[ "${TIMEOUT}" =~ ^[0-9]+$ ]] || [ "${TIMEOUT}" -lt 1 ]; then
+    TIMEOUT=900
+fi
+
+JOBS="${SCIDESKTOP_LMOD_CACHE_WARMUP_JOBS:-16}"
+if ! [[ "${JOBS}" =~ ^[0-9]+$ ]] || [ "${JOBS}" -lt 1 ] || [ "${JOBS}" -gt 64 ]; then
+    JOBS=16
+fi
+
+LMOD_INIT="${SCIDESKTOP_LMOD_INIT:-/opt/apps/lmod/lmod/init/bash}"
+PROVIDER="${SCIDESKTOP_LMOD_CVMFS_PROVIDER:-/etc/scidesktop/modulepath.d/60-neurodesk-cvmfs}"
+[ -r "${LMOD_INIT}" ] || exit 0
+
+declare -a RAW_DIRS=()
+if [ "$#" -gt 0 ]; then
+    RAW_DIRS=("$@")
+elif [ -x "${PROVIDER}" ]; then
+    mapfile -t RAW_DIRS < <("${PROVIDER}" 2>/dev/null || true)
+fi
+
+declare -a DIRS=()
+for d in "${RAW_DIRS[@]}"; do
+    [ -n "${d}" ] && [ -d "${d}" ] || continue
+    if [ -n "$(find "${d}" -mindepth 2 -maxdepth 2 \( -type f -o -type l \) -print -quit 2>/dev/null)" ]; then
+        DIRS+=("${d}")
+    fi
+done
+[ "${#DIRS[@]}" -gt 0 ] || exit 0
+
+cvmfs_mp=""
+for d in "${DIRS[@]}"; do
+    cvmfs_mp="${cvmfs_mp:+${cvmfs_mp}:}${d}"
+done
+
+# shellcheck source=/dev/null
+source "${LMOD_INIT}" >/dev/null 2>&1 || exit 0
+
+cache_dir="$(module --config-json 2>&1 | jq -r '.configT.usrCacheDir // empty' 2>/dev/null || true)"
+if [ -z "${cache_dir}" ]; then
+    cache_dir="${HOME}/.cache/lmod"
+fi
+
+umask 077
+if ! mkdir -p "${cache_dir}" 2>/dev/null || [ ! -w "${cache_dir}" ]; then
+    log "cache directory ${cache_dir} is not writable; skipping."
+    exit 0
+fi
+
+lmod_ver="$(module --version 2>&1 | head -n 1 || true)"
+host_arch="$(uname -m 2>/dev/null || echo unknown)"
+
+compute_fingerprint() {
+    {
+        printf 'arch=%s\n' "${host_arch}"
+        printf 'lmod=%s\n' "${lmod_ver}"
+        printf 'mp=%s\n' "${cvmfs_mp}"
+        local d parent grandparent stamp
+        for d in "${DIRS[@]}"; do
+            printf 'dir=%s\n' "${d}"
+            parent="$(dirname "${d}")"
+            grandparent="$(dirname "${parent}")"
+            stamp="${grandparent}/.state/$(basename "${parent}")/$(basename "${d}").stamp"
+            if [ -r "${stamp}" ]; then
+                printf 'stamp='
+                cat "${stamp}" 2>/dev/null || true
+                printf '\n'
+            fi
+            find "${d}" -mindepth 2 -maxdepth 2 \( -type f -o -type l \) -printf '%P\t%l\n' 2>/dev/null | LC_ALL=C sort
+        done
+    } | sha256sum | cut -d ' ' -f 1
+}
+
+lock_file="${cache_dir}/.warm.lock"
+stamp_file="${cache_dir}/.warm.stamp"
+
+exec 9>"${lock_file}" 2>/dev/null || exit 0
+if ! flock -n 9; then
+    exit 0
+fi
+
+has_spider_cache() {
+    find "${cache_dir}" -maxdepth 1 -name 'spiderT.*' -print -quit 2>/dev/null | grep -q .
+}
+
+for attempt in 1 2; do
+    want_fp="$(compute_fingerprint)"
+    if [ "${FORCE}" -eq 0 ] \
+        && [ ! -e "${cache_dir}/invalidated" ] \
+        && has_spider_cache \
+        && [ -r "${stamp_file}" ] \
+        && [ "$(cat "${stamp_file}" 2>/dev/null || true)" = "${want_fp}" ]; then
+        exit 0
+    fi
+
+    start_ts="$(date +%s)"
+
+    # Stage 1: pre-read CVMFS modulefiles concurrently to hide network latency
+    # for both Lmod spidering and `module -t avail` / jupyterlmod.
+    timeout "${TIMEOUT}" nice -n 10 bash -c '
+        find -L "$@" -mindepth 2 -maxdepth 2 -type f -print0 2>/dev/null \
+            | xargs -0 -r -P "'"${JOBS}"'" -n 32 cat >/dev/null 2>&1 || true
+    ' _ "${DIRS[@]}" || true
+
+    # Stage 2: build the user spider cache strictly for the CVMFS view dirs.
+    : > "${cache_dir}/invalidated" 2>/dev/null || exit 0
+    if ! timeout "${TIMEOUT}" nice -n 10 bash -c '
+        set -u
+        umask 077
+        # shellcheck source=/dev/null
+        source "$1" >/dev/null 2>&1 || exit 1
+        MODULEPATH="$2" LMOD_SHORT_TIME=0 module --quiet avail >/dev/null 2>&1
+    ' _ "${LMOD_INIT}" "${cvmfs_mp}"; then
+        log "[WARN] Lmod cache warm-up did not finish; module avail will run on demand."
+        exit 0
+    fi
+
+    if ! has_spider_cache; then
+        log "[WARN] Lmod did not emit a spider cache in ${cache_dir}."
+        exit 0
+    fi
+
+    after_fp="$(compute_fingerprint)"
+    if [ "${after_fp}" = "${want_fp}" ]; then
+        tmp_stamp="${stamp_file}.tmp.$$"
+        if printf '%s\n' "${after_fp}" > "${tmp_stamp}" && mv -f "${tmp_stamp}" "${stamp_file}"; then
+            elapsed=$(( $(date +%s) - start_ts ))
+            log "warmed CVMFS Lmod cache in ${elapsed}s (attempt ${attempt})."
+        else
+            rm -f "${tmp_stamp}"
+        fi
+        exit 0
+    fi
+    FORCE=1
+done
+
+exit 0

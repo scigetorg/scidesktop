@@ -67,7 +67,54 @@ RUN bash -lc 'module --version 2>&1 | grep -q "Modules based on Lua"' \
     && bash -c 'source /opt/apps/lmod/lmod/init/bash && module avail 2>&1 | tail -1' \
     # The start-up hook gives the Jupyter server Lmod's environment (jupyterlmod).
     && env -u LMOD_CMD -u BASH_ENV bash -ec '. /usr/local/bin/before-notebook.d/15-lmod.sh; test -x "${LMOD_CMD}"; [ -n "${MODULEPATH}" ]; [ -z "${BASH_ENV:-}" ]; ! declare -F module' \
-    && cat /usr/local/bin/before-notebook.d/15-lmod.sh
+    && cat /usr/local/bin/before-notebook.d/15-lmod.sh \
+    && test -x /opt/scidesktop/warm-lmod-cache \
+    && bash -lc 'test "${LMOD_SHORT_TIME:-}" = 86400'
+# warm-lmod-cache builds a private CVMFS-only spider cache so interactive
+# `module avail` / `module spider` read CVMFS from cache while walking newly
+# installed local modules live, honors SCIDESKTOP_LMOD_CACHE_WARMUP=no, and
+# rebuilds when the warmed CVMFS directory changes.
+RUN work="$(mktemp -d)" \
+    && mkdir -p "${work}/cvmfs/toolA" "${work}/local/toolB" "${work}/home-on" "${work}/home-off" \
+    && printf 'whatis("A")\n' > "${work}/cvmfs/toolA/1.0.lua" \
+    && printf 'whatis("B")\n' > "${work}/local/toolB/1.0.lua" \
+    && chown -R "${NB_UID}:${NB_GID}" "${work}" \
+    && setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-off" SCIDESKTOP_LMOD_CACHE_WARMUP=no \
+        /opt/scidesktop/warm-lmod-cache "${work}/cvmfs" \
+    && [ ! -e "${work}/home-off/.cache/lmod" ] \
+    && setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-on" \
+        /opt/scidesktop/warm-lmod-cache "${work}/cvmfs" \
+    && test -f "${work}/home-on/.cache/lmod/.warm.stamp" \
+    && [ "$(stat -c '%a' "${work}/home-on/.cache/lmod")" = 700 ] \
+    && find "${work}/home-on/.cache/lmod" -maxdepth 1 -name 'spiderT.*' | grep -q . \
+    && mkdir -p "${work}/cvmfs/toolA2" "${work}/local/toolC" \
+    && printf 'whatis("A2")\n' > "${work}/cvmfs/toolA2/1.0.lua" \
+    && printf 'whatis("C")\n' > "${work}/local/toolC/1.0.lua" \
+    && chown -R "${NB_UID}:${NB_GID}" "${work}/cvmfs/toolA2" "${work}/local/toolC" \
+    # With LMOD_SHORT_TIME=86400, toolA2 stays hidden behind the CVMFS cache
+    # (proving cache hit), while newly added local toolC is visible live in both
+    # avail and spider (proving local modules are never poisoned by the cache).
+    && avail_out="$(setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-on" MODULEPATH="${work}/local:${work}/cvmfs" LMOD_SHORT_TIME=86400 \
+        bash -c '. /opt/apps/lmod/lmod/init/bash && module avail' 2>&1)" \
+    && grep -q 'toolA/1\.0' <<<"${avail_out}" \
+    && ! grep -q 'toolA2/1\.0' <<<"${avail_out}" \
+    && grep -q 'toolC/1\.0' <<<"${avail_out}" \
+    && spider_out="$(setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-on" MODULEPATH="${work}/local:${work}/cvmfs" LMOD_SHORT_TIME=86400 \
+        bash -c '. /opt/apps/lmod/lmod/init/bash && module spider' 2>&1)" \
+    && grep -q 'toolC/1\.0' <<<"${spider_out}" \
+    # Re-running warm-lmod-cache detects the changed CVMFS dir and rebuilds.
+    && setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-on" \
+        /opt/scidesktop/warm-lmod-cache "${work}/cvmfs" \
+    && avail_after="$(setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-on" MODULEPATH="${work}/local:${work}/cvmfs" LMOD_SHORT_TIME=86400 \
+        bash -c '. /opt/apps/lmod/lmod/init/bash && module avail' 2>&1)" \
+    && grep -q 'toolA2/1\.0' <<<"${avail_after}" \
+    && rm -rf "${work}"
 # csh and tcsh: login shells add the components' module folders, every shell
 # has the module alias, and its helper runs under /bin/csh.
 RUN mkdir -p /tmp/mods/csh-test /etc/scidesktop/modulepath.d \
