@@ -79,7 +79,7 @@ variable "CODEX_VERSION" { default = "0.172.0" }
 variable "CODEX_SHA256_AMD64" { default = "a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392" }
 variable "CODEX_SHA256_ARM64" { default = "0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e" }
 # Set to the exact CODEX_VERSION only for a deliberate out-of-range codex-acp
-# pairing validated by acp-adapters-test.
+# pairing; verify with CODEX_ACP_RANGE_EXCEPTION=<version> docker buildx bake acp-adapters-test.
 variable "CODEX_ACP_RANGE_EXCEPTION" { default = "" }
 # renovate: datasource=npm depName=claude-code packageName=@anthropic-ai/claude-code
 variable "CLAUDE_CODE_VERSION" { default = "2.1.316" }

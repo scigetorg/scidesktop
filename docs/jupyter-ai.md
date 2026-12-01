@@ -82,8 +82,9 @@ starts for its Codex and Claude personas, at `/opt/acp-adapters`.
 To update an adapter, change its version in
 `components/acp-adapters/package.json` and run `components/acp-adapters/lock`.
 An adapter is written against a range of its agent's versions; the
-component's test starts both against the agents in `coding-agents` and verifies
-that `initialize` and `session/new` invoke the image's own binaries.
+component's test verifies `initialize` (adapter handshake) and `session/new`
+(agent launch) both through the default wrappers and through a recording shim
+confirming the image binaries receive their expected flags.
 
 ## What is left out
 
@@ -99,9 +100,9 @@ that `initialize` and `session/new` invoke the image's own binaries.
 `components/jupyter-env`'s test checks the extensions load, are compatible
 with this JupyterLab and carry the workarounds. `test/core/test_common.py` checks on
 every image that JupyterLab's page loads the chat extensions and the
-notebook server loads theirs. `components/acp-adapters/tests/` starts each
-adapter in a session and speaks the protocol's first message to it. Opening
-a chat needs a browser, which the tests note (`NOT TESTED`).
+notebook server loads theirs. `components/acp-adapters/tests/` starts each adapter in a session, verifies
+`initialize` and `session/new` against both the default launchers and a
+recording shim, and leaves opening a chat to manual browser testing (`NOT TESTED`).
 
 ## Licences
 

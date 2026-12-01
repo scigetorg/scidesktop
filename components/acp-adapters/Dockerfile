@@ -11,8 +11,6 @@
 # package.json and package-lock.json (./lock).
 ARG NODE_VERSION
 ARG UBUNTU_IMAGE
-ARG CODEX_VERSION
-ARG CODEX_ACP_RANGE_EXCEPTION
 
 FROM docker.io/library/node:${NODE_VERSION}-bookworm-slim AS build
 ARG CODEX_VERSION
@@ -38,7 +36,7 @@ RUN --mount=type=cache,target=/root/.npm \
         "${CODEX_VERSION:?}" "${semver_path}" "${CODEX_ACP_RANGE_EXCEPTION}" \
     && test -f "${modules}/@agentclientprotocol/codex-acp/dist/index.js" \
     && test -f "${modules}/@agentclientprotocol/claude-agent-acp/dist/index.js" \
-    && if ls -d "${modules}"/@openai/codex-* "${modules}"/@anthropic-ai/claude-agent-sdk-*-* 2>/dev/null | grep .; then \
+    && if [ -n "$(find "${modules}" \( -path '*/@openai/codex-*' -o -path '*/@anthropic-ai/claude-agent-sdk-*-*' \) -print -quit)" ]; then \
         echo "an adapter brought its own copy of its agent" >&2; exit 1; fi \
     && find "${modules}" -type f \( -name '*.map' -o -name '*.d.ts' \) -delete \
     && chmod -R a+rX,go-w /opt/acp-adapters \
