@@ -257,6 +257,10 @@ variable "TADRED_COMMIT" { default = "781ab5eb9301d2a01dd1065b9d9de7d3a8c9a003" 
 variable "TADRED_SRC" { default = "https://github.com/PaddySlator/tadred.git#${TADRED_COMMIT}" }
 variable "ESPIRIT_COMMIT" { default = "dedabac4e0ecc1b1b94830fa8bd4b32cec36ca9a" }
 variable "ESPIRIT_SHA256" { default = "442bf2f4740d2acaee88375685b06634ed783cd1586a7aa851bdd76ea31333ed" }
+# MRI TogetherThon end-to-end pipeline example notebooks (mrseq-env), seeded into
+# ~/mritogetherthon-pipeline/ via startup's home-defaults hook (Renovate tracks main).
+variable "MRTOGETHERTHON_COMMIT" { default = "97c09fc23edbb27314b18207fdde7366884af054" }
+variable "MRTOGETHERTHON_SRC" { default = "https://github.com/MatrixWoo/mritogetherthon-pipeline.git#${MRTOGETHERTHON_COMMIT}" }
 
 # Every image in images/; building one builds the images it is FROM.
 group "default" {
@@ -1412,9 +1416,10 @@ target "mrseq-env" {
   context  = "components/mrseq-env"
   target   = "component"
   contexts = {
-    ed-mri-src = EDMRI_SRC
-    tadred-src = TADRED_SRC
-    bart       = "target:bart"
+    ed-mri-src          = EDMRI_SRC
+    tadred-src          = TADRED_SRC
+    mritogetherthon-src = MRTOGETHERTHON_SRC
+    bart                = "target:bart"
   }
   args = {
     EDMRI_COMMIT   = EDMRI_COMMIT

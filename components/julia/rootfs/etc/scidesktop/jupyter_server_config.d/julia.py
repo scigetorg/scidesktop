@@ -1,14 +1,16 @@
-# KomaUI proxy entry for JupyterLab: forwards /komaui/ to port 9384 (the port
-# used by KomaUI in day2/simulation/setup.jl) behind the notebook server's
-# login, so users can open KomaUI even when deployed behind a single-port
-# JupyterHub ingress. KomaUI itself is started on demand by the user's Julia
-# notebook; no background listener runs until then.
+# KomaUI launcher tile and proxy entry for JupyterLab: starts KomaUI's Bonito
+# web UI on demand on a loopback port allocated by jupyter-server-proxy and
+# forwards <base_url>komaui/ behind the notebook server's login. Nothing runs
+# at session start until the user opens the tile, and port 9384 stays free for
+# notebook-driven KomaUI sessions (such as day2/simulation/setup.jl).
 c.ServerProxy.servers.update({  # noqa: F821
     "komaui": {
-        "port": 9384,
+        "command": ["/opt/julia/bin/komaui-server", "{port}", "{base_url}komaui"],
+        "timeout": 120,
         "new_browser_tab": True,
         "launcher_entry": {
             "enabled": True,
+            "path_info": "komaui/",
             "title": "KomaUI",
             "icon_path": "/opt/julia/komaui.svg",
             "category": "MR Sequence Development",

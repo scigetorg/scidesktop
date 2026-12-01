@@ -120,3 +120,33 @@ def test_mrseq_kernel(mrseq_session):
 def test_mrseq_clis_in_login_shell(mrseq_session):
     run = mrseq_session.sh(CLIS)
     assert run.returncode == 0, (run.stdout + run.stderr)[-2000:]
+
+
+def test_example_notebooks_seeded(mrseq_session):
+    run = mrseq_session.exec(
+        "/opt/mrseq-env/bin/python",
+        "-c",
+        """
+import json, pathlib
+root = pathlib.Path.home() / "mritogetherthon-pipeline"
+expected = {
+    "day1/placenta_b_optimisation.ipynb": "mrseq",
+    "day1/pulseq/notebooks/level1_beginner.ipynb": "mrseq",
+    "day1/pulseq/notebooks/level2_advanced.ipynb": "mrseq",
+    "day1/pulseq/notebooks/level3_expert.ipynb": "mrseq",
+    "day1/pulseq/notebooks/solution.ipynb": "mrseq",
+    "day2/reconstruction/day2_dwi_epi_reconstruction.ipynb": "mrseq",
+    "day2/simulation/day2_dwi_epi_simulation.ipynb": "julia-1.13",
+}
+for rel, kernel in expected.items():
+    p = root / rel
+    assert p.is_file(), f"missing {p}"
+    ks = json.loads(p.read_text())["metadata"]["kernelspec"]["name"]
+    assert ks == kernel, f"{rel}: expected kernel {kernel}, got {ks}"
+setup = (root / "day2/simulation/setup.jl").read_text()
+assert 'uiHost = "127.0.0.1"' in setup
+assert "JUPYTERHUB_SERVICE_PREFIX" in setup
+print("EXAMPLES_OK", len(expected))
+""",
+    )
+    assert run.returncode == 0 and "EXAMPLES_OK 7" in run.stdout, run.stdout + run.stderr
