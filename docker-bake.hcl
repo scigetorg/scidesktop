@@ -122,6 +122,14 @@ variable "T3_CLOUDFLARED_SHA256_ARM64" { default = "b155cec3e48e489cfb8e5c602769
 variable "CODE_SERVER_VERSION" { default = "4.145.2" }
 variable "CODE_SERVER_SHA256_AMD64" { default = "2f6db6c3e8b733dd6b3aeee83532e148b2bae2e392353ba85452d03572348962" }
 variable "CODE_SERVER_SHA256_ARM64" { default = "e867a34416e2da4a83496b09580001893e7a4e5bb58a0624c4fcd22819e7d53d" }
+# Security patch for cross-spawn bundled inside code-server (CVE-2026-137199).
+# renovate: datasource=npm depName=cross-spawn
+variable "CROSS_SPAWN_VERSION" { default = "7.1.2" }
+variable "CROSS_SPAWN_SHA256" { default = "0410553aef3843250cad63603c4d808217ac1ed9f16381879b8617696f64c101" }
+
+# voxl desktop streaming server (components/voxl), built from crates.io with --locked.
+# renovate: datasource=crate depName=voxl-server
+variable "VOXL_VERSION" { default = "0.3.4" }
 
 # The NiiVue viewer for JupyterLab (components/jupyterlab-niivue): the wheel
 # on PyPI, one file for every architecture.
@@ -276,6 +284,7 @@ group "test" {
     "startup-test",
     "jupyter-env-test",
     "selkies-test",
+    "voxl-test",
     "apptainer-test",
     "lmod-test",
     "sciget-test",
@@ -447,6 +456,24 @@ target "selkies" {
 target "selkies-test" {
   inherits = ["selkies"]
   target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+target "voxl" {
+  inherits = ["_component"]
+  context  = "components/voxl"
+  target   = "component"
+  args = {
+    VOXL_VERSION = VOXL_VERSION
+  }
+}
+
+target "voxl-test" {
+  inherits = ["voxl"]
+  target   = "test"
+  contexts = {
+    jupyter-env = "target:jupyter-env"
+  }
   output   = ["type=cacheonly"]
 }
 
@@ -882,6 +909,8 @@ target "code-server" {
     CODE_SERVER_VERSION      = CODE_SERVER_VERSION
     CODE_SERVER_SHA256_AMD64 = CODE_SERVER_SHA256_AMD64
     CODE_SERVER_SHA256_ARM64 = CODE_SERVER_SHA256_ARM64
+    CROSS_SPAWN_VERSION      = CROSS_SPAWN_VERSION
+    CROSS_SPAWN_SHA256       = CROSS_SPAWN_SHA256
   }
 }
 
@@ -1068,7 +1097,7 @@ target "scigethelpers-cli-test" {
   output   = ["type=cacheonly"]
 }
 
-# Session Helpers panel for JupyterLab (Launcher tile, Command Palette,
+# Sciget Helpers panel for JupyterLab (Launcher tile, Command Palette,
 # background startup tab on fresh workspaces, and authenticated API for
 # scigethelpers), included in scidesktop.
 target "jupyterlab-scigethelpers" {
@@ -1451,6 +1480,7 @@ target "scidesktop" {
     startup                  = "target:startup"
     jupyter-env              = "target:jupyter-env"
     selkies                  = "target:selkies"
+    voxl                     = "target:voxl"
     apptainer                = "target:apptainer"
     lmod                     = "target:lmod"
     sciget                   = "target:sciget"

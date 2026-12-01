@@ -18,6 +18,7 @@ set -euo pipefail
 
 DEFAULT_EESSI_CATALOG_URL="https://apps-catalog.scigetorg.workers.dev/eessi/catalog.json"
 STATIC_APPS_DIR="${EESSI_STATIC_APPS_DIR:-/etc/scidesktop/eessi-apps.d}"
+STATIC_ICONS_DIR="${EESSI_ICONS_DIR:-/etc/scidesktop/eessi-icons}"
 STATIC_CATALOG_DIR="${EESSI_STATIC_CATALOG_DIR:-/etc/scidesktop/eessi-catalog.d}"
 CATALOGS_FILE="${SCIGET_CATALOGS_FILE:-/etc/sciget/catalogs.json}"
 CACHE_DIR="${EESSI_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/scidesktop/eessi}"
@@ -289,6 +290,15 @@ desktop_slug() {
     esac
 }
 
+desktop_icon_path() {
+    local slug="$1"
+    if [ -f "${STATIC_ICONS_DIR}/${slug}.svg" ]; then
+        printf '%s/%s.svg' "${STATIC_ICONS_DIR}" "${slug}"
+    elif [ -f "${STATIC_ICONS_DIR}/eessi.svg" ]; then
+        printf '%s/eessi.svg' "${STATIC_ICONS_DIR}"
+    fi
+}
+
 sanitize_desktop_value() {
     printf '%s' "$1" | tr '\r\n\t' '   ' | tr -d '\000-\037\177' | sed -E 's/  +/ /g; s/^ //; s/ $//'
 }
@@ -524,13 +534,17 @@ sync_catalogs() {
             exec_line="/usr/local/bin/eessi-launch --stack ${stack} -- ${mod} ${exec_joined}"
         fi
 
+        local icon_path
+        icon_path="$(desktop_icon_path "${slug}")"
+
         cat > "${stage}/applications/${fname}" <<EOF
 [Desktop Entry]
 Type=Application
 Name=${safe_name}
 Comment=${safe_comment}
 Exec=${exec_line}
-Terminal=false
+${icon_path:+Icon=${icon_path}
+}Terminal=false
 X-Scidesktop-Category=EESSI
 Categories=${desktop_cats}
 EOF

@@ -115,7 +115,7 @@ class SessionHelpersContent extends Widget {
 
     const header = el("div", "jp-ScigetHelpers-header");
     const titleBox = el("div");
-    titleBox.appendChild(el("h1", "jp-ScigetHelpers-title", "Session Helpers"));
+    titleBox.appendChild(el("h1", "jp-ScigetHelpers-title", "Sciget Helpers"));
     titleBox.appendChild(
       el(
         "p",
@@ -649,7 +649,7 @@ function isFreshLauncherOnlyShell(app) {
 
 const plugin = {
   id: PLUGIN_ID,
-  description: "Session Helpers panel for scigethelpers in JupyterLab",
+  description: "Sciget Helpers panel for scigethelpers in JupyterLab",
   autoStart: true,
   optional: [ILauncher, ICommandPalette, ILayoutRestorer, ISettingRegistry],
   activate: async (app, launcher, palette, restorer, settingRegistry) => {
@@ -700,7 +700,7 @@ const plugin = {
         );
         widget = new MainAreaWidget({ content });
         widget.id = "jupyterlab-scigethelpers-panel";
-        widget.title.label = "Session Helpers";
+        widget.title.label = "Sciget Helpers";
         widget.title.caption = "Environment info, checks, citations and kernel helpers";
         widget.title.icon = helpersIcon;
         widget.title.closable = true;
@@ -722,7 +722,7 @@ const plugin = {
     }
 
     app.commands.addCommand(OPEN_CMD, {
-      label: "Session Helpers",
+      label: "Sciget Helpers",
       caption: "Open scigethelpers environment status, health checks, and citations",
       icon: helpersIcon,
       execute: (args) => {
@@ -755,6 +755,7 @@ const plugin = {
       launcher.add({
         command: OPEN_CMD,
         category: "Scidesktop",
+        categoryRank: -1,
         rank: 5,
       });
     }

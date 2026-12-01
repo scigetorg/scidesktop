@@ -73,6 +73,32 @@ def _app_category(de):
     return 'Desktop applications'
 
 
+_EESSI_ICONS_DIR = "/etc/scidesktop/eessi-icons"
+_DEFAULT_APP_ICON = "/opt/scidesktop/app.svg"
+
+
+def _app_icon(de, path, category):
+    icon = de.get("Icon", "").strip()
+    if icon.endswith(".svg") and os.path.isfile(icon):
+        return icon
+    if category == "EESSI":
+        stem = os.path.basename(path)[:-8].lower()
+        if stem.startswith("eessi-"):
+            slug = stem[len("eessi-"):]
+            # Strip version/stack suffixes such as -2025-06-1 or -2025-06-gpu-1.
+            base_slug = re.sub(r"-\d{4}-\d{2}(?:-gpu)?-\d+$", "", slug)
+            for candidate in (slug, base_slug):
+                svg = os.path.join(_EESSI_ICONS_DIR, f"{candidate}.svg")
+                if os.path.isfile(svg):
+                    return svg
+        default_eessi = os.path.join(_EESSI_ICONS_DIR, "eessi.svg")
+        if os.path.isfile(default_eessi):
+            return default_eessi
+    if os.path.isfile(_DEFAULT_APP_ICON):
+        return _DEFAULT_APP_ICON
+    return None
+
+
 def _app_entries():
     dirs = os.environ.get("SCIDESKTOP_APP_DIRS", "/opt/sciget/applications")
     for path in sorted(p for d in dirs.split(":") if d for p in glob.glob(f"{d}/*.desktop")):
@@ -87,7 +113,8 @@ def _app_entries():
                 or de.get("NoDisplay", "false") == "true" or de.get("Hidden", "false") == "true":
             continue
         name = "app-" + re.sub(r"[^a-z0-9-]+", "-", os.path.basename(path)[:-8].lower()).strip("-")
-        icon = de.get("Icon", "")
+        category = _app_category(de)
+        icon_path = _app_icon(de, path, category)
         yield name, {
             'command': [
                 '/opt/selkies/bin/python', '/opt/scidesktop/desktop_app.py',
@@ -97,8 +124,8 @@ def _app_entries():
             'launcher_entry': {
                 'path_info': f'{name}/launch',
                 'title': de.get("Name", name),
-                'category': _app_category(de),
-                **({'icon_path': icon} if icon.endswith(".svg") and os.path.isfile(icon) else {}),
+                'category': category,
+                **({'icon_path': icon_path} if icon_path else {}),
             },
         }
 

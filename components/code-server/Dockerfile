@@ -14,6 +14,8 @@ ARG APT_CACHE_ID
 ARG CODE_SERVER_VERSION
 ARG CODE_SERVER_SHA256_AMD64
 ARG CODE_SERVER_SHA256_ARM64
+ARG CROSS_SPAWN_VERSION
+ARG CROSS_SPAWN_SHA256
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
@@ -21,6 +23,7 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     : "${CODE_SERVER_VERSION:?}" "${CODE_SERVER_SHA256_AMD64:?}" "${CODE_SERVER_SHA256_ARM64:?}" \
+      "${CROSS_SPAWN_VERSION:?}" "${CROSS_SPAWN_SHA256:?}" \
     && sha256="CODE_SERVER_SHA256_${TARGETARCH^^}" \
     && release="code-server-${CODE_SERVER_VERSION}-linux-$(target-arch deb)" \
     && fetch "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/${release}.tar.gz" \
@@ -28,6 +31,13 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && mkdir -p /opt/code-server \
     && tar -xzf /tmp/code-server.tar.gz -C /opt/code-server --strip-components=1 --no-same-owner \
     && rm /tmp/code-server.tar.gz \
+    # Patch bundled cross-spawn 7.0.6 -> 7.1.2 (CVE-2026-137199; identical 7.x deps).
+    && fetch "https://registry.npmjs.org/cross-spawn/-/cross-spawn-${CROSS_SPAWN_VERSION}.tgz" \
+        "${CROSS_SPAWN_SHA256}" /tmp/cross-spawn.tgz \
+    && rm -rf /opt/code-server/node_modules/cross-spawn \
+    && mkdir -p /opt/code-server/node_modules/cross-spawn \
+    && tar -xzf /tmp/cross-spawn.tgz -C /opt/code-server/node_modules/cross-spawn --strip-components=1 --no-same-owner \
+    && rm /tmp/cross-spawn.tgz \
     # Remove source maps, TypeScript declaration files, and unused bundled
     # GitHub Copilot SDK native prebuilds (~259 MB) not used in this stack.
     && rm -rf \

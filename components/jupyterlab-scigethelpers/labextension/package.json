@@ -1,7 +1,7 @@
 {
   "name": "jupyterlab-scigethelpers",
   "version": "0.1.0",
-  "description": "JupyterLab Session Helpers panel for scigethelpers (environment info, checks, citations, and kernel guidance)",
+  "description": "JupyterLab Sciget Helpers panel for scigethelpers (environment info, checks, citations, and kernel guidance)",
   "license": "MIT",
   "main": "lib/index.js",
   "style": "style/index.css",

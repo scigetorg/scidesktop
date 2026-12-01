@@ -230,7 +230,10 @@ test -f "${apps_dir}/eessi-r-cran.desktop"
 test -f "${apps_dir}/eessi-r-bioconductor.desktop"
 [ ! -e "${apps_dir}/eessi-biopython.desktop" ]
 grep -q '^Exec=/usr/local/bin/eessi-launch --stack 2025\.06 -- ParaView/6\.0\.1-foss-2025b paraview$' "${apps_dir}/eessi-paraview.desktop"
+grep -q '^Icon=/etc/scidesktop/eessi-icons/paraview\.svg$' "${apps_dir}/eessi-paraview.desktop"
 grep -q '^X-Scidesktop-Category=EESSI$' "${apps_dir}/eessi-paraview.desktop"
+grep -q '^Icon=/etc/scidesktop/eessi-icons/r-cran\.svg$' "${apps_dir}/eessi-r-cran.desktop"
+grep -q '^Icon=/etc/scidesktop/eessi-icons/r-bioconductor\.svg$' "${apps_dir}/eessi-r-bioconductor.desktop"
 grep -q '^Exec=/usr/local/bin/eessi-launch --stack 2025\.06 -- R-bundle-CRAN/2025\.11-foss-2025b xfce4-terminal --disable-server --title="R + CRAN 2025\.11 (EESSI/2025\.06)" -x R$' "${apps_dir}/eessi-r-cran.desktop"
 grep -q '^Exec=/usr/local/bin/eessi-launch --stack 2025\.06 -- R-bundle-Bioconductor/3\.22-foss-2025b-R-4\.5\.2 xfce4-terminal --disable-server --title="R + Bioconductor 3\.22 (EESSI/2025\.06)" -x R$' "${apps_dir}/eessi-r-bioconductor.desktop"
 [ "$(find "${apps_dir}" -maxdepth 1 -name '*.desktop' | wc -l)" -eq 4 ]
@@ -769,11 +772,15 @@ all_hidden_list="$(EESSI_CACHE_DIR="${cache}" EESSI_STATIC_APPS_DIR="${tmp}/stat
     EESSI_CATALOG_FILES="${tmp}/all-hidden.eessi.json" /usr/local/bin/eessi-catalog list)"
 if grep -q 'FastQC (EESSI)' <<<"${all_hidden_list}"; then echo "FAIL: hidden fastqc reappeared in zero-visible catalog" >&2; exit 1; fi
 
-# Static fallback .desktop entries also belong to the explicit EESSI category.
+# Static fallback .desktop entries also belong to the explicit EESSI category and have valid SVG icons.
 for f in /etc/scidesktop/eessi-apps.d/*.desktop; do
     grep -q '^X-Scidesktop-Category=EESSI$' "${f}"
+    icon="$(sed -n 's/^Icon=//p' "${f}" | head -n 1)"
+    test -n "${icon}"
+    test -r "${icon}"
+    grep -q '<svg' "${icon}"
 done
 
 # Permissions and manifest.
-[ "$(stat -c '%a %u' /etc/cvmfs/domain.d /etc/cvmfs/keys/eessi.io /etc/scidesktop/eessi-apps.d /etc/scidesktop/eessi-catalog.d)" = "$(printf '755 0\n755 0\n755 0\n755 0')" ]
+[ "$(stat -c '%a %u' /etc/cvmfs/domain.d /etc/cvmfs/keys/eessi.io /etc/scidesktop/eessi-apps.d /etc/scidesktop/eessi-icons /etc/scidesktop/eessi-catalog.d)" = "$(printf '755 0\n755 0\n755 0\n755 0\n755 0')" ]
 test -r /opt/scidesktop/manifest.d/eessi-cvmfs.json

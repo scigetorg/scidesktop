@@ -148,7 +148,7 @@ it does not show them.
 `scigethelpers <command> --help` has each command's options. The standalone
 commands `scigethelpers-cite`, `scigethelpers-kernel` and `scigethelpers-uv` work too.
 Interactive Bash shells register tab completion for `scigethelpers` subcommands,
-and the `jupyterlab-scigethelpers` component adds a **Session Helpers** tile
+and the `jupyterlab-scigethelpers` component adds a **Sciget Helpers** tile
 under **Scidesktop** in JupyterLab's Launcher (plus Command Palette entries and
 a background startup tab on fresh workspaces).
 
@@ -228,7 +228,7 @@ earlier review of what belongs in the base is in
 | neurodesktop | In scidesktop |
 | --- | --- |
 | JupyterLab, JupyterHub single-user server, docker-stacks start hooks | `startup`, `jupyter-env` |
-| Desktop in the browser (Guacamole, Tomcat, TigerVNC, xrdp, LXDE, voxl) | `selkies` with IceWM: one port, no second login |
+| Desktop in the browser (Guacamole, Tomcat, TigerVNC, xrdp, LXDE, voxl) | `selkies` and `voxl` with IceWM: one port, no second login |
 | Apptainer, `singularity` command, GPU binding (`APPTAINER_NV`) | `apptainer` |
 | CVMFS client and its mount at start | the OS layer's client and `20-cvmfs` hook |
 | Lmod, the module panel in JupyterLab (`jupyterlmod`) | `lmod`, `jupyter-env` |
@@ -264,7 +264,7 @@ earlier review of what belongs in the base is in
 
 | neurodesktop | Why |
 | --- | --- |
-| Guacamole, Tomcat, VNC, xrdp, LXDE, voxl, Kasm, Glass | Selkies replaces the streaming stack |
+| Guacamole, Tomcat, VNC, xrdp, LXDE, Kasm, Glass | Selkies and voxl replace the streaming stack |
 | The webapp container launcher | Out of scope here; a containerised web application is a sciget concern |
 | Tailscale (`neurodesk t3`) | It needs a tailnet and a userspace network daemon. T3 Connect, the other way to reach T3 Code remotely, is the `t3-connect` component ([t3-connect.md](t3-connect.md)) |
 | The agent wrapper scripts (`/usr/local/sbin/{claude,codex,opencode}`) and their interactive key prompts | The agents are upstream binaries here. The wrappers save keys into `~/.bashrc` and copy instructions into every working directory |
