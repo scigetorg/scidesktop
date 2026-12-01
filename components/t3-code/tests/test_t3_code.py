@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from harness.probes import external_ports
-from harness.session import TOKEN, Session, docker
+from harness.session import TOKEN, Session, defer_sigterm, docker
 
 CHECK = Path(__file__).resolve().parents[3] / "test" / "t3-code-check.py"
 BASE_URL = "/user/t3-code-smoke/"
@@ -33,8 +33,9 @@ def t3(ref):
         docker("volume", "create", volume)
         yield s.run()
     finally:
-        s.remove()
-        docker("volume", "rm", "-f", volume, check=False)
+        with defer_sigterm():
+            s.remove()
+            docker("volume", "rm", "-f", volume, check=False)
 
 
 def in_session(s, script):

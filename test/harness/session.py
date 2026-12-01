@@ -10,6 +10,7 @@ would type to check the same thing.
 import contextlib
 import signal
 import subprocess
+import sys
 import time
 import uuid
 
@@ -68,16 +69,17 @@ def in_pytest_teardown():
 @contextlib.contextmanager
 def defer_sigterm():
     """Shield cleanup (e.g. Session.remove() / run_once cleanup) from a first
-    SIGTERM. Inside pytest teardown, stopping is handled via session.shouldstop
-    so sibling finalizers still run; outside teardown, raise KeyboardInterrupt
-    once the outermost cleanup block exits."""
+    SIGTERM. Inside pytest teardown or an active exception-unwinding finally
+    block, stopping is handled via session.shouldstop so sibling cleanup steps
+    and finalizers still run; otherwise raise KeyboardInterrupt once the
+    outermost cleanup block exits."""
     global _cleanup_depth
     _cleanup_depth += 1
     try:
         yield
     finally:
         _cleanup_depth -= 1
-        if _cleanup_depth == 0 and _teardown_depth == 0 and _sigterm_received:
+        if _cleanup_depth == 0 and _teardown_depth == 0 and _sigterm_received and sys.exc_info()[0] is None:
             raise KeyboardInterrupt
 
 
@@ -87,16 +89,28 @@ class SessionError(AssertionError):
 
 def docker(*args, check=True, timeout=None, input=None):
     # Isolate cleanup docker commands in their own session/process group so a
-    # process-group SIGTERM aimed at pytest cannot kill `docker rm` / `volume rm`.
-    new_session = _teardown_depth > 0 or _cleanup_depth > 0
-    run = subprocess.run(
-        ["docker", *args],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        input=input,
-        start_new_session=new_session,
+    # process-group SIGTERM aimed at pytest cannot kill `docker rm` / `volume rm`,
+    # and retry if a SIGTERM hit the child in the fork()->setsid() window.
+    is_cleanup = (
+        _teardown_depth > 0
+        or _cleanup_depth > 0
+        or args[:1] == ("rm",)
+        or args[:2] == ("volume", "rm")
     )
+    if is_cleanup:
+        for _ in range(3):
+            run = subprocess.run(
+                ["docker", *args],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                input=input,
+                start_new_session=True,
+            )
+            if run.returncode != -signal.SIGTERM:
+                break
+    else:
+        run = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, input=input)
     if check and run.returncode:
         raise SessionError(f"docker {' '.join(args[:3])} ... failed ({run.returncode}):\n{run.stderr.strip()}")
     return run
