@@ -30,6 +30,7 @@ ADAPTERS = {
     "claude-agent-acp": ("Claude Agent", "claude", "CLAUDE_CODE_EXECUTABLE", "stream-json"),
 }
 STDERR_TAIL_BYTES = 4096
+MAX_LINE_BYTES = 1024 * 1024
 FAILED = 0
 
 
@@ -56,23 +57,26 @@ class _RpcChannel:
         self.selector.register(process.stdout, selectors.EVENT_READ, "stdout")
         self.selector.register(process.stderr, selectors.EVENT_READ, "stderr")
 
-    def _drain_stderr(self):
-        while True:
+    def _read_stderr_once(self):
+        try:
+            chunk = os.read(self.process.stderr.fileno(), 4096)
+        except (BlockingIOError, OSError):
+            return False
+        if not chunk:
             try:
-                chunk = os.read(self.process.stderr.fileno(), 4096)
-            except BlockingIOError:
-                return
-            except OSError:
-                return
-            if not chunk:
-                try:
-                    self.selector.unregister(self.process.stderr)
-                except (KeyError, ValueError):
-                    pass
-                return
-            self.stderr_tail.extend(chunk)
-            if len(self.stderr_tail) > STDERR_TAIL_BYTES:
-                del self.stderr_tail[:-STDERR_TAIL_BYTES]
+                self.selector.unregister(self.process.stderr)
+            except (KeyError, ValueError):
+                pass
+            return False
+        self.stderr_tail.extend(chunk)
+        if len(self.stderr_tail) > STDERR_TAIL_BYTES:
+            del self.stderr_tail[:-STDERR_TAIL_BYTES]
+        return True
+
+    def _drain_stderr_briefly(self, max_chunks=16):
+        for _ in range(max_chunks):
+            if not self._read_stderr_once():
+                break
 
     def _pop_line(self):
         newline = self.stdout_buf.find(b"\n")
@@ -91,39 +95,46 @@ class _RpcChannel:
         while True:
             line = self._pop_line()
             if line is not None:
+                if len(line) > MAX_LINE_BYTES:
+                    return f"stdout frame exceeded {MAX_LINE_BYTES} bytes during {method}"
                 message = json.loads(line.decode("utf-8"))
                 if isinstance(message, dict) and message.get("id") == request_id:
                     return message
+                if time.monotonic() >= deadline:
+                    self._drain_stderr_briefly()
+                    err = self.stderr_tail.decode("utf-8", errors="replace").strip()
+                    return f"no answer to {method} within {int(timeout)} s: {err}"
                 continue
+            if len(self.stdout_buf) > MAX_LINE_BYTES:
+                return f"stdout frame exceeded {MAX_LINE_BYTES} bytes during {method}"
             if stdout_eof:
-                self._drain_stderr()
+                self._drain_stderr_briefly()
                 err = self.stderr_tail.decode("utf-8", errors="replace").strip()
                 return f"adapter exited during {method}: {err}"
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                self._drain_stderr()
+                self._drain_stderr_briefly()
                 err = self.stderr_tail.decode("utf-8", errors="replace").strip()
                 return f"no answer to {method} within {int(timeout)} s: {err}"
             events = self.selector.select(timeout=remaining)
             for key, _ in events:
                 if key.data == "stderr":
-                    self._drain_stderr()
+                    self._read_stderr_once()
                 else:
-                    while True:
+                    try:
+                        chunk = os.read(self.process.stdout.fileno(), 4096)
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        stdout_eof = True
+                        continue
+                    if not chunk:
+                        stdout_eof = True
                         try:
-                            chunk = os.read(self.process.stdout.fileno(), 4096)
-                        except BlockingIOError:
-                            break
-                        except OSError:
-                            stdout_eof = True
-                            break
-                        if not chunk:
-                            stdout_eof = True
-                            try:
-                                self.selector.unregister(self.process.stdout)
-                            except (KeyError, ValueError):
-                                pass
-                            break
+                            self.selector.unregister(self.process.stdout)
+                        except (KeyError, ValueError):
+                            pass
+                    else:
                         self.stdout_buf.extend(chunk)
 
     def close(self):
@@ -214,11 +225,23 @@ def probe_adapter(command, selector=None, image_cli=None):
             _terminate_group(process)
 
 
+def _has_single_response_field(message):
+    return (
+        isinstance(message, dict)
+        and message.get("jsonrpc") == "2.0"
+        and (("result" in message) != ("error" in message))
+    )
+
+
 def _init_protocol_ok(init):
-    if not isinstance(init, dict) or init.get("jsonrpc") != "2.0" or "error" in init:
+    if not _has_single_response_field(init) or "result" not in init:
         return False
     result = init.get("result")
-    return isinstance(result, dict) and result.get("protocolVersion") == 1
+    return (
+        isinstance(result, dict)
+        and type(result.get("protocolVersion")) is int
+        and result.get("protocolVersion") == 1
+    )
 
 
 def _init_agent_ok(init, title, version):
@@ -229,15 +252,18 @@ def _init_agent_ok(init, title, version):
 
 
 def _session_ok(session):
-    if not isinstance(session, dict) or session.get("jsonrpc") != "2.0":
+    if not _has_single_response_field(session):
         return False
     if "error" in session:
         error = session.get("error")
         if not isinstance(error, dict):
             return False
         msg = error.get("message")
-        return error.get("code") == -32000 and isinstance(msg, str) and (
-            msg == "Authentication required" or msg.startswith("Authentication required:")
+        return (
+            type(error.get("code")) is int
+            and error.get("code") == -32000
+            and isinstance(msg, str)
+            and (msg == "Authentication required" or msg.startswith("Authentication required:"))
         )
     result = session.get("result")
     if not isinstance(result, dict):
