@@ -6,7 +6,6 @@ test/image-smoke.sh chooses the components, by the same rule as for the
 shell suites, and passes each as --component.
 """
 import shutil
-import signal
 import sys
 import tempfile
 from pathlib import Path
@@ -16,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "test"))
 
-from harness.session import Session  # noqa: E402
+from harness.session import Session, defer_sigterm, install_sigterm_handler  # noqa: E402
 
 
 def pytest_addoption(parser):
@@ -25,17 +24,12 @@ def pytest_addoption(parser):
                      help="a component whose tests run; repeatable")
 
 
-def _interrupt(signum, frame):
-    # Ignored from now on: a second SIGTERM would cut the teardown short.
-    signal.signal(signum, lambda *_: None)
-    raise KeyboardInterrupt
-
-
 def pytest_configure(config):
-    """The first SIGTERM ends the run as Ctrl-C does, so the fixtures still
-    remove their containers and volumes; later ones are ignored until the
-    run ends. test/image-smoke.sh stops its pytest runs that way."""
-    signal.signal(signal.SIGTERM, _interrupt)
+    """The first SIGTERM ends the run as Ctrl-C does (deferred if a fixture
+    is already in teardown, so cleanup finishes before stopping); later ones
+    are ignored until the run ends. test/image-smoke.sh stops its pytest runs
+    that way."""
+    install_sigterm_handler()
 
 
 def pytest_ignore_collect(collection_path, config):
@@ -78,8 +72,9 @@ def eessi_session(ref):
     try:
         yield shared.run()
     finally:
-        shared.remove()
-        shutil.rmtree(stub, ignore_errors=True)
+        with defer_sigterm():
+            shared.remove()
+            shutil.rmtree(stub, ignore_errors=True)
 
 
 VIEWER_URL = "/user/viewer-smoke/"
@@ -125,5 +120,6 @@ def new_session(ref):
     try:
         yield make
     finally:
-        for s in made:
-            s.remove()
+        with defer_sigterm():
+            for s in made:
+                s.remove()

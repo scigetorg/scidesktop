@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 from harness.probes import external_ports
-from harness.session import TOKEN, Session, SessionError, docker
+from harness.session import TOKEN, Session, SessionError, defer_sigterm, docker
 
 CHECK = Path(__file__).resolve().parents[3] / "test" / "ai-ready-check.py"
 BASE_URL = "/user/ai-ready-smoke/"
@@ -68,9 +68,10 @@ def ai_ready(ref):
         s, public = launch(ref, volume)
         yield s.wait(timeout=300), public + BASE_URL
     finally:
-        if s:
-            s.remove()
-        docker("volume", "rm", "-f", volume, check=False)
+        with defer_sigterm():
+            if s:
+                s.remove()
+            docker("volume", "rm", "-f", volume, check=False)
 
 
 def check(mode, url, timeout=1200):

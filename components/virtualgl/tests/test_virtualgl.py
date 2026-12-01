@@ -53,5 +53,6 @@ def test_startup_hook(session):
 
 @pytest.mark.ports("virtualgl-smoke.sh", "NVIDIA_DRIVER_CAPABILITIES exposes graphics")
 def test_nvidia_capabilities(session):
-    caps = session.sh('echo "${NVIDIA_DRIVER_CAPABILITIES:-}"').stdout.strip()
-    assert "graphics" in caps, f"NVIDIA_DRIVER_CAPABILITIES={caps}"
+    out = session.out('printf "nvidia_caps=%s\\n" "${NVIDIA_DRIVER_CAPABILITIES:-}"')
+    caps = next((line.split("=", 1)[1] for line in out.splitlines() if line.startswith("nvidia_caps=")), "")
+    assert "graphics" in caps, f"NVIDIA_DRIVER_CAPABILITIES={caps!r}"

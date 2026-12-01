@@ -7,12 +7,49 @@
 Every action is a `docker` command, so a test reads like the shell a person
 would type to check the same thing.
 """
+import contextlib
+import signal
 import subprocess
 import time
 import uuid
 
 NB_USER = "jovyan"
 TOKEN = "scidesktop-test"
+
+_sigterm_depth = 0
+_sigterm_pending = False
+
+
+def _on_sigterm(signum, frame):
+    global _sigterm_pending
+    # Ignore later SIGTERMs so teardown cannot be cut short twice.
+    signal.signal(signum, signal.SIG_IGN)
+    if _sigterm_depth > 0:
+        _sigterm_pending = True
+        return
+    raise KeyboardInterrupt
+
+
+def install_sigterm_handler():
+    """Turn the first SIGTERM into KeyboardInterrupt (deferred while inside
+    defer_sigterm(), e.g. fixture teardown), and ignore later ones."""
+    signal.signal(signal.SIGTERM, _on_sigterm)
+
+
+@contextlib.contextmanager
+def defer_sigterm():
+    """Shield cleanup from a first SIGTERM arriving mid-teardown. If SIGTERM
+    arrives inside this block, finish cleanup first, then raise
+    KeyboardInterrupt once the outermost cleanup block exits."""
+    global _sigterm_depth, _sigterm_pending
+    _sigterm_depth += 1
+    try:
+        yield
+    finally:
+        _sigterm_depth -= 1
+        if _sigterm_depth == 0 and _sigterm_pending:
+            _sigterm_pending = False
+            raise KeyboardInterrupt
 
 
 class SessionError(AssertionError):
@@ -86,7 +123,8 @@ class Session:
         return self.wait()
 
     def remove(self):
-        docker("rm", "-f", self.name, check=False)
+        with defer_sigterm():
+            docker("rm", "-f", self.name, check=False)
 
     def logs(self):
         run = docker("logs", self.name, check=False)
@@ -123,4 +161,5 @@ def run_once(ref, script, *, options=(), login=True, timeout=600):
                       check=False, timeout=timeout)
     finally:
         # A start that hangs outlives the killed docker client, and --rm with it.
-        docker("rm", "-f", name, check=False)
+        with defer_sigterm():
+            docker("rm", "-f", name, check=False)

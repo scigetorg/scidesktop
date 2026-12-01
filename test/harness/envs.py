@@ -1,8 +1,9 @@
-"""Checks the domain environment components share (components/<domain>-env/tests/).
+"""Kernel and jupyter-server-proxy helpers shared by environment component tests.
 
-A domain environment adds a Jupyter kernel and EESSI desktop launchers. Its
-tests run in eessi_session (conftest.py): a session started with a stub EESSI
-module tree mounted, so the launchers of the domain register at start.
+EESSI-backed domain environments (components/<domain>-env/tests/) run in
+eessi_session (conftest.py) so their EESSI desktop launchers register at start;
+standalone kernel components (such as julia and mrseq-env) pass their own
+dedicated session to run_kernels() and servers_info().
 """
 import json
 

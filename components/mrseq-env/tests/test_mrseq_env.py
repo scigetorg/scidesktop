@@ -1,10 +1,12 @@
-"""The mrseq-env component in the shared session: the mrseq Jupyter kernel
-(PyPulseq, MRzeroCore, SigPy, BART, FINUFFT/MRI-NUFFT, DIPY, SimpleITK,
-NiBabel, ED_MRI, TADRED, ipyniivue, and friends), isolation of the base
-python3 kernel on /opt/conda, and CLI tools in a login shell.
+"""The mrseq-env component in a dedicated session (Slurm disabled, no memory
+cap, disposable home): the mrseq Jupyter kernel (PyPulseq, MRzeroCore, SigPy,
+BART, FINUFFT/MRI-NUFFT, DIPY, SimpleITK, NiBabel, ED_MRI, TADRED, ipyniivue,
+and friends), isolation of the base python3 kernel on /opt/conda, and CLI tools
+in a login shell.
 """
 import pytest
 from harness.envs import run_kernels
+from harness.session import Session, defer_sigterm
 
 KERNEL_CODE = """
 import contextlib, io, os, pathlib, site, sys, tempfile
@@ -82,14 +84,27 @@ CLIS = (
 )
 
 
+@pytest.fixture(scope="module")
+def mrseq_session(ref):
+    """Dedicated session matching mrseq-env-smoke.sh: Slurm disabled, no memory
+    cap for PyTorch/JAX/MRzeroCore imports, and a disposable home for ED_MRI's
+    ~/.cache/edmri/results write probe."""
+    s = Session(ref, env={"SCIDESKTOP_SLURM": "no"})
+    try:
+        yield s.run()
+    finally:
+        with defer_sigterm():
+            s.remove()
+
+
 @pytest.mark.ports(
     "mrseq-env-smoke.sh",
     "Jupyter server ready",
     "mrseq kernel passes end-to-end Pulseq, MRzero, BART, SigPy, FINUFFT, DIPY, ED_MRI & NiiVue checks",
 )
-def test_mrseq_kernel(session):
+def test_mrseq_kernel(mrseq_session):
     out, base = run_kernels(
-        session,
+        mrseq_session,
         ("mrseq", KERNEL_CODE),
         ("python3", "import sys; print(sys.executable)"),
         ws_timeout=180,
@@ -102,6 +117,6 @@ def test_mrseq_kernel(session):
     "mrseq-env-smoke.sh",
     "CLI tools (git-lfs, edmri-optimise, edmri-apply, mrseq-python) work in login shells",
 )
-def test_mrseq_clis_in_login_shell(session):
-    run = session.sh(CLIS)
+def test_mrseq_clis_in_login_shell(mrseq_session):
+    run = mrseq_session.sh(CLIS)
     assert run.returncode == 0, (run.stdout + run.stderr)[-2000:]
