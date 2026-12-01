@@ -27,13 +27,13 @@ variable "UBUNTU" { default = "26.04@sha256:065aa8626841f16057b78b027b464cd59c4f
 # Ubuntu archive snapshot; moved weekly by .github/workflows/apt-snapshot.yml.
 variable "APT_SNAPSHOT" { default = "20261123T000000Z" }
 # renovate: datasource=github-releases depName=cvmfs/cvmfs extractVersion=^cvmfs-(?<version>.*)$
-variable "CVMFS_VERSION" { default = "2.14.1" }
-variable "CVMFS_SHA256_AMD64" { default = "79d7389e6e0db786919c688b51c910ff3a57168d8bd8fd696af67feca69146c9" }
-variable "CVMFS_SHA256_ARM64" { default = "d398b315c245813535d4c589146358527a39808a3b2e21cab3493533a3373943" }
-variable "CVMFS_LIBS_SHA256_AMD64" { default = "efe323b297f8cd44c54787e58f9d7796f17a4cb399909dc0f921917bdddddccf" }
-variable "CVMFS_LIBS_SHA256_ARM64" { default = "d67756bf0dc101d0356dcc7dc3780401da8c3490b8d5c28b97dff5a7f08aef9e" }
-variable "CVMFS_FUSE3_SHA256_AMD64" { default = "560a7e6ded3322642ee5bc75057031f270191a6d8bfdaa54987fb92f418126dd" }
-variable "CVMFS_FUSE3_SHA256_ARM64" { default = "75fc4f76dc40c8776d925ce6e742c95800cb6a4311429cb4f715d69e32fa442b" }
+variable "CVMFS_VERSION" { default = "2.14.2" }
+variable "CVMFS_SHA256_AMD64" { default = "d9b363f4e8c5461f905aeb8585a46373f6434d0804ba9c98b1c3701eb64a922a" }
+variable "CVMFS_SHA256_ARM64" { default = "5a3554f93ee3575c25fdbf64b8dc0b138867a1469902dccecc6cecf379aca04c" }
+variable "CVMFS_LIBS_SHA256_AMD64" { default = "f8e88277d5bd96a05c2e960ae8d8520985706d01c879cb1b30e052bc520b71d6" }
+variable "CVMFS_LIBS_SHA256_ARM64" { default = "0c2fb776e546af515e0e9c5d610600a11028352aa38c57fc781c9bcf54637f67" }
+variable "CVMFS_FUSE3_SHA256_AMD64" { default = "b0b56febf655305652dba84d788cbc3f367adefffbd189f8d43164980fba1375" }
+variable "CVMFS_FUSE3_SHA256_ARM64" { default = "738fce34f87e40a789dcd87a3afe95352076a799cbf684cd4779afb5631d08d2" }
 variable "CVMFS_CONFIG_VERSION" { default = "1.1-0" }
 variable "CVMFS_CONFIG_NONE_SHA256" { default = "b475d2ef4300040ebce400135c5dde1a2f58702d90c62544a22743cf2f720c7f" }
 # renovate: datasource=github-releases depName=EESSI/filesystem-layer extractVersion=^v(?<version>.+)$
@@ -75,9 +75,12 @@ variable "SCIGET_GO_VERSION" { default = "1.27.4-bookworm" }
 # The command-line coding agents (components/coding-agents). Each is its
 # upstream's release binary; docs/coding-agents.md has their licences.
 # renovate: datasource=github-releases depName=openai/codex extractVersion=^rust-v(?<version>.*)$
-variable "CODEX_VERSION" { default = "0.167.0" }
-variable "CODEX_SHA256_AMD64" { default = "9d64836106d5b374e90ee4454c7ebcde7ca7106558bd7e41a34b9f26ebda251a" }
-variable "CODEX_SHA256_ARM64" { default = "843489acb4d4b1079745c36b03c5963b887b83155af208fd53584e33ee8eb281" }
+variable "CODEX_VERSION" { default = "0.172.0" }
+variable "CODEX_SHA256_AMD64" { default = "a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392" }
+variable "CODEX_SHA256_ARM64" { default = "0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e" }
+# Set to the exact CODEX_VERSION only for a deliberate out-of-range codex-acp
+# pairing; verify with CODEX_ACP_RANGE_EXCEPTION=<version> docker buildx bake acp-adapters-test.
+variable "CODEX_ACP_RANGE_EXCEPTION" { default = "" }
 # renovate: datasource=npm depName=claude-code packageName=@anthropic-ai/claude-code
 variable "CLAUDE_CODE_VERSION" { default = "2.1.316" }
 variable "CLAUDE_CODE_SHA256_AMD64" { default = "fd13c70000fec3f2116dfbcbb6121210b4a29328bf0e46210a59dd594a67d824" }
@@ -794,7 +797,9 @@ target "acp-adapters" {
     jupyter-env   = "target:jupyter-env"
   }
   args = {
-    NODE_VERSION = NODE_VERSION
+    NODE_VERSION              = NODE_VERSION
+    CODEX_VERSION             = CODEX_VERSION
+    CODEX_ACP_RANGE_EXCEPTION = CODEX_ACP_RANGE_EXCEPTION
   }
 }
 

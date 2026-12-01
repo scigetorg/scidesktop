@@ -16,8 +16,8 @@ CHECK = Path(__file__).resolve().parents[3] / "test" / "acp-adapters-check.py"
 
 def test_adapters_answer_as_jupyter_ai_starts_them(new_session):
     """With the notebook server's PATH, which Jupyter AI starts the adapters
-    with. The agents write their state to the home when an adapter starts
-    them, and removing the session stops an adapter that never answers."""
+    with. The probe runs each adapter in a temporary home, and removing the
+    session stops any adapter that never answers."""
     s = new_session()
     run = s.exec("env", f"PATH={server_env(s)['PATH']}", "/opt/conda/bin/python", "-", input=CHECK.read_text())
     assert run.returncode == 0, run.stdout + run.stderr

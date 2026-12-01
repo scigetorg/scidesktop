@@ -13,19 +13,30 @@ ARG NODE_VERSION
 ARG UBUNTU_IMAGE
 
 FROM docker.io/library/node:${NODE_VERSION}-bookworm-slim AS build
+ARG CODEX_VERSION
+ARG CODEX_ACP_RANGE_EXCEPTION
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY package.json package-lock.json /opt/acp-adapters/lib/
 # npm installs exactly the lock, checks each package's integrity hash, and
 # runs no install script. --omit=optional leaves out the per-platform
 # packages, which are the adapters' own copies of Codex and Claude Code
-# (about 250 MB each).
+# (about 250 MB each). The compatibility guard rejects a CODEX_VERSION outside
+# codex-acp's declared @openai/codex semver range unless
+# CODEX_ACP_RANGE_EXCEPTION equals CODEX_VERSION.
 RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=bind,source=verify_codex_acp_compatibility.cjs,target=/tmp/verify_codex_acp_compatibility.cjs,ro \
+    --mount=type=bind,source=verify_codex_acp_compatibility.test.cjs,target=/tmp/verify_codex_acp_compatibility.test.cjs,ro \
     cd /opt/acp-adapters/lib \
     && npm ci --omit=optional --ignore-scripts --no-audit --no-fund \
     && modules=/opt/acp-adapters/lib/node_modules \
+    && semver_path="$(npm root -g)/npm/node_modules/semver" \
+    && node /tmp/verify_codex_acp_compatibility.test.cjs /tmp/verify_codex_acp_compatibility.cjs "${semver_path}" \
+    && node /tmp/verify_codex_acp_compatibility.cjs \
+        "${modules}/@agentclientprotocol/codex-acp/package.json" \
+        "${CODEX_VERSION:?}" "${semver_path}" "${CODEX_ACP_RANGE_EXCEPTION}" \
     && test -f "${modules}/@agentclientprotocol/codex-acp/dist/index.js" \
     && test -f "${modules}/@agentclientprotocol/claude-agent-acp/dist/index.js" \
-    && if ls -d "${modules}"/@openai/codex-* "${modules}"/@anthropic-ai/claude-agent-sdk-*-* 2>/dev/null | grep .; then \
+    && if [ -n "$(find "${modules}" \( -path '*/@openai/codex-*' -o -path '*/@anthropic-ai/claude-agent-sdk-*-*' \) -print -quit)" ]; then \
         echo "an adapter brought its own copy of its agent" >&2; exit 1; fi \
     && find "${modules}" -type f \( -name '*.map' -o -name '*.d.ts' \) -delete \
     && chmod -R a+rX,go-w /opt/acp-adapters \
