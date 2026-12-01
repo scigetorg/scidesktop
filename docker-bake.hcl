@@ -232,7 +232,7 @@ variable "MRSEQDESKTOP_IMAGE" { default = "mrseqdesktop:latest" }
 # sciget is built from source at this commit until it publishes an image
 # (Renovate tracks its main branch). For local sciget development, build your
 # working copy instead: SCIGET_SRC=../sciget docker buildx bake --allow=fs.read=..
-variable "SCIGET_COMMIT" { default = "fbf26959d6d7496630d7abe3db6c7acf65a91cd9" }
+variable "SCIGET_COMMIT" { default = "136e0da2d07de288f8d6cd9d348585d2958919f8" }
 variable "SCIGET_SRC" { default = "https://github.com/scigetorg/sciget.git#${SCIGET_COMMIT}" }
 # Intersect Australia's AI Ready workshop (Apache-2.0): its notebooks, DAGs and
 # requirements are taken from this commit (Renovate tracks its main branch).
