@@ -16,16 +16,17 @@ RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/ch
     check-lock /src/environment.yml /src/linux-*.lock \
     && check-lock /src/requirements.in /src/requirements.lock
 COPY --from=micromamba /usr/local/bin/micromamba /usr/local/bin/micromamba
-COPY linux-*.lock requirements.lock /tmp/
+COPY linux-*.lock requirements.lock patch-selkies-web.py /tmp/
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
     --mount=type=bind,from=components,source=trim-python-env,target=/usr/local/bin/trim-python-env \
     micromamba create --yes --root-prefix /tmp/mamba-root --prefix /opt/selkies \
         --file "/tmp/$(target-arch conda).lock" \
     && /opt/selkies/bin/python -m pip install --no-cache-dir --no-deps --require-hashes \
         --no-compile -r /tmp/requirements.lock \
+    && /opt/selkies/bin/python /tmp/patch-selkies-web.py \
     && /opt/selkies/bin/python -m pip uninstall --yes pip \
     && install -d -m 0755 /out/manifest \
-    && /opt/selkies/bin/python -c 'import json, importlib.metadata as m; json.dump({p: m.version(p) for p in ("selkies", "pixelflux", "pcmflux")}, open("/out/manifest/selkies.json", "w"))' \
+    && /opt/selkies/bin/python -c 'import hashlib, json, importlib.metadata as m; d = {p: m.version(p) for p in ("selkies", "pixelflux", "pcmflux")}; d["web_patch_sha256"] = hashlib.sha256(open("/tmp/patch-selkies-web.py", "rb").read()).hexdigest(); json.dump(d, open("/out/manifest/selkies.json", "w"))' \
     && test -x /opt/selkies/bin/selkies \
     && test -f "$(/opt/selkies/bin/python -c 'import selkies, os; print(os.path.dirname(selkies.__file__))')/selkies_web/index.html" \
     && trim-python-env /opt/selkies \
@@ -49,7 +50,7 @@ COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 
 FROM os AS test
 COPY --from=component / /
-RUN /opt/selkies/bin/python -c 'import selkies, pixelflux, pcmflux; print("selkies", selkies.__file__)' \
+RUN /opt/selkies/bin/python -c 'import pathlib, selkies, pixelflux, pcmflux; js = (pathlib.Path(selkies.__file__).parent / "selkies_web/selkies-core.js").read_text(); assert "__scidesktopCapDensity" in js; print("selkies", selkies.__file__)' \
     && /opt/selkies/bin/selkies --help >/dev/null \
     && ldd /opt/selkies/lib/python3*/site-packages/pixelflux/*.so 2>/dev/null | grep 'not found' && exit 1 || true
 RUN /opt/selkies/bin/python - <<'PY'
@@ -74,6 +75,7 @@ try:
     assert c.ServerProxy.servers["app-bio"]["launcher_entry"]["category"] == "Science"
     assert c.ServerProxy.servers["app-custom"]["launcher_entry"]["category"] == "Microscopy"
     assert c.ServerProxy.servers["app-plain"]["launcher_entry"]["category"] == "Desktop applications"
+    assert c.ServerProxy.servers["app-plain"]["launcher_entry"]["icon_path"] == "/opt/scidesktop/app.svg"
 finally:
     shutil.rmtree(tmp)
 PY

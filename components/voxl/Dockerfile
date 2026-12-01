@@ -1,0 +1,157 @@
+# syntax=docker/dockerfile:1
+# voxl browser desktop streaming: a private Xvfb + IceWM desktop streamed as
+# H.264 over one WebSocket, installed self-contained under /opt/voxl.
+#
+# Built on plain Ubuntu of the OS layer's release so OS updates do not rebuild
+# voxl. Shared libraries absent from the OS layer (libx264, libyuv, libopus,
+# libjpeg, libXmuu) and xauth ship under /opt/voxl/lib/deps and /opt/voxl/bin.
+
+ARG UBUNTU_IMAGE
+
+FROM ${UBUNTU_IMAGE} AS build
+ARG VOXL_VERSION
+ARG TARGETARCH
+ARG APT_CACHE_ID
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
+    --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
+    --mount=type=bind,from=components,source=apt-retry,target=/usr/local/bin/apt-retry \
+    apt-retry update \
+    && apt-retry install --no-install-recommends -y \
+        cargo \
+        rustc \
+        esbuild \
+        pkg-config \
+        clang \
+        libclang-dev \
+        libx264-dev \
+        libyuv-dev \
+        libopus-dev \
+        libpulse-dev \
+        libxcb1-dev \
+        xauth \
+        patchelf \
+        binutils \
+        ca-certificates \
+        dpkg-dev
+
+RUN --mount=type=cache,id=cargo-registry-${TARGETARCH},target=/tmp/cargo/registry,sharing=locked \
+    --mount=type=cache,id=cargo-git-${TARGETARCH},target=/tmp/cargo/git,sharing=locked \
+    : "${VOXL_VERSION:?}" \
+    && CARGO_HOME=/tmp/cargo cargo install --locked --root /opt/voxl voxl-server --version "${VOXL_VERSION}" \
+    && /opt/voxl/bin/voxl --version \
+    && rm -f /opt/voxl/.crates.toml /opt/voxl/.crates2.json \
+    && install -d -m 0755 /opt/voxl/share/licenses/voxl-server \
+    && { find "/tmp/cargo/registry/src" -path "*/voxl-server-${VOXL_VERSION}/LICENSE*" -exec cp {} /opt/voxl/share/licenses/voxl-server/ \; || true; }
+
+COPY src/scidesktop-shm-private.c /tmp/scidesktop-shm-private.c
+RUN clang -O2 -Wall -Wextra -Werror -o /opt/voxl/bin/scidesktop-shm-private /tmp/scidesktop-shm-private.c
+
+# Rebuild Ubuntu's own Xvfb with voxl's XTEST scroll-axis patch so voxl
+# scrolls smoothly instead of in discrete wheel clicks. Only Xvfb is built;
+# Xorg, Xnest, Xephyr and Xwayland are omitted.
+COPY src/xorg-server-xtest-scroll.patch /tmp/xorg-server-xtest-scroll.patch
+RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
+    --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
+    --mount=type=bind,from=components,source=apt-retry,target=/usr/local/bin/apt-retry \
+    sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-retry update \
+    && xorg_version="$(apt-cache policy xvfb | awk '/Candidate:/ { print $2 }')" \
+    && apt-retry build-dep -y --no-install-recommends "xorg-server=${xorg_version}" \
+    && mkdir -p /tmp/xorg && cd /tmp/xorg \
+    && apt-get -o Acquire::Retries=5 source "xorg-server=${xorg_version}" \
+    && cd xorg-server-*/ \
+    && cp /tmp/xorg-server-xtest-scroll.patch debian/patches/ \
+    && echo xorg-server-xtest-scroll.patch >> debian/patches/series \
+    && dh_quilt_patch \
+    && dh_autoreconf \
+    && DEB_BUILD_PROFILES=noudeb debian/rules override_dh_auto_configure \
+        vars="--disable-xorg --disable-xnest --disable-xephyr --disable-xwayland" \
+    && make -j"$(nproc)" -C debian/build/main \
+    && install -D -m 0755 debian/build/main/hw/vfb/Xvfb /opt/voxl/libexec/Xvfb \
+    && cd / && rm -rf /tmp/xorg
+
+COPY rootfs/opt/voxl/voxl.sh /tmp/voxl.sh
+RUN : "${VOXL_VERSION:?}" \
+    && install -d -m 0755 /opt/voxl/lib/deps /opt/voxl/share/licenses /out/opt/scidesktop/manifest.d \
+    && cp -L /usr/bin/xauth /opt/voxl/bin/xauth \
+    # Bundle runtime libraries absent from os-ubuntu alongside their Debian
+    # copyright notices, and point voxl + xauth at /opt/voxl/lib/deps.
+    && ldd /opt/voxl/bin/voxl /opt/voxl/bin/xauth \
+        | awk '/=> \// { print $1, $3 }' \
+        | grep -E '^(libx264|libyuv|libopus|libjpeg|libXmuu)\.so' \
+        | sort -u \
+        | while read -r soname libpath; do \
+            set -e; \
+            cp -L "${libpath}" "/opt/voxl/lib/deps/${soname}"; \
+            pkg="$({ dpkg-query -S "$(readlink -f "${libpath}")" 2>/dev/null || dpkg-query -S "${libpath}"; } | head -n 1)"; \
+            pkg="${pkg%%:*}"; \
+            [ -n "${pkg}" ]; \
+            install -d -m 0755 "/opt/voxl/share/licenses/${pkg}"; \
+            install -m 0644 "/usr/share/doc/${pkg}/copyright" "/opt/voxl/share/licenses/${pkg}/copyright"; \
+          done \
+    && install -d -m 0755 /opt/voxl/share/licenses/xauth \
+    && install -m 0644 /usr/share/doc/xauth/copyright /opt/voxl/share/licenses/xauth/copyright \
+    && for so in /opt/voxl/lib/deps/*.so*; do \
+        [ -f "${so}" ] && patchelf --set-rpath '$ORIGIN' "${so}" || exit 1; \
+       done \
+    && patchelf --set-rpath '/opt/voxl/lib/deps' /opt/voxl/bin/voxl \
+    && patchelf --set-rpath '/opt/voxl/lib/deps' /opt/voxl/bin/xauth \
+    && { find /opt/voxl -type f \( -perm -u+x -o -name '*.so*' \) -exec strip --strip-unneeded {} + 2>/dev/null || true; } \
+    && chmod -R a+rX,go-w /opt/voxl \
+    && cp -a /opt/voxl /out/opt/voxl \
+    && printf '{"voxl": "%s", "launcher_sha256": "%s", "shm_private_sha256": "%s"}\n' \
+        "${VOXL_VERSION}" \
+        "$(sha256sum /tmp/voxl.sh | cut -d ' ' -f 1)" \
+        "$(sha256sum /tmp/scidesktop-shm-private.c | cut -d ' ' -f 1)" \
+        > /out/opt/scidesktop/manifest.d/voxl.json
+
+FROM ${UBUNTU_IMAGE} AS rootfs
+COPY rootfs/ /rootfs/
+RUN chmod -R a+rX,go-w /rootfs \
+    && chmod 0755 /rootfs/opt/voxl/voxl.sh
+
+FROM scratch AS component
+COPY --from=rootfs /rootfs/ /
+COPY --from=build /out/ /
+
+FROM os AS test
+COPY --from=component / /
+RUN missing=$(find /opt/voxl -type f \( -perm -u+x -o -name '*.so*' \) -exec sh -c \
+        '[ "$(head -c 4 "$1" | tail -c 3)" = ELF ] && ldd "$1" 2>/dev/null | grep "not found" | sed "s|^|$1: |"' _ {} \;) \
+    && { [ -z "${missing}" ] || { echo "${missing}"; exit 1; }; }
+USER ${NB_UID}
+RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
+    set -eu \
+    && /opt/voxl/bin/voxl --version \
+    && /opt/voxl/libexec/Xvfb -help >/dev/null 2>&1 \
+    && test -x /opt/voxl/bin/scidesktop-shm-private \
+    && test -x /opt/voxl/bin/xauth \
+    && test -x /opt/voxl/voxl.sh \
+    && test -r /opt/voxl/voxl.svg \
+    && test -r /opt/scidesktop/manifest.d/voxl.json \
+    && /opt/conda/bin/python - <<'PY'
+import os, types
+c = types.SimpleNamespace(ServerProxy=types.SimpleNamespace(servers={}))
+exec(open("/etc/scidesktop/jupyter_server_config.d/voxl.py").read(), {"c": c})
+srv = c.ServerProxy.servers["desktop-voxl"]
+tok = srv["environment"]["VOXL_PASSWORD"]
+assert len(tok) >= 32
+assert srv["request_headers_override"]["Authorization"] == f"Bearer {tok}"
+assert srv["command"] == ["/opt/voxl/voxl.sh", "{port}"]
+le = srv["launcher_entry"]
+assert le["enabled"] is True
+assert le["path_info"] == "desktop-voxl/"
+assert le["title"] == "Desktop (voxl)"
+assert le["category"] == "Scidesktop"
+assert le["icon_path"] == "/opt/voxl/voxl.svg"
+PY
+RUN bash -euo pipefail <<'EOF'
+# Reject empty VOXL_PASSWORD and invalid resize/screen settings.
+if /opt/voxl/voxl.sh 45123 >/dev/null 2>&1; then exit 1; fi
+if VOXL_PASSWORD=tok SCIDESKTOP_VOXL_RESIZE_SCALE=0 /opt/voxl/voxl.sh 45123 >/dev/null 2>&1; then exit 1; fi
+if VOXL_PASSWORD=tok SCIDESKTOP_VOXL_RESIZE_SCALE='1 --read-only' /opt/voxl/voxl.sh 45123 >/dev/null 2>&1; then exit 1; fi
+if VOXL_PASSWORD=tok SCIDESKTOP_VOXL_SCREEN_SIZE='bad' /opt/voxl/voxl.sh 45123 >/dev/null 2>&1; then exit 1; fi
+EOF

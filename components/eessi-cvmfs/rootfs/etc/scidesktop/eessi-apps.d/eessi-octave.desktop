@@ -3,6 +3,7 @@ Type=Application
 Name=GNU Octave (EESSI)
 Comment=Numerical computing IDE via EESSI
 Exec=/usr/local/bin/eessi-launch Octave octave --gui
+Icon=/etc/scidesktop/eessi-icons/octave.svg
 Terminal=false
 X-Scidesktop-Category=EESSI
 Categories=Science;Math;

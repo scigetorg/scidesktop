@@ -21,6 +21,7 @@ COPY --link --from=startup / /
 COPY --link --from=lmod / /
 COPY --link --from=apptainer / /
 COPY --link --from=selkies / /
+COPY --link --from=voxl / /
 COPY --link --from=jupyter-env / /
 COPY --link --from=sciget / /
 COPY --link --from=slurm / /

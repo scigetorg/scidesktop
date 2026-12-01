@@ -3,6 +3,7 @@ Type=Application
 Name=Julia (EESSI)
 Comment=Interactive Julia REPL via EESSI
 Exec=/usr/local/bin/eessi-launch Julia xfce4-terminal --disable-server --title="Julia (EESSI)" -e julia
+Icon=/etc/scidesktop/eessi-icons/julia.svg
 Terminal=false
 X-Scidesktop-Category=EESSI
 Categories=Science;Development;

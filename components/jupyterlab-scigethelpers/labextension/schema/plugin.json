@@ -1,12 +1,12 @@
 {
-  "title": "Session Helpers (scigethelpers)",
-  "description": "Settings for the scigethelpers Session Helpers panel in JupyterLab.",
+  "title": "Sciget Helpers (scigethelpers)",
+  "description": "Settings for the scigethelpers Sciget Helpers panel in JupyterLab.",
   "type": "object",
   "properties": {
     "showOnStartup": {
       "type": "boolean",
-      "title": "Show Session Helpers on startup",
-      "description": "Open the Session Helpers tab in the background when starting a fresh JupyterLab workspace with only the default Launcher.",
+      "title": "Show Sciget Helpers on startup",
+      "description": "Open the Sciget Helpers tab in the background when starting a fresh JupyterLab workspace with only the default Launcher.",
       "default": true
     }
   },

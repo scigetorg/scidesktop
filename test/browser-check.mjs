@@ -344,7 +344,7 @@ async function main() {
     // 1. JupyterLab boot, WebGL2 availability, and launcher tiles
     const lab = await openTab(cdp);
     await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
-    const expectedCards = ["Desktop", "scigent.ai", "Session Helpers", "Chat", "Slurm Dashboard", "WEBKNOSSOS"];
+    const expectedCards = ["Desktop", "Desktop (voxl)", "scigent.ai", "Sciget Helpers", "Chat", "Slurm Dashboard", "WEBKNOSSOS"];
     if (HAS_VSCODE) expectedCards.push("VS Code");
     if (HAS_NEUROGLANCER) expectedCards.push("Neuroglancer");
     const launcher = await lab.waitFor(`(() => {
@@ -371,6 +371,105 @@ async function main() {
           fail(`launcher offers "${expected}" tile`, `saw: ${launcher.cards.join(", ")}`);
         }
       }
+
+      // 1a. Verify Scidesktop is the first section and every launcher card renders a visible icon.
+      const launcherLayout = await lab.eval(`(async () => {
+        const sections = [...document.querySelectorAll('.jp-Launcher-section')].map(sec => {
+          const title = (sec.querySelector('.jp-Launcher-sectionTitle')?.textContent || '').trim();
+          const hdrIcon = sec.querySelector('.jp-Launcher-sectionHeader svg, .jp-Launcher-sectionHeader img');
+          const hdrRect = hdrIcon ? hdrIcon.getBoundingClientRect() : null;
+          const cards = [...sec.querySelectorAll('.jp-LauncherCard')].map(card => {
+            const label = (card.querySelector('.jp-LauncherCard-label')?.textContent || '').trim();
+            const iconBox = card.querySelector('.jp-LauncherCard-icon');
+            const svg = iconBox?.querySelector('svg');
+            const img = iconBox?.querySelector('img');
+            const bgEl = iconBox
+              ? [iconBox, ...iconBox.querySelectorAll('*')].find(n => {
+                  const bg = getComputedStyle(n).backgroundImage;
+                  return bg && bg !== 'none';
+                })
+              : null;
+            const svgImg = svg?.querySelector('image');
+            const href = svgImg ? (svgImg.getAttribute('href') || svgImg.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || '') : (img?.getAttribute('src') || '');
+            const el = img || svg || bgEl;
+            const r = el ? el.getBoundingClientRect() : null;
+            return {
+              label,
+              hasVisual: Boolean(el && r && r.width >= 16 && r.height >= 16),
+              width: r ? Math.round(r.width) : 0,
+              height: r ? Math.round(r.height) : 0,
+              href,
+            };
+          });
+          return {
+            title,
+            headerHasIcon: Boolean(hdrRect && hdrRect.width >= 12 && hdrRect.height >= 12),
+            cards,
+          };
+        });
+        const hrefs = [...new Set(sections.flatMap(s => s.cards.map(c => c.href)).filter(Boolean))];
+        const fetches = {};
+        for (const href of hrefs) {
+          try {
+            const resp = await fetch(href, { credentials: 'same-origin' });
+            const ct = resp.headers.get('content-type') || '';
+            const body = await resp.text();
+            fetches[href] = { ok: resp.ok, status: resp.status, ct, bytes: body.length };
+          } catch (err) {
+            fetches[href] = { ok: false, error: String(err) };
+          }
+        }
+        return { sections, fetches };
+      })()`);
+      const sectionTitles = (launcherLayout?.sections || []).map((s) => s.title);
+      if (sectionTitles[0] === "Scidesktop") {
+        pass(`Scidesktop is the first launcher section (order: ${sectionTitles.join(" > ")})`);
+      } else {
+        fail("Scidesktop is the first launcher section", `saw order: ${sectionTitles.join(" > ")}`);
+      }
+      if (launcherLayout?.sections?.[0]?.headerHasIcon) {
+        pass("Scidesktop section header renders an icon");
+      } else {
+        fail("Scidesktop section header renders an icon", JSON.stringify(launcherLayout?.sections?.[0]));
+      }
+      const allCards = (launcherLayout?.sections || []).flatMap((s) =>
+        s.cards.map((c) => ({ ...c, section: s.title }))
+      );
+      const missingIcons = allCards.filter((c) => !c.hasVisual);
+      if (missingIcons.length === 0) {
+        pass(`all ${allCards.length} launcher cards render visible icons`);
+      } else {
+        fail(
+          "all launcher cards render visible icons",
+          missingIcons.map((c) => `${c.section}/${c.label} (${c.width}x${c.height})`).join(", ")
+        );
+      }
+      const badFetches = Object.entries(launcherLayout?.fetches || {}).filter(
+        ([, f]) => !f?.ok || !(f.bytes > 20) || !/image|svg/i.test(f.ct || "")
+      );
+      if (badFetches.length === 0) {
+        pass(`all ${Object.keys(launcherLayout?.fetches || {}).length} launcher icon URLs returned valid image payloads`);
+      } else {
+        fail("all launcher icon URLs returned valid image payloads", JSON.stringify(badFetches));
+      }
+      const proxyMustHaveHref = ["Desktop", "Desktop (voxl)", "scigent.ai"];
+      if (HAS_VSCODE) proxyMustHaveHref.push("VS Code");
+      const seenProxyHrefs = new Set();
+      for (const want of proxyMustHaveHref) {
+        const card = allCards.find((c) => c.section === "Scidesktop" && c.label.toLowerCase().startsWith(want.toLowerCase()) && (want !== "Desktop" || !c.label.toLowerCase().includes("voxl")));
+        const f = card?.href ? launcherLayout.fetches[card.href] : null;
+        if (card?.hasVisual && card.href && f?.ok && f.bytes > 20 && /image|svg/i.test(f.ct)) {
+          seenProxyHrefs.add(card.href);
+          pass(`"${want}" launcher icon loaded (${card.href}, ${f.bytes} bytes)`);
+        } else {
+          fail(`"${want}" launcher icon loaded`, JSON.stringify({ card, fetch: f }));
+        }
+      }
+      if (seenProxyHrefs.size === proxyMustHaveHref.length) {
+        pass(`distinct proxy icons resolved for ${proxyMustHaveHref.join(", ")}`);
+      } else {
+        fail("distinct proxy icons resolved", `unique=${seenProxyHrefs.size}, expected=${proxyMustHaveHref.length}`);
+      }
     } else {
       fail("JupyterLab rendered launcher");
     }
@@ -383,25 +482,25 @@ async function main() {
     if (webgl2) pass(`WebGL2 active (${webgl2})`);
     else fail("WebGL2 active in headless Chrome");
 
-    // 1b. Session Helpers startup tab (opened in background without stealing focus)
+    // 1b. Sciget Helpers startup tab (opened in background without stealing focus)
     const helpersTab = await lab.waitFor(`(() => {
       const tabs = [...document.querySelectorAll('.lm-TabBar-tabLabel')]
-        .filter(n => n.textContent.trim() === 'Session Helpers');
+        .filter(n => n.textContent.trim() === 'Sciget Helpers');
       if (tabs.length === 0) return null;
       const r = tabs[0].getBoundingClientRect();
       return { count: tabs.length, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
     })()`, 15000);
     if (helpersTab && helpersTab.count === 1) {
-      pass("Session Helpers tab opened once in background on fresh startup");
+      pass("Sciget Helpers tab opened once in background on fresh startup");
       await lab.clickAt(helpersTab.x, helpersTab.y, 1);
       const helpersRendered = await lab.waitFor(`(() => {
         const panel = document.querySelector('.jp-ScigetHelpers');
         if (!panel) return null;
         const text = panel.textContent || '';
-        return text.includes('Environment & Resources') && text.includes('CPUs / RAM') ? text.slice(0, 200) : null;
+        return text.includes('Sciget Helpers') && text.includes('Environment & Resources') && text.includes('CPUs / RAM') ? text.slice(0, 200) : null;
       })()`, 15000);
       if (helpersRendered) {
-        pass("Session Helpers panel rendered live overview from API");
+        pass("Sciget Helpers panel rendered live overview from API");
         // Click "Run Environment Check" to verify real browser cookie+XSRF POST end-to-end.
         const checkBtn = await lab.eval(`(() => {
           const b = [...document.querySelectorAll('.jp-ScigetHelpers button')]
@@ -417,16 +516,16 @@ async function main() {
             const badges = [...document.querySelectorAll('.jp-ScigetHelpers-badge')].map(n => n.textContent.trim());
             return badges.some(b => ['PASS', 'SKIP', 'FAIL'].includes(b)) ? badges : null;
           })()`, 30000);
-          if (checkDone) pass(`Session Helpers browser check POST rendered badges (${checkDone.join(', ')})`);
-          else fail("Session Helpers browser check POST rendered badges");
+          if (checkDone) pass(`Sciget Helpers browser check POST rendered badges (${checkDone.join(', ')})`);
+          else fail("Sciget Helpers browser check POST rendered badges");
         } else {
-          fail("Session Helpers Run Environment Check button found");
+          fail("Sciget Helpers Run Environment Check button found");
         }
       } else {
-        fail("Session Helpers panel rendered live overview from API");
+        fail("Sciget Helpers panel rendered live overview from API");
       }
     } else {
-      fail("Session Helpers tab opened once in background on fresh startup", JSON.stringify(helpersTab));
+      fail("Sciget Helpers tab opened once in background on fresh startup", JSON.stringify(helpersTab));
     }
 
     // 2. Domain viewers inside JupyterLab (NiiVue on neurodesktop; Neuroglancer OME-Zarr on microdesktop)
@@ -666,6 +765,74 @@ async function main() {
       if (vsc.server5xx.length === 0) pass("VS Code had zero HTTP 5xx responses");
       else fail("VS Code had zero HTTP 5xx responses", vsc.server5xx.join("\n"));
       await vsc.close();
+    }
+
+    // 6b. Selkies desktop fills a wide 5K HiDPI viewport (2560x1327 @ 2x = 5120x2654) without pillarboxing
+    {
+      const desk = await openTab(cdp);
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 2560, height: 1327, deviceScaleFactor: 2, mobile: false,
+      }, desk.sessionId);
+      await desk.goto(`${BASE_URL}/desktop/`);
+      // Wait for Selkies to actually connect and size its backing buffer (>3000px wide),
+      // not a pre-connect placeholder canvas.
+      const deskRect = await desk.waitFor(`(() => {
+        const c = document.getElementById('videoCanvas') || document.querySelector('canvas');
+        if (!c || c.width < 3000 || c.height < 1500) return null;
+        const r = c.getBoundingClientRect();
+        return {
+          cssW: Math.round(r.width), cssH: Math.round(r.height),
+          left: Math.round(r.left), top: Math.round(r.top),
+          bufW: c.width, bufH: c.height,
+        };
+      })()`, 60000);
+      const wantAspect = 2560 / 1327;
+      const gotAspect = deskRect ? deskRect.bufW / deskRect.bufH : 0;
+      const fitsViewport = Boolean(
+        deskRect
+        && deskRect.bufW <= 4080 && deskRect.bufH <= 4080
+        && deskRect.cssW >= 2550 && deskRect.cssW <= 2560
+        && deskRect.cssH >= 1320 && deskRect.cssH <= 1327
+        && Math.abs(deskRect.left) <= 2 && Math.abs(deskRect.top) <= 2
+        && Math.abs(gotAspect - wantAspect) < 0.03
+      );
+      if (fitsViewport) {
+        pass(`Selkies desktop filled 5K HiDPI viewport (CSS ${deskRect.cssW}x${deskRect.cssH} at ${deskRect.left},${deskRect.top}, buffer ${deskRect.bufW}x${deskRect.bufH})`);
+      } else {
+        const cur = await desk.eval(`(() => {
+          const c = document.getElementById('videoCanvas') || document.querySelector('canvas');
+          if (!c) return null;
+          const r = c.getBoundingClientRect();
+          return { cssW: Math.round(r.width), cssH: Math.round(r.height), left: Math.round(r.left), top: Math.round(r.top), bufW: c.width, bufH: c.height };
+        })()`);
+        fail("Selkies desktop filled 5K HiDPI viewport without pillarboxing", JSON.stringify(cur));
+      }
+      if (desk.server5xx.length === 0) pass("Selkies desktop had zero HTTP 5xx responses");
+      else fail("Selkies desktop had zero HTTP 5xx responses", desk.server5xx.join("\n"));
+      await desk.close();
+    }
+
+    // 6c. voxl desktop web client loads behind /desktop-voxl/ and receives live X11 stream over WebSocket
+    {
+      const vx = await openTab(cdp);
+      await vx.goto(`${BASE_URL}/desktop-voxl/`);
+      // Require live X11 cursor pushed over voxl's WebSocket (not just static HTML)
+      // plus an attached canvas inside #surface.
+      const vxOk = await vx.waitFor(`(() => {
+        const el = document.querySelector('#surface');
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        if (r.width < 200 || r.height < 150) return null;
+        const hasCursor = (el.style?.cursor || '').includes('data:image/');
+        const canvas = document.querySelector('canvas');
+        if (!hasCursor || !canvas) return null;
+        return { w: Math.round(r.width), h: Math.round(r.height), bufW: canvas.width, bufH: canvas.height };
+      })()`, 45000);
+      if (vxOk) pass(`voxl desktop client connected and streaming (surface ${vxOk.w}x${vxOk.h}, canvas ${vxOk.bufW}x${vxOk.bufH})`);
+      else fail("voxl desktop client connected and streaming", await vx.eval("(document.body?.innerHTML || '').slice(0, 300)"));
+      if (vx.server5xx.length === 0) pass("voxl desktop had zero HTTP 5xx responses");
+      else fail("voxl desktop had zero HTTP 5xx responses", vx.server5xx.join("\n"));
+      await vx.close();
     }
 
     // 7. RISE standalone presentation app (/rise/smoke_slides.ipynb)
