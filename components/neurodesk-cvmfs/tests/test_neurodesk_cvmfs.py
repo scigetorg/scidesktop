@@ -48,12 +48,16 @@ def neurodesk(ref):
 
 @pytest.fixture(scope="module")
 def synced(neurodesk):
-    """Wait for the background sciget refresh and cvmfs-domain-modules sync so
-    the filtered neuroimaging CVMFS module view is populated."""
+    """Wait for the background sciget refresh (up to 300 s) and
+    cvmfs-domain-modules sync so the filtered neuroimaging CVMFS module view
+    contains symlinked modules."""
     run = neurodesk.sh(
-        "for _ in $(seq 1 90); do "
-        "ls ~/.cache/sciget/cvmfs-modules/.state/*/neuroimaging-*.stamp >/dev/null 2>&1 && exit 0; "
-        "sleep 1; done; cat ~/.cache/sciget/refresh.log 2>/dev/null || true; exit 1"
+        "for _ in $(seq 1 300); do "
+        "if ls ~/.cache/sciget/cvmfs-modules/.state/*/neuroimaging-*.stamp >/dev/null 2>&1 "
+        "&& [ -n \"$(find ~/.cache/sciget/cvmfs-modules/*/neuroimaging-* -mindepth 2 -maxdepth 2 -type l -print -quit 2>/dev/null)\" ]; "
+        "then exit 0; fi; "
+        "sleep 1; done; cat ~/.cache/sciget/refresh.log 2>/dev/null || true; exit 1",
+        timeout=360,
     )
     assert run.returncode == 0, f"neuroimaging CVMFS module view did not sync:\n{(run.stdout + run.stderr)[-2000:]}"
     return neurodesk
@@ -90,8 +94,8 @@ def test_a_terminal_lists_the_modules(synced):
 
 
 @pytest.mark.ports("neurodesk-cvmfs-smoke.sh", "the Jupyter server's Lmod panel has the Neurodesk module folders")
-def test_lmod_panel_has_the_module_folders(neurodesk):
-    _, paths = http(neurodesk, "/module/paths", user=None)
+def test_lmod_panel_has_the_module_folders(synced):
+    _, paths = http(synced, "/module/paths", user=None)
     assert re.search(r"cvmfs-modules/[^/]+/neuroimaging-", paths) \
         and f"/cvmfs/{REPOSITORY}/neurodesk-modules/" not in paths, paths[:1000]
 

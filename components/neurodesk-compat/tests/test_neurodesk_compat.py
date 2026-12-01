@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from harness.session import docker, run_once
+from harness.session import run_once
 
 CVMFS_MODULES = "/cvmfs/neurodesk.ardc.edu.au/containers/modules"
 
@@ -53,11 +53,14 @@ def modules(ref):
         for path in [root, *root.rglob("*")]:
             path.chmod(0o755 if path.is_dir() else 0o644)
         cvmfs_dir = root / "cvmfs"
-        view = docker(
-            "run", "--rm", "--entrypoint", "/etc/scidesktop/modulepath.d/60-neurodesk-cvmfs",
-            "-v", f"{cvmfs_dir}:{CVMFS_MODULES}:ro", ref,
-        ).stdout.splitlines()[0].strip()
-        assert view and "cvmfs-modules/" in view, f"unexpected 60-neurodesk-cvmfs output: {view!r}"
+        view_run = run_once(
+            ref,
+            "/etc/scidesktop/modulepath.d/60-neurodesk-cvmfs",
+            options=["-v", f"{cvmfs_dir}:{CVMFS_MODULES}:ro", "-e", "SCIDESKTOP_SCIGET_REFRESH=no"],
+            login=False,
+        )
+        view = next((line.strip() for line in view_run.stdout.splitlines() if "cvmfs-modules/" in line), "")
+        assert view, f"unexpected 60-neurodesk-cvmfs output: {(view_run.stdout + view_run.stderr)!r}"
         yield cvmfs_dir, root / "local", view
     finally:
         shutil.rmtree(root, ignore_errors=True)

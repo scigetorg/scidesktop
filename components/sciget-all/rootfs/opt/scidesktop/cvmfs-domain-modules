@@ -62,7 +62,7 @@ if [ -r "${SYS_CATALOGS}" ] && jq -e 'type == "array"' "${SYS_CATALOGS}" >/dev/n
     sys_json="$(cat "${SYS_CATALOGS}")"
 fi
 
-# Emit enabled catalogs backed by CVMFS_ROOT as: name<TAB>url<TAB>domain
+# Emit CVMFS-backed catalogs as: name<TAB>url<TAB>domain<TAB>use
 mapfile -t CATALOG_ROWS < <(jq -rn \
     --arg root "${CVMFS_ROOT}" \
     --argjson user "${user_json}" \
@@ -87,10 +87,9 @@ mapfile -t CATALOG_ROWS < <(jq -rn \
           ]
       )
     | .[]
-    | select(.use == true)
     | select((.dir // "") | (. == $root or startswith($root + "/")))
     | select((.name // "") != "" and (.url // "") != "")
-    | "\(.name)\t\(.url)\t\(.domain // "")"
+    | "\(.name)\t\(.url)\t\(.domain // "")\t\(.use)"
 ' 2>/dev/null || true)
 
 [ "${#CATALOG_ROWS[@]}" -gt 0 ] || exit 0
@@ -135,10 +134,35 @@ if command -v getfattr >/dev/null 2>&1; then
     [ -n "${cvmfs_rev}" ] && cvmfs_state="${cvmfs_state}:rev${cvmfs_rev}"
 fi
 
+acquire_lock() {
+    # Never block shell startup (MODE=paths) behind an in-flight background sync.
+    if [ "${MODE}" = "paths" ]; then
+        flock -n 9
+    else
+        flock -w 30 9
+    fi
+}
+
 prune_all_links() {
     local dir="$1"
     find "${dir}" -mindepth 2 -maxdepth 2 -type l -delete 2>/dev/null || true
     find "${dir}" -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null || true
+}
+
+prune_disabled_catalog() {
+    local cat="$1" cat_hash="$2" view_dir="$3"
+    local lock_file="${state_dir}/${cat}-${cat_hash}.lock"
+    local stamp_file="${state_dir}/${cat}-${cat_hash}.stamp"
+    if [ ! -r "${stamp_file}" ] \
+        && { [ ! -d "${view_dir}" ] \
+            || [ -z "$(find "${view_dir}" -mindepth 2 -maxdepth 2 -type l -print -quit 2>/dev/null)" ]; }; then
+        return 0
+    fi
+    (
+        acquire_lock || exit 0
+        prune_all_links "${view_dir}"
+        rm -f "${stamp_file}"
+    ) 9>"${lock_file}"
 }
 
 sync_catalog() {
@@ -155,7 +179,7 @@ sync_catalog() {
         if [ -r "${stamp_file}" ] \
             || [ -n "$(find "${view_dir}" -mindepth 2 -maxdepth 2 -type l -print -quit 2>/dev/null)" ]; then
             (
-                flock -w 30 9 || exit 0
+                acquire_lock || exit 0
                 if [ ! -r "${apps_json}" ]; then
                     prune_all_links "${view_dir}"
                     rm -f "${stamp_file}"
@@ -173,7 +197,7 @@ sync_catalog() {
     fi
 
     (
-        flock -w 30 9 || exit 0
+        acquire_lock || exit 0
         if [ ! -r "${apps_json}" ]; then
             prune_all_links "${view_dir}"
             rm -f "${stamp_file}"
@@ -184,9 +208,13 @@ sync_catalog() {
             exit 0
         fi
 
-        local keep_list
-        keep_list="$(mktemp "${state_dir}/.keep-${cat}-${cat_hash}.XXXXXX")" || exit 0
-        trap 'rm -f "${keep_list}"' EXIT
+        # Snapshot current symlinks once so unchanged links require zero forks
+        # and removed links are whatever keys remain after the loop.
+        declare -A existing_targets=()
+        local cur_rel cur_tgt
+        while IFS=$'\t' read -r cur_rel cur_tgt; do
+            [ -n "${cur_rel}" ] && existing_targets["${cur_rel}"]="${cur_tgt}"
+        done < <(find "${view_dir}" -mindepth 2 -maxdepth 2 -type l -printf '%P\t%l\n' 2>/dev/null)
 
         local tool img mod_dir mod_ver src ext rel tmp_link meta meta_src meta_rel
         # Parse apps.json using sciget's parseCatalog + effectiveArch + compatibleWithHost rules.
@@ -226,11 +254,19 @@ sync_catalog() {
             fi
 
             rel="${mod_dir}/${mod_ver}${ext}"
-            printf '%s\n' "${rel}" >> "${keep_list}"
-            [ -d "${view_dir}/${mod_dir}" ] || mkdir -p "${view_dir}/${mod_dir}" 2>/dev/null || continue
-            if [ ! -L "${view_dir}/${rel}" ] && [ ! -e "${view_dir}/${rel}" ]; then
+            if [ "${existing_targets[${rel}]+set}" = "set" ]; then
+                if [ "${existing_targets[${rel}]}" != "${src}" ]; then
+                    tmp_link="${view_dir}/${mod_dir}/.${mod_ver}${ext}.tmp.$$"
+                    if ln -s "${src}" "${tmp_link}" 2>/dev/null; then
+                        mv -fT "${tmp_link}" "${view_dir}/${rel}" 2>/dev/null || rm -f "${tmp_link}"
+                    fi
+                fi
+                unset "existing_targets[${rel}]"
+            elif [ ! -L "${view_dir}/${rel}" ] && [ ! -e "${view_dir}/${rel}" ]; then
+                [ -d "${view_dir}/${mod_dir}" ] || mkdir -p "${view_dir}/${mod_dir}" 2>/dev/null || continue
                 ln -s "${src}" "${view_dir}/${rel}" 2>/dev/null || true
-            elif [ "$(readlink "${view_dir}/${rel}" 2>/dev/null || true)" != "${src}" ]; then
+            else
+                [ -d "${view_dir}/${mod_dir}" ] || mkdir -p "${view_dir}/${mod_dir}" 2>/dev/null || continue
                 tmp_link="${view_dir}/${mod_dir}/.${mod_ver}${ext}.tmp.$$"
                 if ln -s "${src}" "${tmp_link}" 2>/dev/null; then
                     mv -fT "${tmp_link}" "${view_dir}/${rel}" 2>/dev/null || rm -f "${tmp_link}"
@@ -242,10 +278,19 @@ sync_catalog() {
                 meta_src="${cvmfs_modules}/${mod_dir}/${meta}"
                 [ -f "${meta_src}" ] || continue
                 meta_rel="${mod_dir}/${meta}"
-                printf '%s\n' "${meta_rel}" >> "${keep_list}"
-                if [ ! -L "${view_dir}/${meta_rel}" ] && [ ! -e "${view_dir}/${meta_rel}" ]; then
+                if [ "${existing_targets[${meta_rel}]+set}" = "set" ]; then
+                    if [ "${existing_targets[${meta_rel}]}" != "${meta_src}" ]; then
+                        tmp_link="${view_dir}/${mod_dir}/${meta}.tmp.$$"
+                        if ln -s "${meta_src}" "${tmp_link}" 2>/dev/null; then
+                            mv -fT "${tmp_link}" "${view_dir}/${meta_rel}" 2>/dev/null || rm -f "${tmp_link}"
+                        fi
+                    fi
+                    unset "existing_targets[${meta_rel}]"
+                elif [ ! -L "${view_dir}/${meta_rel}" ] && [ ! -e "${view_dir}/${meta_rel}" ]; then
+                    [ -d "${view_dir}/${mod_dir}" ] || mkdir -p "${view_dir}/${mod_dir}" 2>/dev/null || continue
                     ln -s "${meta_src}" "${view_dir}/${meta_rel}" 2>/dev/null || true
-                elif [ "$(readlink "${view_dir}/${meta_rel}" 2>/dev/null || true)" != "${meta_src}" ]; then
+                else
+                    [ -d "${view_dir}/${mod_dir}" ] || mkdir -p "${view_dir}/${mod_dir}" 2>/dev/null || continue
                     tmp_link="${view_dir}/${mod_dir}/${meta}.tmp.$$"
                     if ln -s "${meta_src}" "${tmp_link}" 2>/dev/null; then
                         mv -fT "${tmp_link}" "${view_dir}/${meta_rel}" 2>/dev/null || rm -f "${tmp_link}"
@@ -325,13 +370,9 @@ sync_catalog() {
         ' "${apps_json}" 2>/dev/null)
 
         # Prune symlinks removed from the catalog, then empty tool directories.
-        local existing_rel
-        while IFS= read -r existing_rel; do
-            [ -n "${existing_rel}" ] || continue
-            rm -f "${view_dir}/${existing_rel}"
-        done < <(LC_ALL=C comm -23 \
-            <(cd "${view_dir}" && find . -mindepth 2 -maxdepth 2 -type l | sed 's|^\./||' | LC_ALL=C sort) \
-            <(LC_ALL=C sort -u "${keep_list}"))
+        for cur_rel in "${!existing_targets[@]}"; do
+            rm -f "${view_dir}/${cur_rel}"
+        done
         find "${view_dir}" -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null || true
 
         printf '%s\n' "${want_stamp}" > "${stamp_file}.tmp.$$" \
@@ -340,10 +381,14 @@ sync_catalog() {
 }
 
 for row in "${CATALOG_ROWS[@]}"; do
-    IFS=$'\t' read -r cat url dom <<<"${row}"
+    IFS=$'\t' read -r cat url dom use <<<"${row}"
     [[ "${cat}" =~ ^[A-Za-z0-9._-]+$ ]] || continue
     cat_hash="$(printf '%s\n%s' "${url}" "${dom}" | sha256sum | cut -c1-12)"
     view_dir="${view_base}/${arch_scope}/${cat}-${cat_hash}"
+    if [ "${use}" != "true" ]; then
+        prune_disabled_catalog "${cat}" "${cat_hash}" "${view_dir}"
+        continue
+    fi
     sync_catalog "${cat}" "${url}" "${dom}" "${cat_hash}" "${view_dir}"
     if [ "${MODE}" = "paths" ]; then
         printf '%s\n' "${view_dir}"

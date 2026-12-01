@@ -46,9 +46,12 @@ Where the modules come from depends on the deployment:
 
 - **`/cvmfs/neurodesk.ardc.edu.au` is mounted** (by the platform, or inside
   the container; see [CVMFS](#cvmfs)): every neuroimaging tool from the
-  `neuroimaging` catalog compatible with the host architecture is exposed as a
-  module (tools from other domains are filtered out). Nothing is downloaded
-  until a tool runs, and then only the files it reads.
+  `neuroimaging` catalog is exposed as a module (tools from other domains are
+  filtered out) once the catalog is cached at startup by `sciget refresh`. In
+  offline deployments without access to `apps-catalog.scigetorg.workers.dev`
+  (or with `SCIDESKTOP_SCIGET_REFRESH=no`), pre-seed the cached catalog under
+  `~/.cache/sciget/catalogs/neuroimaging-<hash>/apps.json`. Nothing is
+  downloaded from CVMFS until a tool runs, and then only the files it reads.
 - **It is not mounted:** `sciget find fsl` searches the same catalog, and
   `sciget install fsl/6.0.7.16` downloads that container and writes its
   module. A new terminal finds it. The sciget button on the desktop's taskbar

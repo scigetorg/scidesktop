@@ -86,6 +86,11 @@ RUN [ "$(sciget catalog list | cut -f 1-3)" = "$(printf 'neuroimaging\t1\tsystem
     && [[ "${neuro_filtered}" == "${work}/cache/sciget/cvmfs-modules/"*"/neuroimaging-${neuro_hash}" ]] \
     && test -L "${neuro_filtered}/afni/26.0.lua" \
     && ! test -e "${neuro_filtered}/cellpose" \
+    && mkdir -p "${work}/cfg/sciget" \
+    && printf '[{"name":"neuroimaging","use":false}]\n' > "${work}/cfg/sciget/catalogs.json" \
+    && SCIGET_SYSTEM_CATALOGS="${work}/neuro-catalogs.json" NEURODESK_CVMFS_ROOT="${work}/cvmfs" XDG_CACHE_HOME="${work}/cache" XDG_CONFIG_HOME="${work}/cfg" /opt/scidesktop/cvmfs-domain-modules --ensure \
+    && ! test -e "${neuro_filtered}/afni" \
+    && rm -f "${work}/cfg/sciget/catalogs.json" \
     && custom_filtered="$(SCIGET_SYSTEM_CATALOGS="${work}/catalogs.json" SCIGET_CONFIG="${work}/custom-cfg/config.json" NEURODESK_CVMFS_ROOT="${work}/cvmfs" XDG_CACHE_HOME="${work}/empty-cache" /etc/scidesktop/modulepath.d/60-neurodesk-cvmfs)" \
     && [[ "${custom_filtered}" == "${work}/custom-cache/cvmfs-modules/"*"/microscopy-${cat_hash}" ]] \
     && test -L "${custom_filtered}/cellpose/4.2.1.1.lua" \
