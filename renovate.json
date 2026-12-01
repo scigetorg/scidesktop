@@ -538,6 +538,21 @@
       ]
     },
     {
+      "description": "Codex CLI and its ACP adapter move together because acp-adapters checks codex-acp's declared @openai/codex semver range at build time.",
+      "matchDepNames": [
+        "openai/codex",
+        "@agentclientprotocol/codex-acp"
+      ],
+      "groupName": "codex and codex-acp",
+      "addLabels": [
+        "component:coding-agents",
+        "component:acp-adapters"
+      ],
+      "prBodyNotes": [
+        "Update `CODEX_SHA256_{AMD64,ARM64}` in `docker-bake.hcl` and run `components/acp-adapters/lock`. If the build fails `verify_codex_acp_compatibility.cjs`, wait for a matching `codex-acp` release or set `CODEX_ACP_RANGE_EXCEPTION` to `CODEX_VERSION` after `acp-adapters-test` passes."
+      ]
+    },
+    {
       "description": "Component jupyterlab-scigethelpers: its updates arrive together and run its own test.",
       "matchFileNames": [
         "components/jupyterlab-scigethelpers/**"

@@ -61,10 +61,9 @@ changes, so an update cannot keep or misapply a workaround silently.
 `codex-acp` and `claude-agent-acp`, the programs Jupyter AI
 starts for its Codex and Claude personas, at `/opt/acp-adapters`.
 
-- **They are Node.js programs.** The component brings the Node.js release
-  from nodejs.org, checked against its checksum, at
-  `/opt/acp-adapters/node`. Only its interpreter is kept, nothing else uses
-  it, and no `node` or `npm` command is added to `PATH`.
+- **They are Node.js programs.** At runtime they share `code-server`'s
+  Node.js interpreter at `/opt/code-server/lib/node` rather than shipping a
+  second Node binary, and no `node` or `npm` command is added to `PATH`.
 - **They are installed from a lock.** `npm ci` installs exactly
   `components/acp-adapters/package-lock.json`, checks each package's
   integrity hash and runs no install script.
@@ -74,11 +73,17 @@ starts for its Codex and Claude personas, at `/opt/acp-adapters`.
   `/opt/coding-agents/bin/codex` and `/opt/coding-agents/bin/claude`
   (`CODEX_PATH` and `CLAUDE_CODE_EXECUTABLE` name others). The build fails
   if a copy is installed after all.
+- **Codex compatibility is enforced at build time.**
+  `components/acp-adapters/verify_codex_acp_compatibility.cjs` checks that
+  `CODEX_VERSION` satisfies `codex-acp`'s declared `@openai/codex` semver
+  range unless `CODEX_ACP_RANGE_EXCEPTION` in `docker-bake.hcl` equals
+  `CODEX_VERSION` exactly for a deliberate, probe-validated exception.
 
 To update an adapter, change its version in
 `components/acp-adapters/package.json` and run `components/acp-adapters/lock`.
 An adapter is written against a range of its agent's versions; the
-component's test starts both against the agents in `coding-agents`.
+component's test starts both against the agents in `coding-agents` and verifies
+that `initialize` and `session/new` invoke the image's own binaries.
 
 ## What is left out
 
@@ -103,7 +108,7 @@ a chat needs a browser, which the tests note (`NOT TESTED`).
 Jupyter AI and its packages are BSD-3-Clause (Project Jupyter). The
 workarounds file is MIT, from neurodesktop. The two adapters are Apache-2.0;
 their dependencies' licences are in `/opt/acp-adapters/lib/node_modules`.
-Node.js is MIT with the notices in `/opt/acp-adapters/node/LICENSE`.
+Node.js is MIT (shared from `components/code-server`).
 Notebook Intelligence (`components/notebook-intelligence`) is GPL-3.0,
 installed unmodified from its upstream PyPI release (without neurodesktop's
 settings-refresh or Ollama empty-family patches, so upstream's tagged release

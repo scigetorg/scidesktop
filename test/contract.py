@@ -88,6 +88,7 @@ NOT_RENOVATED = {
     "ANTIGRAVITY_ACP_VERSION": "pinned to T3 Code's embedded antigravityRelease.ts table (no public feed)",
     "ANTIGRAVITY_ACP_SHA256_AMD64": "pinned to T3 Code's embedded antigravityRelease.ts table",
     "ANTIGRAVITY_ACP_SHA256_ARM64": "pinned to T3 Code's embedded antigravityRelease.ts table",
+    "CODEX_ACP_RANGE_EXCEPTION": "explicit override for verify_codex_acp_compatibility.cjs, not a version",
 }
 # Instructions the assembly may use: image metadata a component cannot provide.
 ASSEMBLY_ALLOWED = {"FROM", "COPY", "LABEL", "ENV", "EXPOSE", "HEALTHCHECK",

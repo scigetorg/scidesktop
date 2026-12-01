@@ -11,18 +11,31 @@
 # package.json and package-lock.json (./lock).
 ARG NODE_VERSION
 ARG UBUNTU_IMAGE
+ARG CODEX_VERSION
+ARG CODEX_ACP_RANGE_EXCEPTION
 
 FROM docker.io/library/node:${NODE_VERSION}-bookworm-slim AS build
+ARG CODEX_VERSION
+ARG CODEX_ACP_RANGE_EXCEPTION
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY package.json package-lock.json /opt/acp-adapters/lib/
 # npm installs exactly the lock, checks each package's integrity hash, and
 # runs no install script. --omit=optional leaves out the per-platform
 # packages, which are the adapters' own copies of Codex and Claude Code
-# (about 250 MB each).
+# (about 250 MB each). The compatibility guard rejects a CODEX_VERSION outside
+# codex-acp's declared @openai/codex semver range unless
+# CODEX_ACP_RANGE_EXCEPTION equals CODEX_VERSION.
 RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=bind,source=verify_codex_acp_compatibility.cjs,target=/tmp/verify_codex_acp_compatibility.cjs,ro \
+    --mount=type=bind,source=verify_codex_acp_compatibility.test.cjs,target=/tmp/verify_codex_acp_compatibility.test.cjs,ro \
     cd /opt/acp-adapters/lib \
     && npm ci --omit=optional --ignore-scripts --no-audit --no-fund \
     && modules=/opt/acp-adapters/lib/node_modules \
+    && semver_path="$(npm root -g)/npm/node_modules/semver" \
+    && node /tmp/verify_codex_acp_compatibility.test.cjs /tmp/verify_codex_acp_compatibility.cjs "${semver_path}" \
+    && node /tmp/verify_codex_acp_compatibility.cjs \
+        "${modules}/@agentclientprotocol/codex-acp/package.json" \
+        "${CODEX_VERSION:?}" "${semver_path}" "${CODEX_ACP_RANGE_EXCEPTION}" \
     && test -f "${modules}/@agentclientprotocol/codex-acp/dist/index.js" \
     && test -f "${modules}/@agentclientprotocol/claude-agent-acp/dist/index.js" \
     && if ls -d "${modules}"/@openai/codex-* "${modules}"/@anthropic-ai/claude-agent-sdk-*-* 2>/dev/null | grep .; then \
