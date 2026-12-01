@@ -47,13 +47,30 @@ def neurodesk(ref):
 
 
 @pytest.fixture(scope="module")
-def niimath(neurodesk):
+def synced(neurodesk):
+    """Wait for the background sciget refresh (up to 300 s) and
+    cvmfs-domain-modules sync so the filtered neuroimaging CVMFS module view
+    contains symlinked modules."""
+    run = neurodesk.sh(
+        "for _ in $(seq 1 300); do "
+        "if ls ~/.cache/sciget/cvmfs-modules/.state/*/neuroimaging-*.stamp >/dev/null 2>&1 "
+        "&& [ -n \"$(find ~/.cache/sciget/cvmfs-modules/*/neuroimaging-* -mindepth 2 -maxdepth 2 -type l -print -quit 2>/dev/null)\" ]; "
+        "then exit 0; fi; "
+        "sleep 1; done; cat ~/.cache/sciget/refresh.log 2>/dev/null || true; exit 1",
+        timeout=360,
+    )
+    assert run.returncode == 0, f"neuroimaging CVMFS module view did not sync:\n{(run.stdout + run.stderr)[-2000:]}"
+    return neurodesk
+
+
+@pytest.fixture(scope="module")
+def niimath(synced):
     """The latest niimath module. niimath is small and has no licence terms to
     accept. Neurodesk names a tool's arm64 container <tool>_arm64; the plain
     name is the amd64 one. The image's architecture is the one buildx built."""
-    arch = docker("image", "inspect", "-f", "{{.Architecture}}", neurodesk.ref).stdout.strip()
+    arch = docker("image", "inspect", "-f", "{{.Architecture}}", synced.ref).stdout.strip()
     name = "niimath_arm64" if arch == "arm64" else "niimath"
-    module = neurodesk.sh(f'module -t avail {name}/ 2>&1 | grep "^{name}/" | sort -V | tail -n 1').stdout.strip()
+    module = synced.sh(f'module -t avail {name}/ 2>&1 | grep "^{name}/" | sort -V | tail -n 1').stdout.strip()
     assert module, f"no {name} module to load"
     return module
 
@@ -66,18 +83,21 @@ def test_mounts_in_internal_mode(neurodesk):
 
 
 @pytest.mark.ports("neurodesk-cvmfs-smoke.sh", "a terminal lists ${modules} Neurodesk modules")
-def test_a_terminal_lists_the_modules(neurodesk):
-    """A login shell of the notebook user (a JupyterLab terminal) lists the
-    Neurodesk modules by <tool>/<version>."""
-    listed = neurodesk.sh("module -t avail 2>&1").stdout.splitlines()
+def test_a_terminal_lists_the_modules(synced):
+    """A login shell of the notebook user (a JupyterLab terminal) lists only the
+    neuroimaging CVMFS modules by <tool>/<version>, excluding other domains."""
+    listed = synced.sh("module -t avail 2>&1").stdout.splitlines()
     modules = sum(1 for line in listed if re.match(r"[a-z0-9_-]*/[0-9]", line))
-    assert modules > 100, f"a terminal lists {modules} Neurodesk modules"
+    assert modules > 100, f"a terminal lists {modules} neuroimaging modules"
+    foreign = [line for line in listed if re.match(r"(nextpyp|cellpose)/", line)]
+    assert not foreign, f"non-neuroimaging CVMFS modules leaked into Lmod: {foreign[:5]}"
 
 
 @pytest.mark.ports("neurodesk-cvmfs-smoke.sh", "the Jupyter server's Lmod panel has the Neurodesk module folders")
-def test_lmod_panel_has_the_module_folders(neurodesk):
-    _, paths = http(neurodesk, "/module/paths", user=None)
-    assert f"/cvmfs/{REPOSITORY}/neurodesk-modules/" in paths, paths[:1000]
+def test_lmod_panel_has_the_module_folders(synced):
+    _, paths = http(synced, "/module/paths", user=None)
+    assert re.search(r"cvmfs-modules/[^/]+/neuroimaging-", paths) \
+        and f"/cvmfs/{REPOSITORY}/neurodesk-modules/" not in paths, paths[:1000]
 
 
 @pytest.mark.ports("neurodesk-cvmfs-smoke.sh", "module load ${module} puts niimath on PATH")
