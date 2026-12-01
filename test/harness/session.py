@@ -16,39 +16,68 @@ import uuid
 NB_USER = "jovyan"
 TOKEN = "scidesktop-test"
 
-_sigterm_depth = 0
-_sigterm_pending = False
+_teardown_depth = 0
+_cleanup_depth = 0
+_sigterm_received = False
+_pytest_session = None
 
 
 def _on_sigterm(signum, frame):
-    global _sigterm_pending
+    global _sigterm_received
     # Ignore later SIGTERMs so teardown cannot be cut short twice.
     signal.signal(signum, signal.SIG_IGN)
-    if _sigterm_depth > 0:
-        _sigterm_pending = True
+    if _teardown_depth > 0 or _cleanup_depth > 0:
+        _sigterm_received = True
+        if _pytest_session is not None:
+            _pytest_session.shouldstop = "terminated by SIGTERM"
         return
     raise KeyboardInterrupt
 
 
 def install_sigterm_handler():
-    """Turn the first SIGTERM into KeyboardInterrupt (deferred while inside
-    defer_sigterm(), e.g. fixture teardown), and ignore later ones."""
+    """Turn the first SIGTERM into KeyboardInterrupt while tests run, defer it
+    while pytest is tearing down or running a cleanup block so every finalizer
+    finishes, and ignore later SIGTERMs."""
     signal.signal(signal.SIGTERM, _on_sigterm)
+
+
+def bind_pytest_session(pytest_session):
+    global _pytest_session, _sigterm_received
+    _pytest_session = pytest_session
+    _sigterm_received = False
+
+
+def sigterm_received():
+    return _sigterm_received
+
+
+@contextlib.contextmanager
+def in_pytest_teardown():
+    """Mark pytest's own teardown phase (pytest_runtest_teardown /
+    pytest_sessionfinish). SIGTERM arriving here sets session.shouldstop and
+    is not raised as KeyboardInterrupt, so pytest runs every pending finalizer
+    to completion before exiting with ExitCode.INTERRUPTED."""
+    global _teardown_depth
+    _teardown_depth += 1
+    try:
+        yield
+    finally:
+        _teardown_depth -= 1
 
 
 @contextlib.contextmanager
 def defer_sigterm():
-    """Shield cleanup from a first SIGTERM arriving mid-teardown. If SIGTERM
-    arrives inside this block, finish cleanup first, then raise
-    KeyboardInterrupt once the outermost cleanup block exits."""
-    global _sigterm_depth, _sigterm_pending
-    _sigterm_depth += 1
+    """Shield cleanup (e.g. Session.remove() / run_once cleanup) from a first
+    SIGTERM. Inside pytest teardown, stopping is handled via session.shouldstop
+    so sibling finalizers still run; outside teardown, raise KeyboardInterrupt
+    once the outermost cleanup block exits."""
+    global _cleanup_depth
+    _cleanup_depth += 1
     try:
         yield
     finally:
-        _sigterm_depth -= 1
-        if _sigterm_depth == 0 and _sigterm_pending:
-            _sigterm_pending = False
+        _cleanup_depth -= 1
+        if _cleanup_depth == 0 and _teardown_depth == 0 and _sigterm_received:
             raise KeyboardInterrupt
 
 
@@ -57,7 +86,17 @@ class SessionError(AssertionError):
 
 
 def docker(*args, check=True, timeout=None, input=None):
-    run = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, input=input)
+    # Isolate cleanup docker commands in their own session/process group so a
+    # process-group SIGTERM aimed at pytest cannot kill `docker rm` / `volume rm`.
+    new_session = _teardown_depth > 0 or _cleanup_depth > 0
+    run = subprocess.run(
+        ["docker", *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        input=input,
+        start_new_session=new_session,
+    )
     if check and run.returncode:
         raise SessionError(f"docker {' '.join(args[:3])} ... failed ({run.returncode}):\n{run.stderr.strip()}")
     return run

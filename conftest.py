@@ -15,7 +15,14 @@ import pytest
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "test"))
 
-from harness.session import Session, defer_sigterm, install_sigterm_handler  # noqa: E402
+from harness.session import (  # noqa: E402
+    Session,
+    bind_pytest_session,
+    defer_sigterm,
+    in_pytest_teardown,
+    install_sigterm_handler,
+    sigterm_received,
+)
 
 
 def pytest_addoption(parser):
@@ -25,11 +32,29 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
-    """The first SIGTERM ends the run as Ctrl-C does (deferred if a fixture
-    is already in teardown, so cleanup finishes before stopping); later ones
-    are ignored until the run ends. test/image-smoke.sh stops its pytest runs
-    that way."""
+    """The first SIGTERM ends the run as Ctrl-C does (deferred if pytest is
+    already tearing down fixtures so every finalizer finishes before stopping);
+    later ones are ignored until the run ends. test/image-smoke.sh stops its
+    pytest runs that way."""
     install_sigterm_handler()
+
+
+def pytest_sessionstart(session):
+    bind_pytest_session(session)
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_runtest_teardown(item, nextitem):
+    with in_pytest_teardown():
+        yield
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_sessionfinish(session, exitstatus):
+    with in_pytest_teardown():
+        yield
+    if sigterm_received():
+        session.exitstatus = pytest.ExitCode.INTERRUPTED
 
 
 def pytest_ignore_collect(collection_path, config):
