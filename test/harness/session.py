@@ -98,17 +98,18 @@ def docker(*args, check=True, timeout=None, input=None):
         or args[:2] == ("volume", "rm")
     )
     if is_cleanup:
-        for _ in range(3):
-            run = subprocess.run(
-                ["docker", *args],
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                input=input,
-                start_new_session=True,
-            )
-            if run.returncode != -signal.SIGTERM:
-                break
+        with defer_sigterm():
+            for _ in range(3):
+                run = subprocess.run(
+                    ["docker", *args],
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    input=input,
+                    start_new_session=True,
+                )
+                if run.returncode != -signal.SIGTERM:
+                    break
     else:
         run = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, input=input)
     if check and run.returncode:
