@@ -142,7 +142,7 @@ cleanup_stage() {
 trap cleanup_stage EXIT
 
 lmod_ver="$(module --version 2>&1 | head -n 1 || true)"
-host_arch="$(uname -m 2>/dev/null || echo unknown)"
+host_arch="$(arch 2>/dev/null || jq -r '.arch // "unknown"' /opt/scidesktop/manifest.d/os-ubuntu.json 2>/dev/null || echo unknown)"
 deadline=$(( $(date +%s) + TIMEOUT ))
 
 remaining_seconds() {
