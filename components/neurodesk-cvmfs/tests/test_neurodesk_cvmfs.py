@@ -187,7 +187,9 @@ def test_filebundle_prefetch_populates_cold_cache(ref):
     )
 
     def xattr(session, attr, path):
-        return session.out(f"timeout 15 getfattr --only-values -n {attr} {path}", login=False).strip()
+        # First lookup inside a nested container catalog (e.g. FSL's SQLite
+        # catalog) on a cold CI mount can take tens of seconds; bound at 90 s.
+        return session.out(f"timeout 90 getfattr --only-values -n {attr} {path}", login=False).strip()
 
     base_env = {
         "SCIDESKTOP_SCIGET_REFRESH": "no",
@@ -215,7 +217,7 @@ def test_filebundle_prefetch_populates_cold_cache(ref):
 
         assert s_on.sh(f"head -c 1 {trigger} >/dev/null", login=False).returncode == 0
 
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 120
         lhashes = {}
         while time.monotonic() < deadline:
             lhashes = {dep: xattr(s_on, "user.lhash", dep) for dep in deps}
