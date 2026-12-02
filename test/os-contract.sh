@@ -121,6 +121,49 @@ check "pinning: runtime sources are live" bash -c '! grep -rqs "snapshot\." /etc
 # drop-in points other components rely on
 check "shell: interactive bash sources /etc/bash.bashrc.d" bash -c 'grep -qs "bash.bashrc.d" /etc/bash.bashrc /etc/bashrc'
 check "hooks: CVMFS startup hook" test -x /usr/local/bin/before-notebook.d/20-cvmfs
+check "hooks: CVMFS config renderer and precedence" bash -c '
+    set -euo pipefail
+    dropin=/etc/cvmfs/default.d/60-scidesktop.conf
+    local_cfg=/etc/cvmfs/default.local
+    backup_dir="$(mktemp -d)"
+    had_dropin=0
+    had_local=0
+    if [ -e "${dropin}" ]; then cp -a "${dropin}" "${backup_dir}/dropin"; had_dropin=1; fi
+    if [ -e "${local_cfg}" ]; then cp -a "${local_cfg}" "${backup_dir}/local"; had_local=1; fi
+    cleanup() {
+        if [ "${had_dropin}" -eq 1 ]; then mv -f "${backup_dir}/dropin" "${dropin}"; else rm -f "${dropin}"; fi
+        if [ "${had_local}" -eq 1 ]; then mv -f "${backup_dir}/local" "${local_cfg}"; else rm -f "${local_cfg}"; fi
+        rm -rf "${backup_dir}"
+    }
+    trap cleanup EXIT
+    SCIDESKTOP_CVMFS_REPOSITORIES=example.invalid \
+        /usr/local/bin/before-notebook.d/20-cvmfs --render-config "${dropin}"
+    cfg="$(cvmfs_config showconfig example.invalid)"
+    grep -q "^CVMFS_PREFETCH_FILEBUNDLES=yes " <<<"${cfg}"
+    grep -q "^CVMFS_LOW_SPEED_LIMIT=10240 " <<<"${cfg}"
+    grep -q "^CVMFS_TIMEOUT=5 " <<<"${cfg}"
+    grep -q "^CVMFS_TIMEOUT_DIRECT=10 " <<<"${cfg}"
+    grep -q "^CVMFS_MAX_RETRIES=2 " <<<"${cfg}"
+    grep -q "^CVMFS_HOST_RESET_AFTER=1800 " <<<"${cfg}"
+    # Overrides and validation work; operator default.local wins over default.d.
+    CVMFS_PREFETCH_FILEBUNDLES=no CVMFS_BUNDLE_POOL_SIZE=12 CVMFS_TIMEOUT=bogus \
+        /usr/local/bin/before-notebook.d/20-cvmfs --render-config "${dropin}" 2>/dev/null
+    cfg2="$(cvmfs_config showconfig example.invalid)"
+    grep -q "^CVMFS_PREFETCH_FILEBUNDLES=no " <<<"${cfg2}"
+    grep -q "^CVMFS_BUNDLE_POOL_SIZE=12 " <<<"${cfg2}"
+    grep -q "^CVMFS_TIMEOUT=5 " <<<"${cfg2}"
+    pool_err="$(CVMFS_BUNDLE_POOL_SIZE=999 /usr/local/bin/before-notebook.d/20-cvmfs --render-config - 2>&1 >/dev/null)"
+    grep -q "leaving client default" <<<"${pool_err}"
+    if [ "${had_local}" -eq 0 ]; then
+        printf "CVMFS_PREFETCH_FILEBUNDLES=yes\nCVMFS_TIMEOUT=30\n" > "${local_cfg}"
+        cfg3="$(cvmfs_config showconfig example.invalid)"
+        grep -q "^CVMFS_PREFETCH_FILEBUNDLES=yes " <<<"${cfg3}"
+        grep -q "^CVMFS_TIMEOUT=30 " <<<"${cfg3}"
+    fi
+    # External mode warns when internal-only client settings are set, and disabled stays silent.
+    ext_out="$(SCIDESKTOP_CVMFS_MODE=external CVMFS_PREFETCH_FILEBUNDLES=yes /usr/local/bin/before-notebook.d/20-cvmfs)"
+    grep -q "external mode uses the host/CSI /cvmfs mount" <<<"${ext_out}"
+    [ -z "$(SCIDESKTOP_CVMFS_MODE=disabled CVMFS_PREFETCH_FILEBUNDLES=yes /usr/local/bin/before-notebook.d/20-cvmfs)" ]'
 
 # nothing a desktop image should not carry
 check "no development headers" bash -c '! ls /usr/include/qt*/QtCore /usr/include/glib-2.0 2>/dev/null | grep -q .'

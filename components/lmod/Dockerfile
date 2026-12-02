@@ -67,7 +67,87 @@ RUN bash -lc 'module --version 2>&1 | grep -q "Modules based on Lua"' \
     && bash -c 'source /opt/apps/lmod/lmod/init/bash && module avail 2>&1 | tail -1' \
     # The start-up hook gives the Jupyter server Lmod's environment (jupyterlmod).
     && env -u LMOD_CMD -u BASH_ENV bash -ec '. /usr/local/bin/before-notebook.d/15-lmod.sh; test -x "${LMOD_CMD}"; [ -n "${MODULEPATH}" ]; [ -z "${BASH_ENV:-}" ]; ! declare -F module' \
-    && cat /usr/local/bin/before-notebook.d/15-lmod.sh
+    && cat /usr/local/bin/before-notebook.d/15-lmod.sh \
+    && test -x /opt/scidesktop/warm-lmod-cache \
+    # Without a managed CVMFS module view, LMOD_SHORT_TIME stays unset.
+    && bash -lc '[ -z "${LMOD_SHORT_TIME:-}" ]'
+# warm-lmod-cache builds a private CVMFS-only spider cache in an isolated
+# staging directory, repairs expired (>24 h) and externally overwritten caches,
+# keeps newly installed local modules live in both `avail` and `spider`,
+# guards NB_USER=root and read-only homes, and scopes LMOD_SHORT_TIME=86400 to
+# sessions with an active /cvmfs-modules/ view (both Bash and tcsh).
+RUN work="$(mktemp -d)" \
+    && mkdir -p "${work}/cvmfs-modules/x86_64/cat/toolA" "${work}/local/toolB" \
+        "${work}/home-on" "${work}/home-off" "${work}/home-ro" \
+    && printf 'whatis("A")\n' > "${work}/cvmfs-modules/x86_64/cat/toolA/1.0.lua" \
+    && printf 'whatis("B")\n' > "${work}/local/toolB/1.0.lua" \
+    && chown -R "${NB_UID}:${NB_GID}" "${work}" \
+    && chmod 0555 "${work}/home-ro" \
+    # NB_USER=root exits cleanly without looping, and read-only HOME exits 0.
+    && NB_USER=root /opt/scidesktop/warm-lmod-cache "${work}/cvmfs-modules/x86_64/cat" \
+    && setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-ro" /opt/scidesktop/warm-lmod-cache "${work}/cvmfs-modules/x86_64/cat" \
+    && setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-off" SCIDESKTOP_LMOD_CACHE_WARMUP=no \
+        /opt/scidesktop/warm-lmod-cache "${work}/cvmfs-modules/x86_64/cat" \
+    && [ ! -e "${work}/home-off/.cache/lmod" ] \
+    && setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-on" \
+        /opt/scidesktop/warm-lmod-cache "${work}/cvmfs-modules/x86_64/cat" \
+    && state_dir="${work}/home-on/.cache/lmod/.scidesktop-warmup" \
+    && test -f "${state_dir}/.warm.stamp" \
+    && [ "$(stat -c '%a' "${state_dir}")" = 700 ] \
+    && lua_cache="$(find "${work}/home-on/.cache/lmod" -maxdepth 1 -type f -name 'spiderT.*.lua' | head -n 1)" \
+    && test -f "${lua_cache}" \
+    && mkdir -p "${work}/cvmfs-modules/x86_64/cat/toolA2" "${work}/local/toolC" \
+    && printf 'whatis("A2")\n' > "${work}/cvmfs-modules/x86_64/cat/toolA2/1.0.lua" \
+    && printf 'whatis("C")\n' > "${work}/local/toolC/1.0.lua" \
+    && chown -R "${NB_UID}:${NB_GID}" "${work}/cvmfs-modules/x86_64/cat/toolA2" "${work}/local/toolC" \
+    # With LMOD_SHORT_TIME=86400, toolA2 stays hidden behind the CVMFS cache
+    # (proving cache hit), while newly added local toolC is visible live in both
+    # avail and spider (proving local modules are never poisoned by the cache).
+    && avail_out="$(setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-on" MODULEPATH="${work}/local:${work}/cvmfs-modules/x86_64/cat" LMOD_SHORT_TIME=86400 \
+        bash -c '. /opt/apps/lmod/lmod/init/bash && module avail' 2>&1)" \
+    && grep -q 'toolA/1\.0' <<<"${avail_out}" \
+    && ! grep -q 'toolA2/1\.0' <<<"${avail_out}" \
+    && grep -q 'toolC/1\.0' <<<"${avail_out}" \
+    && spider_out="$(setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-on" MODULEPATH="${work}/local:${work}/cvmfs-modules/x86_64/cat" LMOD_SHORT_TIME=86400 \
+        bash -c '. /opt/apps/lmod/lmod/init/bash && module spider' 2>&1)" \
+    && grep -q 'toolC/1\.0' <<<"${spider_out}" \
+    # Re-running warm-lmod-cache detects the changed CVMFS dir and rebuilds.
+    && setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-on" \
+        /opt/scidesktop/warm-lmod-cache "${work}/cvmfs-modules/x86_64/cat" \
+    && avail_after="$(setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-on" MODULEPATH="${work}/local:${work}/cvmfs-modules/x86_64/cat" LMOD_SHORT_TIME=86400 \
+        bash -c '. /opt/apps/lmod/lmod/init/bash && module avail' 2>&1)" \
+    && grep -q 'toolA2/1\.0' <<<"${avail_after}" \
+    # Expired (>24 h) cache is detected and rebuilt even when the view is unchanged.
+    && touch -d '25 hours ago' "${lua_cache}" \
+    && old_mtime="$(stat -c '%Y' "${lua_cache}")" \
+    && setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-on" \
+        /opt/scidesktop/warm-lmod-cache "${work}/cvmfs-modules/x86_64/cat" \
+    && [ "$(stat -c '%Y' "${lua_cache}")" -gt "${old_mtime}" ] \
+    # External overwrite of spiderT.*.lua is detected via metadata in .warm.stamp and repaired.
+    && printf -- '-- externally overwritten\n' >> "${lua_cache}" \
+    && setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home-on" \
+        /opt/scidesktop/warm-lmod-cache "${work}/cvmfs-modules/x86_64/cat" \
+    && ! grep -q 'externally overwritten' "${lua_cache}" \
+    # LMOD_SHORT_TIME scoping: set in Bash and tcsh when /cvmfs-modules/ is on
+    # MODULEPATH, and unset when SCIDESKTOP_LMOD_CACHE_WARMUP=no.
+    && mkdir -p /etc/scidesktop/modulepath.d \
+    && printf '#!/bin/sh\necho %s/cvmfs-modules/x86_64/cat\n' "${work}" > /etc/scidesktop/modulepath.d/98-cvmfs-test \
+    && chmod 0755 /etc/scidesktop/modulepath.d/98-cvmfs-test \
+    && bash -lc 'test "${LMOD_SHORT_TIME:-}" = 86400' \
+    && SCIDESKTOP_LMOD_CACHE_WARMUP=no bash -lc '[ -z "${LMOD_SHORT_TIME:-}" ]' \
+    && [ "$(echo 'echo ${?LMOD_SHORT_TIME}:${LMOD_SHORT_TIME}' | env -i HOME=/tmp PATH=/usr/bin:/bin bash -c 'exec -a -tcsh tcsh' 2>/dev/null | grep -E '^1:86400$')" = "1:86400" ] \
+    && rm -f /etc/scidesktop/modulepath.d/98-cvmfs-test \
+    && chmod 0755 "${work}/home-ro" \
+    && rm -rf "${work}"
 # csh and tcsh: login shells add the components' module folders, every shell
 # has the module alias, and its helper runs under /bin/csh.
 RUN mkdir -p /tmp/mods/csh-test /etc/scidesktop/modulepath.d \

@@ -6,6 +6,7 @@ it itself (internal mode), the notebook user finds, loads and runs a Neurodesk
 tool: its container is read from CVMFS and started by Apptainer.
 """
 import re
+import time
 
 import pytest
 from harness.cvmfs import default_mode, internal_session, mounted
@@ -110,3 +111,151 @@ def test_module_load_puts_the_tool_on_path(neurodesk, niimath):
 def test_the_tool_runs_from_its_container(neurodesk, niimath):
     run = neurodesk.sh(f"{{ module load {niimath} && timeout 600 niimath; }} 2>&1 | head -n 3", timeout=700)
     assert "niimath version" in run.stdout, run.stdout
+
+
+def test_internal_mode_configures_prefetch_and_failover(neurodesk):
+    """Internal mode writes scidesktop defaults to /etc/cvmfs/default.d/60-scidesktop.conf
+    so file-bundle prefetching and runtime failover are active on fresh mounts."""
+    cfg = neurodesk.out(f"cvmfs_config showconfig {REPOSITORY}", login=False)
+    for expected in (
+        "CVMFS_PREFETCH_FILEBUNDLES=yes ",
+        "CVMFS_LOW_SPEED_LIMIT=10240 ",
+        "CVMFS_TIMEOUT=5 ",
+        "CVMFS_TIMEOUT_DIRECT=10 ",
+        "CVMFS_MAX_RETRIES=2 ",
+        "CVMFS_HOST_RESET_AFTER=1800 ",
+    ):
+        assert any(line.startswith(expected) for line in cfg.splitlines()), (
+            f"missing {expected!r} in cvmfs_config showconfig:\n{cfg}"
+        )
+
+
+def test_lmod_cache_warmup_and_live_local_modules(synced):
+    """Background warm-up builds a private CVMFS-only Lmod spider cache after
+    catalog sync, `module avail` actually reads that cache (verified via
+    LMOD_TRACING), and LMOD_SHORT_TIME=86400 keeps newly installed local sciget
+    modules immediately visible in `module avail`, `module spider`, and the
+    running Jupyter server's `/module/modules` endpoint."""
+    wait = synced.sh(
+        "for _ in $(seq 1 600); do "
+        "if [ -f ~/.cache/lmod/.scidesktop-warmup/.warm.stamp ] "
+        "&& find ~/.cache/lmod -maxdepth 1 -type f -name 'spiderT.*.lua' -print -quit | grep -q .; then "
+        "exit 0; fi; sleep 1; done; "
+        "cat ~/.cache/sciget/refresh.log 2>/dev/null || true; ls -la ~/.cache/lmod 2>/dev/null || true; exit 1",
+        timeout=630,
+    )
+    assert wait.returncode == 0, f"Lmod cache warm-up did not finish:\n{(wait.stdout + wait.stderr)[-2000:]}"
+    mode = synced.out("stat -c '%a' ~/.cache/lmod/.scidesktop-warmup", login=False).strip()
+    assert mode == "700", f"expected 700 on ~/.cache/lmod/.scidesktop-warmup, got {mode}"
+
+    trace = synced.sh("LMOD_TRACING=yes module avail 2>&1")
+    assert trace.returncode == 0, trace.stdout[-2000:]
+    assert re.search(r"Using Cache file: .*\.cache/lmod/spiderT\.", trace.stdout), (
+        f"expected `module avail` to read the user spider cache:\n{trace.stdout[:2000]}"
+    )
+    assert not re.search(r"Full spider search on .*cvmfs-modules", trace.stdout), (
+        f"`module avail` fell back to a full CVMFS spider walk:\n{trace.stdout[:2000]}"
+    )
+
+    # A local sciget module added after warm-up must appear immediately in
+    # `module avail`, `module spider`, and the live Jupyter Lmod panel.
+    local_mod = "~/.local/share/sciget/modules/neuroimaging/localprobe"
+    try:
+        probe = synced.sh(
+            f"mkdir -p {local_mod} && "
+            f"printf 'whatis(\"local probe\")\\n' > {local_mod}/9.9.9.lua && "
+            "module avail localprobe 2>&1 | grep -q 'localprobe/9\\.9\\.9' && "
+            "module spider localprobe 2>&1 | grep -q 'localprobe/9\\.9\\.9'",
+        )
+        assert probe.returncode == 0, f"new local module hidden by Lmod cache:\n{probe.stdout}\n{probe.stderr}"
+        _, modules_json = http(synced, "/module/modules", user=None)
+        assert "localprobe/9.9.9" in modules_json, f"localprobe/9.9.9 missing from /module/modules: {modules_json[:1000]}"
+    finally:
+        synced.sh(f"rm -rf {local_mod}", login=False)
+
+
+def test_filebundle_prefetch_populates_cold_cache(ref):
+    """On a fresh cold-cache internal mount, opening the published FSL 6.0.7.23
+    startup trigger prefetches untouched dependencies (matching their catalog
+    hashes) when CVMFS_PREFETCH_FILEBUNDLES=yes and leaves them cold when
+    CVMFS_PREFETCH_FILEBUNDLES=no."""
+    trigger = f"/cvmfs/{REPOSITORY}/containers/fsl_6.0.7.23_20261013/.neurodesk-startup"
+    sibling = f"/cvmfs/{REPOSITORY}/containers/fsl_6.0.7.23_20261013/container_runtime.sh"
+    deps = (
+        f"/cvmfs/{REPOSITORY}/containers/fsl_6.0.7.23_20261013/fsl_6.0.7.23_20261013.simg/etc/ld.so.cache",
+        f"/cvmfs/{REPOSITORY}/containers/fsl_6.0.7.23_20261013/fsl_6.0.7.23_20261013.simg/opt/fsl-6.0.7.23/etc/fslversion",
+    )
+
+    def xattr(session, attr, path):
+        # First lookup inside a nested container catalog (e.g. FSL's SQLite
+        # catalog) on a cold CI mount can take tens of seconds; bound at 90 s.
+        return session.out(f"timeout 90 getfattr --only-values -n {attr} {path}", login=False).strip()
+
+    base_env = {
+        "SCIDESKTOP_SCIGET_REFRESH": "no",
+        "SCIDESKTOP_LMOD_CACHE_WARMUP": "no",
+        "SCIDESKTOP_CVMFS_REPOSITORIES": REPOSITORY,
+    }
+
+    # 1. Enabled (default): opening ONLY the trigger pulls untouched deps into cache.
+    gen_on = internal_session(
+        ref, REPOSITORY, "VERIFYING CVMFS FILE-BUNDLE PREFETCHING (ENABLED)",
+        env=base_env, diagnose=DIAGNOSE,
+    )
+    s_on = next(gen_on)
+    try:
+        if s_on.sh(f"test -f {trigger}", login=False).returncode != 0:
+            pytest.skip(f"NOT TESTED: CVMFS FILE-BUNDLE PREFETCHING. Published trigger {trigger} is absent on CVMFS.")
+        assert xattr(s_on, "user.bundle_trigger", trigger) == "1"
+        assert xattr(s_on, "user.bundle_trigger", sibling) == "0"
+        expected_hashes = {dep: xattr(s_on, "user.hash", dep) for dep in deps}
+        for dep, expected in expected_hashes.items():
+            assert re.fullmatch(r"[0-9a-f]{40}", expected), f"unexpected catalog hash for {dep}: {expected!r}"
+            lhash_before = xattr(s_on, "user.lhash", dep)
+            assert lhash_before == "Not in cache", f"dependency already cached before trigger: {dep}={lhash_before}"
+        dl_before = int(xattr(s_on, "user.ndownload", f"/cvmfs/{REPOSITORY}"))
+
+        assert s_on.sh(f"head -c 1 {trigger} >/dev/null", login=False).returncode == 0
+
+        deadline = time.monotonic() + 120
+        lhashes = {}
+        while time.monotonic() < deadline:
+            lhashes = {dep: xattr(s_on, "user.lhash", dep) for dep in deps}
+            if all(lhashes[dep] == expected_hashes[dep] for dep in deps):
+                break
+            time.sleep(0.5)
+        dl_after = int(xattr(s_on, "user.ndownload", f"/cvmfs/{REPOSITORY}"))
+        for dep in deps:
+            assert lhashes.get(dep) == expected_hashes[dep], (
+                f"untouched dependency was not prefetched: {dep} got {lhashes.get(dep)!r}, "
+                f"expected {expected_hashes[dep]!r} (ndownload {dl_before}->{dl_after})"
+            )
+        assert dl_after > dl_before, f"expected prefetch downloads, got {dl_before}->{dl_after}"
+    finally:
+        try:
+            next(gen_on)
+        except StopIteration:
+            pass
+
+    # 2. Control (disabled): opening ONLY the trigger leaves untouched deps cold.
+    gen_off = internal_session(
+        ref, REPOSITORY, "VERIFYING CVMFS FILE-BUNDLE PREFETCHING (DISABLED CONTROL)",
+        env={**base_env, "CVMFS_PREFETCH_FILEBUNDLES": "no"}, diagnose=DIAGNOSE,
+    )
+    s_off = next(gen_off)
+    try:
+        for dep in deps:
+            assert xattr(s_off, "user.lhash", dep) == "Not in cache"
+        dl_before = int(xattr(s_off, "user.ndownload", f"/cvmfs/{REPOSITORY}"))
+        assert s_off.sh(f"head -c 1 {trigger} >/dev/null", login=False).returncode == 0
+        time.sleep(5)
+        dl_after = int(xattr(s_off, "user.ndownload", f"/cvmfs/{REPOSITORY}"))
+        for dep in deps:
+            lhash_after = xattr(s_off, "user.lhash", dep)
+            assert lhash_after == "Not in cache", f"dep should stay cold when prefetch is off: {dep}={lhash_after!r}"
+        assert dl_after - dl_before < 10, f"unexpected downloads with prefetch off: {dl_before}->{dl_after}"
+    finally:
+        try:
+            next(gen_off)
+        except StopIteration:
+            pass

@@ -37,3 +37,14 @@ ${_modulepath_cur}
     export MODULEPATH
     unset _modulepath_home _modulepath_dirs _modulepath_dir _modulepath_base _modulepath_existing _modulepath_cur
 fi
+if [ -z "${LMOD_SHORT_TIME:-}" ] \
+    && [ "${SCIDESKTOP_CVMFS_MODE:-external}" != disabled ]; then
+    case "${SCIDESKTOP_LMOD_CACHE_WARMUP:-yes}" in
+        no | NO | No | 0 | false | FALSE | off | OFF) ;;
+        *)
+            case ":${MODULEPATH:-}:" in
+                *"/cvmfs-modules/"*) export LMOD_SHORT_TIME=86400 ;;
+            esac
+            ;;
+    esac
+fi
