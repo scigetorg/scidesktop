@@ -87,9 +87,13 @@ render_config_body() {
     printf 'CVMFS_NFILES=%s\n' "$(quote_sh "${nfiles}")"
     printf 'CVMFS_PREFETCH_FILEBUNDLES=%s\n' "$(quote_sh "${prefetch}")"
     if [ -n "${CVMFS_BUNDLE_POOL_SIZE:-}" ]; then
-        pool_size="$(parse_uint CVMFS_BUNDLE_POOL_SIZE "${CVMFS_BUNDLE_POOL_SIZE}" "" 1 64)"
-        if [ -n "${pool_size}" ]; then
+        if [[ "${CVMFS_BUNDLE_POOL_SIZE}" =~ ^[0-9]+$ ]] \
+            && [ "${CVMFS_BUNDLE_POOL_SIZE}" -ge 1 ] \
+            && [ "${CVMFS_BUNDLE_POOL_SIZE}" -le 64 ]; then
+            pool_size="${CVMFS_BUNDLE_POOL_SIZE}"
             printf 'CVMFS_BUNDLE_POOL_SIZE=%s\n' "$(quote_sh "${pool_size}")"
+        else
+            echo "[cvmfs] ignoring invalid CVMFS_BUNDLE_POOL_SIZE='${CVMFS_BUNDLE_POOL_SIZE}'; leaving client default" >&2
         fi
     fi
     printf 'CVMFS_LOW_SPEED_LIMIT=%s\n' "$(quote_sh "${low_speed}")"

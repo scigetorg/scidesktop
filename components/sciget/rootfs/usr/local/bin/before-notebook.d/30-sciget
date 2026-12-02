@@ -9,11 +9,11 @@
 # cache in order inside one privilege-dropped background worker.
 #
 # SCIDESKTOP_SCIGET_REFRESH:    yes (default) | no
-# SCIDESKTOP_LMOD_CACHE_WARMUP: auto (default) | yes | no
+# SCIDESKTOP_LMOD_CACHE_WARMUP: yes (default) | no
 set -u
 
 refresh="${SCIDESKTOP_SCIGET_REFRESH:-yes}"
-warmup="${SCIDESKTOP_LMOD_CACHE_WARMUP:-auto}"
+warmup="${SCIDESKTOP_LMOD_CACHE_WARMUP:-yes}"
 do_refresh=0
 do_warmup=0
 
@@ -54,6 +54,7 @@ worker_cmd='
         rc=$?
         [ -x /opt/scidesktop/cvmfs-domain-modules ] && /opt/scidesktop/cvmfs-domain-modules --sync >>"${cache_dir}/refresh.log" 2>&1 || true
     else
+        : >"${cache_dir}/refresh.log" 2>/dev/null || true
         [ -x /opt/scidesktop/cvmfs-domain-modules ] && /opt/scidesktop/cvmfs-domain-modules --ensure >>"${cache_dir}/refresh.log" 2>&1 || true
     fi
     if [ "${do_warmup}" -eq 1 ] && [ -x /opt/scidesktop/warm-lmod-cache ]; then

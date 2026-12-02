@@ -146,9 +146,21 @@ acquire_lock() {
 
 invalidate_lmod_cache() {
     local lmod_cache="${NEURODESKTOP_LMOD_USER_CACHE_DIR:-${HOME}/.cache/lmod}"
-    if [ -d "${lmod_cache}" ] && [ -w "${lmod_cache}" ] \
-        && find "${lmod_cache}" -maxdepth 1 -name 'spiderT.*' -print -quit 2>/dev/null | grep -q .; then
-        (umask 077 && : > "${lmod_cache}/invalidated") 2>/dev/null || true
+    local marker="${lmod_cache}/invalidated"
+    if [ -d "${lmod_cache}" ] && [ ! -L "${lmod_cache}" ] && [ -w "${lmod_cache}" ] \
+        && [ ! -L "${marker}" ] \
+        && find "${lmod_cache}" -maxdepth 1 -name 'spiderT.*.lua' -print -quit 2>/dev/null | grep -q .; then
+        (umask 077 && : > "${marker}") 2>/dev/null || true
+    fi
+    # When invoked outside shell startup (e.g. mid-session --sync or jupyterlmod
+    # --ensure), trigger a detached rebuild so the spider cache does not remain
+    # invalidated for the rest of the session. warm-lmod-cache's flock prevents
+    # duplicate workers.
+    if [ "${MODE}" != "paths" ] && [ -x /opt/scidesktop/warm-lmod-cache ]; then
+        case "${SCIDESKTOP_LMOD_CACHE_WARMUP:-yes}" in
+            no | NO | No | 0 | false | FALSE | off | OFF) ;;
+            *) /opt/scidesktop/warm-lmod-cache >/dev/null 2>&1 </dev/null & ;;
+        esac
     fi
 }
 
@@ -160,7 +172,9 @@ prune_all_links() {
     fi
     find "${dir}" -mindepth 2 -maxdepth 2 -type l -delete 2>/dev/null || true
     find "${dir}" -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null || true
-    [ "${had_links}" -eq 1 ] && invalidate_lmod_cache
+    if [ "${had_links}" -eq 1 ]; then
+        invalidate_lmod_cache
+    fi
 }
 
 prune_disabled_catalog() {
@@ -219,7 +233,15 @@ sync_catalog() {
             rm -f "${stamp_file}"
             exit 0
         fi
-        apps_hash="$(sha256sum "${apps_json}" 2>/dev/null | cut -d ' ' -f 1)"
+        # Snapshot apps.json once under the lock so the content hash and jq
+        # parse inspect the exact same bytes (no TOCTOU across a concurrent write).
+        local snapshot=""
+        snapshot="$(mktemp "${state_dir}/.apps-snapshot.XXXXXX" 2>/dev/null || true)"
+        [ -n "${snapshot}" ] || exit 0
+        trap 'rm -f "${snapshot}"' EXIT
+        cp -- "${apps_json}" "${snapshot}" 2>/dev/null || exit 0
+
+        apps_hash="$(sha256sum "${snapshot}" 2>/dev/null | cut -d ' ' -f 1)"
         [ -n "${apps_hash}" ] || exit 0
         want_stamp="${arch}|${cvmfs_modules}|${cvmfs_state}|${apps_json}|${apps_hash}"
         if [ "${MODE}" != "sync" ] && [ -r "${stamp_file}" ] \
@@ -228,9 +250,10 @@ sync_catalog() {
         fi
 
         # Parse and validate the full catalog before touching any symlinks so a
-        # malformed or truncated apps.json preserves the last good view.
+        # zero-byte, malformed, multi-document, or non-object apps.json preserves
+        # the last good view while a valid empty `{}` object prunes cleanly.
         local jq_out
-        if ! jq_out="$(jq -r --arg host_arch "${arch}" '
+        if ! jq_out="$(jq -rs --arg host_arch "${arch}" '
             def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
             def normalize_arch:
                 (ascii_downcase | trim) as $raw
@@ -263,7 +286,9 @@ sync_catalog() {
                   elif ($x86 and ($arm | not)) then "x86_64"
                   else ""
                   end;
-            if type != "object" then error("catalog root must be an object") else . end
+            if length != 1 or (.[0] | type) != "object" then
+                error("catalog must be a single JSON object")
+            else .[0] end
             | [
                 to_entries[]
                 | .key as $tool
@@ -300,7 +325,7 @@ sync_catalog() {
                 | select($eff_arch == "" or $eff_arch == "any" or $eff_arch == $host_arch)
                 | "\($tool)\t\($img)"
               end
-        ' "${apps_json}" 2>/dev/null)"; then
+        ' "${snapshot}" 2>/dev/null)"; then
             exit 0
         fi
 

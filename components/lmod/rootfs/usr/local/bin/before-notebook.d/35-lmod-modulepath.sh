@@ -3,7 +3,6 @@
 # the Lmod panel and the kernels and terminals it starts inherit. The folders
 # are the notebook user's, so they are listed as that user.
 export LMOD_AVAIL_EXTENSIONS="${LMOD_AVAIL_EXTENSIONS:-no}"
-export LMOD_SHORT_TIME="${LMOD_SHORT_TIME:-86400}"
 if [ -x /opt/scidesktop/module-dirs ]; then
     if [ "$(id -u)" -eq 0 ]; then
         _modulepath_home="$(getent passwd "${NB_USER:-jovyan}" | cut -d: -f6)"
@@ -37,4 +36,15 @@ ${_modulepath_cur}
     MODULEPATH="${_modulepath_base}"
     export MODULEPATH
     unset _modulepath_home _modulepath_dirs _modulepath_dir _modulepath_base _modulepath_existing _modulepath_cur
+fi
+if [ -z "${LMOD_SHORT_TIME:-}" ] \
+    && [ "${SCIDESKTOP_CVMFS_MODE:-external}" != disabled ]; then
+    case "${SCIDESKTOP_LMOD_CACHE_WARMUP:-yes}" in
+        no | NO | No | 0 | false | FALSE | off | OFF) ;;
+        *)
+            case ":${MODULEPATH:-}:" in
+                *"/cvmfs-modules/"*) export LMOD_SHORT_TIME=86400 ;;
+            esac
+            ;;
+    esac
 fi

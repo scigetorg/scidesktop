@@ -1,20 +1,21 @@
 #!/bin/bash
 # Pre-read CVMFS modulefiles in parallel and build a CVMFS-only Lmod user
-# spider cache so interactive `module avail` / `module spider` stay fast while
-# local sciget-installed modules and EESSI directories remain live (uncached).
+# spider cache in an isolated staging directory before publishing it atomically,
+# so interactive `module avail` / `module spider` stay fast while local
+# sciget-installed modules and EESSI directories remain live (uncached).
 #
 # Usage:
 #   warm-lmod-cache [--force] [MODULE_DIR ...]
 #
 # Environment:
-#   SCIDESKTOP_LMOD_CACHE_WARMUP          auto (default) | yes | no
-#   SCIDESKTOP_LMOD_CACHE_WARMUP_TIMEOUT  seconds (default 900)
+#   SCIDESKTOP_LMOD_CACHE_WARMUP          yes (default) | auto | no
+#   SCIDESKTOP_LMOD_CACHE_WARMUP_TIMEOUT  overall budget in seconds (default 900)
 #   SCIDESKTOP_LMOD_CACHE_WARMUP_JOBS     parallel modulefile readers (default 16)
 set -uo pipefail
 
 log() { echo "[lmod-warmup] $*"; }
 
-case "${SCIDESKTOP_LMOD_CACHE_WARMUP:-auto}" in
+case "${SCIDESKTOP_LMOD_CACHE_WARMUP:-yes}" in
     no | NO | No | 0 | false | FALSE | off | OFF)
         exit 0
         ;;
@@ -23,9 +24,17 @@ esac
 [ "${SCIDESKTOP_CVMFS_MODE:-external}" = disabled ] && exit 0
 
 # Never create root-owned caches or locks; drop privileges to the notebook user.
+# Guard against NB_USER=root (UID 0) or repeat re-exec loops.
 if [ "$(/usr/bin/id -u)" -eq 0 ]; then
+    [ "${_SCIDESKTOP_WARM_DROPPED:-0}" = "1" ] && exit 0
+    target_user="${NB_USER:-jovyan}"
+    target_uid="$(/usr/bin/id -u "${target_user}" 2>/dev/null || echo 0)"
+    if [ "${target_uid}" -eq 0 ]; then
+        log "skipping user Lmod cache warm-up for root user (${target_user})."
+        exit 0
+    fi
     if [ -x /opt/scidesktop/run-as-user ]; then
-        exec /opt/scidesktop/run-as-user "$0" "$@"
+        exec /usr/bin/env _SCIDESKTOP_WARM_DROPPED=1 /opt/scidesktop/run-as-user "$0" "$@"
     fi
     log "refusing to run as root without /opt/scidesktop/run-as-user; skipping."
     exit 0
@@ -47,8 +56,20 @@ if ! [[ "${JOBS}" =~ ^[0-9]+$ ]] || [ "${JOBS}" -lt 1 ] || [ "${JOBS}" -gt 64 ];
     JOBS=16
 fi
 
+ANCIENT="${LMOD_ANCIENT_TIME:-86400}"
+if ! [[ "${ANCIENT}" =~ ^[0-9]+$ ]] || [ "${ANCIENT}" -lt 60 ]; then
+    ANCIENT=86400
+fi
+# Rebuild when the cache is within 1 hour of Lmod's expiry threshold.
+if [ "${ANCIENT}" -gt 3600 ]; then
+    MAX_CACHE_AGE=$(( ANCIENT - 3600 ))
+else
+    MAX_CACHE_AGE=$(( ANCIENT / 2 ))
+fi
+
 LMOD_INIT="${SCIDESKTOP_LMOD_INIT:-/opt/apps/lmod/lmod/init/bash}"
 PROVIDER="${SCIDESKTOP_LMOD_CVMFS_PROVIDER:-/etc/scidesktop/modulepath.d/60-neurodesk-cvmfs}"
+CVMFS_ROOT="${NEURODESK_CVMFS_ROOT:-/cvmfs/neurodesk.ardc.edu.au}"
 [ -r "${LMOD_INIT}" ] || exit 0
 
 declare -a RAW_DIRS=()
@@ -81,19 +102,68 @@ if [ -z "${cache_dir}" ]; then
 fi
 
 umask 077
-if ! mkdir -p "${cache_dir}" 2>/dev/null || [ ! -w "${cache_dir}" ]; then
+if [ -L "${cache_dir}" ]; then
+    log "refusing symlinked cache directory ${cache_dir}; skipping."
+    exit 0
+fi
+if ! mkdir -p "${cache_dir}" 2>/dev/null || [ ! -O "${cache_dir}" ] || [ ! -w "${cache_dir}" ]; then
     log "cache directory ${cache_dir} is not writable; skipping."
     exit 0
 fi
 
+state_dir="${cache_dir}/.scidesktop-warmup"
+if [ -L "${state_dir}" ]; then
+    log "refusing symlinked state directory ${state_dir}; skipping."
+    exit 0
+fi
+if ! mkdir -p "${state_dir}" 2>/dev/null || ! chmod 0700 "${state_dir}" 2>/dev/null \
+    || [ ! -O "${state_dir}" ] || [ ! -w "${state_dir}" ]; then
+    log "state directory ${state_dir} is not writable; skipping."
+    exit 0
+fi
+
+lock_file="${state_dir}/.warm.lock"
+stamp_file="${state_dir}/.warm.stamp"
+if [ -L "${lock_file}" ] || [ -L "${stamp_file}" ] || [ -L "${cache_dir}/invalidated" ]; then
+    log "refusing symlinked warm-up state files; skipping."
+    exit 0
+fi
+
+# Brace-group redirects only the open error, keeping stderr intact afterwards.
+{ exec 9>"${lock_file}"; } 2>/dev/null || exit 0
+if ! flock -n 9; then
+    exit 0
+fi
+
+stage_root=""
+cleanup_stage() {
+    [ -n "${stage_root}" ] && rm -rf "${stage_root}" 2>/dev/null || true
+}
+trap cleanup_stage EXIT
+
 lmod_ver="$(module --version 2>&1 | head -n 1 || true)"
 host_arch="$(uname -m 2>/dev/null || echo unknown)"
+deadline=$(( $(date +%s) + TIMEOUT ))
+
+remaining_seconds() {
+    local rem=$(( deadline - $(date +%s) ))
+    if [ "${rem}" -lt 1 ]; then
+        printf '0'
+    else
+        printf '%s' "${rem}"
+    fi
+}
 
 compute_fingerprint() {
     {
         printf 'arch=%s\n' "${host_arch}"
         printf 'lmod=%s\n' "${lmod_ver}"
         printf 'mp=%s\n' "${cvmfs_mp}"
+        if [ -d "${CVMFS_ROOT}" ] && command -v getfattr >/dev/null 2>&1; then
+            local rev=""
+            rev="$(timeout 5 getfattr --only-values -n user.revision "${CVMFS_ROOT}" 2>/dev/null || true)"
+            [ -n "${rev}" ] && printf 'cvmfs_rev=%s\n' "${rev}"
+        fi
         local d parent grandparent stamp
         for d in "${DIRS[@]}"; do
             printf 'dir=%s\n' "${d}"
@@ -110,25 +180,47 @@ compute_fingerprint() {
     } | sha256sum | cut -d ' ' -f 1
 }
 
-lock_file="${cache_dir}/.warm.lock"
-stamp_file="${cache_dir}/.warm.stamp"
+# Locate Lmod's primary spiderT.<arch>_Linux.lua file (never matching .luac*,
+# backup ~ files, or temporary .lua_<uuid> files).
+find_spider_lua() {
+    find "$1" -maxdepth 1 -type f -name 'spiderT.*.lua' -print 2>/dev/null | head -n 1
+}
 
-exec 9>"${lock_file}" 2>/dev/null || exit 0
-if ! flock -n 9; then
-    exit 0
-fi
+spider_file_meta() {
+    local f="$1"
+    stat -c '%i:%Y:%s' "${f}" 2>/dev/null || true
+}
 
-has_spider_cache() {
-    find "${cache_dir}" -maxdepth 1 -name 'spiderT.*' -print -quit 2>/dev/null | grep -q .
+cache_is_fresh() {
+    local want_fp="$1"
+    [ -e "${cache_dir}/invalidated" ] && return 1
+    local lua_file
+    lua_file="$(find_spider_lua "${cache_dir}")"
+    [ -n "${lua_file}" ] || return 1
+
+    local now mtime age
+    now="$(date +%s)"
+    mtime="$(stat -c '%Y' "${lua_file}" 2>/dev/null || echo 0)"
+    age=$(( now - mtime ))
+    [ "${age}" -lt 0 ] && return 1
+    [ "${age}" -lt "${MAX_CACHE_AGE}" ] || return 1
+
+    local meta expected
+    meta="$(spider_file_meta "${lua_file}")"
+    [ -n "${meta}" ] || return 1
+    expected="${want_fp}|${meta}"
+    [ -r "${stamp_file}" ] && [ "$(cat "${stamp_file}" 2>/dev/null || true)" = "${expected}" ]
 }
 
 for attempt in 1 2; do
     want_fp="$(compute_fingerprint)"
-    if [ "${FORCE}" -eq 0 ] \
-        && [ ! -e "${cache_dir}/invalidated" ] \
-        && has_spider_cache \
-        && [ -r "${stamp_file}" ] \
-        && [ "$(cat "${stamp_file}" 2>/dev/null || true)" = "${want_fp}" ]; then
+    if [ "${FORCE}" -eq 0 ] && cache_is_fresh "${want_fp}"; then
+        exit 0
+    fi
+
+    rem="$(remaining_seconds)"
+    if [ "${rem}" -lt 1 ]; then
+        log "[WARN] Lmod cache warm-up budget (${TIMEOUT}s) exhausted; module avail will run on demand."
         exit 0
     fi
 
@@ -136,41 +228,73 @@ for attempt in 1 2; do
 
     # Stage 1: pre-read CVMFS modulefiles concurrently to hide network latency
     # for both Lmod spidering and `module -t avail` / jupyterlmod.
-    timeout "${TIMEOUT}" nice -n 10 bash -c '
+    timeout "${rem}" nice -n 10 bash -c '
         find -L "$@" -mindepth 2 -maxdepth 2 -type f -print0 2>/dev/null \
             | xargs -0 -r -P "'"${JOBS}"'" -n 32 cat >/dev/null 2>&1 || true
     ' _ "${DIRS[@]}" || true
 
-    # Stage 2: build the user spider cache strictly for the CVMFS view dirs.
-    : > "${cache_dir}/invalidated" 2>/dev/null || exit 0
-    if ! timeout "${TIMEOUT}" nice -n 10 bash -c '
+    rem="$(remaining_seconds)"
+    if [ "${rem}" -lt 1 ]; then
+        log "[WARN] Lmod cache warm-up budget (${TIMEOUT}s) exhausted during pre-read."
+        exit 0
+    fi
+
+    # Stage 2: build the CVMFS-only spider cache in an isolated staging HOME so
+    # a mid-build view change never leaves a stale live cache published.
+    cleanup_stage
+    stage_root="$(mktemp -d "${state_dir}/.stage.XXXXXX" 2>/dev/null || true)"
+    [ -n "${stage_root}" ] || exit 0
+    stage_cache="${stage_root}/.cache/lmod"
+    mkdir -p "${stage_cache}" 2>/dev/null || exit 0
+
+    if ! timeout "${rem}" nice -n 10 bash -c '
         set -u
         umask 077
+        export HOME="$3"
         # shellcheck source=/dev/null
         source "$1" >/dev/null 2>&1 || exit 1
         MODULEPATH="$2" LMOD_SHORT_TIME=0 module --quiet avail >/dev/null 2>&1
-    ' _ "${LMOD_INIT}" "${cvmfs_mp}"; then
+    ' _ "${LMOD_INIT}" "${cvmfs_mp}" "${stage_root}"; then
         log "[WARN] Lmod cache warm-up did not finish; module avail will run on demand."
         exit 0
     fi
 
-    if ! has_spider_cache; then
-        log "[WARN] Lmod did not emit a spider cache in ${cache_dir}."
+    staged_lua="$(find_spider_lua "${stage_cache}")"
+    if [ -z "${staged_lua}" ]; then
+        log "[WARN] Lmod did not emit a spider cache in staging."
         exit 0
     fi
 
     after_fp="$(compute_fingerprint)"
     if [ "${after_fp}" = "${want_fp}" ]; then
-        tmp_stamp="${stamp_file}.tmp.$$"
-        if printf '%s\n' "${after_fp}" > "${tmp_stamp}" && mv -f "${tmp_stamp}" "${stamp_file}"; then
-            elapsed=$(( $(date +%s) - start_ts ))
-            log "warmed CVMFS Lmod cache in ${elapsed}s (attempt ${attempt})."
-        else
-            rm -f "${tmp_stamp}"
+        lua_base="$(basename "${staged_lua}")"
+        published_lua="${cache_dir}/${lua_base}"
+        # Publish compiled bytecode (if present) first, then atomically replace
+        # the primary .lua cache file and clear any invalidated marker.
+        for f in "${stage_cache}"/spiderT.*.luac*; do
+            [ -f "${f}" ] || continue
+            mv -f "${f}" "${cache_dir}/$(basename "${f}")" 2>/dev/null || true
+        done
+        if mv -f "${staged_lua}" "${published_lua}" 2>/dev/null; then
+            rm -f "${cache_dir}/invalidated" 2>/dev/null || true
+            meta="$(spider_file_meta "${published_lua}")"
+            tmp_stamp="${stamp_file}.tmp.$$"
+            if printf '%s|%s\n' "${after_fp}" "${meta}" > "${tmp_stamp}" \
+                && mv -f "${tmp_stamp}" "${stamp_file}"; then
+                elapsed=$(( $(date +%s) - start_ts ))
+                log "warmed CVMFS Lmod cache in ${elapsed}s (attempt ${attempt})."
+            else
+                rm -f "${tmp_stamp}"
+            fi
         fi
         exit 0
     fi
     FORCE=1
 done
 
+# Both attempts saw the view change mid-build; never leave a stale cache active.
+if [ ! -L "${cache_dir}/invalidated" ]; then
+    : > "${cache_dir}/invalidated" 2>/dev/null || true
+fi
+log "[WARN] CVMFS module view kept changing during warm-up; deferred cache publication."
 exit 0

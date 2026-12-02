@@ -8,4 +8,9 @@ if ( ( $?loginsh || $?prompt ) && -x /opt/scidesktop/module-dirs ) then
     set _lmod_modulepath = "`/bin/sh -c '. /etc/profile.d/z01_lmod_modulepath.sh && printenv MODULEPATH'`"
     if ( "$_lmod_modulepath" != "" ) setenv MODULEPATH "$_lmod_modulepath"
     unset _lmod_modulepath
+    if ( ! $?LMOD_SHORT_TIME ) then
+        set _lmod_short_time = "`/bin/sh -c '. /etc/profile.d/z01_lmod_modulepath.sh && printenv LMOD_SHORT_TIME 2>/dev/null'`"
+        if ( "$_lmod_short_time" != "" ) setenv LMOD_SHORT_TIME "$_lmod_short_time"
+        unset _lmod_short_time
+    endif
 endif

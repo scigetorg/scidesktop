@@ -125,11 +125,15 @@ check "hooks: CVMFS config renderer and precedence" bash -c '
     set -euo pipefail
     dropin=/etc/cvmfs/default.d/60-scidesktop.conf
     local_cfg=/etc/cvmfs/default.local
+    backup_dir="$(mktemp -d)"
+    had_dropin=0
     had_local=0
-    [ -e "${local_cfg}" ] && had_local=1
+    if [ -e "${dropin}" ]; then cp -a "${dropin}" "${backup_dir}/dropin"; had_dropin=1; fi
+    if [ -e "${local_cfg}" ]; then cp -a "${local_cfg}" "${backup_dir}/local"; had_local=1; fi
     cleanup() {
-        rm -f "${dropin}"
-        [ "${had_local}" -eq 0 ] && rm -f "${local_cfg}" || true
+        if [ "${had_dropin}" -eq 1 ]; then mv -f "${backup_dir}/dropin" "${dropin}"; else rm -f "${dropin}"; fi
+        if [ "${had_local}" -eq 1 ]; then mv -f "${backup_dir}/local" "${local_cfg}"; else rm -f "${local_cfg}"; fi
+        rm -rf "${backup_dir}"
     }
     trap cleanup EXIT
     SCIDESKTOP_CVMFS_REPOSITORIES=example.invalid \
@@ -148,6 +152,8 @@ check "hooks: CVMFS config renderer and precedence" bash -c '
     grep -q "^CVMFS_PREFETCH_FILEBUNDLES=no " <<<"${cfg2}"
     grep -q "^CVMFS_BUNDLE_POOL_SIZE=12 " <<<"${cfg2}"
     grep -q "^CVMFS_TIMEOUT=5 " <<<"${cfg2}"
+    pool_err="$(CVMFS_BUNDLE_POOL_SIZE=999 /usr/local/bin/before-notebook.d/20-cvmfs --render-config - 2>&1 >/dev/null)"
+    grep -q "leaving client default" <<<"${pool_err}"
     if [ "${had_local}" -eq 0 ]; then
         printf "CVMFS_PREFETCH_FILEBUNDLES=yes\nCVMFS_TIMEOUT=30\n" > "${local_cfg}"
         cfg3="$(cvmfs_config showconfig example.invalid)"

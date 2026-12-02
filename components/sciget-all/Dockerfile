@@ -97,28 +97,39 @@ RUN [ "$(sciget catalog list | cut -f 1-3)" = "$(printf 'neuroimaging\t1\tsystem
     && rm -f "${work}/cache/sciget/catalogs/microscopy-${cat_hash}/apps.json" \
     && SCIGET_SYSTEM_CATALOGS="${work}/catalogs.json" NEURODESK_CVMFS_ROOT="${work}/cvmfs" XDG_CACHE_HOME="${work}/cache" XDG_CONFIG_HOME="${work}/cfg" /opt/scidesktop/cvmfs-domain-modules --sync \
     && ! test -e "${filtered}/cellpose" \
-    # Empty domain field, corrupt apps.json preservation, same-size replacement,
-    # and Lmod spider-cache invalidation on view changes.
+    # Empty domain field, zero-byte/corrupt apps.json preservation, valid `{}`
+    # pruning, same-size same-mtime replacement (both modules pre-created), and
+    # Lmod spider-cache invalidation on view changes.
     && direct_url="https://example.invalid/direct/apps.json" \
     && direct_hash="$(printf '%s\n%s' "${direct_url}" "" | sha256sum | cut -c1-12)" \
-    && mkdir -p "${work}/cache/sciget/catalogs/direct-${direct_hash}" "${work}/lmod-cache" \
+    && mkdir -p "${work}/cache/sciget/catalogs/direct-${direct_hash}" "${work}/lmod-cache" "${work}/cvmfs/containers/modules/bfni" \
+    && printf 'whatis("bfni")\n' > "${work}/cvmfs/containers/modules/bfni/26.0.lua" \
     && touch "${work}/lmod-cache/spiderT.x86_64_Linux.lua" \
     && printf '[{"name":"direct","url":"%s","domain":"","use":true,"dir":"%s/cvmfs/containers"}]\n' "${direct_url}" "${work}" > "${work}/direct-catalogs.json" \
-    && printf '{"afni":{"apps":{"afni 26.0":{"image":"afni_26.0"}}}}\n' > "${work}/cache/sciget/catalogs/direct-${direct_hash}/apps.json" \
+    && direct_apps="${work}/cache/sciget/catalogs/direct-${direct_hash}/apps.json" \
+    && printf '{"afni":{"apps":{"afni 26.0":{"image":"afni_26.0"}}}}\n' > "${direct_apps}" \
+    && touch -d '2026-01-01 00:00:00 UTC' "${direct_apps}" \
     && direct_dir="$(SCIGET_SYSTEM_CATALOGS="${work}/direct-catalogs.json" NEURODESK_CVMFS_ROOT="${work}/cvmfs" XDG_CACHE_HOME="${work}/cache" XDG_CONFIG_HOME="${work}/cfg" NEURODESKTOP_LMOD_USER_CACHE_DIR="${work}/lmod-cache" /etc/scidesktop/modulepath.d/60-neurodesk-cvmfs)" \
     && test -L "${direct_dir}/afni/26.0.lua" \
     && test -e "${work}/lmod-cache/invalidated" \
     && rm -f "${work}/lmod-cache/invalidated" \
-    && printf '{corrupt json' > "${work}/cache/sciget/catalogs/direct-${direct_hash}/apps.json" \
+    && : > "${direct_apps}" \
     && SCIGET_SYSTEM_CATALOGS="${work}/direct-catalogs.json" NEURODESK_CVMFS_ROOT="${work}/cvmfs" XDG_CACHE_HOME="${work}/cache" XDG_CONFIG_HOME="${work}/cfg" NEURODESKTOP_LMOD_USER_CACHE_DIR="${work}/lmod-cache" /opt/scidesktop/cvmfs-domain-modules --sync \
     && test -L "${direct_dir}/afni/26.0.lua" \
     && ! test -e "${work}/lmod-cache/invalidated" \
-    && printf '{"afni":{"apps":{"afni 26.0":{"image":"afni_26.0"}}}}\n' > "${work}/cache/sciget/catalogs/direct-${direct_hash}/apps.json" \
-    && mkdir -p "${work}/cvmfs/containers/modules/bfni" \
-    && printf 'whatis("bfni")\n' > "${work}/cvmfs/containers/modules/bfni/26.0.lua" \
-    && printf '{"bfni":{"apps":{"bfni 26.0":{"image":"bfni_26.0"}}}}\n' > "${work}/cache/sciget/catalogs/direct-${direct_hash}/apps.json" \
+    && printf '{corrupt json' > "${direct_apps}" \
+    && SCIGET_SYSTEM_CATALOGS="${work}/direct-catalogs.json" NEURODESK_CVMFS_ROOT="${work}/cvmfs" XDG_CACHE_HOME="${work}/cache" XDG_CONFIG_HOME="${work}/cfg" NEURODESKTOP_LMOD_USER_CACHE_DIR="${work}/lmod-cache" /opt/scidesktop/cvmfs-domain-modules --sync \
+    && test -L "${direct_dir}/afni/26.0.lua" \
+    && ! test -e "${work}/lmod-cache/invalidated" \
+    && printf '{"bfni":{"apps":{"bfni 26.0":{"image":"bfni_26.0"}}}}\n' > "${direct_apps}" \
+    && touch -d '2026-01-01 00:00:00 UTC' "${direct_apps}" \
     && SCIGET_SYSTEM_CATALOGS="${work}/direct-catalogs.json" NEURODESK_CVMFS_ROOT="${work}/cvmfs" XDG_CACHE_HOME="${work}/cache" XDG_CONFIG_HOME="${work}/cfg" NEURODESKTOP_LMOD_USER_CACHE_DIR="${work}/lmod-cache" /opt/scidesktop/cvmfs-domain-modules --ensure \
     && test -L "${direct_dir}/bfni/26.0.lua" \
     && ! test -e "${direct_dir}/afni" \
+    && test -e "${work}/lmod-cache/invalidated" \
+    && rm -f "${work}/lmod-cache/invalidated" \
+    && printf '{}\n' > "${direct_apps}" \
+    && SCIGET_SYSTEM_CATALOGS="${work}/direct-catalogs.json" NEURODESK_CVMFS_ROOT="${work}/cvmfs" XDG_CACHE_HOME="${work}/cache" XDG_CONFIG_HOME="${work}/cfg" NEURODESKTOP_LMOD_USER_CACHE_DIR="${work}/lmod-cache" /opt/scidesktop/cvmfs-domain-modules --ensure \
+    && ! test -e "${direct_dir}/bfni" \
     && test -e "${work}/lmod-cache/invalidated" \
     && rm -rf "${work}"

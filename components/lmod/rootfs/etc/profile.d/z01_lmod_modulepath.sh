@@ -5,11 +5,6 @@
 # Keep `module avail` focused on loadable modules; users can opt back in with
 # LMOD_AVAIL_EXTENSIONS=yes.
 export LMOD_AVAIL_EXTENSIONS="${LMOD_AVAIL_EXTENSIONS:-no}"
-# Prevent interactive `module avail` from writing a user spider cache over
-# local sciget or EESSI directories (which would hide newly installed tools for
-# 24 h). `/opt/scidesktop/warm-lmod-cache` builds a CVMFS-only spider cache
-# with LMOD_SHORT_TIME=0 so CVMFS stays cached while local/EESSI stay live.
-export LMOD_SHORT_TIME="${LMOD_SHORT_TIME:-86400}"
 if [ -x /opt/scidesktop/module-dirs ]; then
     _scidesktop_dirs=$(/opt/scidesktop/module-dirs)
     _scidesktop_ifs=$IFS
@@ -49,4 +44,20 @@ ${_scidesktop_cur}
     MODULEPATH="${_scidesktop_base}"
     export MODULEPATH
     unset _scidesktop_dirs _scidesktop_ifs _scidesktop_dir _scidesktop_base _scidesktop_existing _scidesktop_cur _scidesktop_noglob
+fi
+# When managed CVMFS Lmod cache warm-up is active for this session, prevent
+# interactive `module avail` from overwriting the CVMFS-only spider cache with
+# local sciget or EESSI directories (which would hide newly installed tools for
+# 24 h). Sessions without a CVMFS module view or with warm-up disabled keep
+# Lmod's default threshold.
+if [ -z "${LMOD_SHORT_TIME:-}" ] \
+    && [ "${SCIDESKTOP_CVMFS_MODE:-external}" != disabled ]; then
+    case "${SCIDESKTOP_LMOD_CACHE_WARMUP:-yes}" in
+        no | NO | No | 0 | false | FALSE | off | OFF) ;;
+        *)
+            case ":${MODULEPATH:-}:" in
+                *"/cvmfs-modules/"*) export LMOD_SHORT_TIME=86400 ;;
+            esac
+            ;;
+    esac
 fi
