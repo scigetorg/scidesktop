@@ -25,8 +25,11 @@
 #      first image that holds it; the images built FROM that one hold the
 #      same layer. SMOKE_ALL_COMPONENTS=1 tests every component the image
 #      holds instead.
-#      The pytest tests of steps 2 and 3 run in one python3 -m pytest, so they
-#      share one session (install test/requirements.txt first).
+#      The pytest tests of steps 2 and 3 run in one python3 -m pytest
+#      (install test/requirements.txt first), over SMOKE_WORKERS pytest-xdist
+#      workers, each test file in one worker: the tests in one worker share
+#      its session. SMOKE_WORKERS is 4 by default, and 0 (no workers, one
+#      session) when ai-ready runs beside, which takes the CPUs.
 #      When ai-ready is in the list, its tests run in a second python3 -m
 #      pytest beside the first by default (set SMOKE_PARALLEL_AI_READY=0 to
 #      run them in the first).
@@ -59,6 +62,8 @@ ai_ready_log=""
 cleanup() {
     trap '' INT TERM
     for pid in ${running} ${ai_ready_pid}; do
+        # Its pytest-xdist workers first: each removes its own containers.
+        pkill -TERM -P "${pid}" 2>/dev/null
         kill -TERM "${pid}" 2>/dev/null
     done
     for pid in ${running} ${ai_ready_pid}; do
@@ -115,7 +120,12 @@ done
 if [ "${#pytest_args[@]}" -gt 0 ]; then
     pytest_paths+=("${here}/../components")
 fi
-run python3 -m pytest "${pytest_paths[@]}" --ref "${ref}" "${pytest_args[@]}"
+workers="${SMOKE_WORKERS:-4}"
+if [ -z "${SMOKE_WORKERS:-}" ] && [ -n "${ai_ready_pid}" ]; then
+    workers=0
+fi
+run python3 -m pytest "${pytest_paths[@]}" --ref "${ref}" "${pytest_args[@]}" \
+    -n "${workers}" --dist loadfile
 if [ -x "${here}/../images/${image}/smoke.sh" ]; then
     run "${here}/../images/${image}/smoke.sh" "${ref}"
 fi

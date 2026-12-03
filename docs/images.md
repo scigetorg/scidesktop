@@ -251,13 +251,18 @@ The pytest tests of steps 2 and 3 run in one `python3 -m pytest`, except
 it runs in a second `python3 -m pytest` beside the first
 (`SMOKE_PARALLEL_AI_READY=0` runs it in the first). Both need
 `pip install --require-hashes -r test/requirements.txt` in the environment
-whose `python3` runs `test/image-smoke.sh`. To run some of them alone:
+whose `python3` runs `test/image-smoke.sh`. The first runs over four
+pytest-xdist workers, each test file in one worker (`SMOKE_WORKERS=<n>`
+sets the number, `0` runs them in one process). When the AI Ready test runs
+beside it, which takes the CPUs, it uses no workers unless `SMOKE_WORKERS`
+is set. To run some of them alone:
 
 ```bash
 python3 -m pytest test/core/test_common.py test/core/test_smoke.py --ref scidesktop
 ```
 
-They share one running session (the `session` fixture in `conftest.py`), and
+The tests in one worker share one running session (the `session` fixture in
+`conftest.py`), and
 a test that stops, restarts or starts the image differently gets a container
 of its own (`new_session`). The domain environment tests
 (`components/<domain>-env/tests/`) share a second session, `eessi_session`,
