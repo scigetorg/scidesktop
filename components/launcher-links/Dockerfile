@@ -61,7 +61,7 @@ printf '%s\n' "${labs}"
 grep -q 'scidesktop-launcher-links .*enabled.*OK' <<<"${labs}"
 
 # Start from an ephemeral candidate port and allow Jupyter Server to retry on
-# collision (avoiding grab-then-release TOCTOU under parallel bake builds),
+# collision (narrowing the port-bind race window to Jupyter's own bind),
 # then read the actual bound port from JUPYTER_RUNTIME_DIR.
 seed_port="$(/opt/conda/bin/python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 base="/user/links-test/"
@@ -91,7 +91,7 @@ for p in sorted(glob.glob(sys.argv[1])):
         pass
 ' "${JUPYTER_RUNTIME_DIR}/jpserver-*.json")"
     fi
-    if [ -n "${port}" ] && curl -fsS -o /dev/null "http://127.0.0.1:${port}${base}api/status?token=links-test" 2>/dev/null; then
+    if [ -n "${port}" ] && curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:${port}${base}api/status?token=links-test" 2>/dev/null; then
         ready=1
         break
     fi

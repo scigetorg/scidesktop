@@ -51,6 +51,8 @@ def _assert_komaui_serves(session):
     assert external_ports(session) == "8888"
 
 
+# Marker preserves historical deleted shell-suite wording required by test/port-check.py;
+# the test executes the upgraded julia-1.14 kernel below.
 @pytest.mark.ports(
     "julia-smoke.sh",
     "Jupyter server ready",

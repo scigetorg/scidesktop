@@ -855,13 +855,14 @@
       ]
     },
     {
-      "description": "Component julia: Julia 1.14 version in docker-bake.hcl. A version bump needs both JULIA_SHA256 variables updated.",
+      "description": "Component julia: Julia 1.14 version in docker-bake.hcl. A version bump needs both JULIA_SHA256 variables updated. Use strict semver so prereleases (e.g. 1.14.0-beta2) upgrade to later prereleases and 1.14.0 stable instead of comparing equal under semver-coerced.",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
       "matchDepNames": [
         "JuliaLang/julia"
       ],
+      "versioning": "semver",
       "groupName": "component julia",
       "addLabels": [
         "component:julia"
