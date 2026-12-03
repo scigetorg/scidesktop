@@ -55,7 +55,6 @@ def succeeds(s, script, what, **options):
 
 # --- On the shared session -------------------------------------------------
 
-@pytest.mark.ports("smoke.sh", "jupyterlmod finds Lmod", "jupyterlab-git finds git")
 def test_server_extensions_reach_what_they_wrap(session):
     """jupyterlmod finds Lmod (through the start-up hook's environment),
     jupyterlab-git finds git."""
@@ -65,7 +64,6 @@ def test_server_extensions_reach_what_they_wrap(session):
     assert re.search(r'"gitVersion": *"[0-9]', body), f"jupyterlab-git finds git (got: {body[:80]})"
 
 
-@pytest.mark.ports("smoke.sh", "module available", "sciget applications on login-shell data path")
 def test_login_shell_has_module_and_sciget_data(session):
     module = session.sh("type -t module")
     assert "function" in module.stdout, f"module available: {module.stdout}{module.stderr}"
@@ -73,7 +71,6 @@ def test_login_shell_has_module_and_sciget_data(session):
     assert "/opt/sciget" in data_dirs.split(":"), f"/opt/sciget not in XDG_DATA_DIRS={data_dirs}"
 
 
-@pytest.mark.ports("smoke.sh", "bash ${mode}: clean, module, ml, mamba and ll")
 @pytest.mark.parametrize("mode", ["-ic", "-lic"])
 def test_interactive_shell_is_clean(session, mode):
     """Interactive shells, login (JupyterLab terminal) and not (desktop
@@ -94,7 +91,6 @@ def flavour_version(s):
     return flavour, f"{flavour}-{version}" if version else flavour
 
 
-@pytest.mark.ports("smoke.sh", "prompt shows ${flavour}${version:+-${version}} without username/hostname (empty HOME)")
 def test_prompt_with_an_empty_home(session):
     """Even with an empty mounted home (no ~/.bashrc), interactive bash has
     `ll` and `<flavour>-<version>:\\w$ ` without username or pod hostname."""
@@ -116,7 +112,6 @@ OLD_HOME_PROMPT = r"""
 """
 
 
-@pytest.mark.ports("smoke.sh", "prompt overrides old stock Ubuntu .bashrc while preserving custom PS1")
 def test_prompt_with_an_old_bashrc(session):
     """An existing home with an older unmodified Ubuntu ~/.bashrc still gets the
     flavour-version prompt (a one-shot PROMPT_COMMAND); a custom PS1 stays."""
@@ -130,7 +125,6 @@ EOF""", env={"TERM": "dumb"}).stdout
     assert (stock, custom) == (f"{label}:\\w\\$ ", "my-prompt> ")
 
 
-@pytest.mark.ports("smoke.sh", "sciget settings from the system layer", "sciget settings valid JSON, startup scripts parse")
 def test_sciget_settings_and_startup_scripts(session):
     """sciget arrives configured from its system layer, with nothing copied
     into the home; which catalog an image has is its catalog component's to
@@ -149,7 +143,6 @@ for f in ("/usr/local/bin/start-notebook.py", "/usr/local/bin/start-singleuser.p
     assert run.returncode == 0, run.stderr
 
 
-@pytest.mark.ports("smoke.sh", "version manifest complete")
 def test_version_manifest_complete(session):
     """Every base component's manifest entry is present and readable by the user."""
     run = session.exec("python3", "-c", """
@@ -161,8 +154,6 @@ sys.exit(0 if need <= names else f"missing: {need - names}")""")
     assert run.returncode == 0, run.stderr
 
 
-@pytest.mark.ports("smoke.sh", "apptainer runs", '$(basename "${f}") vendored', "fakeroot present", "apptainer setuid off by default",
-                   "APPTAINER_HOME set for the Jupyter server")
 def test_apptainer_and_its_fallbacks(session):
     """Apptainer, and the pieces unprivileged builds fall back to (proot,
     mksquashfs, fakeroot). Apptainer ships with setuid off and uses user
@@ -179,7 +170,6 @@ def test_apptainer_and_its_fallbacks(session):
     assert f"APPTAINER_HOME=/home/{NB_USER}" in environ.splitlines()
 
 
-@pytest.mark.ports("smoke.sh", "containers-unavailable warning where user namespaces are denied")
 def test_containers_unavailable_warning_where_userns_denied(session):
     """Where the notebook user cannot even create a user namespace, the
     warning must be there; the check against Apptainer itself is below."""
@@ -188,12 +178,10 @@ def test_containers_unavailable_warning_where_userns_denied(session):
     assert session.exec("test", "-e", WARNING).returncode == 0, f"no {WARNING} where user namespaces are denied"
 
 
-@pytest.mark.ports("smoke.sh", "cvmfs present")
 def test_cvmfs_present(session):
     succeeds(session, "cvmfs2 --version", "cvmfs present")
 
 
-@pytest.mark.ports("smoke.sh", "no neurodesk payload outside a neurodesk-* component")
 def test_no_neurodesk_payload(session):
     """An image that copies a neurodesk-* component holds that component's
     /opt/neurodesk-* folder, which rule I1 accounts for; nothing else of the
@@ -275,7 +263,6 @@ def session_back(s, selkies_py):
     return "yes"
 
 
-@pytest.mark.ports("smoke.sh", "desktop route serves", "only 8888 listens externally")
 def test_desktop_route_serves_and_stays_on_loopback(desktop_container):
     """The route spawns Selkies, so it is slow the first time; Selkies must
     stay on loopback."""
@@ -283,8 +270,6 @@ def test_desktop_route_serves_and_stays_on_loopback(desktop_container):
     assert external_ports(desktop_container) == "8888"
 
 
-@pytest.mark.ports("smoke.sh", "${proc} running", "pulseaudio socket up", "audio output present",
-                   "pointer size set (not scaled to the virtual screen)")
 def test_desktop_session_is_up(desktop):
     for proc in ("Xvfb", "icewm-session", "icewm", "xsettingsd", "pipewire", "wireplumber", "pipewire-pulse"):
         assert desktop.exec("pgrep", "-x", proc).returncode == 0, f"{proc} running"
@@ -295,7 +280,6 @@ def test_desktop_session_is_up(desktop):
     assert re.search(r"^Xcursor.size:\s*24$", resources, re.M), resources
 
 
-@pytest.mark.ports("smoke.sh", "IceWM's taskbar follows the desktop DPI")
 def test_taskbar_follows_dpi(desktop, selkies_py):
     """A 2x browser: Selkies sets Xft.dpi 192, and IceWM's taskbar grows with
     it (read from the work area IceWM leaves beside it), then shrinks back."""
@@ -383,7 +367,6 @@ sys.exit(0 if expected and 'Terminal' in expected and not blank else 1)
 """
 
 
-@pytest.mark.ports("smoke.sh", "IceWM toolbar icons (including Terminal) render visibly")
 def test_toolbar_icons_render(desktop, selkies_py):
     """Every IceWM toolbar launcher (Terminal and Files among them) has an
     icon file and draws pixels that differ from the empty taskbar."""
@@ -490,7 +473,6 @@ for _ in range(50):
 """
 
 
-@pytest.mark.ports("smoke.sh", "clicking Terminal toolbar button opens bash with working ml load")
 def test_terminal_button_opens_bash_with_ml(desktop, selkies_py):
     """Clicking the Terminal taskbar button opens xfce4-terminal with an
     interactive bash where `ml` loads a module without CVMFS."""
@@ -504,7 +486,6 @@ def test_terminal_button_opens_bash_with_ml(desktop, selkies_py):
         desktop.sh(f"rm -rf {mod_dir}", login=False)
 
 
-@pytest.mark.ports("smoke.sh", "framebuffer readable", "encoders import", "no encoder errors logged")
 def test_framebuffer_and_encoders(desktop, selkies_py):
     """The framebuffer reads even when Selkies cannot encode it, so the
     encoders must import too. Encoder errors only appear once a client asks
@@ -541,12 +522,10 @@ needs_apptainer_pull = pytest.mark.skipif((os.environ.get("SMOKE_APPTAINER") or 
 
 
 @needs_apptainer_pull
-@pytest.mark.ports("smoke.sh", "containers-unavailable warning matches Apptainer (${c##*:} security, runs: ${runs})")
 def test_containers_warning_matches_apptainer_under_default_security(desktop_container):
     warning_matches_apptainer(desktop_container, "default")
 
 
-@pytest.mark.ports("smoke.sh", "desktop returns after a container restart")
 def test_desktop_returns_after_a_container_restart(desktop, selkies_py):
     """A restart kills the session without cleanup and leaves its X socket behind."""
     docker("restart", desktop.name)
@@ -556,7 +535,6 @@ def test_desktop_returns_after_a_container_restart(desktop, selkies_py):
     assert (code, back) == ("200", "yes"), f"HTTP {code}, session back: {back}"
 
 
-@pytest.mark.ports("smoke.sh", "desktop returns after its X server dies")
 def test_desktop_returns_after_its_x_server_dies(desktop, selkies_py):
     """When the X server dies in a running container (an out-of-memory kill,
     say), the session ends and Selkies' launcher starts a new one; the route
@@ -574,8 +552,6 @@ def test_desktop_returns_after_its_x_server_dies(desktop, selkies_py):
 
 # --- Containers started differently ----------------------------------------
 
-@pytest.mark.ports("smoke.sh", "cvmfs ${mode} mode survives startup", "cvmfs disabled mode is silent",
-                   "cvmfs external mode logs its decision", "cvmfs internal mode logs its prerequisite")
 @pytest.mark.parametrize("mode", ["disabled", "external", "internal"])
 def test_cvmfs_mode_reaches_the_command(ref, mode):
     """Every CVMFS mode lets start.sh reach its command and reports the
@@ -652,9 +628,6 @@ def hub_spawn(ref):
         shutil.rmtree(home, ignore_errors=True)
 
 
-@pytest.mark.ports("smoke.sh", "singleuser server serves under its Hub prefix", "singleuser sends unauthenticated users to the Hub",
-                   "singleuser keeps jupyter-server-proxy enabled without mutating shared page_config.json",
-                   "singleuser starts Slurm queue idle under Hub spawn")
 def test_jupyterhub_spawn(hub_spawn):
     s, home = hub_spawn
     for _ in range(120):
@@ -708,7 +681,6 @@ def desktop_app_log(s):
     return "\n".join([line for line in s.logs().splitlines() if re.search(r"desktop-app|\[desktop\]", line)][-5:])
 
 
-@pytest.mark.ports("smoke.sh", "app tile registered from sciget's applications folder")
 def test_app_tile_registered(tile):
     """A desktop entry in sciget's applications folder becomes a JupyterLab
     launcher tile."""
@@ -716,7 +688,6 @@ def test_app_tile_registered(tile):
     assert '"app-smoke-terminal"' in servers, servers[:400]
 
 
-@pytest.mark.ports("smoke.sh", "app tile starts its application maximised")
 def test_app_tile_starts_its_application_maximised(tile):
     """The tile starts the application maximised on the desktop
     (desktop_app.py), starting the desktop first."""
@@ -725,7 +696,6 @@ def test_app_tile_starts_its_application_maximised(tile):
     assert code == "200" and maximised(tile) >= 1, f"HTTP {code}\n{desktop_app_log(tile)}"
 
 
-@pytest.mark.ports("smoke.sh", "app tile starts its application after a container restart")
 def test_app_tile_after_a_container_restart(tile):
     """After a restart the tile, not the desktop route, is the first to find
     the stale session."""
@@ -742,8 +712,6 @@ def test_app_tile_after_a_container_restart(tile):
 
 
 @needs_apptainer_pull
-@pytest.mark.ports("smoke.sh", "apptainer runs a container as the user (user namespaces)",
-                   "containers-unavailable warning matches Apptainer (${c##*:} security, runs: ${runs})")
 def test_apptainer_runs_a_container_as_the_user(new_session):
     """The way the Kubernetes deployment runs pods: not privileged, no
     /dev/fuse, AppArmor and seccomp relaxed (the cluster's `notebook`
@@ -758,7 +726,6 @@ def test_apptainer_runs_a_container_as_the_user(new_session):
 
 
 @pytest.mark.skipif(os.environ.get("SMOKE_BUILD", "0") != "1", reason="SMOKE_BUILD=1 builds a container")
-@pytest.mark.ports("smoke.sh", "apptainer builds and runs a container")
 def test_apptainer_builds_a_container(ref):
     """Building needs user namespaces, which Docker denies to unprivileged
     containers on most hosts: root in a privileged container, as

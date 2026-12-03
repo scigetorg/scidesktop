@@ -91,28 +91,17 @@ def offline(ref):
 
 
 @pytest.mark.parametrize("line", [
-    pytest.param("list_openpipelines=ok", id="list_openpipelines", marks=pytest.mark.ports(
-        "viash-hub-smoke.sh", "viash-catalog lists openpipelines")),
-    pytest.param("list_biobox=ok", id="list_biobox", marks=pytest.mark.ports(
-        "viash-hub-smoke.sh", "viash-catalog filters genomics domain (biobox)")),
-    pytest.param("info=ok", id="info", marks=pytest.mark.ports(
-        "viash-hub-smoke.sh", "viash-catalog info shows openpipelines metadata")),
-    pytest.param("run_cmd=ok", id="run_cmd", marks=pytest.mark.ports(
-        "viash-hub-smoke.sh", "viash-catalog run-cmd emits Apptainer+Slurm Nextflow command")),
-    pytest.param("arch_guard=ok", id="arch_guard", marks=pytest.mark.ports(
-        "viash-hub-smoke.sh", "viash-catalog rejects unsupported arch by default and warns on override")),
-    pytest.param("json=ok", id="json", marks=pytest.mark.ports(
-        "viash-hub-smoke.sh", "viash-catalog json emits valid v1 catalog with architectures")),
-    pytest.param("symlink_guard=ok", id="symlink_guard", marks=pytest.mark.ports(
-        "viash-hub-smoke.sh", "viash-catalog init --force refuses symlink overwrite")),
-    pytest.param("init_bridge=ok", id="init_bridge", marks=pytest.mark.ports(
-        "viash-hub-smoke.sh", "viash-catalog init --image exports exact container directive in Nextflow main.nf")),
-    pytest.param("viash_test=ok", id="viash_test", marks=pytest.mark.ports(
-        "viash-hub-smoke.sh", "viash test runs scaffolded component offline")),
-    pytest.param("viash_run=ok", id="viash_run", marks=pytest.mark.ports(
-        "viash-hub-smoke.sh", "viash run executes scaffolded component offline")),
-    pytest.param("viash_nextflow=ok", id="viash_nextflow", marks=pytest.mark.ports(
-        "viash-hub-smoke.sh", "viash build -> nextflow run executes offline with scidesktop.config")),
+    pytest.param("list_openpipelines=ok", id="list_openpipelines"),
+    pytest.param("list_biobox=ok", id="list_biobox"),
+    pytest.param("info=ok", id="info"),
+    pytest.param("run_cmd=ok", id="run_cmd"),
+    pytest.param("arch_guard=ok", id="arch_guard"),
+    pytest.param("json=ok", id="json"),
+    pytest.param("symlink_guard=ok", id="symlink_guard"),
+    pytest.param("init_bridge=ok", id="init_bridge"),
+    pytest.param("viash_test=ok", id="viash_test"),
+    pytest.param("viash_run=ok", id="viash_run"),
+    pytest.param("viash_nextflow=ok", id="viash_nextflow"),
 ])
 def test_viash_catalog_offline(offline, line):
     lines, out = offline

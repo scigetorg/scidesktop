@@ -43,7 +43,6 @@ def run(s, script):
     return terminal_run(s, script)[1]
 
 
-@pytest.mark.ports("scigethelpers-cli-smoke.sh", "scigethelpers --help lists the commands")
 def test_help_lists_the_commands(terminal):
     out = run(terminal, "scigethelpers --help")
     for line in ("usage: scigethelpers <command>", "  cite ", "  kernel ", "  uv ", "  agent preflight "):
@@ -51,36 +50,28 @@ def test_help_lists_the_commands(terminal):
 
 
 @pytest.mark.parametrize("command, expected", [
-    pytest.param("scigethelpers check slurm", "[PASS] slurm  partitions: scidesktop*", id="slurm",
-                 marks=pytest.mark.ports("scigethelpers-cli-smoke.sh",
-                                         "scigethelpers check slurm finds the session's queue")),
-    pytest.param("scigethelpers check gpu", "[SKIP] gpu    no NVIDIA GPU visible in this container", id="gpu",
-                 marks=pytest.mark.ports("scigethelpers-cli-smoke.sh", "scigethelpers check gpu skips without a GPU")),
+    pytest.param("scigethelpers check slurm", "[PASS] slurm  partitions: scidesktop*", id="slurm"),
+    pytest.param("scigethelpers check gpu", "[SKIP] gpu    no NVIDIA GPU visible in this container", id="gpu"),
     pytest.param("scigethelpers kernel list",
-                 "No container kernels registered. Add one with: scigethelpers kernel add <module>", id="kernel-list",
-                 marks=pytest.mark.ports("scigethelpers-cli-smoke.sh", "scigethelpers kernel list answers")),
+                 "No container kernels registered. Add one with: scigethelpers kernel add <module>", id="kernel-list"),
     pytest.param("scigethelpers uv list", "No uv kernels registered. Create one with: scigethelpers uv init <dir>",
-                 id="uv-list", marks=pytest.mark.ports("scigethelpers-cli-smoke.sh", "scigethelpers uv list answers")),
+                 id="uv-list"),
 ])
 def test_command_answers(terminal, command, expected):
     assert run(terminal, command) == expected
 
 
-@pytest.mark.ports("scigethelpers-cli-smoke.sh", "scigethelpers check t3 skips before T3 Code is started")
 def test_check_t3_skips_before_t3_starts(terminal):
     code, out = terminal_run(terminal, "scigethelpers check t3")
     assert code == 0 and any(line.startswith("[SKIP] t3 ") for line in out.splitlines()), f"exit {code}:\n{out}"
 
 
-@pytest.mark.ports("scigethelpers-cli-smoke.sh",
-                   "scigethelpers info shows the components and the container's 2 CPUs and 2 GiB")
 def test_info_shows_components_and_limits(terminal):
     info = run(terminal, "scigethelpers info")
     for line in (r"^Image: .*scigethelpers-cli.*slurm", r"^CPUs: +2$", r"^Memory: +2\.0 GiB$"):
         assert re.search(line, info, re.M), f"no line matching {line!r}:\n{info}"
 
 
-@pytest.mark.ports("scigethelpers-cli-smoke.sh", "scigethelpers agent preflight --json reports Lmod and Slurm capacity")
 def test_agent_preflight_reports_lmod_and_slurm(terminal):
     out = run(terminal, "scigethelpers agent preflight --json")
     report = json.loads(out)
@@ -98,7 +89,6 @@ SCIGETHELPERS_CITE_CATALOGUE_URL=file:///tmp/apps.json scigethelpers cite >/dev/
 """
 
 
-@pytest.mark.ports("scigethelpers-cli-smoke.sh", "a loaded module is recorded and scigethelpers cite writes its citation")
 def test_loaded_module_is_cited(new_session):
     """In a session of its own, since it writes a module, the usage record
     and CITATIONS.md in the home. The catalogue is a local file: no network."""
@@ -106,8 +96,6 @@ def test_loaded_module_is_cited(new_session):
     assert out.splitlines() == ["package=/opt/scigethelpers-cli/lmod", "smoketool/1.2", "1"], out
 
 
-@pytest.mark.ports("scigethelpers-cli-smoke.sh",
-                   "scigethelpers uv init, kernel execution, move+offline rebuild, and remove passed")
 def test_uv_kernel_lifecycle(terminal):
     """uv_lifecycle.py, with Jupyter's Python, in a temporary folder it removes."""
     result = terminal.exec("/opt/conda/bin/python", "-", user=NB_USER, input=UV_LIFECYCLE.read_text())

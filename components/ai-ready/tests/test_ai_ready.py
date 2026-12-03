@@ -158,15 +158,6 @@ def service_dies(s):
         raise AssertionError("the session does not end when a service dies\n" + "\n".join([state, *said]))
 
 
-@pytest.mark.ports("ai-ready-smoke.sh",
-                   "only 8888 listens externally",
-                   "generated credentials are private to the user",
-                   "PostgreSQL shut down cleanly when the container stopped",
-                   "PostgreSQL shut down cleanly when the notebook server exited on its own",
-                   "services return after the notebook server's own shutdown",
-                   "PostgreSQL needed no recovery after the notebook server's own shutdown",
-                   "services return after the container was killed",
-                   "the session ends when a service dies")
 def test_ai_ready_session(ai_ready):
     """In order: the first session, a restart on the same home, the notebook
     server's own shutdown, a kill, and a service that dies. A failure shows

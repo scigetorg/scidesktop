@@ -15,7 +15,6 @@ viewer is checked here.
 import re
 from pathlib import Path
 
-import pytest
 from harness.session import TOKEN
 
 VIEWER_CHECK = Path(__file__).resolve().parent.parent / "viewer-check.py"
@@ -25,7 +24,6 @@ class ViewerChecks:
     component = None    # the component, as viewer-check.py names it
     extension = None    # the JupyterLab extension it ships
 
-    @pytest.mark.ports("viewer-smoke.sh", "JupyterLab lists the viewer's extension as enabled")
     def test_extension_is_enabled(self, viewer_session):
         """Under the system labextensions folder, as `jupyter labextension list` shows it."""
         run = viewer_session.sh("jupyter labextension list 2>&1")

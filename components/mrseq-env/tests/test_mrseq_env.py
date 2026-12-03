@@ -97,11 +97,6 @@ def mrseq_session(ref):
             s.remove()
 
 
-@pytest.mark.ports(
-    "mrseq-env-smoke.sh",
-    "Jupyter server ready",
-    "mrseq kernel passes end-to-end Pulseq, MRzero, BART, SigPy, FINUFFT, DIPY, ED_MRI & NiiVue checks",
-)
 def test_mrseq_kernel(mrseq_session):
     out, base = run_kernels(
         mrseq_session,
@@ -113,10 +108,6 @@ def test_mrseq_kernel(mrseq_session):
     assert base.startswith("/opt/conda/"), base
 
 
-@pytest.mark.ports(
-    "mrseq-env-smoke.sh",
-    "CLI tools (git-lfs, edmri-optimise, edmri-apply, mrseq-python) work in login shells",
-)
 def test_mrseq_clis_in_login_shell(mrseq_session):
     run = mrseq_session.sh(CLIS)
     assert run.returncode == 0, (run.stdout + run.stderr)[-2000:]
