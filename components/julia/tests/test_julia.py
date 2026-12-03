@@ -1,5 +1,5 @@
 """Julia (components/julia) in a dedicated session (Slurm disabled, no memory
-cap, disposable home): the julia-1.13 kernel running Pkg.activate("/opt/julia/env")
+cap, disposable home): the julia-1.14 kernel running Pkg.activate("/opt/julia/env")
 and a KomaMRI Bloch simulation, and the on-demand KomaUI jupyter-server-proxy
 launcher tile under a nested JupyterHub-like base URL.
 """
@@ -57,7 +57,7 @@ def _assert_komaui_serves(session):
     "julia-1.13 kernel runs Pkg.activate('/opt/julia/env') and KomaMRI Bloch simulation",
 )
 def test_julia_kernel(julia_session):
-    (out,) = run_kernels(julia_session, ("julia-1.13", KERNEL_CODE), ws_timeout=300)
+    (out,) = run_kernels(julia_session, ("julia-1.14", KERNEL_CODE), ws_timeout=300)
     assert "JULIA_KOMAMRI_OK" in out, out
 
 

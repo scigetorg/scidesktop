@@ -855,7 +855,7 @@
       ]
     },
     {
-      "description": "Component julia: Julia 1.13 version in docker-bake.hcl. A version bump needs both JULIA_SHA256 variables updated.",
+      "description": "Component julia: Julia 1.14 version in docker-bake.hcl. A version bump needs both JULIA_SHA256 variables updated.",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
@@ -868,7 +868,7 @@
       ]
     },
     {
-      "description": "Component julia: Manifest.toml is locked to Julia 1.13; require approval for minor or major Julia bumps.",
+      "description": "Component julia: Manifest.toml is locked to Julia 1.14; require approval for minor or major Julia bumps.",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
