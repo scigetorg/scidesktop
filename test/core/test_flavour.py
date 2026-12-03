@@ -8,11 +8,9 @@ route, loopback isolation or the manifest; test_common.py checks the server,
 the shared folders and image hygiene. The desktop route starts the desktop,
 so it has a container of its own; the rest reads the shared session.
 """
-import pytest
 from harness.probes import external_ports, http
 
 
-@pytest.mark.ports("flavour-smoke.sh", "desktop route serves", "only 8888 listens externally")
 def test_desktop_route_serves_and_stays_on_loopback(new_session):
     """The route opens first, so services it starts on demand (Selkies, the
     desktop session's helpers) are also held to loopback."""
@@ -22,7 +20,6 @@ def test_desktop_route_serves_and_stays_on_loopback(new_session):
     assert external_ports(s) == "8888"
 
 
-@pytest.mark.ports("flavour-smoke.sh", "version manifest complete")
 def test_version_manifest_complete(session):
     run = session.exec("python3", "-c", """
 import glob, json, sys

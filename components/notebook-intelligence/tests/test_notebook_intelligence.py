@@ -41,19 +41,16 @@ def get(url, path, token=TOKEN):
         return 0, ""
 
 
-@pytest.mark.ports("notebook-intelligence-smoke.sh", "JupyterLab page loads @plmbr/notebook-intelligence")
 def test_jupyterlab_page_loads_the_extension(nbi):
     code, page = get(nbi[1], "/lab")
     assert code == 200 and '"name": "@plmbr/notebook-intelligence"' in page, f"HTTP {code}: {page[-500:]}"
 
 
-@pytest.mark.ports("notebook-intelligence-smoke.sh", "@plmbr/notebook-intelligence labextension enabled OK")
 def test_labextension_is_enabled(nbi):
     run = nbi[0].sh("jupyter labextension list 2>&1")
     assert re.search("@plmbr/notebook-intelligence .*enabled.*OK", run.stdout), run.stdout
 
 
-@pytest.mark.ports("notebook-intelligence-smoke.sh", "/notebook-intelligence/capabilities returns valid JSON")
 def test_capabilities_are_valid_json(nbi):
     code, body = get(nbi[1], "/notebook-intelligence/capabilities")
     try:
@@ -63,7 +60,6 @@ def test_capabilities_are_valid_json(nbi):
     assert code == 200 and isinstance(capabilities, dict) and capabilities, f"HTTP {code}: {body[:120]}"
 
 
-@pytest.mark.ports("notebook-intelligence-smoke.sh", "vendored claude_agent_sdk/_bundled binary removed")
 def test_vendored_claude_binary_is_removed(nbi):
     bundled = "/opt/notebook-intelligence/lib/claude_agent_sdk/_bundled"
     assert nbi[0].exec("test", "-e", bundled, user=None).returncode != 0, f"{bundled} still present"

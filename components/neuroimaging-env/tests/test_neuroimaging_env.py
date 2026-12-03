@@ -6,7 +6,6 @@ stack, ipyniivue and a local DataLad create/save/get roundtrip using the
 shared git-annex. The default python3 kernel stays on /opt/conda, and the
 domain's EESSI desktop launcher tile (app-eessi-r-bioconductor) registers.
 """
-import pytest
 from harness.envs import run_kernels, servers_info, terminal_launchers_without_disable_server
 from harness.session import TOKEN
 
@@ -76,13 +75,11 @@ print("NEURO_OK", img.shape, type(nv).__name__)
 """
 
 
-@pytest.mark.ports("neuroimaging-env-smoke.sh", "neuroimaging CLIs (nf-core, nipoppy, bosh, nipypecli, osf) available on PATH")
 def test_neuroimaging_clis_on_path(eessi_session):
     run = eessi_session.sh(CLIS)
     assert run.returncode == 0, (run.stdout + run.stderr)[-2000:]
 
 
-@pytest.mark.ports("neuroimaging-env-smoke.sh", "neuroimaging kernel, DataLad roundtrip, and patched ipyniivue asset passed")
 def test_neuroimaging_kernel(eessi_session):
     """git's global config goes to a file in the kernel's own folder, so the
     session's home is left as it was."""
@@ -93,11 +90,9 @@ def test_neuroimaging_kernel(eessi_session):
     assert base.startswith("/opt/conda/"), base
 
 
-@pytest.mark.ports("neuroimaging-env-smoke.sh", "JupyterLab launcher registers app-eessi-r-bioconductor when EESSI is mounted")
 def test_eessi_launcher_registers(eessi_session):
     assert '"app-eessi-r-bioconductor"' in servers_info(eessi_session)
 
 
-@pytest.mark.ports("neuroimaging-env-smoke.sh", "all xfce4-terminal EESSI desktop launchers pass --disable-server")
 def test_eessi_terminal_launchers_disable_server(eessi_session):
     assert terminal_launchers_without_disable_server(eessi_session) == ""

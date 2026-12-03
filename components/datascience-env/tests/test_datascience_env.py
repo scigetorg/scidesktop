@@ -5,7 +5,6 @@ engine), scikit-learn, XGBoost, LightGBM, statsmodels, SHAP, Optuna, Plotly,
 Altair and JupySQL. The default python3 kernel stays on /opt/conda, and the
 domain's EESSI desktop launcher tile (app-eessi-r-cran) registers.
 """
-import pytest
 from harness.envs import run_kernels, servers_info, terminal_launchers_without_disable_server
 
 KERNEL_CODE = """
@@ -43,18 +42,15 @@ print("DS_OK", total, pl.__version__, duckdb.__version__)
 """
 
 
-@pytest.mark.ports("datascience-env-smoke.sh", "datascience kernel (Polars, DuckDB, Parquet, XGBoost, LightGBM, SHAP, Optuna) passed")
 def test_datascience_kernel(eessi_session):
     out, base = run_kernels(eessi_session, ("datascience", KERNEL_CODE), ("python3", "import sys; print(sys.executable)"))
     assert "DS_OK 20.0" in out, out
     assert base.startswith("/opt/conda/"), base
 
 
-@pytest.mark.ports("datascience-env-smoke.sh", "JupyterLab launcher registers app-eessi-r-cran when EESSI is mounted")
 def test_eessi_launcher_registers(eessi_session):
     assert '"app-eessi-r-cran"' in servers_info(eessi_session)
 
 
-@pytest.mark.ports("datascience-env-smoke.sh", "all xfce4-terminal EESSI desktop launchers pass --disable-server")
 def test_eessi_terminal_launchers_disable_server(eessi_session):
     assert terminal_launchers_without_disable_server(eessi_session) == ""

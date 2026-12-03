@@ -51,17 +51,11 @@ def _assert_komaui_serves(session):
     assert external_ports(session) == "8888"
 
 
-@pytest.mark.ports(
-    "julia-smoke.sh",
-    "Jupyter server ready",
-    "julia-1.13 kernel runs Pkg.activate('/opt/julia/env') and KomaMRI Bloch simulation",
-)
 def test_julia_kernel(julia_session):
     (out,) = run_kernels(julia_session, ("julia-1.13", KERNEL_CODE), ws_timeout=300)
     assert "JULIA_KOMAMRI_OK" in out, out
 
 
-@pytest.mark.ports("julia-smoke.sh", "JupyterLab launcher registers KomaUI proxy on port 9384")
 def test_komaui_launcher_starts_and_serves(julia_session):
     assert '"komaui"' in servers_info(julia_session)
     _assert_komaui_serves(julia_session)

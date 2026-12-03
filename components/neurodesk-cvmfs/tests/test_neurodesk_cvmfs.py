@@ -31,8 +31,6 @@ DIAGNOSE = f"""
 """
 
 
-@pytest.mark.ports("neurodesk-cvmfs-smoke.sh", "internal mode would mount ${REPOSITORY}",
-                   "the client has the repository's mirrors and key", "the default mode mounts nothing")
 def test_repository_is_configured_and_not_mounted(session):
     repositories, config, log = default_mode(session, REPOSITORY)
     assert REPOSITORY in repositories.split(","), f"SCIDESKTOP_CVMFS_REPOSITORIES={repositories}"
@@ -76,14 +74,12 @@ def niimath(synced):
     return module
 
 
-@pytest.mark.ports("neurodesk-cvmfs-smoke.sh", "${REPOSITORY} mounts in internal mode")
 def test_mounts_in_internal_mode(neurodesk):
     """The fixture checked the mount, and diagnosed a failed one."""
     found = mounted(neurodesk, REPOSITORY)
     assert found is True, found
 
 
-@pytest.mark.ports("neurodesk-cvmfs-smoke.sh", "a terminal lists ${modules} Neurodesk modules")
 def test_a_terminal_lists_the_modules(synced):
     """A login shell of the notebook user (a JupyterLab terminal) lists only the
     neuroimaging CVMFS modules by <tool>/<version>, excluding other domains."""
@@ -94,20 +90,17 @@ def test_a_terminal_lists_the_modules(synced):
     assert not foreign, f"non-neuroimaging CVMFS modules leaked into Lmod: {foreign[:5]}"
 
 
-@pytest.mark.ports("neurodesk-cvmfs-smoke.sh", "the Jupyter server's Lmod panel has the Neurodesk module folders")
 def test_lmod_panel_has_the_module_folders(synced):
     _, paths = http(synced, "/module/paths", user=None)
     assert re.search(r"cvmfs-modules/[^/]+/neuroimaging-", paths) \
         and f"/cvmfs/{REPOSITORY}/neurodesk-modules/" not in paths, paths[:1000]
 
 
-@pytest.mark.ports("neurodesk-cvmfs-smoke.sh", "module load ${module} puts niimath on PATH")
 def test_module_load_puts_the_tool_on_path(neurodesk, niimath):
     tool = neurodesk.sh(f"{{ module load {niimath} && command -v niimath; }} 2>&1").stdout.strip()
     assert re.fullmatch(rf"/cvmfs/{re.escape(REPOSITORY)}/containers/.*/niimath", tool), tool
 
 
-@pytest.mark.ports("neurodesk-cvmfs-smoke.sh", "niimath runs from its container: $(grep -m 1 -o 'niimath version v[0-9.]*' <<<\"${ran}\")")
 def test_the_tool_runs_from_its_container(neurodesk, niimath):
     run = neurodesk.sh(f"{{ module load {niimath} && timeout 600 niimath; }} 2>&1 | head -n 3", timeout=700)
     assert "niimath version" in run.stdout, run.stdout

@@ -44,13 +44,6 @@ def opened_t3_code_page(s):
     return page
 
 
-@pytest.mark.ports("t3-connect-smoke.sh",
-                   "looking at T3 Connect starts nothing",
-                   "T3 Code's page has a button to this session's T3 Connect page",
-                   "T3 has its relay client, and no link",
-                   "T3 Code opens no tunnel while Connect is off",
-                   "only 8888 listens beyond loopback",
-                   "no pairing token or device code is in the container log")
 def test_t3_connect_session(connect):
     """In order: the page and API, which start nothing; then T3 Code opened,
     with a button to the page, its relay client and no tunnel; then only 8888

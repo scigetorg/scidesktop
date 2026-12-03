@@ -17,7 +17,6 @@ only when a browser connects. The files code-server reads are checked here.
 """
 from pathlib import Path
 
-import pytest
 from harness.probes import http
 
 EXTENSIONS_CHECK = Path(__file__).resolve().parent.parent / "vscode-extensions-check.py"
@@ -32,8 +31,6 @@ class VSCodeExtensionChecks:
         run = vscode_session.exec("/opt/conda/bin/python", "-", self.component, input=EXTENSIONS_CHECK.read_text())
         assert run.returncode == 0, run.stdout + run.stderr
 
-    @pytest.mark.ports("vscode-extensions-smoke.sh", "the VS Code tile opens the editor",
-                       "code-server runs on the system extensions folder", "no extension is copied into the home")
     def test_tile_runs_code_server_on_the_system_extensions(self, vscode_session):
         code, body = http(vscode_session, "/vscode/", "-L", timeout=90)
         assert code == "200", f"HTTP {code}: {body[-500:]}"

@@ -60,24 +60,19 @@ class CatalogChecks:
     offered = None      # a tool of that catalog
     other = None        # a tool of another catalog, which must not be offered
 
-    @pytest.mark.ports("sciget-catalog-check.sh", "the ${CATALOG} catalog, and no other, comes from the system layer")
     def test_only_the_catalog_from_the_system_layer(self, session):
         """Nothing is copied into the home."""
         listed = "\n".join("\t".join(line.split("\t")[:3]) for line in as_user(session, "sciget catalog list").split("\n"))
         assert listed == f"{self.catalog}\t1\tsystem", f"got: {listed}"
         assert session.sh("[ ! -e ~/.config/sciget/catalogs.json ]").returncode == 0, "~/.config/sciget/catalogs.json exists"
 
-    @pytest.mark.ports("sciget-catalog-check.sh", "the catalog is downloaded at start")
     def test_catalog_is_downloaded_at_start(self, session):
         assert downloaded(session, self.catalog), "see ~/.cache/sciget/refresh.log"
 
-    @pytest.mark.ports("sciget-catalog-check.sh", "sciget offers ${OFFERED} ($(cut -f 1 <<<\"${found}\"))")
     def test_offers_a_tool_of_the_catalog(self, session):
         assert downloaded(session, self.catalog), "see ~/.cache/sciget/refresh.log"
         assert offered(session, self.offered, self.catalog), f"sciget offers no {self.offered} from {self.catalog}"
 
-    @pytest.mark.ports("sciget-catalog-check.sh", "sciget offers no ${OTHER} and nothing outside ${CATALOG}",
-                       "sciget offers nothing outside ${CATALOG}")
     def test_offers_nothing_outside_the_catalog(self, session):
         assert downloaded(session, self.catalog), "see ~/.cache/sciget/refresh.log"
         run = session.exec("bash", "-lc", "sciget find")
@@ -99,7 +94,6 @@ class CatalogChecks:
             session.out(UNDO_SMOKETOOL.format(catalog=self.catalog, name=name))
 
     @pytest.mark.parametrize("mode", ["-lc", "-ic"])
-    @pytest.mark.ports("sciget-catalog-check.sh", "sciget modules on the path (bash ${mode})")
     def test_sciget_modules_on_the_path(self, session, smoketool, mode):
         """New login shells (JupyterLab terminals) and other interactive shells
         (desktop terminals)."""
@@ -108,7 +102,6 @@ class CatalogChecks:
         assert any(line.startswith(f"{smoketool}/1.0") for line in listed.splitlines()), \
             f"no {smoketool}/1.0 from bash {mode}: {listed[-2000:]}"
 
-    @pytest.mark.ports("sciget-catalog-check.sh", "sciget modules on the Jupyter server's path")
     def test_sciget_modules_on_the_jupyter_servers_path(self, session):
         """The Lmod panel lists the folders the server started with."""
         paths = http(session, "/module/paths")[1]
@@ -154,8 +147,6 @@ class CatalogChecks:
                 s.remove()
             shutil.rmtree(mock, ignore_errors=True)
 
-    @pytest.mark.ports("sciget-catalog-check.sh",
-                       "Jupyter Lmod shows ${CATALOG} CVMFS module (${sample_tool}/${sample_ver}) and excludes afni")
     def test_jupyter_lmod_shows_only_the_catalogs_cvmfs_modules(self, cvmfs):
         """Every domain catalog (including neuroimaging in neurodesktop) avoids
         the unfiltered neurodesk-modules tree; Lmod sees only the catalog's own
@@ -167,7 +158,6 @@ class CatalogChecks:
         modules = http(s, "/module/modules", user=None)[1]
         assert f'"{spec}"' in modules and f'"{excluded}/' not in modules, f"got: {modules[:200]}"
 
-    @pytest.mark.ports("sciget-catalog-check.sh", "symlinked ${CATALOG} CVMFS module (${sample_tool}/${sample_ver}) loads via Lmod")
     def test_symlinked_cvmfs_module_loads(self, cvmfs):
         s, spec, _ = cvmfs
         run = s.sh(f"module load '{spec}' && [ \"${{SCIDESKTOP_CVMFS_MOD_LOADED:-}}\" = 1 ]")
