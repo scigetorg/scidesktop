@@ -16,7 +16,7 @@ RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/ch
     check-lock /src/environment.yml /src/linux-*.lock \
     && check-lock /src/requirements.in /src/requirements.lock
 COPY --from=micromamba /usr/local/bin/micromamba /usr/local/bin/micromamba
-COPY linux-*.lock requirements.lock patch-selkies-web.py /tmp/
+COPY linux-*.lock requirements.lock patch-selkies-web.py mac-clipboard-shim.js /tmp/
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
     --mount=type=bind,from=components,source=trim-python-env,target=/usr/local/bin/trim-python-env \
     micromamba create --yes --root-prefix /tmp/mamba-root --prefix /opt/selkies \
@@ -26,7 +26,7 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && /opt/selkies/bin/python /tmp/patch-selkies-web.py \
     && /opt/selkies/bin/python -m pip uninstall --yes pip \
     && install -d -m 0755 /out/manifest \
-    && /opt/selkies/bin/python -c 'import hashlib, json, importlib.metadata as m; d = {p: m.version(p) for p in ("selkies", "pixelflux", "pcmflux")}; d["web_patch_sha256"] = hashlib.sha256(open("/tmp/patch-selkies-web.py", "rb").read()).hexdigest(); json.dump(d, open("/out/manifest/selkies.json", "w"))' \
+    && /opt/selkies/bin/python -c 'import hashlib, json, importlib.metadata as m; d = {p: m.version(p) for p in ("selkies", "pixelflux", "pcmflux")}; d["web_patch_sha256"] = hashlib.sha256(open("/tmp/patch-selkies-web.py", "rb").read()).hexdigest(); d["mac_clipboard_shim_sha256"] = hashlib.sha256(open("/tmp/mac-clipboard-shim.js", "rb").read()).hexdigest(); json.dump(d, open("/out/manifest/selkies.json", "w"))' \
     && test -x /opt/selkies/bin/selkies \
     && test -f "$(/opt/selkies/bin/python -c 'import selkies, os; print(os.path.dirname(selkies.__file__))')/selkies_web/index.html" \
     && trim-python-env /opt/selkies \
@@ -50,9 +50,9 @@ COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 
 FROM os AS test
 COPY --from=component / /
-RUN /opt/selkies/bin/python -c 'import pathlib, selkies, pixelflux, pcmflux; js = (pathlib.Path(selkies.__file__).parent / "selkies_web/selkies-core.js").read_text(); assert "__scidesktopCapDensity" in js; print("selkies", selkies.__file__)' \
+RUN /opt/selkies/bin/python -c 'import pathlib, selkies, pixelflux, pcmflux; root = pathlib.Path(selkies.__file__).parent; js = (root / "selkies_web/selkies-core.js").read_text(); html = (root / "selkies_web/index.html").read_text(); ih = (root / "input_handler.py").read_text(); assert "__scidesktopCapDensity" in js; assert "__scidesktopMacClipboard" in js; assert "mac-clipboard-shim.js" in html; assert (root / "selkies_web/mac-clipboard-shim.js").is_file(); assert "def offer_primary(" in ih; print("selkies", selkies.__file__)' \
     && /opt/selkies/bin/selkies --help >/dev/null \
-    && ldd /opt/selkies/lib/python3*/site-packages/pixelflux/*.so 2>/dev/null | grep 'not found' && exit 1 || true
+    && ! (ldd /opt/selkies/lib/python3*/site-packages/pixelflux/*.so 2>/dev/null | grep -q 'not found')
 RUN /opt/selkies/bin/python - <<'PY'
 import os, shutil, tempfile, types
 tmp = tempfile.mkdtemp()
