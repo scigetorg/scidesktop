@@ -14,7 +14,8 @@ mkdir -p "${HOME}"
 
 # 1. CLI help works without a site or connection and reports sciget-jobs cleanly,
 #    and the shipped Apptainer binary supports `--no-mount`.
-apptainer exec --help | grep -q -- '--no-mount'
+apptainer_help="$(apptainer exec --help)"
+grep -q -- '--no-mount' <<<"${apptainer_help}"
 help_out="$(sciget-jobs --help)"
 grep -q '^usage: sciget-jobs ' <<<"${help_out}"
 grep -q 'connect HOST' <<<"${help_out}"

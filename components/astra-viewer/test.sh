@@ -18,8 +18,8 @@ mkdir -p "${HOME}" "${JUPYTER_RUNTIME_DIR}"
 "${python}" -c 'import runpy, sys; sys.path.append("/opt/astra-viewer/lib"); sys.argv = ["pip", "check"]; runpy.run_module("pip", run_name="__main__")'
 labs="$("${python}" -m jupyter labextension list 2>&1)"
 printf '%s\n' "${labs}"
-grep -A 40 '^/usr/local/share/jupyter/labextensions' <<<"${labs}" \
-    | grep -q 'scidesktop-astra-viewer.*enabled.*OK' \
+local_labs="$(grep -A 40 '^/usr/local/share/jupyter/labextensions' <<<"${labs}")"
+grep -q 'scidesktop-astra-viewer.*enabled.*OK' <<<"${local_labs}" \
     || { echo "scidesktop-astra-viewer labextension not OK" >&2; exit 1; }
 
 cfg="$("${python}" -m jupyter server --show-config 2>/dev/null)"
