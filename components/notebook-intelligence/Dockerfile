@@ -1,9 +1,11 @@
 # syntax=docker/dockerfile:1
 # Notebook Intelligence for JupyterLab (GPL-3.0) at /opt/notebook-intelligence:
 # AI coding assistant and inline completions inside JupyterLab. Installed outside
-# /opt/conda from its unmodified upstream PyPI release with only the delta
-# packages not already provided by jupyter-env; the server extension registers
-# via /etc/scidesktop/jupyter_server_config.d and the prebuilt labextension is
+# /opt/conda from the upstream PyPI release with only the delta packages not
+# already provided by jupyter-env and one anchored build-time patch
+# (patch_nbi_claude.py) gating ClaudeCodeClient's startup connect on
+# claude_settings.enabled; the server extension registers via
+# /etc/scidesktop/jupyter_server_config.d and the prebuilt labextension is
 # symlinked under /usr/local/share/jupyter/labextensions.
 # Included in scidesktop (docs/images.md).
 
@@ -19,11 +21,15 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
 RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
     --mount=type=bind,source=.,target=/src \
     check-lock /src/requirements.in /src/requirements.lock
-COPY requirements.lock /tmp/
+COPY requirements.lock patch_nbi_claude.py /tmp/
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     /opt/conda/bin/python -m pip install \
         --no-cache-dir --no-deps --require-hashes --no-compile \
         --target /out/opt/notebook-intelligence/lib -r /tmp/requirements.lock \
+    # Gate ClaudeCodeClient.__init__()'s background handshake on enabled mode so
+    # idle sessions do not spawn a ~165 MiB `claude` CLI subprocess on boot.
+    && /opt/conda/bin/python /tmp/patch_nbi_claude.py \
+        /out/opt/notebook-intelligence/lib/notebook_intelligence/claude.py \
     # claude-agent-sdk (MIT) vendors a ~260 MB Claude Code CLI binary; remove it
     # so Notebook Intelligence uses /usr/local/bin/claude from coding-agents.
     # test -d fails loudly if the SDK relocates its bundle.
@@ -36,18 +42,25 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && rm -rf /out/opt/notebook-intelligence/lib/share/jupyter/labextensions/@plmbr/notebook-intelligence \
     && rm -rf /out/opt/notebook-intelligence/lib/bin \
     && find /out/opt/notebook-intelligence -type d -name __pycache__ -prune -exec rm -rf {} + \
-    # Notebook Intelligence is GPL-3.0; place its licence text and upstream
-    # corresponding-source directions next to the installed package.
+    # Notebook Intelligence is GPL-3.0; place its licence text, modification
+    # notice (GPL-3.0 s.5(a)), patch script, and upstream corresponding-source
+    # directions next to the installed package.
     && nbi_ver="$(PYTHONPATH=/out/opt/notebook-intelligence/lib /opt/conda/bin/python -c 'import importlib.metadata as m; print(m.version("notebook-intelligence"))')" \
     && install -d -m 0755 /out/opt/notebook-intelligence/licenses \
     && install -m 0644 "/out/opt/notebook-intelligence/lib/notebook_intelligence-${nbi_ver}.dist-info/licenses/LICENSE" \
         /out/opt/notebook-intelligence/licenses/LICENSE \
+    && install -m 0644 /tmp/patch_nbi_claude.py \
+        /out/opt/notebook-intelligence/licenses/patch_nbi_claude.py \
     && grep -q "GNU GENERAL PUBLIC LICENSE" /out/opt/notebook-intelligence/licenses/LICENSE \
     && grep -q "Version 3" /out/opt/notebook-intelligence/licenses/LICENSE \
     && printf '%s\n' \
-        "notebook-intelligence ${nbi_ver}, GPL-3.0, unmodified, as published at" \
-        "https://pypi.org/project/notebook-intelligence/${nbi_ver}/ by its upstream." \
-        "Corresponding source for this version:" \
+        "notebook-intelligence ${nbi_ver}, GPL-3.0, modified (2026-12-04):" \
+        "notebook_intelligence/claude.py is patched by patch_nbi_claude.py (included" \
+        "in this directory and at" \
+        "https://github.com/scigetorg/scidesktop/tree/main/components/notebook-intelligence)" \
+        "to gate ClaudeCodeClient.__init__()'s background CLI connect on" \
+        "claude_settings.enabled." \
+        "Upstream corresponding source for this version:" \
         "https://github.com/plmbr/notebook-intelligence/tree/v${nbi_ver}" \
         > /out/opt/notebook-intelligence/licenses/SOURCE \
     # JupyterLab discovers the federated extension here without a second copy.

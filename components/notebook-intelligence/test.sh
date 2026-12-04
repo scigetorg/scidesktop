@@ -11,7 +11,38 @@ command -v claude >/dev/null
 python -c 'import runpy, sys; sys.path.append("/opt/notebook-intelligence/lib"); sys.argv = ["pip", "check"]; runpy.run_module("pip", run_name="__main__")'
 grep -q 'GNU GENERAL PUBLIC LICENSE' /opt/notebook-intelligence/licenses/LICENSE
 grep -q 'Version 3' /opt/notebook-intelligence/licenses/LICENSE
+grep -q 'modified' /opt/notebook-intelligence/licenses/SOURCE
 grep -q 'https://github.com/plmbr/notebook-intelligence/tree/v' /opt/notebook-intelligence/licenses/SOURCE
+test -r /opt/notebook-intelligence/licenses/patch_nbi_claude.py
+grep -q 'scidesktop-nbi-claude-lazy-connect' /opt/notebook-intelligence/lib/notebook_intelligence/claude.py
+python - <<'PY'
+import sys
+from types import SimpleNamespace
+
+sys.path.append("/opt/notebook-intelligence/lib")
+from notebook_intelligence.claude import ClaudeCodeClient
+
+calls = []
+orig = ClaudeCodeClient.connect_in_background
+ClaudeCodeClient.connect_in_background = lambda self: calls.append(1)
+try:
+    for cfg in ({}, {"enabled": False}):
+        host = SimpleNamespace(
+            websocket_connector=None,
+            nbi_config=SimpleNamespace(claude_settings=cfg),
+        )
+        ClaudeCodeClient(host, None)
+    assert calls == [], f"expected no connect when disabled, got {calls}"
+
+    enabled_host = SimpleNamespace(
+        websocket_connector=None,
+        nbi_config=SimpleNamespace(claude_settings={"enabled": True}),
+    )
+    ClaudeCodeClient(enabled_host, None)
+    assert calls == [1], f"expected one connect when enabled, got {calls}"
+finally:
+    ClaudeCodeClient.connect_in_background = orig
+PY
 labs=$(jupyter labextension list 2>&1)
 grep -q '@plmbr/notebook-intelligence .*enabled.*OK' <<<"${labs}"
 cfg=$(jupyter server --show-config 2>/dev/null)
@@ -55,6 +86,25 @@ with tempfile.TemporaryDirectory() as home, tempfile.TemporaryFile(mode="w+") as
         else:
             log.seek(0)
             raise RuntimeError(f"timed out waiting for {url}\n--- server log ---\n{log.read()}")
+
+        # Outside the readiness loop so a regression fails immediately with the
+        # child-process details rather than being masked as an HTTP timeout.
+        time.sleep(1.0)
+        claude_children = []
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                stat_fields = open(f"/proc/{entry}/stat").read().rsplit(")", 1)[1].split()
+                if int(stat_fields[1]) != proc.pid:
+                    continue
+                argv = open(f"/proc/{entry}/cmdline", "rb").read().split(b"\0")
+                exe = os.path.basename(argv[0].decode("utf-8", "replace")) if argv else ""
+                if exe == "claude":
+                    claude_children.append(" ".join(a.decode("utf-8", "replace") for a in argv if a))
+            except OSError:
+                continue
+        assert not claude_children, f"unexpected idle claude child: {claude_children}"
     finally:
         proc.terminate()
         try:
