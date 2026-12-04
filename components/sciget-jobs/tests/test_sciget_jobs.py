@@ -37,6 +37,9 @@ SMOKE_SCRIPT = textwrap.dedent("""\
     assert verify_script.stat().st_uid == 0
     assert verify_script.stat().st_mode & 0o022 == 0
 
+    apptainer_help = subprocess.run(["apptainer", "exec", "--help"], capture_output=True, text=True, check=True)
+    assert "--no-mount" in apptainer_help.stdout
+
     sys.path.insert(0, "/opt/sciget-jobs")
     from sciget_jobs import client, core, data
 
@@ -84,7 +87,9 @@ while args[index].startswith("--"):
     if args[index] == "--bind":
         source, target, _ = args[index + 1].split(":")
         binds[target] = source
-    index += 2 if args[index] in ("--bind", "--pwd") else 1
+    elif args[index] == "--no-mount":
+        assert args[index + 1] == "hostfs", args[index:index + 2]
+    index += 2 if args[index] in ("--bind", "--pwd", "--no-mount") else 1
 command = [binds["/inputs"] + a[7:] if a.startswith("/inputs") else
            binds["/outputs"] + a[8:] if a.startswith("/outputs") else a
            for a in args[index + 1:]]

@@ -26,8 +26,9 @@ RUN chmod 0755 /rootfs/usr/local/bin/sciget-jobs /rootfs/opt/sciget-jobs/verify_
 FROM scratch AS component
 COPY --from=rootfs /rootfs/ /
 
-# On the OS layer with DataLad, git-annex, and jupyter-env's Python + pytest.
+# On the OS layer with Apptainer, DataLad, git-annex, and jupyter-env's Python + pytest.
 FROM os AS test
+COPY --from=apptainer / /
 COPY --from=datalad / /
 COPY --from=component / /
 COPY --chmod=0755 test.sh /tmp/test.sh

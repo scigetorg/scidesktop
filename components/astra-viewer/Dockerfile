@@ -53,7 +53,8 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
         --no-cache-dir --no-deps --require-hashes --no-compile \
         --target /out/opt/astra-viewer/lib -r /tmp/requirements.lock \
     && rm -rf /out/opt/astra-viewer/lib/bin \
-    && cp -r /src/neurodesk_astra_view /out/opt/astra-viewer/lib/neurodesk_astra_view \
+    && install -d -m 0755 /out/opt/astra-viewer/pkg \
+    && cp -r /src/neurodesk_astra_view /out/opt/astra-viewer/pkg/neurodesk_astra_view \
     && install -m 0644 /src/LICENSE /out/opt/astra-viewer/LICENSE \
     && labext=/out/opt/astra-viewer/lib/share/jupyter/labextensions/scidesktop-astra-viewer \
     && install -d -m 0755 "$(dirname "${labext}")" \
@@ -64,11 +65,13 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
         /out/usr/local/share/jupyter/labextensions/scidesktop-astra-viewer \
     && chmod -R a+rX,go-w /out/opt/astra-viewer /out/opt/scidesktop /out/usr \
     # Make `from neurodesk_astra_view import AstraView` importable from the base
-    # /opt/conda Python kernel while matching jupyter-env's exact directory metadata.
+    # /opt/conda Python kernel while keeping the 17 delta deps off global sys.path
+    # until `neurodesk_astra_view` is actually imported, and match jupyter-env's
+    # exact directory metadata.
     && site="$(/opt/conda/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
     && install -d -m 0755 /out/opt \
     && install -d -m 02775 "/out${site}" \
-    && printf '/opt/astra-viewer/lib\n' > "/out${site}/astra-viewer.pth" \
+    && printf '/opt/astra-viewer/pkg\n' > "/out${site}/astra-viewer.pth" \
     && chown -R "${NB_UID}:${NB_GID}" /out/opt/conda \
     && chmod -R u=rwX,g=rwX,o=rX /out/opt/conda \
     && find /out/opt/conda -type d -exec chmod g+s {} + \
@@ -101,7 +104,7 @@ USER ${NB_UID}
 # Verify the .pth hook before /opt/conda is bind-mounted over during test.sh.
 RUN pth="$(find /opt/conda -maxdepth 4 -name 'astra-viewer.pth' -print -quit)" \
     && test -n "${pth}" \
-    && [ "$(cat "${pth}")" = "/opt/astra-viewer/lib" ]
+    && [ "$(cat "${pth}")" = "/opt/astra-viewer/pkg" ]
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=jupyter-env,source=/etc/jupyter,target=/etc/jupyter \
     --mount=type=bind,from=jupyter-env,source=/usr/local/etc/jupyter,target=/usr/local/etc/jupyter \

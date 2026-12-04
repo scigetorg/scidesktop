@@ -94,10 +94,12 @@ if args == ["--version"]:
 pathlib.Path({str(tmp_path / 'container.env')!r}).write_text(json.dumps(dict(os.environ)))
 binds, index = {{}}, 1
 while args[index].startswith("--"):
-    if args[index] in ("--bind", "--pwd"):
+    if args[index] in ("--bind", "--pwd", "--no-mount"):
         if args[index] == "--bind":
             source, target, _ = args[index + 1].split(":")
             binds[target] = source
+        elif args[index] == "--no-mount":
+            assert args[index + 1] == "hostfs", args[index:index + 2]
         index += 2
     else:
         index += 1
@@ -634,6 +636,14 @@ def test_image_packages_cli_without_site_templates():
     assert helper.stat().st_uid == 0
     assert helper.stat().st_mode & 0o022 == 0
     assert not (PACKAGE / "profiles").exists()
+
+
+def test_container_command_disables_hostfs_mounts(jobs):
+    _, _, remote, _ = jobs
+    cmd = remote.container_command("apptainer", "/img.sif", "/in", "/out", ["sh", "-c", "true"])
+    assert "--containall" in cmd and "--cleanenv" in cmd and "--no-home" in cmd
+    idx = cmd.index("--no-mount")
+    assert cmd[idx + 1] == "hostfs", cmd
 
 
 def test_help_describes_public_commands_and_hides_private_entry_points():

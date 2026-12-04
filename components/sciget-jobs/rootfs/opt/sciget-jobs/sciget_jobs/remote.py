@@ -282,6 +282,7 @@ def logs(value):
 
 def container_command(runtime, image, inputs, outputs, argv, readonly=False):
     return [runtime, "exec", "--containall", "--cleanenv", "--no-home",
+            "--no-mount", "hostfs",
             "--bind", f"{inputs}:/inputs:ro", "--bind", f"{outputs}:/outputs:{'ro' if readonly else 'rw'}",
             "--pwd", "/outputs", str(image), *argv]
 

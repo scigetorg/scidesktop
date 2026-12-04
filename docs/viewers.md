@@ -1,7 +1,9 @@
 # Viewers: ASTRA, FreeBrowse, Neuroglancer and NiiVue in JupyterLab
 
 File and provenance viewers are standalone components in `components/` built
-outside `/opt/conda`:
+in their own `/opt/<component>` folders outside `/opt/conda` (with
+`astra-viewer` adding a `.pth` pointer so notebooks on `/opt/conda` can import
+`neurodesk_astra_view`):
 
 | Component | Included in | What it is | Opens |
 | --- | --- | --- | --- |

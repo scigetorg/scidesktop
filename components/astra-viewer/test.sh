@@ -57,6 +57,15 @@ outputs:
     recipe:
       command: "echo ok > {output}"
       resources: {cpus: 1, memory: "1Gi"}
+  - id: score
+    label: "Metric score"
+    type: metric
+    format: json
+    inputs: [raw_data]
+    decisions: [threshold]
+    recipe:
+      command: "echo NaN > {output}"
+      resources: {cpus: 1, memory: "1Gi"}
 YAML
 printf 'hello\n' > "${HOME}/demo/input.txt"
 cat > "${HOME}/demo/universes/low.yaml" <<'YAML'
@@ -67,10 +76,15 @@ decisions:
 YAML
 cp -r "${HOME}/demo/." "${work}/outside/"
 ln -s "${work}/outside" "${HOME}/escape"
+# Confined run directory holding a symlink to an outside manifest (must be rejected).
+mkdir -p "${HOME}/escaped-run"
+printf '{"runtime":"slurm","outputs":[]}\n' > "${work}/outside/secret-manifest.json"
+ln -s "${work}/outside/secret-manifest.json" "${HOME}/escaped-run/run-manifest.json"
 
 # 3. Direct Python API checks: AstraView, build_graph, asset parity, and
 #    run-evidence list parity between labextension/lib/index.js and manifest.py.
-PYTHONPATH=/opt/astra-viewer/lib "${python}" - "${HOME}/demo" /tmp/astra-labextension-index.js <<'PY'
+PYTHONPATH=/opt/astra-viewer/pkg "${python}" - "${HOME}/demo" "${HOME}/escaped-run" /tmp/astra-labextension-index.js <<'PY'
+import inspect
 import json
 import re
 import sys
@@ -80,7 +94,8 @@ from neurodesk_astra_view import AstraView, build_graph, manifest, serverext
 import neurodesk_astra_view.widget as widget_module
 
 demo = Path(sys.argv[1])
-index_js = Path(sys.argv[2]).read_text(encoding="utf-8")
+escaped_run = Path(sys.argv[2])
+index_js = Path(sys.argv[3]).read_text(encoding="utf-8")
 
 # Self-contained SVG renderer with no network loader or vendored Cytoscape.
 assert "createElementNS" in widget_module.AstraView._esm
@@ -95,12 +110,19 @@ assert assets["esm"][1] == widget_module.AstraView._esm
 assert assets["css"][1] == widget_module.AstraView._css
 
 # Run-evidence filenames stay synchronized between JS file-browser discovery and manifest.py.
-import inspect
 m = re.search(r"ASTRA_RUN_EVIDENCE_NAMES\s*=\s*\[(.*?)\]", index_js, re.S)
 assert m, "ASTRA_RUN_EVIDENCE_NAMES not found in labextension/lib/index.js"
 js_names = re.findall(r'"([^"]+)"', m.group(1))
 py_names = re.findall(r'directory\s*/\s*"([^"]+)"', inspect.getsource(manifest._directory_run_file))
 assert py_names and js_names == py_names, (js_names, py_names)
+
+# Escaping symlink inside a run directory is refused by manifest.load_run.
+try:
+    manifest.load_run(escaped_run, project_root=demo, universe_id="low")
+except manifest.RunManifestError as err:
+    assert "escapes" in str(err), err
+else:
+    raise AssertionError("load_run accepted escaping run-manifest.json symlink")
 
 # Spec-only build_graph and AstraView modes.
 spec = demo / "astra.yaml"
@@ -113,24 +135,35 @@ for mode in ("flow", "decisions", "evidence"):
     assert w.mode == mode
     assert w.graph["errors"] == []
 
-# Adding run evidence upgrades trust to executed-unverified and creates an artifact node.
+# Adding run evidence (including a non-finite NaN metric) upgrades trust and stays strict JSON.
 artifact = demo / "results" / "summary.txt"
 artifact.parent.mkdir(parents=True, exist_ok=True)
 artifact.write_text("ok\n", encoding="utf-8")
+metric_file = demo / "results" / "score.json"
+metric_file.write_text('{"value": NaN, "units": "au"}\n', encoding="utf-8")
 run_manifest = demo / "run-manifest.json"
 run_manifest.write_text(json.dumps({
     "runtime": "slurm",
-    "outputs": [{
-        "output_id": "summary",
-        "universe_id": "low",
-        "status": "ok",
-        "artifact": "results/summary.txt",
-    }],
+    "outputs": [
+        {
+            "output_id": "summary",
+            "universe_id": "low",
+            "status": "ok",
+            "artifact": "results/summary.txt",
+        },
+        {
+            "output_id": "score",
+            "universe_id": "low",
+            "status": "ok",
+            "artifact": "results/score.json",
+        },
+    ],
 }), encoding="utf-8")
 ran = build_graph(spec, universe, run_manifest)
 assert ran["errors"] == [], ran["errors"]
 assert ran["trust"]["level"] == "executed-unverified", ran["trust"]
 assert any(n["kind"] == "artifact" for n in ran["nodes"]), ran["nodes"]
+json.dumps(ran, allow_nan=False)
 PY
 
 # 4. Real JupyterLab server under a nested base_url.
@@ -172,7 +205,7 @@ if [ "${ready}" -ne 1 ]; then
     exit 1
 fi
 
-PYTHONPATH=/opt/astra-viewer/lib "${python}" - "http://127.0.0.1:${port}${base}" "${token}" <<'PY'
+PYTHONPATH=/opt/astra-viewer/pkg "${python}" - "http://127.0.0.1:${port}${base}" "${token}" <<'PY'
 import json
 import re
 import sys
@@ -227,20 +260,30 @@ assert st == 200 and "text/css" in headers.get("Content-Type", ""), (st, headers
 assert headers.get("Cache-Control") == "no-cache", headers
 assert css.decode("utf-8") == widget_module.AstraView._css
 
-# Authenticated graph endpoint returns valid graph + run evidence.
+# Authenticated graph endpoint returns strict RFC 8259 JSON (no bare NaN/Infinity).
+def reject_nonfinite(token_str):
+    raise ValueError(f"nonstandard JSON constant: {token_str}")
+
 st, _, raw = fetch("neurodesk-astra-view/graph?spec=demo/astra.yaml&universe=demo/universes/low.yaml&run=demo/run-manifest.json")
 assert st == 200, st
-graph = json.loads(raw)
+graph = json.loads(raw, parse_constant=reject_nonfinite)
 assert graph["errors"] == [], graph["errors"]
 assert graph["trust"]["level"] == "executed-unverified", graph["trust"]
+score_nodes = [
+    n for n in graph["nodes"]
+    if n.get("kind") == "artifact" and ((n.get("artifact") or {}).get("preview") or {}).get("kind") == "metric"
+]
+assert score_nodes and score_nodes[0]["artifact"]["preview"]["value"] == "NaN", graph["nodes"]
 
-# Confinement: traversal, absolute paths, and symlink escapes return 404.
+# Confinement: traversal, absolute paths, symlink escapes, and confined run
+# directories containing out-of-root evidence symlinks all return 404.
 for bad in (
     "neurodesk-astra-view/graph?spec=../outside/astra.yaml",
     "neurodesk-astra-view/graph?spec=/etc/passwd",
     "neurodesk-astra-view/graph?spec=escape/astra.yaml",
     "neurodesk-astra-view/graph?spec=demo/astra.yaml&universe=escape/universes/low.yaml",
     "neurodesk-astra-view/graph?spec=demo/astra.yaml&run=../outside/run-manifest.json",
+    "neurodesk-astra-view/graph?spec=demo/astra.yaml&run=escaped-run",
 ):
     st, _, _ = fetch(bad)
     assert st == 404, (bad, st)

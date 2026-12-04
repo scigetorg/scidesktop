@@ -8,6 +8,7 @@ import textwrap
 from harness.session import TOKEN
 
 CHECK_SCRIPT = textwrap.dedent("""\
+    import importlib.util
     import json
     import re
     import sys
@@ -15,7 +16,11 @@ CHECK_SCRIPT = textwrap.dedent("""\
     from urllib.error import HTTPError
     from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-    # 1. Notebook API works directly on /opt/conda/bin/python with no PYTHONPATH.
+    # 1. Delta deps stay off global sys.path until neurodesk_astra_view is imported.
+    assert "/opt/astra-viewer/lib" not in sys.path, sys.path
+    assert importlib.util.find_spec("rdflib") is None
+
+    # Notebook API works directly on /opt/conda/bin/python with no PYTHONPATH.
     from neurodesk_astra_view import AstraView, build_graph
     import neurodesk_astra_view.widget as widget_module
 

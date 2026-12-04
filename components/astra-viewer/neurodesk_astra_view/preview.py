@@ -6,6 +6,7 @@ import base64
 import csv
 import hashlib
 import json
+import math
 import mimetypes
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,21 @@ def _base(path: Path, root: Path) -> dict[str, Any]:
     }
 
 
+def _json_safe(value: Any) -> Any:
+    """Replace non-finite floats (NaN, ±Infinity) so JSON stays RFC 8259 compliant."""
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
+        return value
+    if isinstance(value, list):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    return value
+
+
 def _metric(path: Path, units: str | None) -> dict[str, Any]:
     try:
         text = path.read_text(encoding="utf-8").strip()
@@ -66,15 +82,17 @@ def _metric(path: Path, units: str | None) -> dict[str, Any]:
         parsed = json.loads(text)
     except json.JSONDecodeError:
         try:
-            value = float(text)
+            numeric = float(text)
         except ValueError:
             value = text
+        else:
+            value = numeric if math.isfinite(numeric) else _json_safe(numeric)
     else:
         if isinstance(parsed, dict):
-            value = parsed.get("value", parsed)
+            value = _json_safe(parsed.get("value", parsed))
             units = units or parsed.get("units") or parsed.get("unit")
         else:
-            value = parsed
+            value = _json_safe(parsed)
     return {"kind": "metric", "value": value, "units": units}
 
 

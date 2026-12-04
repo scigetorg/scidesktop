@@ -945,6 +945,7 @@ target "sciget-jobs" {
   contexts = {
     jupyter-env = "target:jupyter-env"
     datalad     = "target:datalad"
+    apptainer   = "target:apptainer"
     scripts     = "scripts"
   }
 }

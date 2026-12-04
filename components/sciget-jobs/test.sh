@@ -12,7 +12,9 @@ trap 'rm -rf "${work}" || true' EXIT
 export HOME="${work}/home"
 mkdir -p "${HOME}"
 
-# 1. CLI help works without a site or connection and reports sciget-jobs cleanly.
+# 1. CLI help works without a site or connection and reports sciget-jobs cleanly,
+#    and the shipped Apptainer binary supports `--no-mount`.
+apptainer exec --help | grep -q -- '--no-mount'
 help_out="$(sciget-jobs --help)"
 grep -q '^usage: sciget-jobs ' <<<"${help_out}"
 grep -q 'connect HOST' <<<"${help_out}"
@@ -84,7 +86,9 @@ while args[index].startswith("--"):
     if args[index] == "--bind":
         source, target, _ = args[index + 1].split(":")
         binds[target] = source
-    index += 2 if args[index] in ("--bind", "--pwd") else 1
+    elif args[index] == "--no-mount":
+        assert args[index + 1] == "hostfs", args[index:index + 2]
+    index += 2 if args[index] in ("--bind", "--pwd", "--no-mount") else 1
 command = [binds["/inputs"] + a[7:] if a.startswith("/inputs") else
            binds["/outputs"] + a[8:] if a.startswith("/outputs") else a
            for a in args[index + 1:]]

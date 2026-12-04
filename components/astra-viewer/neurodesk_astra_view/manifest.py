@@ -599,6 +599,7 @@ def _generic_overlay(
 
 
 def _directory_run_file(directory: Path) -> Path:
+    directory = directory.resolve(strict=True)
     candidates = (
         directory / "run-manifest.json",
         directory / "manifest.json",
@@ -607,7 +608,12 @@ def _directory_run_file(directory: Path) -> Path:
     )
     existing = [path for path in candidates if path.is_file()]
     if len(existing) == 1:
-        return existing[0]
+        chosen = existing[0].resolve(strict=True)
+        if not chosen.is_relative_to(directory):
+            raise RunManifestError(
+                f"run evidence escapes the run directory: {existing[0].name}"
+            )
+        return chosen
     if len(existing) > 1:
         raise RunManifestError(f"run directory is ambiguous: {directory}")
     raise RunManifestError(f"run directory contains no supported evidence: {directory}")
