@@ -3,3 +3,4 @@
 jupyter-env  # its Python
 lmod  # the site package for cite
 slurm  # check slurm
+sciget-jobs  # scigethelpers jobs dispatch target

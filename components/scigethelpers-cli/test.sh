@@ -12,15 +12,18 @@ trap '[ -z "${supervisor}" ] || kill "${supervisor}" 2>/dev/null || true' EXIT
 
 # The command lists what this image has, and nothing it does not.
 help="$(scigethelpers --help)"
-for command in cite kernel uv check info "agent preflight"; do
+for command in cite kernel uv jobs check info "agent preflight"; do
     grep -q "^  ${command} " <<<"${help}"
 done
-if grep -E '^  (jobs|update|test|t3|astra|lightcone)' <<<"${help}"; then
+if grep -E '^  (update|test|t3|astra|lightcone)' <<<"${help}"; then
     echo "scigethelpers --help lists a command this image does not have" >&2
     exit 1
 fi
 grep -q "scigethelpers-uv" <<<"${help}"
+grep -q "sciget-jobs" <<<"${help}"
 [ "$(scigethelpers help check)" = "$(scigethelpers check --help)" ]
+[ "$(scigethelpers help jobs)" = "$(scigethelpers jobs --help)" ]
+[ "$(scigethelpers jobs --help)" = "$(sciget-jobs --help)" ]
 [ "$(scigethelpers help agent preflight)" = "$(scigethelpers agent preflight --help)" ]
 if scigethelpers inf 2>"${HOME}/error"; then exit 1; fi
 grep -q "Did you mean 'info'?" "${HOME}/error"
@@ -327,7 +330,7 @@ PY
 
 # Bash completion: stays in sync with --help and check --help, and prints no output on source.
 comp_out="$(bash -ic '. /etc/bash.bashrc.d/scigethelpers-cli.sh; COMP_WORDS=(scigethelpers ""); COMP_CWORD=1; _scigethelpers_complete; printf "%s\n" "${COMPREPLY[@]}"' 2>/dev/null)"
-for word in cite kernel uv check info agent help; do
+for word in cite kernel uv jobs check info agent help; do
     grep -qx "${word}" <<<"${comp_out}"
 done
 check_comp="$(bash -ic '. /etc/bash.bashrc.d/scigethelpers-cli.sh; COMP_WORDS=(scigethelpers check ""); COMP_CWORD=2; _scigethelpers_complete; printf "%s\n" "${COMPREPLY[@]}"' 2>/dev/null)"

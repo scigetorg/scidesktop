@@ -90,7 +90,7 @@ variable "OPENCODE_VERSION" { default = "2.2.5" }
 variable "OPENCODE_SHA256_AMD64" { default = "92690eee07a680d3cb760ca02ba43878de9eab1b4e5d5dfae8795518c53628f4" }
 variable "OPENCODE_SHA256_ARM64" { default = "f8c5a82075fede9b5b044ed6c8a6d13ad807a7e62caea1cd0a878adef49eb053" }
 
-# Node.js for build stages (acp-adapters, jupyterlab-freebrowse,
+# Node.js for build stages (acp-adapters, astra-viewer, jupyterlab-freebrowse,
 # jupyterlab-slurm, jupyterlab-neuroglancer, jupyterlab-scigethelpers). At
 # runtime acp-adapters shares code-server's Node binary
 # (/opt/code-server/lib/node).
@@ -310,7 +310,9 @@ group "test" {
     "t3-connect-test",
     "code-server-test",
     "datalad-test",
+    "sciget-jobs-test",
     "lightcone-test",
+    "astra-viewer-test",
     "neurodesk-cvmfs-test",
     "neurodesk-agents-test",
     "scigethelpers-cli-test",
@@ -934,6 +936,25 @@ target "datalad-test" {
   output   = ["type=cacheonly"]
 }
 
+# Reproducible containerized Slurm jobs over SSH (`sciget-jobs`), backed by
+# jupyter-env's Python, DataLad/git-annex, and Apptainer.
+target "sciget-jobs" {
+  inherits = ["_component"]
+  context  = "components/sciget-jobs"
+  target   = "component"
+  contexts = {
+    jupyter-env = "target:jupyter-env"
+    datalad     = "target:datalad"
+    scripts     = "scripts"
+  }
+}
+
+target "sciget-jobs-test" {
+  inherits = ["sciget-jobs"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 # Lightcone's lc in an isolated venv backed by jupyter-env, with a compute
 # catalog sized to the session's Slurm queue.
 target "lightcone" {
@@ -945,6 +966,26 @@ target "lightcone" {
 
 target "lightcone-test" {
   inherits = ["lightcone"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+# Read-only, universe-aware ASTRA provenance viewer (anywidget + Jupyter
+# server extension + JupyterLab file-browser extension for astra.yaml).
+target "astra-viewer" {
+  inherits = ["_component"]
+  context  = "components/astra-viewer"
+  target   = "component"
+  contexts = { jupyter-env = "target:jupyter-env" }
+  args = {
+    NODE_VERSION = NODE_VERSION
+    NB_UID       = NB_UID
+    NB_GID       = NB_GID
+  }
+}
+
+target "astra-viewer-test" {
+  inherits = ["astra-viewer"]
   target   = "test"
   output   = ["type=cacheonly"]
 }
@@ -1087,6 +1128,7 @@ target "scigethelpers-cli" {
   contexts = {
     lmod        = "target:lmod"
     slurm       = "target:slurm"
+    sciget-jobs = "target:sciget-jobs"
     jupyter-env = "target:jupyter-env"
   }
 }
@@ -1487,6 +1529,7 @@ target "scidesktop" {
     slurm                    = "target:slurm"
     virtualgl                = "target:virtualgl"
     datalad                  = "target:datalad"
+    sciget-jobs              = "target:sciget-jobs"
     code-server              = "target:code-server"
     vscode-core              = "target:vscode-core"
     vscode-coding-agents     = "target:vscode-coding-agents"
@@ -1496,6 +1539,7 @@ target "scidesktop" {
     launcher-links           = "target:launcher-links"
     workflow-engines         = "target:workflow-engines"
     lightcone                = "target:lightcone"
+    astra-viewer             = "target:astra-viewer"
     sciget-all               = "target:sciget-all"
     eessi-cvmfs              = "target:eessi-cvmfs"
     coding-agents            = "target:coding-agents"
