@@ -377,7 +377,7 @@ async function main() {
       const launcherLayout = await lab.eval(`(async () => {
         const sections = [...document.querySelectorAll('.jp-Launcher-section')].map(sec => {
           const title = (sec.querySelector('.jp-Launcher-sectionTitle')?.textContent || '').trim();
-          const secRect = sec.getBoundingClientRect();
+          const sectionRect = sec.getBoundingClientRect();
           const hdrIcon = sec.querySelector('.jp-Launcher-sectionHeader svg, .jp-Launcher-sectionHeader img');
           const hdrRect = hdrIcon ? hdrIcon.getBoundingClientRect() : null;
           const cards = [...sec.querySelectorAll('.jp-LauncherCard')].map(card => {
@@ -405,8 +405,8 @@ async function main() {
           });
           return {
             title,
-            top: Math.round(secRect.top),
-            height: Math.round(secRect.height),
+            top: Math.round(sectionRect.top),
+            height: Math.round(sectionRect.height),
             cssOrder: getComputedStyle(sec).order,
             headerHasIcon: Boolean(hdrRect && hdrRect.width >= 12 && hdrRect.height >= 12),
             cards,
