@@ -344,7 +344,7 @@ async function main() {
     // 1. JupyterLab boot, WebGL2 availability, and launcher tiles
     const lab = await openTab(cdp);
     await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
-    const expectedCards = ["Desktop", "Desktop (voxl)", "scigent.ai", "Sciget Helpers", "Chat", "Slurm Dashboard", "WEBKNOSSOS"];
+    const expectedCards = ["Desktop", "Desktop (voxl)", "scigent.ai", "Sciget Helpers", "Chat", "Slurm Dashboard", "WEBKNOSSOS", "Claude Code", "Codex", "opencode"];
     if (HAS_VSCODE) expectedCards.push("VS Code");
     if (HAS_NEUROGLANCER) expectedCards.push("Neuroglancer");
     const launcher = await lab.waitFor(`(() => {
@@ -372,10 +372,12 @@ async function main() {
         }
       }
 
-      // 1a. Verify Scidesktop is the first section and every launcher card renders a visible icon.
+      // 1a. Verify Scidesktop is first and Coding Agent is last (both visually
+      // and in DOM order) and every launcher card renders a visible icon.
       const launcherLayout = await lab.eval(`(async () => {
         const sections = [...document.querySelectorAll('.jp-Launcher-section')].map(sec => {
           const title = (sec.querySelector('.jp-Launcher-sectionTitle')?.textContent || '').trim();
+          const secRect = sec.getBoundingClientRect();
           const hdrIcon = sec.querySelector('.jp-Launcher-sectionHeader svg, .jp-Launcher-sectionHeader img');
           const hdrRect = hdrIcon ? hdrIcon.getBoundingClientRect() : null;
           const cards = [...sec.querySelectorAll('.jp-LauncherCard')].map(card => {
@@ -403,6 +405,9 @@ async function main() {
           });
           return {
             title,
+            top: Math.round(secRect.top),
+            height: Math.round(secRect.height),
+            cssOrder: getComputedStyle(sec).order,
             headerHasIcon: Boolean(hdrRect && hdrRect.width >= 12 && hdrRect.height >= 12),
             cards,
           };
@@ -421,16 +426,36 @@ async function main() {
         }
         return { sections, fetches };
       })()`);
-      const sectionTitles = (launcherLayout?.sections || []).map((s) => s.title);
-      if (sectionTitles[0] === "Scidesktop") {
-        pass(`Scidesktop is the first launcher section (order: ${sectionTitles.join(" > ")})`);
+      const sections = launcherLayout?.sections || [];
+      const domTitles = sections.map((s) => s.title);
+      const visualSections = [...sections].sort((a, b) => a.top - b.top);
+      const visualTitles = visualSections.map((s) => s.title);
+      const visualSummary = visualSections.map((s) => `${s.title}@y=${s.top}(order=${s.cssOrder})`).join(" > ");
+      if (domTitles[0] === "Scidesktop" && visualTitles[0] === "Scidesktop") {
+        pass(`Scidesktop is visually and structurally first (${visualTitles.join(" > ")})`);
       } else {
-        fail("Scidesktop is the first launcher section", `saw order: ${sectionTitles.join(" > ")}`);
+        fail("Scidesktop is visually and structurally first", `dom: ${domTitles.join(" > ")}\nvisual: ${visualSummary}`);
       }
-      if (launcherLayout?.sections?.[0]?.headerHasIcon) {
+      if (
+        domTitles[domTitles.length - 1] === "Coding Agent"
+        && visualTitles[visualTitles.length - 1] === "Coding Agent"
+        && visualSections.length >= 2
+        && visualSections[visualSections.length - 1].top > visualSections[visualSections.length - 2].top
+      ) {
+        pass(`Coding Agent is visually and structurally last (${visualSummary})`);
+      } else {
+        fail("Coding Agent is visually and structurally last", `dom: ${domTitles.join(" > ")}\nvisual: ${visualSummary}`);
+      }
+      if (JSON.stringify(visualTitles) === JSON.stringify(domTitles)) {
+        pass("visual launcher section order matches DOM order");
+      } else {
+        fail("visual launcher section order matches DOM order", `dom: ${domTitles.join(" > ")}\nvisual: ${visualSummary}`);
+      }
+      const scidesktopSection = sections.find((s) => s.title === "Scidesktop");
+      if (scidesktopSection?.headerHasIcon) {
         pass("Scidesktop section header renders an icon");
       } else {
-        fail("Scidesktop section header renders an icon", JSON.stringify(launcherLayout?.sections?.[0]));
+        fail("Scidesktop section header renders an icon", JSON.stringify(scidesktopSection));
       }
       const allCards = (launcherLayout?.sections || []).flatMap((s) =>
         s.cards.map((c) => ({ ...c, section: s.title }))

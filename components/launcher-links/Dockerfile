@@ -30,7 +30,7 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && ln -s /opt/launcher-links/lib/share/jupyter/labextensions/scidesktop-launcher-links \
         /out/usr/local/share/jupyter/labextensions/scidesktop-launcher-links \
     && chmod -R a+rX,go-w /out \
-    && sha="$(cat /src/scidesktop_launcher_links/handlers.py /src/labextension/lib/index.js | sha256sum | cut -d ' ' -f 1)" \
+    && sha="$(cat /src/scidesktop_launcher_links/handlers.py /src/labextension/lib/index.js /src/labextension/style/index.css | sha256sum | cut -d ' ' -f 1)" \
     && printf '{"launcher-links": "0.1.0", "sha256": "%s"}\n' "${sha}" \
         > /out/opt/scidesktop/manifest.d/launcher-links.json
 
