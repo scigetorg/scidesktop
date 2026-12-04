@@ -21,6 +21,7 @@
       "/^components/ai-ready/airflow-requirements\\.in$/",
       "/^components/datalad/requirements\\.in$/",
       "/^components/lightcone/requirements\\.in$/",
+      "/^components/astra-viewer/requirements\\.in$/",
       "/^components/workflow-engines/requirements\\.in$/",
       "/^components/microscopy-env/requirements\\.in$/",
       "/^components/datascience-env/requirements\\.in$/",
@@ -224,6 +225,16 @@
       ]
     },
     {
+      "description": "Component sciget-jobs: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/sciget-jobs/**"
+      ],
+      "groupName": "component sciget-jobs",
+      "addLabels": [
+        "component:sciget-jobs"
+      ]
+    },
+    {
       "description": "Component lightcone: its updates arrive together and run its own test.",
       "matchFileNames": [
         "components/lightcone/**"
@@ -231,6 +242,16 @@
       "groupName": "component lightcone",
       "addLabels": [
         "component:lightcone"
+      ]
+    },
+    {
+      "description": "Component astra-viewer: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/astra-viewer/**"
+      ],
+      "groupName": "component astra-viewer",
+      "addLabels": [
+        "component:astra-viewer"
       ]
     },
     {
@@ -522,7 +543,7 @@
       ]
     },
     {
-      "description": "Shared Node.js build version (acp-adapters, jupyterlab-freebrowse, jupyterlab-slurm, jupyterlab-neuroglancer, jupyterlab-scigethelpers).",
+      "description": "Shared Node.js build version (acp-adapters, astra-viewer, jupyterlab-freebrowse, jupyterlab-slurm, jupyterlab-neuroglancer, jupyterlab-scigethelpers).",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
@@ -532,6 +553,7 @@
       "groupName": "component acp-adapters",
       "addLabels": [
         "component:acp-adapters",
+        "component:astra-viewer",
         "component:jupyterlab-freebrowse",
         "component:jupyterlab-slurm",
         "component:jupyterlab-scigethelpers"

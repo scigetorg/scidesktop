@@ -9,11 +9,11 @@ that builds on it and adds what its community needs.
 ```
 images/
   scidesktop/      the base; includes all sciget domains (sciget-all),
-                   Slurm + jupyterlab-slurm, VS Code (code-server, vscode-core,
-                   vscode-coding-agents), DataLad, workflow engines (Nextflow,
-                   nf-test, Viash, Snakemake), VirtualGL, scigethelpers-cli,
-                   coding agents, ACP adapters, Notebook Intelligence, T3 Code
-                   and T3 Connect
+                   Slurm + jupyterlab-slurm, sciget-jobs, VS Code (code-server,
+                   vscode-core, vscode-coding-agents), DataLad, workflow
+                   engines (Nextflow, nf-test, Viash, Snakemake), Lightcone,
+                   astra-viewer, VirtualGL, scigethelpers-cli, coding agents,
+                   ACP adapters, Notebook Intelligence, T3 Code and T3 Connect
   microdesktop/    FROM scidesktop, plus sciget-microscopy,
                    jupyterlab-neuroglancer and microscopy-env: microscopy
   datadesktop/     FROM scidesktop, plus sciget-datascience,
@@ -42,7 +42,7 @@ images/
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | core base (`startup`, `lmod`, `apptainer`, `selkies`, `voxl`, `jupyter-env`, `sciget`, `slurm`, `jupyterlab-slurm`) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `eessi-cvmfs` (EESSI `software.eessi.io` CVMFS config, Lmod hook, `eessi-launch`, `eessi-catalog` syncing `<domain>/eessi.json`, explicit **EESSI** desktop launchers) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| `virtualgl`, `datalad`, `workflow-engines`, `lightcone`, `scigethelpers-cli`, `jupyterlab-scigethelpers` | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| `virtualgl`, `datalad`, `sciget-jobs`, `workflow-engines`, `lightcone`, `astra-viewer`, `scigethelpers-cli`, `jupyterlab-scigethelpers` | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `rclone`, `gh`, `aria2`, `tcsh` (data transfer, GitHub CLI and C shell) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `code-server`, `vscode-core`, `vscode-coding-agents` ([neurodesktop.md](neurodesktop.md#vs-code)) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `sciget-all` ([tool catalogs](#tool-catalogs)) | yes | narrowed | narrowed | narrowed | narrowed | narrowed | narrowed | narrowed | yes |

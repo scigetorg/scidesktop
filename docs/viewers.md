@@ -1,10 +1,13 @@
-# Viewers: FreeBrowse, Neuroglancer and NiiVue in JupyterLab
+# Viewers: ASTRA, FreeBrowse, Neuroglancer and NiiVue in JupyterLab
 
-Volumetric image viewers are standalone components in `components/` built
-outside `/opt/conda`:
+File and provenance viewers are standalone components in `components/` built
+in their own `/opt/<component>` folders outside `/opt/conda` (with
+`astra-viewer` adding a `.pth` pointer so notebooks on `/opt/conda` can import
+`neurodesk_astra_view`):
 
 | Component | Included in | What it is | Opens |
 | --- | --- | --- | --- |
+| `astra-viewer` | `scidesktop` (all images) | Read-only, universe-aware ASTRA provenance viewer (`neurodesk_astra_view` anywidget + Jupyter server extension + `scidesktop-astra-viewer` JupyterLab extension) | `astra.yaml` and `*.astra.yaml` on double-click (with universe picker and run-evidence refresh), plus `from neurodesk_astra_view import AstraView` in notebooks |
 | `jupyterlab-freebrowse` | `neurodesktop` | [FreeBrowse](https://github.com/neurodesk/freebrowse), built from Neurodesk's fork at a pinned commit | `.nvd` NiiVue documents on double-click; `.nii` and `.nii.gz` through **Open With** or **Open in FreeBrowse** |
 | `jupyterlab-neuroglancer` | `microdesktop`, `dermdesktop` | [Google Neuroglancer](https://github.com/google/neuroglancer) standalone WebGL2 client at a pinned commit | **OME-Zarr** (Zarr v2 & v3), **N5**, and **Precomputed** folders via right-click → **Open in Neuroglancer** (or right-clicking `.zattrs`/`.zgroup`/`.zarray`/`zarr.json`/`attributes.json` → **Open Dataset in Neuroglancer**); `.ngstate` on double-click; `.nii`, `.nii.gz`, `.vtk`, `.obj`, `.swc` via **Open With**; blank viewer via the **Neuroglancer** launcher tile |
 | `jupyterlab-niivue` | `neurodesktop`, `preclinicaldesktop`, `moleculardesktop`, `mrseqdesktop` | [jupyterlab-niivue](https://github.com/niivue/niivue-vscode/tree/main/apps/jupyter), the NiiVue viewer: the wheel from PyPI, unmodified | `.nii` and `.nii.gz` on double-click |
@@ -31,6 +34,11 @@ component installs outside it:
 Kernels and terminals do not get that import path. Nothing listens on a
 port: the server extensions are handlers of the notebook server.
 
+- **ASTRA Viewer** (`astra-viewer`) serves `/neurodesk-astra-view/graph` and
+  `/neurodesk-astra-view/asset/(esm|css)` behind the notebook server's login,
+  confining all `spec`, `universe`, and `run` paths to the Jupyter server root.
+  Its `.pth` file also exposes `neurodesk_astra_view` to the base `/opt/conda`
+  Python kernel so `from neurodesk_astra_view import AstraView` works in notebooks.
 - **NiiVue** serves its own JavaScript at
   `<session URL>/lab/extensions/@niivue/jupyter/static/`. Upstream serves
   those packaged files without a login. They are the code anyone can
@@ -63,7 +71,8 @@ installs exact lock files for Neuroglancer and its JupyterLab extension.
 ## Checks
 
 ```sh
-docker buildx bake jupyterlab-niivue-test jupyterlab-freebrowse-test jupyterlab-neuroglancer-test
+docker buildx bake astra-viewer-test jupyterlab-niivue-test jupyterlab-freebrowse-test jupyterlab-neuroglancer-test
+python3 -m pytest components --ref scidesktop --component astra-viewer
 python3 -m pytest components --ref neurodesktop --component jupyterlab-niivue --component jupyterlab-freebrowse
 python3 -m pytest components --ref microdesktop --component jupyterlab-neuroglancer
 ```
@@ -80,6 +89,7 @@ WebGL2 rendering is verified in headless Chrome by `./test/browser-smoke.sh`.
 
 | What | Licence | In the image |
 | --- | --- | --- |
+| ASTRA Viewer (`astra-viewer`) | MIT, ported from `neurodesk/neurodesktop` | `/opt/astra-viewer/LICENSE` |
 | jupyterlab-niivue | BSD-2-Clause | `/opt/jupyterlab-niivue/lib/jupyterlab_niivue-*.dist-info/licenses/LICENSE` |
 | FreeBrowse | BSD-2-Clause (Martinos Center, MGH); its Jupyter extension declares MIT | `/opt/jupyterlab-freebrowse/LICENSE` |
 | Neuroglancer | Apache-2.0 (Google LLC) | `/opt/jupyterlab-neuroglancer/LICENSE` |
