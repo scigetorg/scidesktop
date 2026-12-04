@@ -107,12 +107,12 @@ CLIPBOARD_JS_PATCHES = [
     ),
     (
         "fn_v",
-        "function v(t){if(t.__selkiesClipReplay)return;let n=p&&t.type===`keyup`&&te.includes(t.code);",
+        "function v(t){if(t.__selkiesClipReplay)return;let n=p&&t.type===`keyup`&&" "t" "e.includes(t.code);",
         "function v(t){if(t.__selkiesClipReplay)return;"
         "if(window.__scidesktopMacClipboard&&window.__scidesktopMacClipboard.onKeyEvent(t,"
         "{clipboardSync:__sc_cs,sendClipboardData:__sc_send,canSync:__sc_sync,canRead:__sc_read,"
         "binaryEnabled:__sc_bin,getDeferredWriteLanding:__sc_land,hasPendingServerWrite:__sc_pend}))return;"
-        "let n=p&&t.type===`keyup`&&te.includes(t.code);",
+        "let n=p&&t.type===`keyup`&&" "t" "e.includes(t.code);",
     ),
     (
         "fn_re",
@@ -126,8 +126,8 @@ CLIPBOARD_JS_PATCHES = [
     ),
     (
         "bi_force",
-        "async function bi(e,t=`text/plain`,n=null){let r=(e,t)=>{n&&n(e,t)};if(e==null){r(`nothing to send`,`clipboardSkipNoImage`);return}if(ee!==`enabled`||window.clipboard_enabled===void 0){r(`the session has not reported its clipboard policy yet`,`clipboardSkipNotConnected`);return}if(!window.clipboard_enabled){r(`the server has the clipboard turned off`,`clipboardSkipDisabled`);return}if(!te){r(`the client-to-session clipboard is turned off`,`clipboardSkipInDisabled`);return}if(!k||!k.dataChannelOpen()){r(`not connected`,`clipboardSkipNotConnected`);return}let i=e instanceof ArrayBuffer||e instanceof Uint8Array,a;i?a=e instanceof Uint8Array?e:new Uint8Array(e):(a=new TextEncoder().encode(e),t=`text/plain`);let o=e;if(i)try{let{byteLength:e,hash:t}=await vt.hashBytes(a.slice().buffer);o=Wt(e,t)}catch{}if(!wt.shouldSend(o,t))",
-        "async function bi(e,t=`text/plain`,n=null,f=!1){let r=(e,t)=>{n&&n(e,t)};if(e==null){r(`nothing to send`,`clipboardSkipNoImage`);return}if(ee!==`enabled`||window.clipboard_enabled===void 0){r(`the session has not reported its clipboard policy yet`,`clipboardSkipNotConnected`);return}if(!window.clipboard_enabled){r(`the server has the clipboard turned off`,`clipboardSkipDisabled`);return}if(!te){r(`the client-to-session clipboard is turned off`,`clipboardSkipInDisabled`);return}if(!k||!k.dataChannelOpen()){r(`not connected`,`clipboardSkipNotConnected`);return}let i=e instanceof ArrayBuffer||e instanceof Uint8Array,a;i?a=e instanceof Uint8Array?e:new Uint8Array(e):(a=new TextEncoder().encode(e),t=`text/plain`);let o=e;if(i)try{let{byteLength:e,hash:t}=await vt.hashBytes(a.slice().buffer);o=Wt(e,t)}catch{}if(!f&&!wt.shouldSend(o,t))",
+        "async function bi(e,t=`text/plain`,n=null){let r=(e,t)=>{n&&n(e,t)};if(e==null){r(`nothing to send`,`clipboardSkipNoImage`);return}if(ee!==`enabled`||window.clipboard_enabled===void 0){r(`the session has not reported its clipboard policy yet`,`clipboardSkipNotConnected`);return}if(!window.clipboard_enabled){r(`the server has the clipboard turned off`,`clipboardSkipDisabled`);return}if(!" "t" "e){r(`the client-to-session clipboard is turned off`,`clipboardSkipInDisabled`);return}if(!k||!k.dataChannelOpen()){r(`not connected`,`clipboardSkipNotConnected`);return}let i=e instanceof ArrayBuffer||e instanceof Uint8Array,a;i?a=e instanceof Uint8Array?e:new Uint8Array(e):(a=new TextEncoder().encode(e),t=`text/plain`);let o=e;if(i)try{let{byteLength:e,hash:t}=await vt.hashBytes(a.slice().buffer);o=Wt(e,t)}catch{}if(!wt.shouldSend(o,t))",
+        "async function bi(e,t=`text/plain`,n=null,f=!1){let r=(e,t)=>{n&&n(e,t)};if(e==null){r(`nothing to send`,`clipboardSkipNoImage`);return}if(ee!==`enabled`||window.clipboard_enabled===void 0){r(`the session has not reported its clipboard policy yet`,`clipboardSkipNotConnected`);return}if(!window.clipboard_enabled){r(`the server has the clipboard turned off`,`clipboardSkipDisabled`);return}if(!" "t" "e){r(`the client-to-session clipboard is turned off`,`clipboardSkipInDisabled`);return}if(!k||!k.dataChannelOpen()){r(`not connected`,`clipboardSkipNotConnected`);return}let i=e instanceof ArrayBuffer||e instanceof Uint8Array,a;i?a=e instanceof Uint8Array?e:new Uint8Array(e):(a=new TextEncoder().encode(e),t=`text/plain`);let o=e;if(i)try{let{byteLength:e,hash:t}=await vt.hashBytes(a.slice().buffer);o=Wt(e,t)}catch{}if(!f&&!wt.shouldSend(o,t))",
     ),
     (
         "vc_force",
