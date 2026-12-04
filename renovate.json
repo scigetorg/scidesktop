@@ -906,6 +906,19 @@
       "addLabels": [
         "component:mrseq-env"
       ]
+    },
+    {
+      "description": "Component voxl: bumping VOXL_VERSION also requires updating VOXL_SHA256 in docker-bake.hcl and rebasing components/voxl/src/voxl-mac-clipboard.patch.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "voxl-server"
+      ],
+      "groupName": "component voxl",
+      "addLabels": [
+        "component:voxl"
+      ]
     }
   ],
   "customManagers": [

@@ -807,6 +807,33 @@ async function main() {
         })()`);
         fail("Selkies desktop filled 5K HiDPI viewport without pillarboxing", JSON.stringify(cur));
       }
+      const shimCheck = await desk.eval(`(async () => {
+        const api = window.__scidesktopMacClipboard;
+        if (!api || typeof api._createForTest !== 'function') return { ok: false, reason: 'missing api' };
+        const sent = [];
+        const mockWi = { _keyDownList: { MetaLeft: 65513 }, isInputAttached: () => true, send: (m) => sent.push(m) };
+        const shim = api._createForTest({ isMac: true, getInput: () => mockWi });
+        const pushed = [];
+        const ctx = {
+          clipboardSync: { lastText: '', lastMime: 'text/plain', localSig: async (p) => String(p), noteLocal: () => true },
+          sendClipboardData: async (p, m, _cb, f) => { pushed.push({ p, m, f }); },
+          canSync: () => true, canRead: () => true, binaryEnabled: () => true,
+          getDeferredWriteLanding: () => null, hasPendingServerWrite: () => false,
+        };
+        const overlay = document.getElementById('overlayInput');
+        if (overlay) overlay.focus();
+        const kd = new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', metaKey: true, bubbles: true, cancelable: true });
+        const handled = shim.onKeyEvent(kd, ctx);
+        const ta = document.getElementById(shim.pasteTargetId);
+        const focusedTa = document.activeElement === ta;
+        const dt = new DataTransfer();
+        dt.setData('text/plain', 'mac-browser-smoke');
+        ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 30));
+        return { ok: handled && focusedTa && pushed.length === 1 && pushed[0].p === 'mac-browser-smoke' && pushed[0].f === true && sent.includes('kd,65505') && sent.includes('kd,65379'), handled, focusedTa, pushed, sent };
+      })()`);
+      if (shimCheck?.ok) pass("Selkies desktop Mac clipboard shim captured paste and emitted Shift+Insert");
+      else fail("Selkies desktop Mac clipboard shim captured paste and emitted Shift+Insert", JSON.stringify(shimCheck));
       if (desk.server5xx.length === 0) pass("Selkies desktop had zero HTTP 5xx responses");
       else fail("Selkies desktop had zero HTTP 5xx responses", desk.server5xx.join("\n"));
       await desk.close();
@@ -830,6 +857,9 @@ async function main() {
       })()`, 45000);
       if (vxOk) pass(`voxl desktop client connected and streaming (surface ${vxOk.w}x${vxOk.h}, canvas ${vxOk.bufW}x${vxOk.bufH})`);
       else fail("voxl desktop client connected and streaming", await vx.eval("(document.body?.innerHTML || '').slice(0, 300)"));
+      const vxMacPatch = await vx.eval(`Boolean(globalThis.__scidesktopVoxlMacPaste)`);
+      if (vxMacPatch) pass("voxl desktop client includes Mac clipboard patch");
+      else fail("voxl desktop client includes Mac clipboard patch", "globalThis.__scidesktopVoxlMacPaste missing");
       if (vx.server5xx.length === 0) pass("voxl desktop had zero HTTP 5xx responses");
       else fail("voxl desktop had zero HTTP 5xx responses", vx.server5xx.join("\n"));
       await vx.close();

@@ -52,6 +52,9 @@ jobs:
         run: |
           pipx run ruff check --select E9,F63,F7,F82,F401,F841 components test
 
+      - name: Selkies Mac clipboard shim unit tests
+        run: node test/mac-clipboard-shim-test.mjs
+
       - name: Actionlint (workflows)
         run: |
           ver="1.7.12"

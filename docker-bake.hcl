@@ -127,9 +127,11 @@ variable "CODE_SERVER_SHA256_ARM64" { default = "e867a34416e2da4a83496b095800018
 variable "CROSS_SPAWN_VERSION" { default = "7.1.2" }
 variable "CROSS_SPAWN_SHA256" { default = "0410553aef3843250cad63603c4d808217ac1ed9f16381879b8617696f64c101" }
 
-# voxl desktop streaming server (components/voxl), built from crates.io with --locked.
+# voxl desktop streaming server (components/voxl), fetched from crates.io with
+# pinned VOXL_SHA256, patched locally (voxl-mac-clipboard.patch), and built with --locked.
 # renovate: datasource=crate depName=voxl-server
 variable "VOXL_VERSION" { default = "0.3.4" }
+variable "VOXL_SHA256" { default = "03609cf33ddac066a399ff9b5bfc24530578c6f2f8d5c22426e99dd9261aa20e" }
 
 # The NiiVue viewer for JupyterLab (components/jupyterlab-niivue): the wheel
 # on PyPI, one file for every architecture.
@@ -465,6 +467,7 @@ target "voxl" {
   target   = "component"
   args = {
     VOXL_VERSION = VOXL_VERSION
+    VOXL_SHA256  = VOXL_SHA256
   }
 }
 

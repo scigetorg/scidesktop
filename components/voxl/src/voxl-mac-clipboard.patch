@@ -1,0 +1,579 @@
+diff -ruN a/src/desktop.rs b/src/desktop.rs
+--- a/src/desktop.rs	2006-07-24 01:21:28.000000000 +0000
++++ b/src/desktop.rs	2026-12-04 08:23:38.302089841 +0000
+@@ -127,7 +127,9 @@
+     std::thread::Builder::new()
+         .name("desktop".into())
+         .spawn(move || {
+-            let mut owned: Option<ClipContent> = None;
++            let primary_atom = u32::from(AtomEnum::PRIMARY);
++            let mut owned_clipboard: Option<ClipContent> = None;
++            let mut owned_primary: Option<String> = None;
+             // INCR transfer in progress: (target being fetched, bytes so far).
+             let mut incr: Option<(u32, Vec<u8>)> = None;
+             let mut last_image: Option<u64> = None;
+@@ -138,12 +140,63 @@
+                 while let Ok((content, done)) = rx.try_recv() {
+                     if mode.to_server {
+                         match &content {
+-                            ClipContent::Text(t) => *hub.last_clipboard.lock() = Some(t.clone()),
+-                            ClipContent::Image(png) => last_image = Some(hash(png)),
++                            ClipContent::Text(t) => {
++                                let echoes_foreign_clipboard = {
++                                    let prev = hub.last_clipboard.lock();
++                                    prev.as_deref() == Some(t.as_str())
++                                } && conn
++                                    .get_selection_owner(atoms.clipboard)
++                                    .ok()
++                                    .and_then(|c| c.reply().ok())
++                                    .is_some_and(|r| r.owner != win && r.owner != x11rb::NONE);
++                                owned_primary = Some(t.clone());
++                                if echoes_foreign_clipboard {
++                                    // Preserve the existing CLIPBOARD owner (e.g. rich HTML / file cuts)
++                                    // while re-claiming PRIMARY for Shift+Insert in terminals.
++                                    let _ = conn.set_selection_owner(
++                                        win,
++                                        primary_atom,
++                                        x11rb::CURRENT_TIME,
++                                    );
++                                } else {
++                                    *hub.last_clipboard.lock() = Some(t.clone());
++                                    owned_clipboard = Some(content);
++                                    let _ = conn.set_selection_owner(
++                                        win,
++                                        atoms.clipboard,
++                                        x11rb::CURRENT_TIME,
++                                    );
++                                    let _ = conn.set_selection_owner(
++                                        win,
++                                        primary_atom,
++                                        x11rb::CURRENT_TIME,
++                                    );
++                                }
++                            }
++                            ClipContent::Image(png) => {
++                                last_image = Some(hash(png));
++                                owned_clipboard = Some(content);
++                                if owned_primary.take().is_some()
++                                    && conn
++                                        .get_selection_owner(primary_atom)
++                                        .ok()
++                                        .and_then(|c| c.reply().ok())
++                                        .is_some_and(|r| r.owner == win)
++                                {
++                                    let _ = conn.set_selection_owner(
++                                        x11rb::NONE,
++                                        primary_atom,
++                                        x11rb::CURRENT_TIME,
++                                    );
++                                }
++                                let _ = conn.set_selection_owner(
++                                    win,
++                                    atoms.clipboard,
++                                    x11rb::CURRENT_TIME,
++                                );
++                            }
+                         }
+-                        owned = Some(content);
+-                        let _ = conn.set_selection_owner(win, atoms.clipboard, x11rb::CURRENT_TIME);
+-                        // Round trip: ownership is in effect once this returns.
++                        // Round trip after claims: ownership is in effect once this returns.
+                         let _ = conn.get_selection_owner(atoms.clipboard).map(|c| c.reply());
+                     }
+                     let _ = done.send(());
+@@ -245,61 +298,71 @@
+                             atoms.text_plain,
+                             u32::from(AtomEnum::STRING),
+                         ];
+-                        let ok = match &owned {
+-                            Some(ClipContent::Text(text)) if e.selection == atoms.clipboard => {
+-                                if e.target == atoms.targets {
+-                                    let list = [
+-                                        atoms.targets,
+-                                        atoms.utf8,
+-                                        u32::from(AtomEnum::STRING),
+-                                        atoms.text,
+-                                        atoms.text_plain,
+-                                    ];
+-                                    conn.change_property32(
+-                                        PropMode::REPLACE,
+-                                        e.requestor,
+-                                        prop,
+-                                        AtomEnum::ATOM,
+-                                        &list,
+-                                    )
+-                                    .is_ok()
+-                                } else if text_targets.contains(&e.target) {
+-                                    conn.change_property8(
+-                                        PropMode::REPLACE,
+-                                        e.requestor,
+-                                        prop,
+-                                        e.target,
+-                                        text.as_bytes(),
+-                                    )
+-                                    .is_ok()
+-                                } else {
+-                                    false
+-                                }
++                        let serve_text = |text: &str| {
++                            if e.target == atoms.targets {
++                                let list = [
++                                    atoms.targets,
++                                    atoms.utf8,
++                                    u32::from(AtomEnum::STRING),
++                                    atoms.text,
++                                    atoms.text_plain,
++                                ];
++                                conn.change_property32(
++                                    PropMode::REPLACE,
++                                    e.requestor,
++                                    prop,
++                                    AtomEnum::ATOM,
++                                    &list,
++                                )
++                                .is_ok()
++                            } else if text_targets.contains(&e.target) {
++                                conn.change_property8(
++                                    PropMode::REPLACE,
++                                    e.requestor,
++                                    prop,
++                                    e.target,
++                                    text.as_bytes(),
++                                )
++                                .is_ok()
++                            } else {
++                                false
+                             }
+-                            Some(ClipContent::Image(png)) if e.selection == atoms.clipboard => {
+-                                if e.target == atoms.targets {
+-                                    conn.change_property32(
+-                                        PropMode::REPLACE,
+-                                        e.requestor,
+-                                        prop,
+-                                        AtomEnum::ATOM,
+-                                        &[atoms.targets, atoms.png],
+-                                    )
+-                                    .is_ok()
+-                                } else if e.target == atoms.png {
+-                                    conn.change_property8(
+-                                        PropMode::REPLACE,
+-                                        e.requestor,
+-                                        prop,
+-                                        atoms.png,
+-                                        png,
+-                                    )
+-                                    .is_ok()
+-                                } else {
+-                                    false
++                        };
++                        let ok = if e.selection == atoms.clipboard {
++                            match &owned_clipboard {
++                                Some(ClipContent::Text(text)) => serve_text(text),
++                                Some(ClipContent::Image(png)) => {
++                                    if e.target == atoms.targets {
++                                        conn.change_property32(
++                                            PropMode::REPLACE,
++                                            e.requestor,
++                                            prop,
++                                            AtomEnum::ATOM,
++                                            &[atoms.targets, atoms.png],
++                                        )
++                                        .is_ok()
++                                    } else if e.target == atoms.png {
++                                        conn.change_property8(
++                                            PropMode::REPLACE,
++                                            e.requestor,
++                                            prop,
++                                            atoms.png,
++                                            png,
++                                        )
++                                        .is_ok()
++                                    } else {
++                                        false
++                                    }
+                                 }
++                                None => false,
++                            }
++                        } else if e.selection == primary_atom {
++                            match &owned_primary {
++                                Some(text) => serve_text(text),
++                                None => false,
+                             }
+-                            _ => false,
++                        } else {
++                            false
+                         };
+                         let notify = xproto::SelectionNotifyEvent {
+                             response_type: xproto::SELECTION_NOTIFY_EVENT,
+@@ -313,7 +376,20 @@
+                         let _ = conn.send_event(false, e.requestor, EventMask::NO_EVENT, notify);
+                         let _ = conn.flush();
+                     }
+-                    Event::SelectionClear(_) => owned = None,
++                    Event::SelectionClear(e) => {
++                        let owner = conn
++                            .get_selection_owner(e.selection)
++                            .ok()
++                            .and_then(|c| c.reply().ok())
++                            .map(|r| r.owner);
++                        if owner != Some(win) {
++                            if e.selection == atoms.clipboard {
++                                owned_clipboard = None;
++                            } else if e.selection == primary_atom {
++                                owned_primary = None;
++                            }
++                        }
++                    }
+                     _ => {}
+                 }
+             }
+diff -ruN a/web/src/client/clipboard.ts b/web/src/client/clipboard.ts
+--- a/web/src/client/clipboard.ts	2006-07-24 01:21:28.000000000 +0000
++++ b/web/src/client/clipboard.ts	2026-12-04 08:23:38.306089813 +0000
+@@ -46,6 +46,13 @@
+ 		/** Text the user pasted locally, so it isn't echoed back when the desktop reports it. */
+ 		noteLocal(text: string) {
+ 			last = text;
++			pending = null;
++		},
++		lastPendingText(): string | null {
++			return typeof pending === 'string' && pending.length > 0 ? pending : null;
++		},
++		lastPendingIsImage(): boolean {
++			return pending !== null && typeof pending !== 'string';
+ 		},
+ 	};
+ }
+diff -ruN a/web/src/client/keyboard.ts b/web/src/client/keyboard.ts
+--- a/web/src/client/keyboard.ts	2006-07-24 01:21:28.000000000 +0000
++++ b/web/src/client/keyboard.ts	2026-12-04 08:23:38.306089813 +0000
+@@ -53,10 +53,33 @@
+ 	onInteract: () => void
+ ) {
+ 	const { kbd, surface, send, isMac } = app;
+-	const XK_CONTROL_L = 0xffe3,
++	const XK_SHIFT_L = 0xffe1,
++		XK_INSERT = 0xff63,
++		XK_V = 0x76,
++		XK_CONTROL_L = 0xffe3,
+ 		XK_CONTROL_R = 0xffe4,
+ 		XK_SUPER_L = 0xffeb,
+ 		XK_SUPER_R = 0xffec;
++	const HELD_MOD_CODES = ['MetaLeft', 'MetaRight', 'ControlLeft', 'ControlRight'];
++	(globalThis as Record<string, unknown>).__scidesktopVoxlMacPaste = true;
++	const isVKey = (e: KeyboardEvent): boolean => {
++		const k = (e.key || '').toLowerCase();
++		if (k === 'v') return true;
++		return e.code === 'KeyV' && !/^[a-z]$/i.test(e.key || '');
++	};
++	const isVisibleEditable = (el: Element | null): boolean => {
++		if (!el || el === kbd) return false;
++		const tag = (el.tagName || '').toUpperCase();
++		if (
++			tag !== 'INPUT' &&
++			tag !== 'TEXTAREA' &&
++			tag !== 'SELECT' &&
++			!(el as HTMLElement).isContentEditable
++		)
++			return false;
++		const r = el.getBoundingClientRect();
++		return r.width > 2 && r.height > 2;
++	};
+ 	const BY_CODE: Record<string, number> = {
+ 		ShiftLeft: 0xffe1,
+ 		ShiftRight: 0xffe2,
+@@ -94,7 +117,13 @@
+ 	}
+ 
+ 	const down = new Map<string, number>(); // code -> keysym
++	let pasteSeq = 0;
++	let pasteGen = 0;
++	let suppressedKeyUpCode: string | null = null;
+ 	let pendingPaste: {
++		seq: number;
++		gen: number;
++		mac: boolean;
+ 		code: string;
+ 		ks: number;
+ 		timer: ReturnType<typeof setTimeout>;
+@@ -113,28 +142,123 @@
+ 		down.delete(code);
+ 		send(cmd.key(ks, false));
+ 	}
++	function clearPendingPaste() {
++		if (!pendingPaste) return;
++		clearTimeout(pendingPaste.timer);
++		pendingPaste = null;
++	}
+ 	function releaseAll() {
++		pasteGen += 1;
++		clearPendingPaste();
++		suppressedKeyUpCode = null;
+ 		down.clear();
+ 		send(cmd.releaseAll);
+ 	}
+-	function flushPaste() {
++	// Inject a complete self-contained paste chord (Shift+Insert for text so VTE
++	// terminals like xfce4-terminal paste alongside GTK/Qt apps; Ctrl+V or
++	// Super+V for images) while balancing any physically held Meta/Control keys
++	// without mutating `down` (so holding Cmd across Cmd+V then Cmd+A stays balanced).
++	function tapPasteChord(kind: 'text' | 'image', imageModKs: number = XK_CONTROL_L) {
++		const held: Array<[string, number]> = [];
++		for (const code of HELD_MOD_CODES) {
++			const ks = down.get(code);
++			if (ks !== undefined) held.push([code, ks]);
++		}
++		for (const [, ks] of held) send(cmd.key(ks, false));
++		if (kind === 'image') {
++			send(cmd.key(imageModKs, true));
++			tap(XK_V);
++			send(cmd.key(imageModKs, false));
++		} else {
++			send(cmd.key(XK_SHIFT_L, true));
++			tap(XK_INSERT);
++			send(cmd.key(XK_SHIFT_L, false));
++		}
++		for (const [code, ks] of held) {
++			if (down.get(code) === ks) send(cmd.key(ks, true));
++		}
++	}
++	function flushPaste(expectedSeq?: number) {
+ 		if (!pendingPaste) return;
++		if (expectedSeq !== undefined && pendingPaste.seq !== expectedSeq) return;
+ 		const p = pendingPaste;
+ 		pendingPaste = null;
+ 		clearTimeout(p.timer);
++		if (p.gen !== pasteGen) return;
++		if (p.mac) return;
+ 		press(p.code, p.ks);
+ 	}
+ 
+ 	function onKeyDown(e: KeyboardEvent) {
+ 		if (e.isComposing) return;
+-		onInteract();
+ 		const ks = keysymOf(e);
+-		if (!ks) return;
++		if (!ks) {
++			onInteract();
++			return;
++		}
++		const isMacUnshiftedPaste =
++			isMac &&
++			!app.remoteMac &&
++			e.metaKey &&
++			!e.ctrlKey &&
++			!e.altKey &&
++			!e.shiftKey &&
++			isVKey(e);
++		if (isMacUnshiftedPaste) {
++			suppressedKeyUpCode = e.code || 'KeyV';
++			if (e.repeat) {
++				e.preventDefault();
++				return;
++			}
++			// Check for a pending remote-to-local copy BEFORE onInteract() flushes it:
++			// in Safari/Firefox the native paste event would still carry stale local text.
++			const pendingRemoteText = clipboard.lastPendingText();
++			const pendingRemoteImage = clipboard.lastPendingIsImage();
++			onInteract();
++			if (pendingRemoteText !== null || pendingRemoteImage) {
++				e.preventDefault();
++				clearPendingPaste();
++				pasteSeq += 1;
++				if (pendingRemoteText) {
++					send(cmd.clipboard(pendingRemoteText));
++					tapPasteChord('text');
++				} else if (pendingRemoteImage) {
++					tapPasteChord('image');
++				}
++				return;
++			}
++			if (document.activeElement !== kbd) kbd.focus({ preventScroll: true });
++			clearPendingPaste();
++			const seq = ++pasteSeq;
++			const gen = pasteGen;
++			pendingPaste = {
++				seq,
++				gen,
++				mac: true,
++				code: e.code,
++				ks,
++				timer: setTimeout(() => {
++					if (pendingPaste && pendingPaste.seq === seq) pendingPaste = null;
++				}, 500),
++			};
++			return;
++		}
++		onInteract();
+ 		const accel = isMac ? e.metaKey : e.ctrlKey;
+ 		if (accel && !e.altKey && (e.key === 'v' || e.key === 'V') && !e.repeat) {
+ 			// Let the browser deliver a paste event to the hidden textarea first, so the
+ 			// remote clipboard holds the local contents before the shortcut lands.
+-			pendingPaste = { code: e.code, ks, timer: setTimeout(flushPaste, 150) };
++			clearPendingPaste();
++			const seq = ++pasteSeq;
++			const gen = pasteGen;
++			pendingPaste = {
++				seq,
++				gen,
++				mac: false,
++				code: e.code,
++				ks,
++				timer: setTimeout(() => flushPaste(seq), 150),
++			};
+ 			return;
+ 		}
+ 		e.preventDefault();
+@@ -147,7 +271,12 @@
+ 	}
+ 	function onKeyUp(e: KeyboardEvent) {
+ 		e.preventDefault();
+-		if (pendingPaste && pendingPaste.code === e.code) flushPaste();
++		if (suppressedKeyUpCode && e.code === suppressedKeyUpCode) {
++			suppressedKeyUpCode = null;
++			return;
++		}
++		if (pendingPaste && !pendingPaste.mac && pendingPaste.code === e.code)
++			flushPaste(pendingPaste.seq);
+ 		release(e.code);
+ 		// macOS swallows keyups of keys released while Cmd is held.
+ 		if (isMac && (e.code === 'MetaLeft' || e.code === 'MetaRight')) {
+@@ -159,35 +288,77 @@
+ 		target.addEventListener('keydown', onKeyDown);
+ 		target.addEventListener('keyup', onKeyUp);
+ 	}
++	// Recover focus to #kbd if a Mac user presses Cmd+V while focus sits on
++	// document.body (e.g. after dismissing the toolbar/files overlay).
++	if (isMac) {
++		window.addEventListener(
++			'keydown',
++			(e) => {
++				if (e.target === kbd || e.target === surface) return;
++				if (isVisibleEditable(e.target as Element | null) || isVisibleEditable(document.activeElement))
++					return;
++				if (!app.remoteMac && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && isVKey(e)) {
++					kbd.focus({ preventScroll: true });
++					onKeyDown(e);
++				}
++			},
++			true
++		);
++	}
+ 
+ 	kbd.addEventListener('paste', (e) => {
+ 		e.preventDefault();
++		const op = pendingPaste;
++		pendingPaste = null;
++		if (op) clearTimeout(op.timer);
+ 		const dt = e.clipboardData;
+-		const text = dt?.getData('text/plain');
+-		if (text) {
+-			clipboard.noteLocal(text);
+-			send(cmd.clipboard(text));
+-			flushPaste();
+-			return;
+-		}
++		const text = dt?.getData('text/plain') || '';
+ 		const file = dt
+ 			? [...dt.items]
+ 					.find((i) => i.kind === 'file' && i.type.startsWith('image/'))
+ 					?.getAsFile()
+ 			: null;
+-		if (!file) {
+-			flushPaste();
++		if (op?.mac) {
++			if (op.gen !== pasteGen) return;
++			if (file && !text.trim()) {
++				const { seq, gen } = op;
++				toPng(file)
++					.then((png) => {
++						if (gen !== pasteGen || seq !== pasteSeq) return;
++						app.sendBin(Bin.ClipImageUp, new Uint8Array(png));
++						tapPasteChord('image');
++					})
++					.catch((err) => console.warn('[voxl] image paste failed', err));
++				return;
++			}
++			if (text) {
++				clipboard.noteLocal(text);
++				send(cmd.clipboard(text));
++				tapPasteChord('text');
++			}
++			return;
++		}
++		// Non-Mac / remoteMac paths: preserve upstream clipboard-only behavior on
++		// unpaired paste events and respect the remote accelerator for paired ones.
++		if (text) {
++			clipboard.noteLocal(text);
++			send(cmd.clipboard(text));
++			if (op && op.gen === pasteGen) press(op.code, op.ks);
+ 			return;
+ 		}
+-		// Hold the paste shortcut until the image is on the remote clipboard.
+-		if (pendingPaste) {
+-			clearTimeout(pendingPaste.timer);
+-			pendingPaste.timer = setTimeout(flushPaste, 3000);
++		if (!file) {
++			if (op && op.gen === pasteGen) press(op.code, op.ks);
++			return;
+ 		}
++		const seq = op ? op.seq : ++pasteSeq;
++		const gen = op ? op.gen : pasteGen;
+ 		toPng(file)
+-			.then((png) => app.sendBin(Bin.ClipImageUp, new Uint8Array(png)))
+-			.catch((err) => console.warn('[voxl] image paste failed', err))
+-			.finally(flushPaste);
++			.then((png) => {
++				if (gen !== pasteGen || seq !== pasteSeq) return;
++				app.sendBin(Bin.ClipImageUp, new Uint8Array(png));
++				if (op) tapPasteChord('image', app.remoteMac ? XK_SUPER_L : XK_CONTROL_L);
++			})
++			.catch((err) => console.warn('[voxl] image paste failed', err));
+ 	});
+ 
+ 	// Text that arrives without usable keydowns (IME, dead-key composition, mobile
+diff -ruN a/web/src/client/main.ts b/web/src/client/main.ts
+--- a/web/src/client/main.ts	2006-07-24 01:21:28.000000000 +0000
++++ b/web/src/client/main.ts	2026-12-04 08:23:38.306089813 +0000
+@@ -72,7 +72,14 @@
+ 		surface: el('surface'),
+ 		kbd: el<HTMLTextAreaElement>('kbd'),
+ 		tools: el('tools'),
+-		isMac: /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent),
++		isMac:
++			!(
++				navigator.platform === 'MacIntel' &&
++				(navigator.maxTouchPoints || 0) > 1
++			) &&
++			!/iPad|iPhone|iPod/.test(navigator.userAgent || '') &&
++			(/Mac/.test(navigator.platform || '') ||
++				/Macintosh/.test(navigator.userAgent || '')),
+ 		remoteMac: false,
+ 		readOnly: false,
+ 		inIframe: window !== window.top,
+@@ -93,7 +100,7 @@
+ 		clipboard.flush();
+ 	};
+ 	setupPointer(app, onInteract);
+-	setupKeyboard(app, clipboard, onInteract);
++	const keyboard = setupKeyboard(app, clipboard, onInteract);
+ 	setupToolbar(app, video.layout);
+ 	const files = createFiles(app);
+ 	const mic = createMic(app);
+@@ -117,7 +124,7 @@
+ 	}
+ 	document.addEventListener('visibilitychange', () => {
+ 		updateVisibility();
+-		if (document.hidden) app.send(cmd.releaseAll);
++		if (document.hidden) keyboard.releaseAll();
+ 	});
+ 	window.addEventListener('resize', () => {
+ 		video.layout();
+@@ -146,6 +153,7 @@
+ 				break;
+ 			case 'status':
+ 				if (m.s === 'closed') {
++					keyboard.releaseAll();
+ 					mic.stop();
+ 					statusEl.style.display = '';
+ 					statusEl.textContent = 'Reconnecting…';
