@@ -164,6 +164,29 @@ assert ran["errors"] == [], ran["errors"]
 assert ran["trust"]["level"] == "executed-unverified", ran["trust"]
 assert any(n["kind"] == "artifact" for n in ran["nodes"]), ran["nodes"]
 json.dumps(ran, allow_nan=False)
+
+# In-directory symlink to a manifest in a subdirectory keeps the run directory
+# as the base for relative artifact paths.
+subdir_run = demo / "subdir-run"
+(subdir_run / "metadata").mkdir(parents=True, exist_ok=True)
+(subdir_run / "result.txt").write_text("ok\n", encoding="utf-8")
+(subdir_run / "metadata" / "actual.json").write_text(json.dumps({
+    "runtime": "slurm",
+    "outputs": [{
+        "output_id": "summary",
+        "universe_id": "low",
+        "status": "ok",
+        "artifact": "result.txt",
+    }],
+}), encoding="utf-8")
+(subdir_run / "run-manifest.json").symlink_to("metadata/actual.json")
+via_subdir_link = build_graph(spec, universe, subdir_run)
+assert via_subdir_link["errors"] == [], via_subdir_link["errors"]
+assert via_subdir_link["trust"]["level"] == "executed-unverified", via_subdir_link["trust"]
+assert any(
+    n.get("kind") == "artifact" and (n.get("artifact") or {}).get("path") == "subdir-run/result.txt"
+    for n in via_subdir_link["nodes"]
+), via_subdir_link["nodes"]
 PY
 
 # 4. Real JupyterLab server under a nested base_url.

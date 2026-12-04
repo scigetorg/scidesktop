@@ -613,7 +613,7 @@ def _directory_run_file(directory: Path) -> Path:
             raise RunManifestError(
                 f"run evidence escapes the run directory: {existing[0].name}"
             )
-        return chosen
+        return existing[0]
     if len(existing) > 1:
         raise RunManifestError(f"run directory is ambiguous: {directory}")
     raise RunManifestError(f"run directory contains no supported evidence: {directory}")
@@ -635,10 +635,18 @@ def load_run(
             f"run evidence is unavailable: {run_path}: {error}"
         ) from error
     if resolved.is_dir():
-        resolved = _directory_run_file(resolved)
-    if not resolved.is_file():
-        raise RunManifestError(f"run evidence is not a file: {resolved}")
-    data = _load_json(resolved)
+        run_file = _directory_run_file(resolved)
+        read_target = run_file.resolve(strict=True)
+        if not read_target.is_relative_to(resolved):
+            raise RunManifestError(
+                f"run evidence escapes the run directory: {run_file.name}"
+            )
+    else:
+        run_file = resolved
+        read_target = resolved
+    if not read_target.is_file():
+        raise RunManifestError(f"run evidence is not a file: {run_file}")
+    data = _load_json(read_target)
     if not isinstance(data, dict):
         raise RunManifestError("run evidence must be a JSON object")
     root = Path(project_root).resolve(strict=True)
@@ -650,9 +658,9 @@ def load_run(
     ):
         return _v05_overlay(_crate_v05(data, root), universe_id)
     if data.get("lc_version") == "0.5.0" and "data_version" in data:
-        record = _canonical_record(resolved, root)
+        record = _canonical_record(run_file, root)
         return _v05_overlay([record] if record else [], universe_id)
-    return _generic_overlay(resolved, data, project_root=root, universe_id=universe_id)
+    return _generic_overlay(run_file, data, project_root=root, universe_id=universe_id)
 
 
 def spec_only_trust() -> dict[str, Any]:
