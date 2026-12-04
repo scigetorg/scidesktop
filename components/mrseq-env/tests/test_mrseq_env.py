@@ -136,7 +136,7 @@ expected = {
     "day1/pulseq/notebooks/level3_expert.ipynb": "mrseq",
     "day1/pulseq/notebooks/solution.ipynb": "mrseq",
     "day2/reconstruction/day2_dwi_epi_reconstruction.ipynb": "mrseq",
-    "day2/simulation/day2_dwi_epi_simulation.ipynb": "julia-1.13",
+    "day2/simulation/day2_dwi_epi_simulation.ipynb": "julia-1.14",
 }
 for rel, kernel in expected.items():
     p = root / rel

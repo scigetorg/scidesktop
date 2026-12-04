@@ -53,24 +53,45 @@ work="$(mktemp -d)"
 server=""
 trap 'if [ -n "${server}" ]; then kill "${server}" 2>/dev/null || true; wait "${server}" 2>/dev/null || true; fi; rm -rf "${work}"' EXIT
 export HOME="${work}/home"
-mkdir -p "${HOME}"
+export JUPYTER_RUNTIME_DIR="${work}/runtime"
+mkdir -p "${HOME}" "${JUPYTER_RUNTIME_DIR}"
 
 labs="$(/opt/conda/bin/python -m jupyter labextension list 2>&1)"
 printf '%s\n' "${labs}"
 grep -q 'scidesktop-launcher-links .*enabled.*OK' <<<"${labs}"
 
-port="$(/opt/conda/bin/python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+# Start from an ephemeral candidate port and allow Jupyter Server to retry on
+# collision (narrowing the port-bind race window to Jupyter's own bind),
+# then read the actual bound port from JUPYTER_RUNTIME_DIR.
+seed_port="$(/opt/conda/bin/python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 base="/user/links-test/"
 SCIDESKTOP_WEBKNOSSOS_URL="https://webknossos.example.org/jh-auth/login" \
 SCIDESKTOP_LAUNCHER_LINKS='[{"title":"Docs","url":"https://docs.example.org"},{"title":"Bad","url":"javascript:alert(1)"}]' \
-/opt/conda/bin/python -m jupyter lab --no-browser --ip=127.0.0.1 --port="${port}" --ServerApp.port_retries=0 \
+/opt/conda/bin/python -m jupyter lab --no-browser --ip=127.0.0.1 --port="${seed_port}" --ServerApp.port_retries=50 \
     --MCPExtensionApp.mcp_port=0 --ServerApp.base_url="${base}" --IdentityProvider.token=links-test \
     --ServerApp.root_dir="${HOME}" >"${work}/jupyter.log" 2>&1 &
 server=$!
 
+port=""
 ready=0
-for _ in $(seq 60); do
-    if curl -fsS -o /dev/null "http://127.0.0.1:${port}${base}api/status?token=links-test" 2>/dev/null; then
+for _ in $(seq 180); do
+    if ! kill -0 "${server}" 2>/dev/null; then
+        echo "jupyter lab exited before becoming ready" >&2
+        break
+    fi
+    if [ -z "${port}" ]; then
+        port="$(/opt/conda/bin/python -c 'import glob, json, sys
+for p in sorted(glob.glob(sys.argv[1])):
+    try:
+        d = json.load(open(p))
+        if d.get("port"):
+            print(d["port"])
+            break
+    except Exception:
+        pass
+' "${JUPYTER_RUNTIME_DIR}/jpserver-*.json")"
+    fi
+    if [ -n "${port}" ] && curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:${port}${base}api/status?token=links-test" 2>/dev/null; then
         ready=1
         break
     fi
