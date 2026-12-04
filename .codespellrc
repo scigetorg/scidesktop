@@ -1,4 +1,5 @@
 [codespell]
-skip = .git,*.pdf,*.svg,rc.xml,package-lock.json,Manifest.toml
-# NVIDIA Carmel ARM64 CPU target name in JULIA_CPU_TARGET.
-ignore-words-list = carmel
+skip = .git,*.pdf,*.svg,rc.xml,package-lock.json,Manifest.toml,components/selkies/patch-selkies-web.py
+# carmel: NVIDIA Carmel ARM64 CPU target name in JULIA_CPU_TARGET.
+# requestor: X11 ICCCM XSelectionRequestEvent.requestor field (python-xlib, x11rb).
+ignore-words-list = carmel,requestor
