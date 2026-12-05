@@ -1,5 +1,5 @@
 [codespell]
-skip = .git,*.pdf,*.svg,rc.xml,package-lock.json,Manifest.toml
+skip = .git,*.pdf,*.svg,rc.xml,package-lock.json,pnpm-lock.yaml,Manifest.toml
 # carmel: NVIDIA Carmel ARM64 CPU target name in JULIA_CPU_TARGET.
 # requestor: X11 ICCCM XSelectionRequestEvent.requestor field (python-xlib, x11rb).
 ignore-words-list = carmel,requestor
