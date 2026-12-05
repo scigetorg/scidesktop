@@ -954,9 +954,37 @@ async function main() {
         return null;
       };
 
+      // Helper to shut down any Jupyter kernel sessions opened by our pure-Markdown
+      // MyST smoke notebooks so we do not leave stray Python kernels in RAM.
+      const shutdownMystSessions = async () => {
+        try {
+          const resp = await fetch(`${BASE_URL}/api/sessions`, {
+            headers: { Authorization: `token ${TOKEN}` },
+            signal: AbortSignal.timeout(10000),
+          });
+          if (!resp.ok) return;
+          const sessions = await resp.json();
+          for (const s of sessions) {
+            if ((s.path || "").startsWith("smoke_myst") && s.id) {
+              await fetch(`${BASE_URL}/api/sessions/${encodeURIComponent(s.id)}`, {
+                method: "DELETE",
+                headers: { Authorization: `token ${TOKEN}` },
+                signal: AbortSignal.timeout(10000),
+              }).catch(() => {});
+            }
+          }
+        } catch { /* best-effort cleanup */ }
+      };
+
+      // Use a dedicated `myst` workspace (/lab/workspaces/myst/tree/...) so
+      // MyST tabs never pollute JupyterLab's `default` workspace for later checks
+      // (such as smoke_ipyniivue.ipynb).
+      const mystLabUrl = (file) =>
+        `${BASE_URL}/lab/workspaces/myst/tree/${file}?reset&token=${encodeURIComponent(TOKEN)}`;
+
       // 7b-1. Main MyST notebook: single headings, math ID, directive, fragment links, ToC
       const mystTab = await openTab(cdp);
-      await mystTab.goto(`${BASE_URL}/lab/tree/smoke_myst.ipynb?reset&token=${encodeURIComponent(TOKEN)}`);
+      await mystTab.goto(mystLabUrl("smoke_myst.ipynb"));
       const mystReady = await mystTab.waitFor(`(() => {
         const h = document.querySelector('.myst h2[data-jupyter-id="1.-Overview-$E=mc^2$"]');
         const last = document.querySelector('.myst [id="custom-target"]');
@@ -1081,10 +1109,11 @@ async function main() {
         fail("MyST notebook navigation had zero errors", [...mystTab.server5xx, ...mystNavErrors].join("\n"));
       }
       await mystTab.close();
+      await shutdownMystSessions();
 
       // 7b-2. Notebook with intro text before H2: must NOT lift a duplicate H1
       const h2Tab = await openTab(cdp);
-      await h2Tab.goto(`${BASE_URL}/lab/tree/smoke_myst_h2.ipynb?reset&token=${encodeURIComponent(TOKEN)}`);
+      await h2Tab.goto(mystLabUrl("smoke_myst_h2.ipynb"));
       const h2Ready = await h2Tab.waitFor(`(() => {
         const h = document.querySelector('.myst h2[data-jupyter-id="Perturbation-study"]');
         return h ? true : null;
@@ -1104,16 +1133,32 @@ async function main() {
         fail("smoke_myst_h2.ipynb rendered");
       }
       await h2Tab.close();
+      await shutdownMystSessions();
 
       // 7b-3. windowingMode: "full" -> navigate to genuinely unmounted far multi-heading cell and stay aligned after settle
-      const settingsUrl = `${BASE_URL}/lab/api/settings/@jupyterlab/notebook-extension:tracker?token=${encodeURIComponent(TOKEN)}`;
+      const settingsUrl = `${BASE_URL}/lab/api/settings/@jupyterlab/notebook-extension:tracker`;
       const putTrackerSettings = async (obj) => {
-        const resp = await fetch(settingsUrl, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ raw: JSON.stringify(obj) }),
-        });
-        return resp.ok;
+        let lastErr = "";
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            const resp = await fetch(settingsUrl, {
+              method: "PUT",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `token ${TOKEN}`,
+              },
+              body: JSON.stringify({ raw: JSON.stringify(obj) }),
+              signal: AbortSignal.timeout(15000),
+            });
+            if (resp.ok) return true;
+            lastErr = `HTTP ${resp.status}`;
+          } catch (err) {
+            lastErr = String(err?.cause?.code || err?.message || err);
+          }
+          if (attempt < 3) await new Promise((r) => setTimeout(r, 1000 * attempt));
+        }
+        console.log(`        putTrackerSettings failed after 3 attempts: ${lastErr}`);
+        return false;
       };
       const fwTab = await openTab(cdp);
       try {
@@ -1121,7 +1166,7 @@ async function main() {
         if (!savedFull) {
           fail("Saved windowingMode=full tracker setting");
         } else {
-          await fwTab.goto(`${BASE_URL}/lab/tree/smoke_myst_full_windowing.ipynb?reset&token=${encodeURIComponent(TOKEN)}`);
+          await fwTab.goto(mystLabUrl("smoke_myst_full_windowing.ipynb"));
           const fwReady = await findClickablePt(
             fwTab,
             `document.querySelector('.myst a[href="#Far-Multi-Target"]')`,
@@ -1165,6 +1210,7 @@ async function main() {
         }
       } finally {
         await fwTab.close().catch(() => {});
+        await shutdownMystSessions();
         await putTrackerSettings({}).catch(() => {});
       }
 
