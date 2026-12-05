@@ -17,6 +17,7 @@ ARG MYST_YDOC_VERSION
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY --from=jupyterlab-myst-src . /src
 COPY --from=jupyterlab-rise-src app /tmp/rise/app
+COPY package.json pnpm-lock.yaml /tmp/myst-lock/
 COPY patch_jupyterlab_myst.py /tmp/patch_jupyterlab_myst.py
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=cache,target=/root/.npm \
@@ -24,14 +25,16 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     : "${JUPYTERLAB_MYST_VERSION:?}" "${JUPYTERLAB_RISE_VERSION:?}" \
       "${MYST_PNPM_VERSION:?}" "${MYST_YDOC_VERSION:?}" \
     && export PATH="${PATH}:/opt/conda/bin" \
-    # Fail loudly if jupyter-env's jupyterlab_rise version drifts from JUPYTERLAB_RISE_VERSION.
-    && installed_rise="$(/opt/conda/bin/python -c 'import importlib.metadata as m; print(m.version("jupyterlab_rise"))')" \
-    && test "${installed_rise}" = "${JUPYTERLAB_RISE_VERSION}" \
+    # Fail loudly if jupyter-env's jupyterlab_rise, JupyterLab's @jupyter/ydoc major,
+    # or our committed lockfile drifts from docker-bake.hcl.
+    && /opt/conda/bin/python -c 'import importlib.metadata as m, json, pathlib, re; rise = m.version("jupyterlab_rise"); assert rise == "'"${JUPYTERLAB_RISE_VERSION}"'", rise; jlab_ydoc = (json.loads(pathlib.Path("/opt/conda/share/jupyter/lab/static/package.json").read_text()).get("resolutions") or {}).get("@jupyter/ydoc", ""); mm = re.search(r"(\d+)\.", jlab_ydoc); assert mm and "'"${MYST_YDOC_VERSION}"'".split(".")[0] == mm.group(1), (jlab_ydoc, "'"${MYST_YDOC_VERSION}"'"); src_pkg = json.loads(pathlib.Path("/src/package.json").read_text()); lock_pkg = json.loads(pathlib.Path("/tmp/myst-lock/package.json").read_text()); assert src_pkg["version"] == "'"${JUPYTERLAB_MYST_VERSION}"'", src_pkg["version"]; assert lock_pkg["version"] == "'"${JUPYTERLAB_MYST_VERSION}"'", lock_pkg["version"]; assert (lock_pkg.get("dependencies") or {}).get("@jupyter/ydoc") == "'"${MYST_YDOC_VERSION}"'"' \
+    && cp /tmp/myst-lock/package.json /tmp/myst-lock/pnpm-lock.yaml /src/ \
     && /opt/conda/bin/python /tmp/patch_jupyterlab_myst.py /src \
     && npm install --no-audit --no-fund -g "pnpm@${MYST_PNPM_VERSION}" \
     && cd /src \
     && CI=true pnpm install --frozen-lockfile --store-dir /root/.local/share/pnpm/store \
-    && CI=true pnpm add --save-exact "@jupyter/ydoc@${MYST_YDOC_VERSION}" --store-dir /root/.local/share/pnpm/store \
+    && installed_ydoc="$(/opt/conda/bin/python -c 'import json, pathlib; print(json.loads(pathlib.Path("/src/node_modules/@jupyter/ydoc/package.json").read_text())["version"])')" \
+    && test "${installed_ydoc}" = "${MYST_YDOC_VERSION}" \
     && CI=true pnpm run build:css \
     && CI=true pnpm run build:lib \
     && jupyter-builder build --core-package-file=/tmp/rise/app/package.json . \
@@ -49,8 +52,8 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && install -d -m 0755 /out/usr/local/share/jupyter/labextensions /out/opt/scidesktop/manifest.d \
     && ln -s /opt/jupyterlab-myst/lib/share/jupyter/labextensions/jupyterlab-myst \
         /out/usr/local/share/jupyter/labextensions/jupyterlab-myst \
-    && chmod -R a+rX,go-w /out \
-    && /opt/conda/bin/python -c 'import json, pathlib; v = json.loads(pathlib.Path("/src/package.json").read_text())["version"]; pathlib.Path("/out/opt/scidesktop/manifest.d/jupyterlab-myst.json").write_text(json.dumps({"jupyterlab-myst": v, "myst-ydoc": "'"${MYST_YDOC_VERSION}"'"}) + "\n")'
+    && /opt/conda/bin/python -c 'import json, pathlib; v = json.loads(pathlib.Path("/src/package.json").read_text())["version"]; yv = json.loads(pathlib.Path("/src/node_modules/@jupyter/ydoc/package.json").read_text())["version"]; pathlib.Path("/out/opt/scidesktop/manifest.d/jupyterlab-myst.json").write_text(json.dumps({"jupyterlab-myst": v, "myst-ydoc": yv}) + "\n")' \
+    && chmod -R a+rX,go-w /out
 
 # Integration files from rootfs/ at their image paths, readable and without
 # group or other write permission whatever the checkout's umask.

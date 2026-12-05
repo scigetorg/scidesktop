@@ -260,13 +260,16 @@ variable "JUPYTERLAB_SLURM_SRC" { default = "https://github.com/NERSC/jupyterlab
 # MyST Markdown extension for JupyterLab and standalone RISE
 # (jupyter-book/jupyterlab-myst, BSD-3-Clause), rebuilt from source against
 # RISE's core package metadata with YDoc 4 and anchored heading/navigation patches.
-# renovate: datasource=github-releases depName=jupyter-book/jupyterlab-myst extractVersion=^v(?<version>.*)$
+# Version + commit SHA are tracked together by Renovate (git-tags); regenerate
+# components/jupyterlab-myst/{package.json,pnpm-lock.yaml} with ./lock after bumps.
 variable "JUPYTERLAB_MYST_VERSION" { default = "2.7.0" }
-variable "JUPYTERLAB_MYST_SRC" { default = "https://github.com/jupyter-book/jupyterlab-myst.git#v${JUPYTERLAB_MYST_VERSION}" }
-# Matches jupyterlab_rise in components/jupyter-env/environment.yml; build verifies equality.
-# renovate: datasource=github-releases depName=jupyterlab-contrib/rise extractVersion=^v(?<version>.*)$
+variable "JUPYTERLAB_MYST_COMMIT" { default = "402964a9b28d9dd7b617a125a22372d37359a5a2" }
+variable "JUPYTERLAB_MYST_SRC" { default = "https://github.com/jupyter-book/jupyterlab-myst.git#${JUPYTERLAB_MYST_COMMIT}" }
+# Matches jupyterlab_rise in components/jupyter-env/environment.yml; contract.py
+# and the build both verify equality (bump together with jupyter-env).
 variable "JUPYTERLAB_RISE_VERSION" { default = "0.43.1" }
-variable "JUPYTERLAB_RISE_SRC" { default = "https://github.com/jupyterlab-contrib/rise.git#v${JUPYTERLAB_RISE_VERSION}" }
+variable "JUPYTERLAB_RISE_COMMIT" { default = "4cd877b5d54fcaf1ac79ea62a8e93eaf5945b1f1" }
+variable "JUPYTERLAB_RISE_SRC" { default = "https://github.com/jupyterlab-contrib/rise.git#${JUPYTERLAB_RISE_COMMIT}" }
 # renovate: datasource=npm depName=pnpm
 variable "MYST_PNPM_VERSION" { default = "11.28.10" }
 # renovate: datasource=npm depName=@jupyter/ydoc

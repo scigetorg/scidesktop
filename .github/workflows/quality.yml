@@ -86,3 +86,10 @@ jobs:
             echo "=== npm audit ${pkg} ==="
             npm --prefix "${pkg}" audit --omit=dev --audit-level=moderate
           done
+          # Audit jupyterlab-myst's committed pnpm-lock.yaml (including its pinned
+          # @jupyter/ydoc 4 graph). Upstream myst-parser/mermaid transitive pins in
+          # jupyterlab-myst 2.7.0 carry unpatched moderate/high advisories, so gate
+          # on critical until upstream updates those dependencies.
+          pnpm_ver=$(sed -n 's/^variable "MYST_PNPM_VERSION" { default = "\(.*\)" }$/\1/p' docker-bake.hcl)
+          echo "=== pnpm audit components/jupyterlab-myst (pnpm@${pnpm_ver}) ==="
+          npx --yes "pnpm@${pnpm_ver}" --dir components/jupyterlab-myst audit --prod --audit-level=critical
