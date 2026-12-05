@@ -78,6 +78,8 @@ NOT_RENOVATED = {
     "NEUROGLANCER_SRC": "built from NEUROGLANCER_COMMIT",
     "JUPYTERLAB_SLURM_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
     "JUPYTERLAB_SLURM_SRC": "built from JUPYTERLAB_SLURM_COMMIT",
+    "JUPYTERLAB_MYST_SRC": "built from JUPYTERLAB_MYST_VERSION",
+    "JUPYTERLAB_RISE_SRC": "built from JUPYTERLAB_RISE_VERSION",
     "NF_NEURO_MODULES_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
     "NF_NEURO_MODULES_SRC": "built from NF_NEURO_MODULES_COMMIT",
     "EDMRI_COMMIT": "tracked by its own Renovate rule (git-refs on main)",

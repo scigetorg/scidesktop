@@ -543,7 +543,7 @@
       ]
     },
     {
-      "description": "Shared Node.js build version (acp-adapters, astra-viewer, jupyterlab-freebrowse, jupyterlab-slurm, jupyterlab-neuroglancer, jupyterlab-scigethelpers).",
+      "description": "Shared Node.js build version (acp-adapters, astra-viewer, jupyterlab-freebrowse, jupyterlab-myst, jupyterlab-slurm, jupyterlab-neuroglancer, jupyterlab-scigethelpers).",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
@@ -555,6 +555,7 @@
         "component:acp-adapters",
         "component:astra-viewer",
         "component:jupyterlab-freebrowse",
+        "component:jupyterlab-myst",
         "component:jupyterlab-slurm",
         "component:jupyterlab-scigethelpers"
       ]
@@ -606,6 +607,32 @@
       "groupName": "component virtualgl",
       "addLabels": [
         "component:virtualgl"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-myst: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/jupyterlab-myst/**"
+      ],
+      "groupName": "component jupyterlab-myst",
+      "addLabels": [
+        "component:jupyterlab-myst"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-myst: its versions in docker-bake.hcl join the component's group.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "jupyter-book/jupyterlab-myst",
+        "jupyterlab-contrib/rise",
+        "pnpm",
+        "@jupyter/ydoc"
+      ],
+      "groupName": "component jupyterlab-myst",
+      "addLabels": [
+        "component:jupyterlab-myst"
       ]
     },
     {

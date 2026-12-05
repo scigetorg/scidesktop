@@ -91,9 +91,9 @@ variable "OPENCODE_SHA256_AMD64" { default = "92690eee07a680d3cb760ca02ba43878de
 variable "OPENCODE_SHA256_ARM64" { default = "f8c5a82075fede9b5b044ed6c8a6d13ad807a7e62caea1cd0a878adef49eb053" }
 
 # Node.js for build stages (acp-adapters, astra-viewer, jupyterlab-freebrowse,
-# jupyterlab-slurm, jupyterlab-neuroglancer, jupyterlab-scigethelpers). At
-# runtime acp-adapters shares code-server's Node binary
-# (/opt/code-server/lib/node).
+# jupyterlab-myst, jupyterlab-slurm, jupyterlab-neuroglancer,
+# jupyterlab-scigethelpers). At runtime acp-adapters shares code-server's Node
+# binary (/opt/code-server/lib/node).
 # renovate: datasource=node-version depName=node
 variable "NODE_VERSION" { default = "24.22.3" }
 
@@ -257,6 +257,21 @@ variable "NEUROGLANCER_SRC" { default = "https://github.com/google/neuroglancer.
 variable "JUPYTERLAB_SLURM_COMMIT" { default = "8dccb39808f8a1b77712a9a5773a7d2601a56683" }
 variable "JUPYTERLAB_SLURM_SRC" { default = "https://github.com/NERSC/jupyterlab-slurm.git#${JUPYTERLAB_SLURM_COMMIT}" }
 
+# MyST Markdown extension for JupyterLab and standalone RISE
+# (jupyter-book/jupyterlab-myst, BSD-3-Clause), rebuilt from source against
+# RISE's core package metadata with YDoc 4 and anchored heading/navigation patches.
+# renovate: datasource=github-releases depName=jupyter-book/jupyterlab-myst extractVersion=^v(?<version>.*)$
+variable "JUPYTERLAB_MYST_VERSION" { default = "2.7.0" }
+variable "JUPYTERLAB_MYST_SRC" { default = "https://github.com/jupyter-book/jupyterlab-myst.git#v${JUPYTERLAB_MYST_VERSION}" }
+# Matches jupyterlab_rise in components/jupyter-env/environment.yml; build verifies equality.
+# renovate: datasource=github-releases depName=jupyterlab-contrib/rise extractVersion=^v(?<version>.*)$
+variable "JUPYTERLAB_RISE_VERSION" { default = "0.43.1" }
+variable "JUPYTERLAB_RISE_SRC" { default = "https://github.com/jupyterlab-contrib/rise.git#v${JUPYTERLAB_RISE_VERSION}" }
+# renovate: datasource=npm depName=pnpm
+variable "MYST_PNPM_VERSION" { default = "11.28.10" }
+# renovate: datasource=npm depName=@jupyter/ydoc
+variable "MYST_YDOC_VERSION" { default = "4.2.0" }
+
 # nf-neuro Nextflow modules for neuroimaging pipelines (neurodesk-compat),
 # cloned at a pinned commit (Renovate tracks its main branch).
 variable "NF_NEURO_MODULES_COMMIT" { default = "98234c97094e4632b5c910141ae34c779196b2fb" }
@@ -324,6 +339,7 @@ group "test" {
     "vscode-coding-agents-test",
     "notebook-intelligence-test",
     "virtualgl-test",
+    "jupyterlab-myst-test",
     "jupyterlab-slurm-test",
     "launcher-links-test",
     "workflow-engines-test",
@@ -1185,6 +1201,31 @@ target "virtualgl-test" {
   output   = ["type=cacheonly"]
 }
 
+# MyST Markdown renderer for JupyterLab and RISE (included in scidesktop).
+target "jupyterlab-myst" {
+  inherits = ["_component"]
+  context  = "components/jupyterlab-myst"
+  target   = "component"
+  contexts = {
+    jupyter-env         = "target:jupyter-env"
+    jupyterlab-myst-src = JUPYTERLAB_MYST_SRC
+    jupyterlab-rise-src = JUPYTERLAB_RISE_SRC
+  }
+  args = {
+    NODE_VERSION            = NODE_VERSION
+    JUPYTERLAB_MYST_VERSION = JUPYTERLAB_MYST_VERSION
+    JUPYTERLAB_RISE_VERSION = JUPYTERLAB_RISE_VERSION
+    MYST_PNPM_VERSION       = MYST_PNPM_VERSION
+    MYST_YDOC_VERSION       = MYST_YDOC_VERSION
+  }
+}
+
+target "jupyterlab-myst-test" {
+  inherits = ["jupyterlab-myst"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 # Slurm Queue Manager extension for JupyterLab (included in scidesktop).
 target "jupyterlab-slurm" {
   inherits = ["_component"]
@@ -1539,6 +1580,7 @@ target "scidesktop" {
     vscode-coding-agents     = "target:vscode-coding-agents"
     scigethelpers-cli        = "target:scigethelpers-cli"
     jupyterlab-scigethelpers = "target:jupyterlab-scigethelpers"
+    jupyterlab-myst          = "target:jupyterlab-myst"
     jupyterlab-slurm         = "target:jupyterlab-slurm"
     launcher-links           = "target:launcher-links"
     workflow-engines         = "target:workflow-engines"

@@ -14,6 +14,7 @@ import zlib from "node:zlib";
 const BASE_URL = (process.argv[2] || "").replace(/\/+$/, "");
 const TOKEN = process.argv[3] || "";
 const HAS_VSCODE = process.argv.includes("--has-vscode");
+const HAS_MYST = process.argv.includes("--has-myst");
 const HAS_NIIVUE = process.argv.includes("--has-niivue");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
@@ -907,6 +908,290 @@ async function main() {
       fail("RISE loaded cleanly", [...rise.server5xx, ...rise.errors].join("\n"));
     }
     await rise.close();
+
+    // 7b. MyST headings, directives, and fragment navigation (JupyterLab + RISE)
+    if (HAS_MYST) {
+      const findClickablePt = async (tab, findExpr, timeoutMs = 15000) => {
+        const deadline = Date.now() + timeoutMs;
+        let prev = null;
+        while (Date.now() < deadline) {
+          const res = await tab.eval(`(() => {
+            const openDialogs = [...document.querySelectorAll('.jp-Dialog')].filter(d => {
+              const r = d.getBoundingClientRect();
+              return r.width > 0 && r.height > 0;
+            });
+            if (openDialogs.length > 0) {
+              const dlg = openDialogs[openDialogs.length - 1];
+              const btn = dlg.querySelector('button.jp-mod-accept, button.jp-mod-reject, .jp-Dialog-button, button');
+              if (btn) btn.click();
+              return { wait: 'dialog' };
+            }
+            const el = (${findExpr});
+            if (!el) return { wait: 'missing' };
+            let r = el.getBoundingClientRect();
+            if (r.top < 40 || r.bottom > window.innerHeight - 40) {
+              el.scrollIntoView({ block: 'center', behavior: 'instant' });
+              r = el.getBoundingClientRect();
+            }
+            if (r.width <= 0 || r.height <= 0) return { wait: 'empty' };
+            const x = Math.round(r.x + r.width / 2);
+            const y = Math.round(r.y + r.height / 2);
+            const hit = document.elementFromPoint(x, y);
+            if (!hit || (!el.contains(hit) && !hit.contains(el))) {
+              return { wait: 'obscured' };
+            }
+            return { x, y };
+          })()`);
+          if (res && typeof res.x === "number") {
+            const key = `${res.x},${res.y}`;
+            if (key === prev) return res;
+            prev = key;
+          } else {
+            prev = null;
+          }
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        return null;
+      };
+
+      // 7b-1. Main MyST notebook: single headings, math ID, directive, fragment links, ToC
+      const mystTab = await openTab(cdp);
+      await mystTab.goto(`${BASE_URL}/lab/tree/smoke_myst.ipynb?reset&token=${encodeURIComponent(TOKEN)}`);
+      const mystReady = await mystTab.waitFor(`(() => {
+        const h = document.querySelector('.myst h2[data-jupyter-id="1.-Overview-$E=mc^2$"]');
+        const last = document.querySelector('.myst [id="custom-target"]');
+        return h && last ? true : null;
+      })()`, 60000);
+      // Ignore pre-existing JupyterLab shell boot messages (e.g. server-proxy
+      // command re-registration); track exceptions from MyST navigation onward.
+      const mystErrStart = mystTab.errors.length;
+      if (mystReady) {
+        const mystInfo = await mystTab.eval(`JSON.stringify({
+          h1Count: document.querySelectorAll('.myst h1').length,
+          h1Djid: document.querySelector('.myst h1')?.getAttribute('data-jupyter-id'),
+          overviewCount: [...document.querySelectorAll('.myst h1, .myst h2')].filter(n => n.textContent.includes('1. Overview')).length,
+          text: [...document.querySelectorAll('.myst')].map(n => n.textContent).join('\\n'),
+        })`);
+        const parsed = JSON.parse(mystInfo);
+        if (
+          parsed.h1Count === 1 &&
+          parsed.h1Djid === "SciDesktop-MyST-Navigation-Test" &&
+          parsed.overviewCount === 1 &&
+          parsed.text.includes("MyST directive rendered cleanly.") &&
+          !parsed.text.includes(":::{tip}")
+        ) {
+          pass("MyST notebook rendered single headings, math data-jupyter-id, and :::tip directive");
+        } else {
+          fail("MyST notebook headings and directive", mystInfo.slice(0, 400));
+        }
+
+        // Click JupyterLab-style (#7.-Next-steps), MyST-style (#id-7-next-steps), and (custom-target)= links
+        for (const [linkText, targetSelector] of [
+          ["Next steps (JLab)", 'h2[data-jupyter-id="7.-Next-steps"]'],
+          ["Next steps (MyST)", 'h2[data-jupyter-id="7.-Next-steps"]'],
+          ["Custom label", '[id="custom-target"]'],
+        ]) {
+          await mystTab.eval(`(() => {
+            const outer = document.querySelector('.jp-WindowedPanel-outer');
+            if (outer) {
+              outer.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+              outer.scrollTop = 0;
+            }
+          })()`);
+          const linkPt = await findClickablePt(
+            mystTab,
+            `[...document.querySelectorAll('.myst a')].find(n => n.textContent.trim() === ${JSON.stringify(linkText)})`,
+            15000,
+          );
+          if (!linkPt) {
+            fail(`MyST link ${linkText} found`);
+            continue;
+          }
+          await mystTab.clickAt(linkPt.x, linkPt.y, 1);
+          const scrolled = await mystTab.waitFor(`(() => {
+            const outer = document.querySelector('.jp-WindowedPanel-outer');
+            const el = document.querySelector(${JSON.stringify(targetSelector)});
+            if (!outer || !el) return null;
+            const r = el.getBoundingClientRect();
+            if (r.height <= 0) return null;
+            const delta = r.top - outer.getBoundingClientRect().top;
+            return delta >= -8 && delta <= 140 ? Math.round(delta) : null;
+          })()`, 15000);
+          if (scrolled !== null) pass(`MyST link "${linkText}" scrolled target into view (delta=${scrolled}px)`);
+          else {
+            const linkDiag = await mystTab.eval(`JSON.stringify({
+              scrollTop: document.querySelector('.jp-WindowedPanel-outer')?.scrollTop,
+              delta: (() => {
+                const outer = document.querySelector('.jp-WindowedPanel-outer');
+                const el = document.querySelector(${JSON.stringify(targetSelector)});
+                return outer && el ? Math.round(el.getBoundingClientRect().top - outer.getBoundingClientRect().top) : null;
+              })(),
+            })`);
+            fail(`MyST link "${linkText}" scrolled target into view`, linkDiag);
+          }
+        }
+
+        // Open Table of Contents sidebar and verify clicking a heading scrolls to it
+        const tocBtnPt = await mystTab.waitFor(`(() => {
+          const tab = document.querySelector('[data-id="table-of-contents"], .lm-TabBar-tab[title*="Table of Contents" i]');
+          if (!tab) return null;
+          const r = tab.getBoundingClientRect();
+          return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), active: tab.classList.contains('lm-mod-current') } : null;
+        })()`, 10000);
+        if (tocBtnPt) {
+          if (!tocBtnPt.active) await mystTab.clickAt(tocBtnPt.x, tocBtnPt.y, 1);
+          await mystTab.eval(`(() => {
+            const outer = document.querySelector('.jp-WindowedPanel-outer');
+            if (outer) {
+              outer.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+              outer.scrollTop = 0;
+            }
+          })()`);
+          const tocItemPt = await findClickablePt(
+            mystTab,
+            `[...document.querySelectorAll('.jp-TableOfContents-content span, .jp-TableOfContents-content li')].find(n => n.textContent.trim() === '7. Next steps')`,
+            15000,
+          );
+          if (tocItemPt) {
+            await mystTab.clickAt(tocItemPt.x, tocItemPt.y, 1);
+            const tocScrolled = await mystTab.waitFor(`(() => {
+              const outer = document.querySelector('.jp-WindowedPanel-outer');
+              const el = document.querySelector('h2[data-jupyter-id="7.-Next-steps"]');
+              if (!outer || !el) return null;
+              const r = el.getBoundingClientRect();
+              if (r.height <= 0) return null;
+              const delta = r.top - outer.getBoundingClientRect().top;
+              return delta >= -8 && delta <= 140 ? Math.round(delta) : null;
+            })()`, 15000);
+            if (tocScrolled !== null) pass(`Table of Contents click scrolled MyST heading into view (delta=${tocScrolled}px)`);
+            else fail("Table of Contents click scrolled MyST heading into view");
+          } else {
+            fail("Table of Contents listed MyST heading '7. Next steps'");
+          }
+        } else {
+          fail("Table of Contents sidebar tab found");
+        }
+      } else {
+        fail("smoke_myst.ipynb rendered with patched MyST heading IDs");
+      }
+      const mystNavErrors = mystTab.errors.slice(mystErrStart);
+      if (mystTab.server5xx.length === 0 && mystNavErrors.length === 0) {
+        pass("MyST notebook navigation had zero HTTP 5xx and zero uncaught JS exceptions");
+      } else {
+        fail("MyST notebook navigation had zero errors", [...mystTab.server5xx, ...mystNavErrors].join("\n"));
+      }
+      await mystTab.close();
+
+      // 7b-2. Notebook with intro text before H2: must NOT lift a duplicate H1
+      const h2Tab = await openTab(cdp);
+      await h2Tab.goto(`${BASE_URL}/lab/tree/smoke_myst_h2.ipynb?reset&token=${encodeURIComponent(TOKEN)}`);
+      const h2Ready = await h2Tab.waitFor(`(() => {
+        const h = document.querySelector('.myst h2[data-jupyter-id="Perturbation-study"]');
+        return h ? true : null;
+      })()`, 45000);
+      if (h2Ready) {
+        const h2Info = await h2Tab.eval(`JSON.stringify({
+          h1Count: document.querySelectorAll('.myst h1').length,
+          pertCount: [...document.querySelectorAll('.myst h1, .myst h2')].filter(n => n.textContent.includes('Perturbation study')).length,
+        })`);
+        const parsed = JSON.parse(h2Info);
+        if (parsed.h1Count === 0 && parsed.pertCount === 1) {
+          pass("MyST notebook with H2-in-first-cell rendered without duplicate lifted H1");
+        } else {
+          fail("MyST H2-in-first-cell has no duplicate H1", h2Info);
+        }
+      } else {
+        fail("smoke_myst_h2.ipynb rendered");
+      }
+      await h2Tab.close();
+
+      // 7b-3. windowingMode: "full" -> navigate to genuinely unmounted far multi-heading cell and stay aligned after settle
+      const settingsUrl = `${BASE_URL}/lab/api/settings/@jupyterlab/notebook-extension:tracker?token=${encodeURIComponent(TOKEN)}`;
+      const putTrackerSettings = async (obj) => {
+        const resp = await fetch(settingsUrl, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ raw: JSON.stringify(obj) }),
+        });
+        return resp.ok;
+      };
+      const fwTab = await openTab(cdp);
+      try {
+        const savedFull = await putTrackerSettings({ windowingMode: "full" });
+        if (!savedFull) {
+          fail("Saved windowingMode=full tracker setting");
+        } else {
+          await fwTab.goto(`${BASE_URL}/lab/tree/smoke_myst_full_windowing.ipynb?reset&token=${encodeURIComponent(TOKEN)}`);
+          const fwReady = await findClickablePt(
+            fwTab,
+            `document.querySelector('.myst a[href="#Far-Multi-Target"]')`,
+            45000,
+          );
+          if (fwReady) {
+            const startsUnmounted = await fwTab.eval(`document.querySelector('h3[data-jupyter-id="Far-Multi-Target"]') === null`);
+            if (!startsUnmounted) {
+              fail("Far Multi Target started unmounted under windowingMode=full");
+            } else {
+              await fwTab.clickAt(fwReady.x, fwReady.y, 1);
+              // Wait for mount + settle past WindowedList's 750ms _onScrollEnd() flush
+              await new Promise((r) => setTimeout(r, 1500));
+              const fwDelta = await fwTab.waitFor(`(() => {
+                const outer = document.querySelector('.jp-WindowedPanel-outer');
+                const vp = document.querySelector('.jp-WindowedPanel-viewport');
+                const el = document.querySelector('h3[data-jupyter-id="Far-Multi-Target"]');
+                if (!outer || !el || vp?.dataset?.isScrolling === 'true') return null;
+                const r = el.getBoundingClientRect();
+                if (r.height <= 0) return null;
+                const delta = r.top - outer.getBoundingClientRect().top;
+                return delta >= -8 && delta <= 140 ? Math.round(delta) : null;
+              })()`, 15000);
+              if (fwDelta !== null) pass(`windowingMode=full mounted and kept Far Multi Target aligned after settle (delta=${fwDelta}px)`);
+              else {
+                const fwDiag = await fwTab.eval(`JSON.stringify({
+                  scrollTop: document.querySelector('.jp-WindowedPanel-outer')?.scrollTop,
+                  scrollHeight: document.querySelector('.jp-WindowedPanel-outer')?.scrollHeight,
+                  elDelta: (() => {
+                    const outer = document.querySelector('.jp-WindowedPanel-outer');
+                    const el = document.querySelector('h3[data-jupyter-id="Far-Multi-Target"]');
+                    return outer && el ? Math.round(el.getBoundingClientRect().top - outer.getBoundingClientRect().top) : null;
+                  })(),
+                })`);
+                fail("windowingMode=full kept Far Multi Target aligned after settle", fwDiag);
+              }
+            }
+          } else {
+            fail("smoke_myst_full_windowing.ipynb rendered");
+          }
+        }
+      } finally {
+        await fwTab.close().catch(() => {});
+        await putTrackerSettings({}).catch(() => {});
+      }
+
+      // 7b-4. Standalone RISE slide with MyST directive and H2 heading
+      const mystRiseTab = await openTab(cdp);
+      await mystRiseTab.goto(`${BASE_URL}/rise/smoke_myst_rise.ipynb?token=${encodeURIComponent(TOKEN)}`);
+      const mystRiseOk = await mystRiseTab.waitFor(`(() => {
+        const h = document.querySelector('.myst h2[data-jupyter-id="RISE-MyST-Slide"]');
+        if (!h) return null;
+        const txt = [...document.querySelectorAll('.myst')].map(n => n.textContent).join('\\n');
+        return {
+          h1Count: document.querySelectorAll('.myst h1').length,
+          hasTip: txt.includes('RISE MyST directive rendered cleanly.') && !txt.includes(':::{tip}'),
+        };
+      })()`, 45000);
+      if (mystRiseOk && mystRiseOk.h1Count === 0 && mystRiseOk.hasTip) {
+        pass("Standalone RISE rendered MyST H2 without duplicate H1 and rendered :::tip directive");
+      } else {
+        fail("Standalone RISE MyST heading and directive", JSON.stringify(mystRiseOk));
+      }
+      if (mystRiseTab.server5xx.length === 0 && mystRiseTab.errors.length === 0) {
+        pass("Standalone RISE MyST check had zero HTTP 5xx and zero uncaught JS exceptions");
+      } else {
+        fail("Standalone RISE MyST check had zero errors", [...mystRiseTab.server5xx, ...mystRiseTab.errors].join("\n"));
+      }
+      await mystRiseTab.close();
+    }
 
     // 8. ipyniivue multi-widget rendering & close/reopen lifecycle (neurodesktop)
     if (HAS_NEUROIMAGING) {

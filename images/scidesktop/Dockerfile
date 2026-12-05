@@ -33,6 +33,7 @@ COPY --link --from=vscode-core / /
 COPY --link --from=vscode-coding-agents / /
 COPY --link --from=scigethelpers-cli / /
 COPY --link --from=jupyterlab-scigethelpers / /
+COPY --link --from=jupyterlab-myst / /
 COPY --link --from=jupyterlab-slurm / /
 COPY --link --from=launcher-links / /
 COPY --link --from=workflow-engines / /
