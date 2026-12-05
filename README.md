@@ -92,7 +92,7 @@ Any short-SHA tag (`<short sha>`) that has successfully mirrored can be pulled i
 |---|---|
 | Base | Ubuntu 26.04 LTS, digest-pinned, packages from a dated `snapshot.ubuntu.com` snapshot |
 | Startup | docker-stacks `start.sh` and hooks (hardened to drop privileges via `setpriv --no-new-privs` without `sudo`; JupyterHub contract) |
-| Jupyter | JupyterLab and `jupyterhub-singleuser` in `/opt/conda` (micromamba, locked), with `bash_kernel`, `jupyter-resource-usage`, `jupyterlab_rise`, `jupyter-scheduler`, `nbgitpuller`, `papermill`, `pytest`, `anywidget`, `ipycanvas` and `uv` |
+| Jupyter | JupyterLab and `jupyterhub-singleuser` in `/opt/conda` (micromamba, locked), with `bash_kernel`, `jupyter-resource-usage`, `jupyterlab_rise`, `jupyterlab-myst` (rebuilt with YDoc 4 and heading/navigation patches), `jupyter-scheduler`, `nbgitpuller`, `papermill`, `pytest`, `anywidget`, `ipycanvas` and `uv` |
 | Desktop | IceWM on Xvfb with Thunar and xfce4-terminal, PipeWire for audio, VirtualGL (`vglrun`) and `mesa-utils` |
 | Streaming | Selkies from PyPI, in its own locked environment at `/opt/selkies` |
 | Containers | Apptainer built from source; sciget with all domain catalogs (`sciget-all`) by default |

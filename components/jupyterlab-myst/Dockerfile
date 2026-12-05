@@ -1,0 +1,77 @@
+# syntax=docker/dockerfile:1
+# MyST Markdown renderer for JupyterLab and standalone RISE
+# (jupyter-book/jupyterlab-myst, BSD-3-Clause) at /opt/jupyterlab-myst,
+# built from a pinned upstream release tag against jupyter-env's JupyterLab
+# and RISE core metadata, with @jupyter/ydoc pinned to YDoc 4 and anchored
+# heading-deduplication and JupyterLab 4.6 navigation patches applied before
+# compiling TypeScript. Included in the scidesktop base image.
+
+ARG NODE_VERSION
+ARG UBUNTU_IMAGE
+
+FROM docker.io/library/node:${NODE_VERSION}-bookworm-slim AS build
+ARG JUPYTERLAB_MYST_VERSION
+ARG JUPYTERLAB_RISE_VERSION
+ARG MYST_PNPM_VERSION
+ARG MYST_YDOC_VERSION
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+COPY --from=jupyterlab-myst-src . /src
+COPY --from=jupyterlab-rise-src app /tmp/rise/app
+COPY patch_jupyterlab_myst.py /tmp/patch_jupyterlab_myst.py
+RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
+    --mount=type=cache,target=/root/.npm \
+    --mount=type=cache,target=/root/.local/share/pnpm/store \
+    : "${JUPYTERLAB_MYST_VERSION:?}" "${JUPYTERLAB_RISE_VERSION:?}" \
+      "${MYST_PNPM_VERSION:?}" "${MYST_YDOC_VERSION:?}" \
+    && export PATH="${PATH}:/opt/conda/bin" \
+    # Fail loudly if jupyter-env's jupyterlab_rise version drifts from JUPYTERLAB_RISE_VERSION.
+    && installed_rise="$(/opt/conda/bin/python -c 'import importlib.metadata as m; print(m.version("jupyterlab_rise"))')" \
+    && test "${installed_rise}" = "${JUPYTERLAB_RISE_VERSION}" \
+    && /opt/conda/bin/python /tmp/patch_jupyterlab_myst.py /src \
+    && npm install --no-audit --no-fund -g "pnpm@${MYST_PNPM_VERSION}" \
+    && cd /src \
+    && CI=true pnpm install --frozen-lockfile --store-dir /root/.local/share/pnpm/store \
+    && CI=true pnpm add --save-exact "@jupyter/ydoc@${MYST_YDOC_VERSION}" --store-dir /root/.local/share/pnpm/store \
+    && CI=true pnpm run build:css \
+    && CI=true pnpm run build:lib \
+    && jupyter-builder build --core-package-file=/tmp/rise/app/package.json . \
+    && labextension=/out/opt/jupyterlab-myst/lib/share/jupyter/labextensions/jupyterlab-myst \
+    && install -d -m 0755 /out/opt/jupyterlab-myst/lib/jupyterlab_myst "$(dirname "${labextension}")" \
+    && cp /src/jupyterlab_myst/__init__.py /src/jupyterlab_myst/notary.py \
+        /out/opt/jupyterlab-myst/lib/jupyterlab_myst/ \
+    && /opt/conda/bin/python -c 'import json, pathlib; v = json.loads(pathlib.Path("/src/package.json").read_text())["version"]; pathlib.Path("/out/opt/jupyterlab-myst/lib/jupyterlab_myst/_version.py").write_text(f"__version__ = {v!r}\n")' \
+    && cp -a /src/jupyterlab_myst/labextension "${labextension}" \
+    && find /out/opt/jupyterlab-myst -name __pycache__ -prune -exec rm -rf {} + \
+    && find /out/opt/jupyterlab-myst -type f \( -name "*.js.map" -o -name "*.css.map" \) -delete \
+    && test -f "${labextension}/package.json" \
+    && test -n "$(find "${labextension}/static" -type f -name 'remoteEntry*.js')" \
+    && install -m 0644 /src/LICENSE /out/opt/jupyterlab-myst/LICENSE \
+    && install -d -m 0755 /out/usr/local/share/jupyter/labextensions /out/opt/scidesktop/manifest.d \
+    && ln -s /opt/jupyterlab-myst/lib/share/jupyter/labextensions/jupyterlab-myst \
+        /out/usr/local/share/jupyter/labextensions/jupyterlab-myst \
+    && chmod -R a+rX,go-w /out \
+    && /opt/conda/bin/python -c 'import json, pathlib; v = json.loads(pathlib.Path("/src/package.json").read_text())["version"]; pathlib.Path("/out/opt/scidesktop/manifest.d/jupyterlab-myst.json").write_text(json.dumps({"jupyterlab-myst": v, "myst-ydoc": "'"${MYST_YDOC_VERSION}"'"}) + "\n")'
+
+# Integration files from rootfs/ at their image paths, readable and without
+# group or other write permission whatever the checkout's umask.
+FROM ${UBUNTU_IMAGE} AS rootfs
+COPY rootfs/ /rootfs/
+RUN chmod -R a+rX,go-w /rootfs
+
+FROM scratch AS component
+COPY --from=rootfs /rootfs/ /
+COPY --from=build /out/ /
+
+FROM os AS test
+ARG JUPYTERLAB_MYST_VERSION
+COPY --from=component / /
+USER ${NB_UID}
+RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
+    --mount=type=bind,from=jupyter-env,source=/usr/local/etc/jupyter,target=/usr/local/etc/jupyter \
+    : "${JUPYTERLAB_MYST_VERSION:?}" \
+    && PATH="/opt/conda/bin:${PATH}" /opt/conda/bin/python -W error::UserWarning -c 'import pathlib, sys; sys.path.append("/opt/jupyterlab-myst/lib"); import jupyterlab_myst; from jupyterlab_myst.notary import MySTNotebookNotary; import nbformat; assert jupyterlab_myst.__version__ == "'"${JUPYTERLAB_MYST_VERSION}"'", jupyterlab_myst.__version__; n = MySTNotebookNotary(); nb = nbformat.v4.new_notebook(cells=[nbformat.v4.new_markdown_cell("# Hi", metadata={"user_expressions": [{"result": {"status": "ok"}}]})]); assert n.check_cells(nb) is False; bundle = "\n".join(p.read_text(errors="ignore") for p in pathlib.Path("/usr/local/share/jupyter/labextensions/jupyterlab-myst/static").glob("*.js")); assert "data-jupyter-id" in bundle; assert ".jp-NotebookPanel, .jp-MarkdownViewer, .reveal" in bundle' \
+    && labs="$(PATH="/opt/conda/bin:${PATH}" jupyter labextension list 2>&1)" \
+    && printf '%s\n' "${labs}" \
+    && printf '%s\n' "${labs}" | grep -q "jupyterlab-myst .*enabled.*OK" \
+    && ! printf '%s\n' "${labs}" | grep -q "jupyterlab-myst .*not compatible" \
+    && test -r /opt/scidesktop/manifest.d/jupyterlab-myst.json
