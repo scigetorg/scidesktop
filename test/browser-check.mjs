@@ -15,6 +15,7 @@ const BASE_URL = (process.argv[2] || "").replace(/\/+$/, "");
 const TOKEN = process.argv[3] || "";
 const HAS_VSCODE = process.argv.includes("--has-vscode");
 const HAS_MYST = process.argv.includes("--has-myst");
+const HAS_MYST_FULL = process.argv.includes("--has-myst-full");
 const HAS_NIIVUE = process.argv.includes("--has-niivue");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
@@ -909,8 +910,12 @@ async function main() {
     }
     await rise.close();
 
-    // 7b. MyST headings, directives, and fragment navigation (JupyterLab + RISE)
+    // 7b. MyST headings, directives, and fragment navigation (JupyterLab + RISE).
+    // Full multi-tab notebook/windowing checks run on the base `scidesktop` image
+    // that adds `jupyterlab-myst` (--has-myst-full); derived images inherit the
+    // layer unchanged and verify standalone RISE MyST rendering (--has-myst).
     if (HAS_MYST) {
+      if (HAS_MYST_FULL) {
       const findClickablePt = async (tab, findExpr, timeoutMs = 15000) => {
         const deadline = Date.now() + timeoutMs;
         let prev = null;
@@ -1212,6 +1217,7 @@ async function main() {
         await fwTab.close().catch(() => {});
         await shutdownMystSessions();
         await putTrackerSettings({}).catch(() => {});
+      }
       }
 
       // 7b-4. Standalone RISE slide with MyST directive and H2 heading

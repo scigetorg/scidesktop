@@ -21,6 +21,11 @@ TOKEN="browser-smoke"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 cleanup() {
+    local rc=$?
+    if [ "${rc}" -ne 0 ] && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "${NAME}"; then
+        echo "--- container logs (${NAME}, last 80 lines) ---" >&2
+        docker logs --tail 80 "${NAME}" >&2 || true
+    fi
     docker rm -f "${NAME}" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -208,6 +213,10 @@ with open("/home/jovyan/smoke_myst_full_windowing.ipynb", "w") as f:
     json.dump(myst_full_windowing, f)
 PY
     args+=("--has-myst")
+    flavour="$(docker exec "${NAME}" printenv SCIDESKTOP_FLAVOUR 2>/dev/null || true)"
+    if [ "${flavour}" = "scidesktop" ]; then
+        args+=("--has-myst-full")
+    fi
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-niivue.json 2>/dev/null; then
     args+=("--has-niivue")
