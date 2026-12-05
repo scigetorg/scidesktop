@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -192,6 +193,20 @@ class PatchJupyterlabMystTests(unittest.TestCase):
             self.assertFalse((repo_dir / "src" / "frontmatter.tsx").exists())
             self.assertFalse((repo_dir / "src" / "navigation.ts").exists())
             self.assertEqual((repo_dir / "src" / "widget.tsx").read_text(encoding="utf-8"), UPSTREAM_WIDGET_TSX)
+
+    def test_generated_navigation_ts_behavior(self) -> None:
+        patcher = load_patcher()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_dir = seed_upstream_tree(Path(tmp) / "myst")
+            self.assertTrue(patcher.patch_source_tree(repo_dir))
+            result = subprocess.run(
+                ["node", str(ROOT / "test" / "myst_navigation_test.mjs"), str(repo_dir / "src")],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

@@ -626,7 +626,6 @@
       ],
       "matchDepNames": [
         "jupyter-book/jupyterlab-myst",
-        "jupyterlab-contrib/rise",
         "pnpm",
         "@jupyter/ydoc"
       ],
@@ -634,6 +633,16 @@
       "addLabels": [
         "component:jupyterlab-myst"
       ]
+    },
+    {
+      "description": "Component jupyterlab-myst: keep @jupyter/ydoc within major version 4 until JupyterLab and RISE move to YDoc 5.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "@jupyter/ydoc"
+      ],
+      "allowedVersions": "<5"
     },
     {
       "description": "Component jupyterlab-slurm: its updates arrive together and run its own test.",
@@ -1036,6 +1045,20 @@
       "packageNameTemplate": "https://github.com/google/neuroglancer",
       "datasourceTemplate": "git-refs",
       "currentValueTemplate": "master"
+    },
+    {
+      "description": "jupyterlab-myst release tag and pinned commit SHA; a bump needs components/jupyterlab-myst/lock run.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^docker-bake\\.hcl$/"
+      ],
+      "matchStrings": [
+        "variable \"JUPYTERLAB_MYST_VERSION\" \\{ default = \"(?<currentValue>[^\"]+)\" \\}\\nvariable \"JUPYTERLAB_MYST_COMMIT\" \\{ default = \"(?<currentDigest>[0-9a-f]{40})\" \\}"
+      ],
+      "depNameTemplate": "jupyter-book/jupyterlab-myst",
+      "packageNameTemplate": "https://github.com/jupyter-book/jupyterlab-myst",
+      "datasourceTemplate": "git-tags",
+      "extractVersionTemplate": "^v(?<version>.*)$"
     },
     {
       "description": "NERSC jupyterlab-slurm commit; a bump needs components/jupyterlab-slurm/lock run if dependencies changed, and the build stops if the patched identity lookup moved.",
