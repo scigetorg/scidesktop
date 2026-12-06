@@ -6,7 +6,10 @@ import os
 
 c.ServerProxy.servers.update({  # noqa: F821
     "vscode": {
+        # The launcher renames code-server's socket into place once /healthz
+        # answers 200, because the proxy treats code-server's early 404 as ready.
         "command": [
+            "/opt/scidesktop/code_server_ready.py",
             "/opt/code-server/bin/code-server",
             "--auth", "none",
             "--disable-telemetry",

@@ -86,7 +86,11 @@ session that never opens it runs no code-server process.
 code-server listens on a Unix socket only the user can open. Jupyter Server
 Proxy is the only way to it and checks the notebook server's login on every
 request, so code-server's own login is off. Its telemetry and update checks
-are off too.
+are off too. `/opt/scidesktop/code_server_ready.py` starts code-server on a
+launch-specific staging socket in the same private directory and moves it into
+the proxy's path only after `/healthz` returns 200, so the first browser
+request never sees an early 404 before routes register; cleanup removes only
+the socket that launch published.
 
 A user's settings and own extensions are in `~/.local/share/code-server`. A
 new home gets a `User/settings.json` that turns off self-updates and
