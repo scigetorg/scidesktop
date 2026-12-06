@@ -27,16 +27,6 @@ jobs:
       - name: Contract (static)
         run: python3 test/contract.py static
 
-      # A pull request that deletes a shell suite names each of its checks in
-      # a pytest test (test/port-check.py).
-      - name: Port check
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          git fetch --quiet --depth=1 origin "${BASE_REF}"
-          python3 test/port-check.py FETCH_HEAD
-
       - name: ShellCheck
         run: |
           mapfile -t scripts < <(

@@ -32,14 +32,11 @@ def printed(ref):
     return lines[:start], json.loads("\n".join(lines[start:]) or "{}")
 
 
-@pytest.mark.ports("coding-agents-smoke.sh", "the session runs as the notebook user")
 def test_session_runs_as_the_notebook_user(printed):
     lines, _ = printed
     assert "user=jovyan" in lines, lines
 
 
-@pytest.mark.ports("coding-agents-smoke.sh", "codex $(version codex) runs", "claude $(version claude-code) runs",
-                   "opencode $(version opencode) runs")
 @pytest.mark.parametrize("agent, entry, line", [
     ("codex", "codex", "codex=codex-cli {} at /opt/coding-agents/bin/codex"),
     ("claude", "claude-code", "claude={} (Claude Code) at /opt/coding-agents/bin/claude"),
@@ -51,7 +48,6 @@ def test_agent_runs_at_its_manifest_version(printed, agent, entry, line):
     assert line.format(manifest[entry]) in lines, lines
 
 
-@pytest.mark.ports("coding-agents-smoke.sh", "a new home gets ~/${file}")
 @pytest.mark.parametrize("file", DEFAULTS)
 def test_new_home_gets_the_agents_settings(printed, file):
     lines, _ = printed

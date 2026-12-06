@@ -35,20 +35,16 @@ def new_home(ref):
     return run_once(ref, NEW_HOME, options=["--network", "none", "-e", "SCIDESKTOP_SLURM=no"]).stdout.splitlines()
 
 
-@pytest.mark.ports("genomics-agents-smoke.sh", "a new home gets ~/${file}")
 @pytest.mark.parametrize("file", INSTRUCTIONS)
 def test_new_home_gets_the_instructions(new_home, file):
     assert f"instructions={file}" in new_home, new_home
 
 
-@pytest.mark.ports("genomics-agents-smoke.sh", "the agents' own ~/${file} is unchanged")
 @pytest.mark.parametrize("file", SETTINGS)
 def test_agents_own_settings_are_unchanged(new_home, file):
     assert f"settings={file}" in new_home, new_home
 
 
-@pytest.mark.ports("genomics-agents-smoke.sh", "instructions document viash-catalog",
-                   "instructions document scidesktop Nextflow Apptainer config")
 @pytest.mark.parametrize("text", ["viash-catalog", "/etc/scidesktop/nextflow/scidesktop.config"])
 def test_instructions_document(new_home, text):
     assert f"mentions={text}" in new_home, new_home
@@ -85,8 +81,6 @@ def switched(ref):
         shutil.rmtree(home, ignore_errors=True)
 
 
-@pytest.mark.ports("genomics-agents-smoke.sh", "domain switch (foreign UID) refreshes dangling /opt/*-agents/* symlink",
-                   "domain switch preserves user-owned instruction file", "domain switch preserves user's custom symlink")
 @pytest.mark.parametrize("line", ["switch_refreshed=ok", "switch_kept_file=ok", "switch_kept_custom_link=ok"])
 def test_domain_switch(switched, line):
     assert line in switched, switched

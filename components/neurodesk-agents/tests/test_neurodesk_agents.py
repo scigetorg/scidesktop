@@ -26,20 +26,16 @@ def printed(ref):
     return run_once(ref, SESSION).stdout.splitlines()
 
 
-@pytest.mark.ports("neurodesk-agents-smoke.sh", "the session points OpenCode at the Neurodesk provider",
-                   "OpenCode offers the Neurodesk model", "no Neurodesk key is preset")
 @pytest.mark.parametrize("line", ["config=/opt/neurodesk-agents/opencode.json", "neurodesk/neurodesk", "key=unset"])
 def test_opencode_offers_the_neurodesk_model(printed, line):
     assert line in printed, printed
 
 
-@pytest.mark.ports("neurodesk-agents-smoke.sh", "a new home gets ~/${file}")
 @pytest.mark.parametrize("file", [".codex/AGENTS.md", ".claude/CLAUDE.md", ".config/opencode/AGENTS.md"])
 def test_new_home_gets_the_instructions(printed, file):
     assert f"instructions={file}" in printed, printed
 
 
-@pytest.mark.ports("neurodesk-agents-smoke.sh", "the agents' own ~/${file} is unchanged")
 @pytest.mark.parametrize("file", [".codex/config.toml", ".claude/settings.json", ".config/opencode/opencode.json"])
 def test_agents_own_settings_are_unchanged(printed, file):
     assert f"settings={file}" in printed, printed

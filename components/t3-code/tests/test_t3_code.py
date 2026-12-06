@@ -110,19 +110,6 @@ def clean_stop(s):
         "T3 Code did not shut down cleanly when the container stopped"
 
 
-@pytest.mark.ports("t3-code-smoke.sh",
-                   "T3 Code waits for its first request",
-                   "T3 Code runs as the notebook user",
-                   "only 8888 listens externally",
-                   "T3 Code keeps its state in the home, private to the user",
-                   "T3 Code seeds bundled Codex (existing CLI mode) and OpenCode",
-                   "T3 Code turns on the bundled Antigravity provider",
-                   "the session stops on request",
-                   "T3's pairing token stays out of the container log",
-                   "T3's WebSocket tickets stay out of the container log",
-                   "T3 Code shut down cleanly when the container stopped",
-                   "the restarted session is the same T3 environment",
-                   "the proxy's earlier T3 session was revoked")
 def test_t3_code_session(t3):
     """In order: T3 Code waits for its first request, then serves; its state
     survives a clean stop, and the restarted session is the same T3

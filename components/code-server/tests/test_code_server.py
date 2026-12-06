@@ -77,7 +77,6 @@ def running(s):
     return s.sh(RUNNING, user=None, login=False).returncode == 0
 
 
-@pytest.mark.ports("code-server-smoke.sh", "the VS Code tile is in the launcher", "the tile has its icon")
 def test_tile_and_icon(code_server):
     code, body = http(code_server, "/server-proxy/servers-info", user=None)
     assert code == "200" and '"name": "vscode"' in body, f"servers-info: HTTP {code}: {body[-500:]}"
@@ -85,10 +84,6 @@ def test_tile_and_icon(code_server):
     assert code == "200" and "<svg" in body, f"the tile's icon: HTTP {code}: {body[:200]}"
 
 
-@pytest.mark.ports("code-server-smoke.sh", "code-server does not run before the tile is opened",
-                   "the first request opens the editor", "code-server answers through the proxy",
-                   "code-server runs as the notebook user",
-                   "code-server opens no TCP port (${cs_pids} code-server PID(s) inspected)")
 def test_first_request_starts_code_server(code_server):
     """In order: nothing runs until the tile is opened; the first request
     starts code-server and is answered by the editor, not by an error from a
@@ -105,7 +100,6 @@ def test_first_request_starts_code_server(code_server):
         f"code-server opens no TCP port (probe: {' '.join(probe) or 'FAIL'})"
 
 
-@pytest.mark.ports("code-server-smoke.sh", "a request without the login is refused (HTTP ${code})")
 def test_editor_needs_the_login(code_server):
     """A redirect is to the notebook server's login: code-server's own
     redirect (to its folder) means the request reached it."""
@@ -114,7 +108,6 @@ def test_editor_needs_the_login(code_server):
     assert refused(*(answer + ["", ""])[:2]), f"a request without the login: HTTP {' '.join(answer)}"
 
 
-@pytest.mark.ports("code-server-smoke.sh", "a new home gets code-server's settings")
 def test_new_home_gets_settings(code_server):
     assert code_server.sh('[ -s "${HOME}/.local/share/code-server/User/settings.json" ]',
                           user=None, login=False).returncode == 0, "no code-server settings in the new home"

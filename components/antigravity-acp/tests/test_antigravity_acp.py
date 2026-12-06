@@ -88,13 +88,9 @@ with tempfile.TemporaryDirectory(prefix="agy-smoke-") as tmp:
 
 
 @pytest.mark.parametrize("check", [
-    pytest.param(PATH, id="path", marks=pytest.mark.ports(
-        "antigravity-acp-smoke.sh", "agy_acp_server.par on PATH resolves alongside localharness_external")),
-    pytest.param(T3_VERSION, id="t3-version", marks=pytest.mark.ports(
-        "antigravity-acp-smoke.sh", "antigravity-acp version matches T3 Code's embedded release table")),
-    pytest.param(T3_NODE, id="t3-node", marks=pytest.mark.ports(
-        "antigravity-acp-smoke.sh",
-        "T3 Code server environment finds node for Antigravity sign-in without polluting shell PATH")),
+    pytest.param(PATH, id="path"),
+    pytest.param(T3_VERSION, id="t3-version"),
+    pytest.param(T3_NODE, id="t3-node"),
 ])
 def test_antigravity_acp_files(session, check):
     """With the image's Python, as the image's own user."""
@@ -102,7 +98,6 @@ def test_antigravity_acp_files(session, check):
     assert run.returncode == 0, run.stdout + run.stderr
 
 
-@pytest.mark.ports("antigravity-acp-smoke.sh", "agy_acp_server.par answers ACP initialize with oauth-personal")
 def test_antigravity_acp_answers_initialize(ref):
     """With the image's Python as the entrypoint, as the image's own user."""
     name = f"sdtest-{uuid.uuid4().hex[:8]}"

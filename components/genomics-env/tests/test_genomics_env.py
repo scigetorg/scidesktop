@@ -7,7 +7,6 @@ YAML/JSON-schema Viash config inspection. The default python3 kernel stays on
 the merged app-eessi-fastqc) register; eessi-catalog merges, hides and keeps
 the domain notes as its fixtures expect.
 """
-import pytest
 from harness.envs import run_kernels, servers_info, terminal_launchers_without_disable_server
 
 # Runs as the notebook user; every cache and apps folder is under one temporary
@@ -160,25 +159,20 @@ print("GENOMICS_OK", reloaded_ad.shape, sc.__version__, md.__version__, Bio.__ve
 """
 
 
-@pytest.mark.ports("genomics-env-smoke.sh", "genomics kernel, Biopython/AnnData/MuData/Scanpy/nf-core checks passed")
 def test_genomics_kernel(eessi_session):
     out, base = run_kernels(eessi_session, ("genomics", KERNEL_CODE), ("python3", "import sys; print(sys.executable)"))
     assert "GENOMICS_OK" in out, out
     assert base.startswith("/opt/conda/"), base
 
 
-@pytest.mark.ports("genomics-env-smoke.sh", "JupyterLab launcher registers app-eessi-r-bioconductor when EESSI is mounted")
 def test_eessi_launcher_registers(eessi_session):
     assert '"app-eessi-r-bioconductor"' in servers_info(eessi_session)
 
 
-@pytest.mark.ports("genomics-env-smoke.sh", "JupyterLab launcher keeps merged domain app-eessi-fastqc even after live EESSI sync")
 def test_eessi_launcher_keeps_merged_fastqc(eessi_session):
     assert '"app-eessi-fastqc"' in servers_info(eessi_session)
 
 
-@pytest.mark.ports("genomics-env-smoke.sh", "eessi-catalog fixture tests pass (live collision, FastQC merge, "
-                   "show_in_menu=false hide, cold-cache & synced notes)")
 def test_eessi_catalog_fixtures(eessi_session):
     """Cold-cache fallback, a live entry winning a collision, the bundled
     FastQC merged in, show_in_menu=false hiding, and the domain notes kept."""
@@ -186,6 +180,5 @@ def test_eessi_catalog_fixtures(eessi_session):
     assert run.returncode == 0, (run.stdout + run.stderr)[-2000:]
 
 
-@pytest.mark.ports("genomics-env-smoke.sh", "all xfce4-terminal EESSI desktop launchers pass --disable-server")
 def test_eessi_terminal_launchers_disable_server(eessi_session):
     assert terminal_launchers_without_disable_server(eessi_session) == ""

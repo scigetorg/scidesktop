@@ -80,7 +80,6 @@ def login(ref, modules):
     return run_once(ref, LOGIN, options=mounted(modules)).stdout.splitlines()
 
 
-@pytest.mark.ports("neurodesk-compat-smoke.sh", "Jupyter startup hook (35-lmod-modulepath.sh) puts local modules ahead of CVMFS")
 def test_startup_hook_puts_local_modules_ahead_of_cvmfs(ref, modules):
     """Without a login shell, when CVMFS was already in MODULEPATH."""
     _, _, view = modules
@@ -88,14 +87,6 @@ def test_startup_hook_puts_local_modules_ahead_of_cvmfs(ref, modules):
     assert re.search(r"^startup_mp=.*/neurodesktop-storage/containers/modules:.*" + re.escape(view), out, re.M), out
 
 
-@pytest.mark.ports("neurodesk-compat-smoke.sh",
-                   "APPTAINERENV_SUBJECTS_DIR defaults into user home",
-                   "NF_NEURO_MODULES_DIR set",
-                   "pinned nf-neuro modules present",
-                   "/opt/nf-neuro/modules is a usable local git repository",
-                   "getting-started.ipynb seeded into a fresh home",
-                   "local Neurodesk modules beat CVMFS duplicates in real module load",
-                   "SitePackage.lua logs legacy local module loads for scigethelpers cite")
 @pytest.mark.parametrize("line", ["subjects_dir=/home/jovyan/freesurfer-subjects-dir", "nf_neuro=/opt/nf-neuro/modules",
                                   "nf_neuro_dir=ok", "nf_neuro_git=ok", "getting_started=ok", "local_precedence=ok",
                                   "local_citation=ok"])
@@ -103,15 +94,10 @@ def test_login_shell(login, line):
     assert line in login, login
 
 
-@pytest.mark.ports("neurodesk-compat-smoke.sh", "/neurodesktop-storage auto-binds when mounted")
 def test_storage_binds_when_mounted(login):
     assert any(line.startswith("bindpath=") and "/neurodesktop-storage" in line for line in login), login
 
 
-@pytest.mark.ports("neurodesk-compat-smoke.sh",
-                   "root-started NB_USER=alice gets /home/alice/freesurfer-subjects-dir",
-                   "root-started NB_USER=alice gets /home/alice/.config/matplotlib-mpldir",
-                   "APPTAINER_BINDPATH stays unset when no host storage dirs are mounted")
 def test_root_started_renamed_user(ref):
     """The renamed user's home, and no bind path without host storage."""
     out = run_once(ref, """
@@ -124,9 +110,6 @@ def test_root_started_renamed_user(ref):
         assert line in out, out
 
 
-@pytest.mark.ports("neurodesk-compat-smoke.sh",
-                   'empty APPTAINER_BINDPATH=\\"\\" opt-out is preserved even when storage is mounted',
-                   "explicit non-empty APPTAINER_BINDPATH override is preserved verbatim")
 @pytest.mark.parametrize("value", ["", "/tmp:ro"])
 def test_deployment_bindpath_is_kept(ref, modules, value):
     _, local, _ = modules
@@ -136,7 +119,6 @@ def test_deployment_bindpath_is_kept(ref, modules, value):
     assert f"bind=set:{value}" in out.splitlines(), out
 
 
-@pytest.mark.ports("neurodesk-compat-smoke.sh", "on-demand empty /cvmfs mountpoint is auto-bound")
 def test_empty_cvmfs_mountpoint_is_bound(ref):
     out = run_once(ref, 'echo "cvmfs_bind=${APPTAINER_BINDPATH:-unset}"', options=["--tmpfs", "/cvmfs"],
                    login=False).stdout
