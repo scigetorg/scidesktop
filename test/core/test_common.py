@@ -70,6 +70,34 @@ def test_server_answers_with_its_settings(session):
     assert code == "200"
 
 
+def test_docker_healthcheck_ignores_mcp_runtime_record(session):
+    run = session.exec("/opt/conda/bin/python", "-", "/etc/jupyter/docker_healthcheck.py", input=r'''
+import json
+import os
+import runpy
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+with TemporaryDirectory() as directory:
+    runtime_dir = Path(directory)
+    os.environ["JUPYTER_RUNTIME_DIR"] = directory
+    base = "http://127.0.0.1:8888"
+    (runtime_dir / "jpserver-42.json").write_text(json.dumps({"url": base + "/"}))
+    (runtime_dir / "jpserver-mcp-42.json").write_text(json.dumps({"url": base + "/mcp"}))
+    glob = Path.glob
+
+    def mcp_first(path, pattern):
+        # Directory enumeration order varies across filesystems.
+        return iter(sorted(glob(path, pattern), reverse=True))
+
+    with patch.object(Path, "glob", mcp_first):
+        runpy.run_path(sys.argv[1])
+''')
+    assert run.returncode == 0, f"Docker health check: {run.stdout}{run.stderr}"
+
+
 def test_jupyter_ai_extensions_load(session):
     """Jupyter AI's chat is part of the page JupyterLab loads, in every image.
     A persona appears in it for each coding agent an image has."""

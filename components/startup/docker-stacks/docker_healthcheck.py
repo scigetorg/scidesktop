@@ -25,7 +25,11 @@ result = subprocess.run(
 )
 runtime_dir = Path(result.stdout.rstrip())
 
-json_file = next(runtime_dir.glob("*server-*.json"))
+# MCP writes jpserver-mcp-<pid>.json in this same directory.
+json_file = next(
+    path for path in runtime_dir.glob("jpserver-*.json")
+    if path.stem.removeprefix("jpserver-").isdecimal()
+)
 
 url = json.loads(json_file.read_bytes())["url"]
 

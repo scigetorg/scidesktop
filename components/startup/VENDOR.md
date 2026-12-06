@@ -21,6 +21,8 @@ so `git log -p components/startup/docker-stacks` shows each one:
 - `start.sh`: replaced `sudo` privilege-drop and `GRANT_SUDO` with
   `setpriv --no-new-privs --inh-caps -all [--bounding-set -all]` so the OS
   layer does not ship SUID `sudo`.
+- `docker_healthcheck.py`: select Jupyter Server's `jpserver-<pid>.json`
+  runtime record so the API probe ignores the MCP extension's auxiliary record.
 
 To update: copy the same files from a newer commit, update the commit above,
 and run `docker buildx bake startup-test` and the smoke test.
