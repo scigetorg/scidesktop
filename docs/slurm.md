@@ -168,11 +168,42 @@ the site's to write. To keep a shape of your own, copy the generated file to
 ended `lc compute status <id>` fails with `sacct failed`; `lc compute status`
 lists only the current allocations, and an ended one is no longer among them.
 
+## Remote Slurm jobs (`sciget-jobs`)
+
+`sciget-jobs` (also reachable as `scigethelpers jobs`, shipped by the
+`sciget-jobs` component in the base image) runs reproducible containerized jobs
+on a remote HPC Slurm cluster over SSH without requiring DataLad or git-annex on
+the cluster:
+
+```sh
+sciget-jobs connect HOST                       # authenticate via ~/.ssh/config alias (supports site MFA)
+sciget-jobs doctor                             # verify login-node Python, sbatch, squeue, sacct, and writable paths
+sciget-jobs prepare --dataset DIR --image IMG --request request.json
+sciget-jobs submit RUN_ID                      # uploads staged objects and submits once
+sciget-jobs status RUN_ID                      # inspect Slurm and attempt state
+sciget-jobs collect RUN_ID                     # download and verify outputs into a DataLad dataset
+sciget-jobs archive RUN_ID                     # write a self-contained, offline-restorable archive
+sciget-jobs restore ARCHIVE DEST               # restore inputs and outputs with no cluster access
+```
+
+Local state defaults to `~/.local/state/sciget-jobs`, SSH control sockets live
+under `~/.ssh/sciget-jobs`, and remote state/scratch default to
+`$HOME/.sciget-jobs` and `$SCRATCH/sciget-jobs`. The cluster-side helper uses
+only the Python 3.9+ standard library and is transferred as a checksummed zipapp.
+
+To run an end-to-end synthetic acceptance test against a connected cluster, use
+`scripts/verify_remote_jobs.py` (also shipped inside the image at
+`/opt/sciget-jobs/verify_remote_jobs.py`):
+
+```sh
+python3 /opt/sciget-jobs/verify_remote_jobs.py --image /path/to/busybox.sif --workspace /tmp/verify-run
+```
+
 ## Checks
 
 ```sh
-docker buildx bake slurm-test lightcone-test
-python3 -m pytest components --ref scidesktop --component slurm --component lightcone
+docker buildx bake slurm-test lightcone-test sciget-jobs-test
+python3 -m pytest components --ref scidesktop --component slurm --component lightcone --component sciget-jobs
 ```
 
 ## Licence

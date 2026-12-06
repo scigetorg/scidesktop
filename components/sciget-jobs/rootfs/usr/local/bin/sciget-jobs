@@ -1,0 +1,10 @@
+#!/opt/conda/bin/python3 -I
+"""Standalone entry point for `sciget-jobs` (also invoked via `scigethelpers jobs`)."""
+
+import sys
+
+sys.path.insert(0, "/opt/sciget-jobs")
+from sciget_jobs.cli import main
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,3 @@
+# Components this one needs in the same image at runtime
+# (test/contract.py S9).
+jupyter-env  # JupyterLab, jupyter-server, anywidget, PyYAML, and Python 3.13

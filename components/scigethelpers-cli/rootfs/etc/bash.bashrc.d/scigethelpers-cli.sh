@@ -10,7 +10,7 @@ if [ -n "${BASH_VERSION:-}" ] && [[ $- == *i* ]]; then
         local cmd="${COMP_WORDS[1]:-}"
         local sub="${COMP_WORDS[2]:-}"
         if [ "${COMP_CWORD}" -eq 1 ]; then
-            mapfile -t COMPREPLY < <(compgen -W "cite kernel uv check info agent help --help --version" -- "${cur}")
+            mapfile -t COMPREPLY < <(compgen -W "cite kernel uv jobs check info agent help --help --version" -- "${cur}")
             return 0
         fi
         case "${cmd}" in
@@ -35,6 +35,11 @@ if [ -n "${BASH_VERSION:-}" ] && [[ $- == *i* ]]; then
                     mapfile -t COMPREPLY < <(compgen -d -- "${cur}")
                 fi
                 ;;
+            jobs)
+                if [ "${COMP_CWORD}" -eq 2 ]; then
+                    mapfile -t COMPREPLY < <(compgen -W "connect doctor prepare stage submit status cancel collect archive logs restore --state --help" -- "${cur}")
+                fi
+                ;;
             check)
                 mapfile -t COMPREPLY < <(compgen -W "cvmfs gpu slurm t3 --json --help" -- "${cur}")
                 ;;
@@ -50,7 +55,7 @@ if [ -n "${BASH_VERSION:-}" ] && [[ $- == *i* ]]; then
                 ;;
             help)
                 if [ "${COMP_CWORD}" -eq 2 ]; then
-                    mapfile -t COMPREPLY < <(compgen -W "cite kernel uv check info agent" -- "${cur}")
+                    mapfile -t COMPREPLY < <(compgen -W "cite kernel uv jobs check info agent" -- "${cur}")
                 elif [ "${COMP_CWORD}" -eq 3 ] && [ "${sub}" = "agent" ]; then
                     mapfile -t COMPREPLY < <(compgen -W "preflight" -- "${cur}")
                 fi

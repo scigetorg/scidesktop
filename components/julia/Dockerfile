@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
-# Julia 1.13 and KomaMRI at /opt/julia: the official Julia binary, a precompiled
+# Julia 1.14 and KomaMRI at /opt/julia: the official Julia binary, a precompiled
 # KomaMRI + IJulia environment at /opt/julia/env (matching day2/simulation/setup.jl's
-# Pkg.activate("/opt/julia/env")) and depot at /opt/julia/depot, the Julia 1.13
+# Pkg.activate("/opt/julia/env")) and depot at /opt/julia/depot, the Julia 1.14
 # Jupyter kernel, and a jupyter-server-proxy tile for KomaUI on port 9384.
 # Optional component; copied by mrseqdesktop.
 
@@ -73,9 +73,9 @@ FROM os AS test
 COPY --from=component / /
 USER ${NB_UID}
 RUN julia --version \
-    && julia -e 'import Pkg; Pkg.activate("/opt/julia/env"); Pkg.instantiate(); using Downloads, p7zip_jll, KomaMRI, KomaMRICore, KomaMRIFiles, KomaMRIFiles.MAT; sys = Scanner(); seq = PulseDesigner.EPI_example(); obj = brain_phantom2D()[1:50:end]; raw = simulate(obj, seq, sys); @assert length(raw.profiles) > 0; println("julia-komamri ok: ", VERSION, " KomaMRI=", pkgversion(KomaMRI), " profiles=", length(raw.profiles))' \
+    && julia -e 'import Pkg, Libdl; Pkg.activate("/opt/julia/env"); Pkg.instantiate(); using Downloads, LibCURL_jll, p7zip_jll, KomaMRI, KomaMRICore, KomaMRIFiles, KomaMRIFiles.MAT; curl_ver = pkgversion(LibCURL_jll); @assert curl_ver >= v"8.23.0" curl_ver; rt_curl = unsafe_string(ccall((:curl_version, LibCURL_jll.libcurl), Cstring, ())); curl_libs = filter(p -> occursin("libcurl", p), Libdl.dllist()); println("libcurl ok: LibCURL_jll=", curl_ver, " runtime=", rt_curl, " loaded=", curl_libs); sys = Scanner(); seq = PulseDesigner.EPI_example(); obj = brain_phantom2D()[1:50:end]; raw = simulate(obj, seq, sys); @assert length(raw.profiles) > 0; println("julia-komamri ok: ", VERSION, " KomaMRI=", pkgversion(KomaMRI), " profiles=", length(raw.profiles))' \
     && test -x /opt/julia/bin/julia \
     && test -x /opt/julia/bin/komaui-server \
-    && test -r /usr/local/share/jupyter/kernels/julia-1.13/kernel.json \
-    && grep -q '"/opt/julia/bin/julia"' /usr/local/share/jupyter/kernels/julia-1.13/kernel.json \
+    && test -r /usr/local/share/jupyter/kernels/julia-1.14/kernel.json \
+    && grep -q '"/opt/julia/bin/julia"' /usr/local/share/jupyter/kernels/julia-1.14/kernel.json \
     && test -r /opt/scidesktop/manifest.d/julia.json

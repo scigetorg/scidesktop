@@ -50,7 +50,13 @@ jobs:
 
       - name: Ruff (Python)
         run: |
-          pipx run ruff check --select E9,F63,F7,F82,F401,F841 components test
+          pipx run ruff check --select E9,F63,F7,F82,F401,F841 components test scripts
+
+      - name: Selkies Mac clipboard shim unit tests
+        run: node test/mac-clipboard-shim-test.mjs
+
+      - name: jupyterlab-myst patch unit tests
+        run: python3 test/test_jupyterlab_myst_patch.py
 
       - name: Actionlint (workflows)
         run: |
@@ -73,9 +79,17 @@ jobs:
           done
           rm -rf /tmp/pip-audit-venv
           for pkg in components/acp-adapters \
+              components/astra-viewer/labextension \
               components/jupyterlab-neuroglancer/labextension \
               components/jupyterlab-scigethelpers/labextension \
               components/launcher-links/labextension; do
             echo "=== npm audit ${pkg} ==="
             npm --prefix "${pkg}" audit --omit=dev --audit-level=moderate
           done
+          # Audit jupyterlab-myst's committed pnpm-lock.yaml (including its pinned
+          # @jupyter/ydoc 4 graph). Upstream myst-parser/mermaid transitive pins in
+          # jupyterlab-myst 2.7.0 carry unpatched moderate/high advisories, so gate
+          # on critical until upstream updates those dependencies.
+          pnpm_ver=$(sed -n 's/^variable "MYST_PNPM_VERSION" { default = "\(.*\)" }$/\1/p' docker-bake.hcl)
+          echo "=== pnpm audit components/jupyterlab-myst (pnpm@${pnpm_ver}) ==="
+          npx --yes "pnpm@${pnpm_ver}" --dir components/jupyterlab-myst audit --prod --audit-level=critical

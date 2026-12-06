@@ -67,3 +67,20 @@ def test_capabilities_are_valid_json(nbi):
 def test_vendored_claude_binary_is_removed(nbi):
     bundled = "/opt/notebook-intelligence/lib/claude_agent_sdk/_bundled"
     assert nbi[0].exec("test", "-e", bundled, user=None).returncode != 0, f"{bundled} still present"
+
+
+def test_claude_cli_not_spawned_when_disabled(nbi):
+    """Patched NBI must not spawn an idle `claude` CLI subprocess on startup."""
+    code, _ = get(nbi[1], "/notebook-intelligence/capabilities")
+    assert code == 200
+    marker = nbi[0].exec(
+        "grep", "-q", "scidesktop-nbi-claude-lazy-connect",
+        "/opt/notebook-intelligence/lib/notebook_intelligence/claude.py",
+        user=None,
+    )
+    assert marker.returncode == 0, "claude.py is missing the lazy-connect patch"
+    time.sleep(1.0)
+    probe = nbi[0].exec("pgrep", "-x", "claude", user=None)
+    assert probe.returncode == 1, (
+        f"expected no idle claude process (pgrep rc=1), got rc={probe.returncode}: {probe.stdout}"
+    )

@@ -141,12 +141,14 @@ it does not show them.
 | `scigethelpers cite [--status] [--json]` | writes `CITATIONS.md` in the home folder: a methods sentence and the reference for each container tool loaded as a module (`--status` inspects the usage log read-only) |
 | `scigethelpers kernel add <module>` | registers the Python inside a tool's container as a notebook kernel; `list [--json]` and `remove` manage them |
 | `scigethelpers uv <init\|rebuild\|remove\|list> [dir]` | manages project-local `uv` virtual environments and Jupyter kernels (with automatic `MODULEPATH` refresh at launch) |
+| `scigethelpers jobs <command>` | runs reproducible containerized jobs on a remote Slurm cluster over SSH (dispatches to `sciget-jobs`; see [slurm.md](slurm.md#remote-slurm-jobs-sciget-jobs)) |
 | `scigethelpers check [--json] [cvmfs\|gpu\|slurm\|t3]` | read-only checks (all configured CVMFS repos, NVIDIA + VirtualGL EGL/OpenGL, Slurm partitions, local T3 state), each `PASS`, `FAIL` or `SKIP` |
 | `scigethelpers info [--json] [--no-probes]` | the image's components, the session's CPUs and memory, GPUs and all configured CVMFS servers |
 | `scigethelpers agent preflight [--json] [--cwd dir]` | summarizes user/workspace agent guidance, Lmod, Slurm configured node capacity, active sciget catalogs, and session checks |
 
 `scigethelpers <command> --help` has each command's options. The standalone
-commands `scigethelpers-cite`, `scigethelpers-kernel` and `scigethelpers-uv` work too.
+commands `scigethelpers-cite`, `scigethelpers-kernel`, `scigethelpers-uv` and
+`sciget-jobs` work too.
 Interactive Bash shells register tab completion for `scigethelpers` subcommands,
 and the `jupyterlab-scigethelpers` component adds a **Sciget Helpers** tile
 under **Scidesktop** in JupyterLab's Launcher (plus Command Palette entries and
@@ -162,10 +164,11 @@ catalogs (`/etc/sciget/catalogs.json` and `~/.config/sciget/catalogs.json`).
 `scigethelpers kernel add` needs the module's commands to be container
 wrappers and a container with `ipykernel`.
 
-The commands neurodesktop has and this image does not: `jobs`,
-`update`, `test`, `t3`, `astra` and `lightcone
-materialize`. Each depends on a part of neurodesktop that was not ported
-([Not in this change](#not-in-this-change)). Lightcone itself is here:
+The commands neurodesktop has and this image does not: `update`, `test`, `t3`,
+`astra` and `lightcone materialize`. Each depends on a part of neurodesktop that
+was not ported ([Not in this change](#not-in-this-change)). Remote Slurm jobs
+are shipped in `scidesktop` as `sciget-jobs` (`scigethelpers jobs`), the ASTRA
+provenance viewer is shipped as `astra-viewer` ([viewers.md](viewers.md)), and
 upstream `lc materialize` builds outputs on the session's queue
 ([slurm.md](slurm.md#lightcone)), without Neurodesk's module execution.
 
@@ -280,9 +283,9 @@ Each of these is deliberately left out or deferred:
 | neurodesktop | Why |
 | --- | --- |
 | SSH into the session (`openssh-server`, `jupyter-sshd-proxy`) | Needs a separate SSH daemon and port/auth surface |
-| `neurodesk jobs`, `update`, `test`, `t3`, `agent preflight`, `astra`, `lightcone materialize` | Tied to remote-job/Tailscale/ASTRA workflows outside scidesktop. Upstream `lc materialize` replaces `lightcone materialize` ([slurm.md](slurm.md#lightcone)) |
+| `neurodesk update`, `test`, `t3`, `astra`, `lightcone materialize` | Tied to Tailscale/Neurodesk-hosted update workflows outside scidesktop. Remote jobs ship as `sciget-jobs` (`scigethelpers jobs`), the ASTRA viewer ships as `astra-viewer`, and upstream `lc materialize` replaces `lightcone materialize` ([slurm.md](slurm.md#lightcone)) |
 | TinyTeX, Firefox, Nextcloud GUI client | Deliverable as user installs or sciget containers |
-| ASTRA view tools, the Lightcone module adapter (`patch_modules.py`) and `neurodesk-lc-materialize` | Neurodesk-hosted preview tooling. Upstream `lc` with `astra-tools` and `astra-spec` is the `lightcone` component ([slurm.md](slurm.md#lightcone)) |
+| The Lightcone module adapter (`patch_modules.py`) and `neurodesk-lc-materialize` | Neurodesk-hosted preview tooling. Upstream `lc` with `astra-tools` and `astra-spec` is the `lightcone` component ([slurm.md](slurm.md#lightcone)), and the ASTRA provenance viewer is the `astra-viewer` component ([viewers.md](viewers.md)) |
 
 ### Brain Researcher
 

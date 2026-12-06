@@ -1,0 +1,45 @@
+#!/bin/bash
+# Regenerates package.json and pnpm-lock.yaml for jupyterlab-myst from the
+# pinned JUPYTERLAB_MYST_COMMIT and MYST_YDOC_VERSION in docker-bake.hcl.
+#
+#   ./lock
+set -euo pipefail
+cd "$(dirname "$0")"
+
+read_var() {
+    local name="$1"
+    local val
+    val=$(sed -n "s/^variable \"${name}\" { default = \"\\(.*\\)\" }\$/\\1/p" ../../docker-bake.hcl)
+    [ -n "${val}" ] || { echo "${name} not found in docker-bake.hcl" >&2; exit 1; }
+    printf '%s' "${val}"
+}
+
+node_version=$(read_var NODE_VERSION)
+myst_version=$(read_var JUPYTERLAB_MYST_VERSION)
+myst_commit=$(read_var JUPYTERLAB_MYST_COMMIT)
+pnpm_version=$(read_var MYST_PNPM_VERSION)
+ydoc_version=$(read_var MYST_YDOC_VERSION)
+
+tmp=$(mktemp -d)
+trap 'rm -rf "${tmp}"' EXIT
+git clone -q https://github.com/jupyter-book/jupyterlab-myst.git "${tmp}/myst"
+git -C "${tmp}/myst" checkout -q "${myst_commit}"
+
+docker run --rm --entrypoint bash \
+    -v "${tmp}/myst:/work" \
+    "docker.io/library/node:${node_version}-bookworm-slim" -c '
+    set -euo pipefail
+    npm install --no-audit --no-fund -g "pnpm@'"${pnpm_version}"'"
+    cd /work
+    CI=true pnpm add --save-exact --lockfile-only --store-dir /tmp/pnpm-store "@jupyter/ydoc@'"${ydoc_version}"'"
+'
+
+pkg_version=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "${tmp}/myst/package.json")
+if [ "${pkg_version}" != "${myst_version}" ]; then
+    echo "Expected package.json version ${myst_version} at ${myst_commit}, got ${pkg_version}" >&2
+    exit 1
+fi
+
+install -m 0644 "${tmp}/myst/package.json" package.json
+install -m 0644 "${tmp}/myst/pnpm-lock.yaml" pnpm-lock.yaml
+echo "jupyterlab-myst: updated package.json and pnpm-lock.yaml for jupyterlab-myst@${myst_version} (${myst_commit}) with @jupyter/ydoc@${ydoc_version}"

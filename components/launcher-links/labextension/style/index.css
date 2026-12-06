@@ -1,1 +1,11 @@
-/* Intentionally minimal: launcher cards inherit JupyterLab's default theme. */
+/* Keep Scidesktop first and Coding Agent last visually as well as in DOM
+   order. @plmbr/notebook-intelligence turns .jp-Launcher-content into a flex
+   column and pins Coding Agent with order: -1; higher specificity here wins
+   regardless of federated extension stylesheet load order. */
+.jp-Launcher-body .jp-Launcher-content .jp-Launcher-section:has(.jp-LauncherCard[data-category="Scidesktop"]) {
+  order: -1;
+}
+
+.jp-Launcher-body .jp-Launcher-content .jp-Launcher-section:has(.jp-LauncherCard[data-category="Coding Agent"]) {
+  order: 9999;
+}

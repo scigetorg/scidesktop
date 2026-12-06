@@ -5,7 +5,9 @@ mounted and the client already knows the repository. In a session that mounts
 it itself (internal mode), the notebook user finds, loads and runs a Neurodesk
 tool: its container is read from CVMFS and started by Apptainer.
 """
+import json
 import re
+import shlex
 import time
 
 import pytest
@@ -176,20 +178,22 @@ def test_lmod_cache_warmup_and_live_local_modules(synced):
 
 def test_filebundle_prefetch_populates_cold_cache(ref):
     """On a fresh cold-cache internal mount, opening the published FSL 6.0.7.23
-    startup trigger prefetches untouched dependencies (matching their catalog
-    hashes) when CVMFS_PREFETCH_FILEBUNDLES=yes and leaves them cold when
-    CVMFS_PREFETCH_FILEBUNDLES=no."""
-    trigger = f"/cvmfs/{REPOSITORY}/containers/fsl_6.0.7.23_20261013/.neurodesk-startup"
-    sibling = f"/cvmfs/{REPOSITORY}/containers/fsl_6.0.7.23_20261013/container_runtime.sh"
-    deps = (
-        f"/cvmfs/{REPOSITORY}/containers/fsl_6.0.7.23_20261013/fsl_6.0.7.23_20261013.simg/etc/ld.so.cache",
-        f"/cvmfs/{REPOSITORY}/containers/fsl_6.0.7.23_20261013/fsl_6.0.7.23_20261013.simg/opt/fsl-6.0.7.23/etc/fslversion",
-    )
+    startup trigger prefetches untouched dependencies from its published bundle
+    manifest (matching their catalog hashes) when CVMFS_PREFETCH_FILEBUNDLES=yes
+    and leaves them cold when CVMFS_PREFETCH_FILEBUNDLES=no."""
+    container_dir = f"/cvmfs/{REPOSITORY}/containers/fsl_6.0.7.23_20261013"
+    trigger = f"{container_dir}/.neurodesk-startup"
+    bundle = f"{container_dir}/.cvmfsbundle-.neurodesk-startup"
+    sibling = f"{container_dir}/container_runtime.sh"
+    simg_prefix = "/containers/fsl_6.0.7.23_20261013/fsl_6.0.7.23_20261013.simg/"
 
     def xattr(session, attr, path):
         # First lookup inside a nested container catalog (e.g. FSL's SQLite
         # catalog) on a cold CI mount can take tens of seconds; bound at 90 s.
-        return session.out(f"timeout 90 getfattr --only-values -n {attr} {path}", login=False).strip()
+        return session.out(
+            f"timeout 90 getfattr --only-values -n {shlex.quote(attr)} {shlex.quote(path)}",
+            login=False,
+        ).strip()
 
     base_env = {
         "SCIDESKTOP_SCIGET_REFRESH": "no",
@@ -204,10 +208,27 @@ def test_filebundle_prefetch_populates_cold_cache(ref):
     )
     s_on = next(gen_on)
     try:
-        if s_on.sh(f"test -f {trigger}", login=False).returncode != 0:
-            pytest.skip(f"NOT TESTED: CVMFS FILE-BUNDLE PREFETCHING. Published trigger {trigger} is absent on CVMFS.")
+        if s_on.sh(f"test -f {trigger} && test -f {bundle}", login=False).returncode != 0:
+            pytest.skip(f"NOT TESTED: CVMFS FILE-BUNDLE PREFETCHING. Published trigger/bundle {trigger} is absent on CVMFS.")
         assert xattr(s_on, "user.bundle_trigger", trigger) == "1"
         assert xattr(s_on, "user.bundle_trigger", sibling) == "0"
+        assert xattr(s_on, "user.bundle_trigger", bundle) == "0"
+
+        manifest = json.loads(s_on.out(f"timeout 90 cat {shlex.quote(bundle)}", login=False))
+        assert manifest.get("name") == "CVMFS_BUNDLE", f"unexpected bundle manifest: {manifest.get('name')!r}"
+        simg_deps = list(dict.fromkeys(
+            f"/cvmfs/{REPOSITORY}{entry}"
+            for entry in manifest.get("dependencies", [])
+            if isinstance(entry, str) and entry.startswith(simg_prefix) and "/../" not in entry and not entry.endswith("/..")
+        ))
+        assert len(simg_deps) >= 2, f"expected >=2 .simg dependencies in {bundle}, got {len(simg_deps)}"
+        # Probe an early dependency (preferring etc/ld.so.cache) and the final
+        # dependency in the bundle so a truncated manifest or pipe-limit cut-off fails.
+        ld_cache = f"/cvmfs/{REPOSITORY}{simg_prefix}etc/ld.so.cache"
+        first_dep = ld_cache if ld_cache in simg_deps else simg_deps[0]
+        last_dep = next(dep for dep in reversed(simg_deps) if dep != first_dep)
+        deps = (first_dep, last_dep)
+
         expected_hashes = {dep: xattr(s_on, "user.hash", dep) for dep in deps}
         for dep, expected in expected_hashes.items():
             assert re.fullmatch(r"[0-9a-f]{40}", expected), f"unexpected catalog hash for {dep}: {expected!r}"
