@@ -13,6 +13,20 @@
   "labels": [
     "dependencies"
   ],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/__fixtures__/**",
+    "**/.mise/locks/**",
+    "**/.config/mise/locks/**",
+    "components/jupyterlab-myst/package.json",
+    "components/jupyterlab-myst/pnpm-lock.yaml"
+  ],
   "pip_requirements": {
     "managerFilePatterns": [
       "/^components/jupyter-env/requirements\\.in$/",
