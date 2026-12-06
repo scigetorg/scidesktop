@@ -59,7 +59,6 @@ def as_user(s, script):
     return run.stdout + run.stderr
 
 
-@pytest.mark.ports("notebook-and-sciget-smoke.sh", "notebook CRUD, kernel WebSocket execution, MODULEPATH and nbconvert passed")
 def test_notebook_kernel_and_nbconvert(notebook):
     docker("cp", str(NOTEBOOK_CHECK), f"{notebook.name}:/tmp/notebook-check.py")
     run = notebook.exec("/opt/conda/bin/python3", "/tmp/notebook-check.py", "http://127.0.0.1:8888", TOKEN,
@@ -67,17 +66,12 @@ def test_notebook_kernel_and_nbconvert(notebook):
     assert run.returncode == 0, run.stdout + run.stderr
 
 
-@pytest.mark.ports("notebook-and-sciget-smoke.sh", "jupyter-scheduler /scheduler/jobs answers 200 authenticated "
-                           "and refuses unauthenticated (${sched_unauth})")
 def test_scheduler_needs_authentication(notebook):
     auth = http(notebook, "/scheduler/jobs", timeout=15)[0]
     unauth = http(notebook, "/scheduler/jobs", token=None, timeout=15)[0]
     assert auth == "200" and unauth in ("403", "401", "302"), f"auth={auth}, unauth={unauth}"
 
 
-@pytest.mark.ports("notebook-and-sciget-smoke.sh", "sciget installed ${spec}", "module load ${spec} runs niimath arithmetic inside Apptainer",
-                   "scigethelpers cite writes real citation for ${spec}",
-                   "narrowed domain image without neuroimaging catalog; skipped ${tool} install")
 def test_sciget_installs_and_runs_a_tool(notebook):
     """niimath (niimath_arm64 on arm64) is a small, fast multi-arch tool. An
     image whose system catalogs include neuroimaging must offer it; only an

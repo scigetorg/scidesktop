@@ -6,7 +6,6 @@ traversable, and the image keeps its security baseline.
 """
 import re
 
-import pytest
 from harness.probes import http, jupyter_pid_has_no_new_privs
 
 
@@ -64,8 +63,6 @@ assert not caps, f"unexpected POSIX file capabilities: {caps}"
 '''
 
 
-@pytest.mark.ports("smoke.sh", "jupyter responds", "hidden files served (server settings loaded)")
-@pytest.mark.ports("flavour-smoke.sh", "jupyter responds", "hidden files served (server settings loaded)")
 def test_server_answers_with_its_settings(session):
     assert session.exec("curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8888/api").returncode == 0
     # The server settings are in effect: hidden files are served.
@@ -73,10 +70,6 @@ def test_server_answers_with_its_settings(session):
     assert code == "200"
 
 
-@pytest.mark.ports("smoke.sh", "JupyterLab's page loads the Jupyter AI chat extensions",
-                   "the notebook server loads the Jupyter AI extensions")
-@pytest.mark.ports("flavour-smoke.sh", "JupyterLab's page loads the Jupyter AI chat extensions",
-                   "the notebook server loads the Jupyter AI extensions")
 def test_jupyter_ai_extensions_load(session):
     """Jupyter AI's chat is part of the page JupyterLab loads, in every image.
     A persona appears in it for each coding agent an image has."""
@@ -92,8 +85,6 @@ def test_jupyter_ai_extensions_load(session):
     assert len(loaded) == 5, f"5 Jupyter AI server extensions OK, got:\n{listing}"
 
 
-@pytest.mark.ports("smoke.sh", "shared folders traversable")
-@pytest.mark.ports("flavour-smoke.sh", "shared folders traversable")
 def test_shared_folders_traversable(session):
     """A linked layer once made /usr/local/share unreadable."""
     folders = ["/usr/local/share", "/usr/local/bin", "/usr/local/etc", "/etc/profile.d", "/opt"]
@@ -101,8 +92,6 @@ def test_shared_folders_traversable(session):
     assert closed == ""
 
 
-@pytest.mark.ports("hygiene-check.sh", "image hygiene (no apt lists, zero SUID/SGID/file-caps, security package floors)",
-                   "Jupyter server runs with NoNewPrivs=1")
 def test_image_hygiene(session):
     run = session.exec("/opt/conda/bin/python", "-c", HYGIENE_PY, user="root")
     assert run.returncode == 0, f"image hygiene: {run.stdout}{run.stderr}"

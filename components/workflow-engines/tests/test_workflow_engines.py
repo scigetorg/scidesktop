@@ -168,35 +168,20 @@ def on_slurm(ref):
 
 
 @pytest.mark.parametrize("line", [
-    pytest.param("python=/opt/conda/bin/python", id="python", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "the session's Python is still the Jupyter environment's")),
-    pytest.param("nextflow_ver=ok", id="nextflow_ver", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "nextflow version works offline")),
-    pytest.param("nextflow_run=ok", id="nextflow_run", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "nextflow executes a pipeline with --network none")),
-    pytest.param("nf_test_ver=ok", id="nf_test_ver", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "nf-test version works offline")),
-    pytest.param("nf_test_run=ok", id="nf_test_run", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "nf-test executes a pipeline test with --network none")),
-    pytest.param("java_home=ok", id="java_home", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh",
-        "JAVA_HOME, /usr/bin/java and /usr/lib/jvm/default-java are the Temurin 21 runtime")),
-    pytest.param("viash_ver=ok", id="viash_ver", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "viash version works offline")),
-    pytest.param("nf_config_env=ok", id="nf_config_env", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "SCIDESKTOP_NEXTFLOW_CONFIG points to shared Nextflow config")),
-    pytest.param("nxf_apptainer_cache=ok", id="nxf_apptainer_cache", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "NXF_APPTAINER_CACHEDIR is set by default")),
-    pytest.param("viash_run=ok", id="viash_run", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "viash runs a native component offline")),
-    pytest.param("viash_nf_run=ok", id="viash_nf_run", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "viash builds a Nextflow VDSL3 module that runs offline with scidesktop.config")),
-    pytest.param("snakemake_ver=ok", id="snakemake_ver", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "snakemake runs")),
-    pytest.param("snakemake_slurm=ok", id="snakemake_slurm", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "snakemake Slurm executor plugin is installed")),
-    pytest.param("snakemake_run=ok", id="snakemake_run", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "snakemake executes a workflow rule")),
+    pytest.param("python=/opt/conda/bin/python", id="python"),
+    pytest.param("nextflow_ver=ok", id="nextflow_ver"),
+    pytest.param("nextflow_run=ok", id="nextflow_run"),
+    pytest.param("nf_test_ver=ok", id="nf_test_ver"),
+    pytest.param("nf_test_run=ok", id="nf_test_run"),
+    pytest.param("java_home=ok", id="java_home"),
+    pytest.param("viash_ver=ok", id="viash_ver"),
+    pytest.param("nf_config_env=ok", id="nf_config_env"),
+    pytest.param("nxf_apptainer_cache=ok", id="nxf_apptainer_cache"),
+    pytest.param("viash_run=ok", id="viash_run"),
+    pytest.param("viash_nf_run=ok", id="viash_nf_run"),
+    pytest.param("snakemake_ver=ok", id="snakemake_ver"),
+    pytest.param("snakemake_slurm=ok", id="snakemake_slurm"),
+    pytest.param("snakemake_run=ok", id="snakemake_run"),
 ])
 def test_runs_offline(offline, line):
     lines, out = offline
@@ -204,11 +189,8 @@ def test_runs_offline(offline, line):
 
 
 @pytest.mark.parametrize("line", [
-    pytest.param("snakemake_slurm_run=ok", id="snakemake_slurm_run", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh",
-        "snakemake executes a rule on the session Slurm queue (--slurm-status-command squeue)")),
-    pytest.param("nextflow_slurm_run=ok", id="nextflow_slurm_run", marks=pytest.mark.ports(
-        "workflow-engines-smoke.sh", "nextflow executes a process on the session Slurm queue (-profile slurm)")),
+    pytest.param("snakemake_slurm_run=ok", id="snakemake_slurm_run"),
+    pytest.param("nextflow_slurm_run=ok", id="nextflow_slurm_run"),
 ])
 def test_runs_on_the_session_queue(on_slurm, line):
     lines, out = on_slurm

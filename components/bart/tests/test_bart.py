@@ -2,7 +2,6 @@
 session: BART_TOOLBOX_PATH / TOOLBOX_PATH, a phantom + FFT CLI roundtrip in a
 temporary directory, the Python helpers, and the component manifest.
 """
-import pytest
 
 BART_CLI_CHECK = r"""
 set -euo pipefail
@@ -17,13 +16,11 @@ test -s "${tmp}/k.hdr" && test -s "${tmp}/k.cfl"
 """
 
 
-@pytest.mark.ports("bart-smoke.sh", "bart CLI phantom + FFT and BART_TOOLBOX_PATH/TOOLBOX_PATH")
 def test_bart_cli(session):
     run = session.sh(BART_CLI_CHECK)
     assert run.returncode == 0, (run.stdout + run.stderr)[-2000:]
 
 
-@pytest.mark.ports("bart-smoke.sh", "bart Python helpers and manifest present")
 def test_bart_helpers_and_manifest(session):
     run = session.sh(
         "test -r /opt/bart/python/bart.py"

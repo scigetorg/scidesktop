@@ -6,7 +6,6 @@ roundtrips and 3D surface mesh analysis. The default python3 kernel stays on
 /opt/conda, and the domain's EESSI desktop launcher tile (app-eessi-napari)
 registers.
 """
-import pytest
 from harness.envs import run_kernels, servers_info, terminal_launchers_without_disable_server
 
 KERNEL_CODE = """
@@ -87,18 +86,15 @@ print("DERM_OK", dims, round(ita, 1), round(float(mesh.area), 1))
 """
 
 
-@pytest.mark.ports("dermatology-env-smoke.sh", "dermatology kernel, WSI/DICOM/colorimetry/3D mesh roundtrips passed")
 def test_dermatology_kernel(eessi_session):
     out, base = run_kernels(eessi_session, ("dermatology", KERNEL_CODE), ("python3", "import sys; print(sys.executable)"))
     assert "DERM_OK" in out, out
     assert base.startswith("/opt/conda/"), base
 
 
-@pytest.mark.ports("dermatology-env-smoke.sh", "JupyterLab launcher registers app-eessi-napari when EESSI is mounted")
 def test_eessi_launcher_registers(eessi_session):
     assert '"app-eessi-napari"' in servers_info(eessi_session)
 
 
-@pytest.mark.ports("dermatology-env-smoke.sh", "all xfce4-terminal EESSI desktop launchers pass --disable-server")
 def test_eessi_terminal_launchers_disable_server(eessi_session):
     assert terminal_launchers_without_disable_server(eessi_session) == ""

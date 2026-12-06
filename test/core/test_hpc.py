@@ -123,15 +123,6 @@ def strict_loopback_only_and_clean_stop(strict):
     assert strict.stop() == 0
 
 
-@pytest.mark.ports('hpc-smoke.sh',
-                   'k8s foreign UID (12345:0 + group 100): jupyter responds',
-                   'k8s: running as UID 12345',
-                   'k8s: holds no capabilities',
-                   'k8s: Jupyter server runs with NoNewPrivs=1',
-                   'k8s: start.sh registered UID 12345 in /etc/passwd',
-                   'k8s: slurm skips cleanly without hanging when /run/slurm is owned by another UID',
-                   '${label}: only 8888 listens beyond loopback',
-                   'k8s: stops cleanly (exit 0)')
 def test_k8s_session(k8s):
     """The Kubernetes start, in order: the foreign UID, Slurm skipping, then
     loopback isolation and a clean stop."""
@@ -140,17 +131,6 @@ def test_k8s_session(k8s):
     k8s_loopback_only_and_clean_stop(k8s)
 
 
-@pytest.mark.ports('hpc-smoke.sh',
-                   'strict HPC UID (12345:12345): jupyter responds',
-                   'strict HPC: login shell has module, mamba, and sciget',
-                   'strict HPC: home defaults seeded into mounted foreign-UID home',
-                   'strict HPC (no /etc/passwd): skipped on ai-ready image (PostgreSQL initdb requires --user <uid>:0, tested above)',
-                   'strict HPC: desktop route serves',
-                   'strict HPC: ${proc} running',
-                   'strict HPC: t3-code serves',
-                   'strict HPC: code-server serves',
-                   '${label}: only 8888 listens beyond loopback',
-                   'strict HPC: stops cleanly (exit 0)')
 def test_strict_session(strict):
     """The strict HPC start, in order: shell and home, the desktop, T3 Code and
     VS Code, then loopback isolation with all of them running and a clean stop."""

@@ -3,4 +3,3 @@
 testpaths = ["components"]
 python_files = ["test_*.py"]
 addopts = "-ra --import-mode=importlib -p no:cacheprovider"
-markers = ["ports(script, *messages): the shell checks a test replaces (test/port-check.py)"]
