@@ -78,6 +78,12 @@ NOT_RENOVATED = {
     "NEUROGLANCER_SRC": "built from NEUROGLANCER_COMMIT",
     "JUPYTERLAB_SLURM_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
     "JUPYTERLAB_SLURM_SRC": "built from JUPYTERLAB_SLURM_COMMIT",
+    "JUPYTERLAB_MYST_VERSION": "tracked by its own Renovate rule (git-tags with JUPYTERLAB_MYST_COMMIT)",
+    "JUPYTERLAB_MYST_COMMIT": "tracked by its own Renovate rule (git-tags with JUPYTERLAB_MYST_VERSION)",
+    "JUPYTERLAB_MYST_SRC": "built from JUPYTERLAB_MYST_COMMIT",
+    "JUPYTERLAB_RISE_VERSION": "must equal jupyterlab_rise in components/jupyter-env/environment.yml",
+    "JUPYTERLAB_RISE_COMMIT": "pinned commit for JUPYTERLAB_RISE_VERSION (must equal jupyterlab_rise in components/jupyter-env/environment.yml)",
+    "JUPYTERLAB_RISE_SRC": "built from JUPYTERLAB_RISE_COMMIT",
     "NF_NEURO_MODULES_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
     "NF_NEURO_MODULES_SRC": "built from NF_NEURO_MODULES_COMMIT",
     "EDMRI_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
@@ -783,6 +789,34 @@ def static():
                     fail("S5", f"docker-bake.hcl:{i+1}: {name} has no {checksum.group(1)}_{arch.upper()} beside it")
             if checksum.group(2).lower() not in arches:
                 fail("S5", f"docker-bake.hcl:{i+1}: {name} is for an architecture components/target-arch does not list")
+
+    # S5: cross-component version coupling checks for jupyterlab-myst.
+    bake_vars = {}
+    for line in lines:
+        vm = re.fullmatch(r'variable "(\w+)" \{ default = "([^"]*)" \}', line)
+        if vm:
+            bake_vars[vm.group(1)] = vm.group(2)
+    env_yml = COMPONENTS / "jupyter-env" / "environment.yml"
+    if env_yml.is_file() and "JUPYTERLAB_RISE_VERSION" in bake_vars:
+        rise_m = re.search(r"^\s*-\s+jupyterlab_rise==([^\s#]+)", env_yml.read_text(), re.M)
+        if not rise_m:
+            fail("S5", f"{rel(env_yml)}: missing exact jupyterlab_rise==... pin matching JUPYTERLAB_RISE_VERSION")
+        elif rise_m.group(1) != bake_vars["JUPYTERLAB_RISE_VERSION"]:
+            fail("S5", f"docker-bake.hcl JUPYTERLAB_RISE_VERSION ({bake_vars['JUPYTERLAB_RISE_VERSION']}) "
+                       f"must equal jupyterlab_rise ({rise_m.group(1)}) in {rel(env_yml)}")
+    myst_pkg = COMPONENTS / "jupyterlab-myst" / "package.json"
+    myst_lock = COMPONENTS / "jupyterlab-myst" / "pnpm-lock.yaml"
+    if myst_pkg.is_file() and myst_lock.is_file():
+        pkg_data = json.loads(myst_pkg.read_text())
+        if pkg_data.get("version") != bake_vars.get("JUPYTERLAB_MYST_VERSION"):
+            fail("S5", f"{rel(myst_pkg)}: version ({pkg_data.get('version')}) != JUPYTERLAB_MYST_VERSION "
+                       f"({bake_vars.get('JUPYTERLAB_MYST_VERSION')}); run components/jupyterlab-myst/lock")
+        ydoc_dep = (pkg_data.get("dependencies") or {}).get("@jupyter/ydoc")
+        if ydoc_dep != bake_vars.get("MYST_YDOC_VERSION"):
+            fail("S5", f"{rel(myst_pkg)}: dependencies['@jupyter/ydoc'] ({ydoc_dep}) != MYST_YDOC_VERSION "
+                       f"({bake_vars.get('MYST_YDOC_VERSION')}); run components/jupyterlab-myst/lock")
+    elif (COMPONENTS / "jupyterlab-myst" / "Dockerfile").is_file():
+        fail("S5", "components/jupyterlab-myst: missing committed package.json or pnpm-lock.yaml; run ./lock")
 
 
 _ACTIVE_PROCS = set()

@@ -21,6 +21,11 @@ TOKEN="browser-smoke"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 cleanup() {
+    local rc=$?
+    if [ "${rc}" -ne 0 ] && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "${NAME}"; then
+        echo "--- container logs (${NAME}, last 80 lines) ---" >&2
+        docker logs --tail 80 "${NAME}" >&2 || true
+    fi
     docker rm -f "${NAME}" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -123,6 +128,95 @@ PY
 args=("http://127.0.0.1:${PORT}" "${TOKEN}")
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/code-server.json 2>/dev/null; then
     args+=("--has-vscode")
+fi
+if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-myst.json 2>/dev/null; then
+    docker exec -i -u jovyan "${NAME}" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed MyST smoke notebooks"; exit 1; }
+import json
+
+kmeta = {
+    "kernelspec": {"display_name": "Python 3 (ipykernel)", "language": "python", "name": "python3"},
+    "language_info": {"name": "python"},
+}
+
+def md(src):
+    return {"cell_type": "markdown", "metadata": {}, "source": src}
+
+myst_nav = {
+    "cells": [
+        md("# SciDesktop MyST Navigation Test\n\nIntro."),
+        md(
+            "## Table of contents\n"
+            "1. [Overview (JLab)](#1.-Overview-$E=mc^2$)\n"
+            "2. [Next steps (JLab)](#7.-Next-steps)\n"
+            "3. [Next steps (MyST)](#id-7-next-steps)\n"
+            "4. [Custom label](#custom-target)\n"
+        ),
+        md("## 1. Overview $E=mc^2$\n\n:::{tip}\nMyST directive rendered cleanly.\n:::\n"),
+        *[md(f"## {i}. Filler Section {i}\n\n" + ("Filler paragraph line.\n\n" * 6)) for i in range(2, 7)],
+        md("## 7. Next steps\n\n" + ("Target section body.\n\n" * 24)),
+        md("(custom-target)=\n## 8. Custom Section\n\n" + ("Custom target body.\n\n" * 24)),
+    ],
+    "metadata": kmeta,
+    "nbformat": 4,
+    "nbformat_minor": 5,
+}
+with open("/home/jovyan/smoke_myst.ipynb", "w") as f:
+    json.dump(myst_nav, f)
+
+myst_h2 = {
+    "cells": [
+        md("Intro text before heading.\n\n## Perturbation study\n\nBody."),
+        md("## Second section\n\nMore text."),
+    ],
+    "metadata": kmeta,
+    "nbformat": 4,
+    "nbformat_minor": 5,
+}
+with open("/home/jovyan/smoke_myst_h2.ipynb", "w") as f:
+    json.dump(myst_h2, f)
+
+myst_rise = {
+    "cells": [
+        {
+            "cell_type": "markdown",
+            "id": "myst-slide-1",
+            "metadata": {"slideshow": {"slide_type": "slide"}},
+            "source": [
+                "Intro line.\n\n## RISE MyST Slide\n\n"
+                ":::{tip}\nRISE MyST directive rendered cleanly.\n:::\n"
+            ],
+        },
+    ],
+    "metadata": kmeta,
+    "nbformat": 4,
+    "nbformat_minor": 5,
+}
+with open("/home/jovyan/smoke_myst_rise.ipynb", "w") as f:
+    json.dump(myst_rise, f)
+
+myst_full_windowing = {
+    "cells": [
+        md("# Full Windowing Navigation\n\n[Jump to far section](#Far-Multi-Target)\n"),
+        *[md(f"## Filler {i}\n\n" + ("Windowing spacer paragraph.\n\n" * 10)) for i in range(1, 22)],
+        md(
+            "## Far Cell Intro\n\n"
+            + ("Spacer before second heading.\n\n" * 10)
+            + "### Far Multi Target\n\n"
+            + ("Bottom spacer.\n\n" * 20)
+        ),
+    ],
+    "metadata": kmeta,
+    "nbformat": 4,
+    "nbformat_minor": 5,
+}
+with open("/home/jovyan/smoke_myst_full_windowing.ipynb", "w") as f:
+    json.dump(myst_full_windowing, f)
+PY
+    args+=("--has-myst")
+    flavour="$(docker exec "${NAME}" printenv SCIDESKTOP_FLAVOUR 2>/dev/null || true)"
+    if [ "${flavour}" = "scidesktop" ]; then
+        args+=("--has-myst-full")
+    fi
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-niivue.json 2>/dev/null; then
     args+=("--has-niivue")

@@ -21,6 +21,7 @@
       "/^components/ai-ready/airflow-requirements\\.in$/",
       "/^components/datalad/requirements\\.in$/",
       "/^components/lightcone/requirements\\.in$/",
+      "/^components/astra-viewer/requirements\\.in$/",
       "/^components/workflow-engines/requirements\\.in$/",
       "/^components/microscopy-env/requirements\\.in$/",
       "/^components/datascience-env/requirements\\.in$/",
@@ -224,6 +225,16 @@
       ]
     },
     {
+      "description": "Component sciget-jobs: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/sciget-jobs/**"
+      ],
+      "groupName": "component sciget-jobs",
+      "addLabels": [
+        "component:sciget-jobs"
+      ]
+    },
+    {
       "description": "Component lightcone: its updates arrive together and run its own test.",
       "matchFileNames": [
         "components/lightcone/**"
@@ -231,6 +242,16 @@
       "groupName": "component lightcone",
       "addLabels": [
         "component:lightcone"
+      ]
+    },
+    {
+      "description": "Component astra-viewer: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/astra-viewer/**"
+      ],
+      "groupName": "component astra-viewer",
+      "addLabels": [
+        "component:astra-viewer"
       ]
     },
     {
@@ -522,7 +543,7 @@
       ]
     },
     {
-      "description": "Shared Node.js build version (acp-adapters, jupyterlab-freebrowse, jupyterlab-slurm, jupyterlab-neuroglancer, jupyterlab-scigethelpers).",
+      "description": "Shared Node.js build version (acp-adapters, astra-viewer, jupyterlab-freebrowse, jupyterlab-myst, jupyterlab-slurm, jupyterlab-neuroglancer, jupyterlab-scigethelpers).",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
@@ -532,7 +553,9 @@
       "groupName": "component acp-adapters",
       "addLabels": [
         "component:acp-adapters",
+        "component:astra-viewer",
         "component:jupyterlab-freebrowse",
+        "component:jupyterlab-myst",
         "component:jupyterlab-slurm",
         "component:jupyterlab-scigethelpers"
       ]
@@ -585,6 +608,41 @@
       "addLabels": [
         "component:virtualgl"
       ]
+    },
+    {
+      "description": "Component jupyterlab-myst: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/jupyterlab-myst/**"
+      ],
+      "groupName": "component jupyterlab-myst",
+      "addLabels": [
+        "component:jupyterlab-myst"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-myst: its versions in docker-bake.hcl join the component's group.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "jupyter-book/jupyterlab-myst",
+        "pnpm",
+        "@jupyter/ydoc"
+      ],
+      "groupName": "component jupyterlab-myst",
+      "addLabels": [
+        "component:jupyterlab-myst"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-myst: keep @jupyter/ydoc within major version 4 until JupyterLab and RISE move to YDoc 5.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "@jupyter/ydoc"
+      ],
+      "allowedVersions": "<5"
     },
     {
       "description": "Component jupyterlab-slurm: its updates arrive together and run its own test.",
@@ -855,20 +913,21 @@
       ]
     },
     {
-      "description": "Component julia: Julia 1.13 version in docker-bake.hcl. A version bump needs both JULIA_SHA256 variables updated.",
+      "description": "Component julia: Julia 1.14 version in docker-bake.hcl. A version bump needs both JULIA_SHA256 variables updated. Use strict semver so prereleases (e.g. 1.14.0-beta2) upgrade to later prereleases and 1.14.0 stable instead of comparing equal under semver-coerced.",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
       "matchDepNames": [
         "JuliaLang/julia"
       ],
+      "versioning": "semver",
       "groupName": "component julia",
       "addLabels": [
         "component:julia"
       ]
     },
     {
-      "description": "Component julia: Manifest.toml is locked to Julia 1.13; require approval for minor or major Julia bumps.",
+      "description": "Component julia: Manifest.toml is locked to Julia 1.14; require approval for minor or major Julia bumps.",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
@@ -904,6 +963,19 @@
       "groupName": "component mrseq-env",
       "addLabels": [
         "component:mrseq-env"
+      ]
+    },
+    {
+      "description": "Component voxl: bumping VOXL_VERSION also requires updating VOXL_SHA256 in docker-bake.hcl and rebasing components/voxl/src/voxl-mac-clipboard.patch.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "voxl-server"
+      ],
+      "groupName": "component voxl",
+      "addLabels": [
+        "component:voxl"
       ]
     }
   ],
@@ -973,6 +1045,20 @@
       "packageNameTemplate": "https://github.com/google/neuroglancer",
       "datasourceTemplate": "git-refs",
       "currentValueTemplate": "master"
+    },
+    {
+      "description": "jupyterlab-myst release tag and pinned commit SHA; a bump needs components/jupyterlab-myst/lock run.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^docker-bake\\.hcl$/"
+      ],
+      "matchStrings": [
+        "variable \"JUPYTERLAB_MYST_VERSION\" \\{ default = \"(?<currentValue>[^\"]+)\" \\}\\nvariable \"JUPYTERLAB_MYST_COMMIT\" \\{ default = \"(?<currentDigest>[0-9a-f]{40})\" \\}"
+      ],
+      "depNameTemplate": "jupyter-book/jupyterlab-myst",
+      "packageNameTemplate": "https://github.com/jupyter-book/jupyterlab-myst",
+      "datasourceTemplate": "git-tags",
+      "extractVersionTemplate": "^v(?<version>.*)$"
     },
     {
       "description": "NERSC jupyterlab-slurm commit; a bump needs components/jupyterlab-slurm/lock run if dependencies changed, and the build stops if the patched identity lookup moved.",

@@ -14,6 +14,8 @@ import zlib from "node:zlib";
 const BASE_URL = (process.argv[2] || "").replace(/\/+$/, "");
 const TOKEN = process.argv[3] || "";
 const HAS_VSCODE = process.argv.includes("--has-vscode");
+const HAS_MYST = process.argv.includes("--has-myst");
+const HAS_MYST_FULL = process.argv.includes("--has-myst-full");
 const HAS_NIIVUE = process.argv.includes("--has-niivue");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
@@ -344,7 +346,7 @@ async function main() {
     // 1. JupyterLab boot, WebGL2 availability, and launcher tiles
     const lab = await openTab(cdp);
     await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
-    const expectedCards = ["Desktop", "Desktop (voxl)", "scigent.ai", "Sciget Helpers", "Chat", "Slurm Dashboard", "WEBKNOSSOS"];
+    const expectedCards = ["Desktop", "Desktop (voxl)", "scigent.ai", "Sciget Helpers", "Chat", "Slurm Dashboard", "WEBKNOSSOS", "Claude Code", "Codex", "opencode"];
     if (HAS_VSCODE) expectedCards.push("VS Code");
     if (HAS_NEUROGLANCER) expectedCards.push("Neuroglancer");
     const launcher = await lab.waitFor(`(() => {
@@ -372,10 +374,12 @@ async function main() {
         }
       }
 
-      // 1a. Verify Scidesktop is the first section and every launcher card renders a visible icon.
+      // 1a. Verify Scidesktop is first and Coding Agent is last (both visually
+      // and in DOM order) and every launcher card renders a visible icon.
       const launcherLayout = await lab.eval(`(async () => {
         const sections = [...document.querySelectorAll('.jp-Launcher-section')].map(sec => {
           const title = (sec.querySelector('.jp-Launcher-sectionTitle')?.textContent || '').trim();
+          const sectionRect = sec.getBoundingClientRect();
           const hdrIcon = sec.querySelector('.jp-Launcher-sectionHeader svg, .jp-Launcher-sectionHeader img');
           const hdrRect = hdrIcon ? hdrIcon.getBoundingClientRect() : null;
           const cards = [...sec.querySelectorAll('.jp-LauncherCard')].map(card => {
@@ -403,6 +407,9 @@ async function main() {
           });
           return {
             title,
+            top: Math.round(sectionRect.top),
+            height: Math.round(sectionRect.height),
+            cssOrder: getComputedStyle(sec).order,
             headerHasIcon: Boolean(hdrRect && hdrRect.width >= 12 && hdrRect.height >= 12),
             cards,
           };
@@ -421,16 +428,36 @@ async function main() {
         }
         return { sections, fetches };
       })()`);
-      const sectionTitles = (launcherLayout?.sections || []).map((s) => s.title);
-      if (sectionTitles[0] === "Scidesktop") {
-        pass(`Scidesktop is the first launcher section (order: ${sectionTitles.join(" > ")})`);
+      const sections = launcherLayout?.sections || [];
+      const domTitles = sections.map((s) => s.title);
+      const visualSections = [...sections].sort((a, b) => a.top - b.top);
+      const visualTitles = visualSections.map((s) => s.title);
+      const visualSummary = visualSections.map((s) => `${s.title}@y=${s.top}(order=${s.cssOrder})`).join(" > ");
+      if (domTitles[0] === "Scidesktop" && visualTitles[0] === "Scidesktop") {
+        pass(`Scidesktop is visually and structurally first (${visualTitles.join(" > ")})`);
       } else {
-        fail("Scidesktop is the first launcher section", `saw order: ${sectionTitles.join(" > ")}`);
+        fail("Scidesktop is visually and structurally first", `dom: ${domTitles.join(" > ")}\nvisual: ${visualSummary}`);
       }
-      if (launcherLayout?.sections?.[0]?.headerHasIcon) {
+      if (
+        domTitles[domTitles.length - 1] === "Coding Agent"
+        && visualTitles[visualTitles.length - 1] === "Coding Agent"
+        && visualSections.length >= 2
+        && visualSections[visualSections.length - 1].top > visualSections[visualSections.length - 2].top
+      ) {
+        pass(`Coding Agent is visually and structurally last (${visualSummary})`);
+      } else {
+        fail("Coding Agent is visually and structurally last", `dom: ${domTitles.join(" > ")}\nvisual: ${visualSummary}`);
+      }
+      if (JSON.stringify(visualTitles) === JSON.stringify(domTitles)) {
+        pass("visual launcher section order matches DOM order");
+      } else {
+        fail("visual launcher section order matches DOM order", `dom: ${domTitles.join(" > ")}\nvisual: ${visualSummary}`);
+      }
+      const scidesktopSection = sections.find((s) => s.title === "Scidesktop");
+      if (scidesktopSection?.headerHasIcon) {
         pass("Scidesktop section header renders an icon");
       } else {
-        fail("Scidesktop section header renders an icon", JSON.stringify(launcherLayout?.sections?.[0]));
+        fail("Scidesktop section header renders an icon", JSON.stringify(scidesktopSection));
       }
       const allCards = (launcherLayout?.sections || []).flatMap((s) =>
         s.cards.map((c) => ({ ...c, section: s.title }))
@@ -807,6 +834,33 @@ async function main() {
         })()`);
         fail("Selkies desktop filled 5K HiDPI viewport without pillarboxing", JSON.stringify(cur));
       }
+      const shimCheck = await desk.eval(`(async () => {
+        const api = window.__scidesktopMacClipboard;
+        if (!api || typeof api._createForTest !== 'function') return { ok: false, reason: 'missing api' };
+        const sent = [];
+        const mockWi = { _keyDownList: { MetaLeft: 65513 }, isInputAttached: () => true, send: (m) => sent.push(m) };
+        const shim = api._createForTest({ isMac: true, getInput: () => mockWi });
+        const pushed = [];
+        const ctx = {
+          clipboardSync: { lastText: '', lastMime: 'text/plain', localSig: async (p) => String(p), noteLocal: () => true },
+          sendClipboardData: async (p, m, _cb, f) => { pushed.push({ p, m, f }); },
+          canSync: () => true, canRead: () => true, binaryEnabled: () => true,
+          getDeferredWriteLanding: () => null, hasPendingServerWrite: () => false,
+        };
+        const overlay = document.getElementById('overlayInput');
+        if (overlay) overlay.focus();
+        const kd = new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', metaKey: true, bubbles: true, cancelable: true });
+        const handled = shim.onKeyEvent(kd, ctx);
+        const ta = document.getElementById(shim.pasteTargetId);
+        const focusedTa = document.activeElement === ta;
+        const dt = new DataTransfer();
+        dt.setData('text/plain', 'mac-browser-smoke');
+        ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 30));
+        return { ok: handled && focusedTa && pushed.length === 1 && pushed[0].p === 'mac-browser-smoke' && pushed[0].f === true && sent.includes('kd,65505') && sent.includes('kd,65379'), handled, focusedTa, pushed, sent };
+      })()`);
+      if (shimCheck?.ok) pass("Selkies desktop Mac clipboard shim captured paste and emitted Shift+Insert");
+      else fail("Selkies desktop Mac clipboard shim captured paste and emitted Shift+Insert", JSON.stringify(shimCheck));
       if (desk.server5xx.length === 0) pass("Selkies desktop had zero HTTP 5xx responses");
       else fail("Selkies desktop had zero HTTP 5xx responses", desk.server5xx.join("\n"));
       await desk.close();
@@ -830,6 +884,9 @@ async function main() {
       })()`, 45000);
       if (vxOk) pass(`voxl desktop client connected and streaming (surface ${vxOk.w}x${vxOk.h}, canvas ${vxOk.bufW}x${vxOk.bufH})`);
       else fail("voxl desktop client connected and streaming", await vx.eval("(document.body?.innerHTML || '').slice(0, 300)"));
+      const vxMacPatch = await vx.eval(`Boolean(globalThis.__scidesktopVoxlMacPaste)`);
+      if (vxMacPatch) pass("voxl desktop client includes Mac clipboard patch");
+      else fail("voxl desktop client includes Mac clipboard patch", "globalThis.__scidesktopVoxlMacPaste missing");
       if (vx.server5xx.length === 0) pass("voxl desktop had zero HTTP 5xx responses");
       else fail("voxl desktop had zero HTTP 5xx responses", vx.server5xx.join("\n"));
       await vx.close();
@@ -852,6 +909,399 @@ async function main() {
       fail("RISE loaded cleanly", [...rise.server5xx, ...rise.errors].join("\n"));
     }
     await rise.close();
+
+    // 7b. MyST headings, directives, and fragment navigation (JupyterLab + RISE).
+    // Full multi-tab notebook/windowing checks run on the base `scidesktop` image
+    // that adds `jupyterlab-myst` (--has-myst-full); derived images inherit the
+    // layer unchanged and verify standalone RISE MyST rendering (--has-myst).
+    if (HAS_MYST) {
+      if (HAS_MYST_FULL) {
+        const findClickablePt = async (tab, findExpr, timeoutMs = 15000) => {
+          const deadline = Date.now() + timeoutMs;
+          let prev = null;
+          while (Date.now() < deadline) {
+            const res = await tab.eval(`(() => {
+              const openDialogs = [...document.querySelectorAll('.jp-Dialog')].filter(d => {
+                const r = d.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+              });
+              if (openDialogs.length > 0) {
+                const dlg = openDialogs[openDialogs.length - 1];
+                const btn = dlg.querySelector('button.jp-mod-accept, button.jp-mod-reject, .jp-Dialog-button, button');
+                if (btn) btn.click();
+                return { wait: 'dialog' };
+              }
+              const el = (${findExpr});
+              if (!el) return { wait: 'missing' };
+              let r = el.getBoundingClientRect();
+              if (r.top < 40 || r.bottom > window.innerHeight - 40) {
+                el.scrollIntoView({ block: 'center', behavior: 'instant' });
+                r = el.getBoundingClientRect();
+              }
+              if (r.width <= 0 || r.height <= 0) return { wait: 'empty' };
+              const x = Math.round(r.x + r.width / 2);
+              const y = Math.round(r.y + r.height / 2);
+              const hit = document.elementFromPoint(x, y);
+              if (!hit || (!el.contains(hit) && !hit.contains(el))) {
+                return { wait: 'obscured' };
+              }
+              return { x, y };
+            })()`);
+            if (res && typeof res.x === "number") {
+              const key = `${res.x},${res.y}`;
+              if (key === prev) return res;
+              prev = key;
+            } else {
+              prev = null;
+            }
+            await new Promise((r) => setTimeout(r, 100));
+          }
+          return null;
+        };
+
+        // Helper to shut down any Jupyter kernel sessions opened by our pure-Markdown
+        // MyST smoke notebooks so we do not leave stray Python kernels in RAM.
+        const shutdownMystSessions = async () => {
+          try {
+            const resp = await fetch(`${BASE_URL}/api/sessions`, {
+              headers: { Authorization: `token ${TOKEN}` },
+              signal: AbortSignal.timeout(10000),
+            });
+            if (!resp.ok) return;
+            const sessions = await resp.json();
+            for (const s of sessions) {
+              if ((s.path || "").startsWith("smoke_myst") && s.id) {
+                await fetch(`${BASE_URL}/api/sessions/${encodeURIComponent(s.id)}`, {
+                  method: "DELETE",
+                  headers: { Authorization: `token ${TOKEN}` },
+                  signal: AbortSignal.timeout(10000),
+                }).catch(() => {});
+              }
+            }
+          } catch { /* best-effort cleanup */ }
+        };
+
+        // Use a dedicated `myst` workspace (/lab/workspaces/myst/tree/...) so
+        // MyST tabs never pollute JupyterLab's `default` workspace for later checks
+        // (such as smoke_ipyniivue.ipynb).
+        const mystLabUrl = (file) =>
+          `${BASE_URL}/lab/workspaces/myst/tree/${file}?reset&token=${encodeURIComponent(TOKEN)}`;
+
+        // 7b-1. Main MyST notebook: single headings, math ID, directive, fragment links, ToC
+        const mystTab = await openTab(cdp);
+        await mystTab.goto(mystLabUrl("smoke_myst.ipynb"));
+        const mystReady = await mystTab.waitFor(`(() => {
+          const h = document.querySelector('.myst h2[data-jupyter-id="1.-Overview-$E=mc^2$"]');
+          const last = document.querySelector('.myst [id="custom-target"]');
+          return h && last ? true : null;
+        })()`, 60000);
+        // Ignore pre-existing JupyterLab shell boot messages (e.g. server-proxy
+        // command re-registration); track exceptions from MyST navigation onward.
+        const mystErrStart = mystTab.errors.length;
+        if (mystReady) {
+          const mystInfo = await mystTab.eval(`JSON.stringify({
+            h1Count: document.querySelectorAll('.myst h1').length,
+            h1Djid: document.querySelector('.myst h1')?.getAttribute('data-jupyter-id'),
+            overviewCount: [...document.querySelectorAll('.myst h1, .myst h2')].filter(n => n.textContent.includes('1. Overview')).length,
+            text: [...document.querySelectorAll('.myst')].map(n => n.textContent).join('\\n'),
+          })`);
+          const parsed = JSON.parse(mystInfo);
+          if (
+            parsed.h1Count === 1 &&
+            parsed.h1Djid === "SciDesktop-MyST-Navigation-Test" &&
+            parsed.overviewCount === 1 &&
+            parsed.text.includes("MyST directive rendered cleanly.") &&
+            !parsed.text.includes(":::{tip}")
+          ) {
+            pass("MyST notebook rendered single headings, math data-jupyter-id, and :::tip directive");
+          } else {
+            fail("MyST notebook headings and directive", mystInfo.slice(0, 400));
+          }
+
+          // Click JupyterLab-style (#7.-Next-steps), MyST-style (#id-7-next-steps), and (custom-target)= links
+          for (const [linkText, targetSelector] of [
+            ["Next steps (JLab)", 'h2[data-jupyter-id="7.-Next-steps"]'],
+            ["Next steps (MyST)", 'h2[data-jupyter-id="7.-Next-steps"]'],
+            ["Custom label", '[id="custom-target"]'],
+          ]) {
+            await mystTab.eval(`(() => {
+              const outer = document.querySelector('.jp-WindowedPanel-outer');
+              if (outer) {
+                outer.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+                outer.scrollTop = 0;
+              }
+            })()`);
+            const linkPt = await findClickablePt(
+              mystTab,
+              `[...document.querySelectorAll('.myst a')].find(n => n.textContent.trim() === ${JSON.stringify(linkText)})`,
+              15000,
+            );
+            if (!linkPt) {
+              fail(`MyST link ${linkText} found`);
+              continue;
+            }
+            await mystTab.clickAt(linkPt.x, linkPt.y, 1);
+            const scrolled = await mystTab.waitFor(`(() => {
+              const outer = document.querySelector('.jp-WindowedPanel-outer');
+              const el = document.querySelector(${JSON.stringify(targetSelector)});
+              if (!outer || !el) return null;
+              const r = el.getBoundingClientRect();
+              if (r.height <= 0) return null;
+              const delta = r.top - outer.getBoundingClientRect().top;
+              return delta >= -8 && delta <= 140 ? { delta: Math.round(delta) } : null;
+            })()`, 15000);
+            if (scrolled !== null) pass(`MyST link "${linkText}" scrolled target into view (delta=${scrolled.delta}px)`);
+            else {
+              const linkDiag = await mystTab.eval(`JSON.stringify({
+                scrollTop: document.querySelector('.jp-WindowedPanel-outer')?.scrollTop,
+                delta: (() => {
+                  const outer = document.querySelector('.jp-WindowedPanel-outer');
+                  const el = document.querySelector(${JSON.stringify(targetSelector)});
+                  return outer && el ? Math.round(el.getBoundingClientRect().top - outer.getBoundingClientRect().top) : null;
+                })(),
+              })`);
+              fail(`MyST link "${linkText}" scrolled target into view`, linkDiag);
+            }
+          }
+
+          // Open Table of Contents sidebar and verify clicking a heading scrolls to it
+          const tocBtnPt = await mystTab.waitFor(`(() => {
+            const tab = document.querySelector('[data-id="table-of-contents"], .lm-TabBar-tab[title*="Table of Contents" i]');
+            if (!tab) return null;
+            const r = tab.getBoundingClientRect();
+            return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), active: tab.classList.contains('lm-mod-current') } : null;
+          })()`, 10000);
+          if (tocBtnPt) {
+            if (!tocBtnPt.active) await mystTab.clickAt(tocBtnPt.x, tocBtnPt.y, 1);
+            await mystTab.eval(`(() => {
+              const outer = document.querySelector('.jp-WindowedPanel-outer');
+              if (outer) {
+                outer.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+                outer.scrollTop = 0;
+              }
+            })()`);
+            const tocItemPt = await findClickablePt(
+              mystTab,
+              `[...document.querySelectorAll('.jp-TableOfContents-content span, .jp-TableOfContents-content li')].find(n => n.textContent.trim() === '7. Next steps')`,
+              15000,
+            );
+            if (tocItemPt) {
+              await mystTab.clickAt(tocItemPt.x, tocItemPt.y, 1);
+              const tocScrolled = await mystTab.waitFor(`(() => {
+                const outer = document.querySelector('.jp-WindowedPanel-outer');
+                const el = document.querySelector('h2[data-jupyter-id="7.-Next-steps"]');
+                if (!outer || !el) return null;
+                const r = el.getBoundingClientRect();
+                if (r.height <= 0) return null;
+                const delta = r.top - outer.getBoundingClientRect().top;
+                return delta >= -8 && delta <= 140 ? { delta: Math.round(delta) } : null;
+              })()`, 15000);
+              if (tocScrolled !== null) pass(`Table of Contents click scrolled MyST heading into view (delta=${tocScrolled.delta}px)`);
+              else fail("Table of Contents click scrolled MyST heading into view");
+            } else {
+              fail("Table of Contents listed MyST heading '7. Next steps'");
+            }
+          } else {
+            fail("Table of Contents sidebar tab found");
+          }
+        } else {
+          fail("smoke_myst.ipynb rendered with patched MyST heading IDs");
+        }
+        const mystNavErrors = mystTab.errors.slice(mystErrStart);
+        if (mystTab.server5xx.length === 0 && mystNavErrors.length === 0) {
+          pass("MyST notebook navigation had zero HTTP 5xx and zero uncaught JS exceptions");
+        } else {
+          fail("MyST notebook navigation had zero errors", [...mystTab.server5xx, ...mystNavErrors].join("\n"));
+        }
+        await mystTab.close();
+        await shutdownMystSessions();
+
+        // 7b-2. Notebook with intro text before H2: must NOT lift a duplicate H1
+        const h2Tab = await openTab(cdp);
+        await h2Tab.goto(mystLabUrl("smoke_myst_h2.ipynb"));
+        const h2Ready = await h2Tab.waitFor(`(() => {
+          const h = document.querySelector('.myst h2[data-jupyter-id="Perturbation-study"]');
+          return h ? true : null;
+        })()`, 45000);
+        const h2ErrStart = h2Tab.errors.length;
+        if (h2Ready) {
+          const h2Info = await h2Tab.eval(`JSON.stringify({
+            h1Count: document.querySelectorAll('.myst h1').length,
+            pertCount: [...document.querySelectorAll('.myst h1, .myst h2')].filter(n => n.textContent.includes('Perturbation study')).length,
+          })`);
+          const parsed = JSON.parse(h2Info);
+          if (parsed.h1Count === 0 && parsed.pertCount === 1) {
+            pass("MyST notebook with H2-in-first-cell rendered without duplicate lifted H1");
+          } else {
+            fail("MyST H2-in-first-cell has no duplicate H1", h2Info);
+          }
+        } else {
+          fail("smoke_myst_h2.ipynb rendered");
+        }
+        const h2Errors = h2Tab.errors.slice(h2ErrStart);
+        if (h2Tab.server5xx.length === 0 && h2Errors.length === 0) {
+          pass("MyST H2 notebook had zero HTTP 5xx and zero uncaught JS exceptions");
+        } else {
+          fail("MyST H2 notebook had zero errors", [...h2Tab.server5xx, ...h2Errors].join("\n"));
+        }
+        await h2Tab.close();
+        await shutdownMystSessions();
+
+        // 7b-3. windowingMode: "full" -> navigate to genuinely unmounted far multi-heading cell and stay aligned after settle
+        const settingsUrl = `${BASE_URL}/lab/api/settings/@jupyterlab/notebook-extension:tracker`;
+        const getTrackerSettings = async () => {
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+              const resp = await fetch(settingsUrl, {
+                headers: { Authorization: `token ${TOKEN}` },
+                signal: AbortSignal.timeout(15000),
+              });
+              if (resp.ok) return await resp.json();
+            } catch { /* retry */ }
+            if (attempt < 3) await new Promise((r) => setTimeout(r, 1000 * attempt));
+          }
+          return null;
+        };
+        const putTrackerRaw = async (raw) => {
+          let lastErr = "";
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+              const resp = await fetch(settingsUrl, {
+                method: "PUT",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `token ${TOKEN}`,
+                },
+                body: JSON.stringify({ raw }),
+                signal: AbortSignal.timeout(15000),
+              });
+              if (resp.ok) return true;
+              lastErr = `HTTP ${resp.status}`;
+            } catch (err) {
+              lastErr = String(err?.cause?.code || err?.message || err);
+            }
+            if (attempt < 3) await new Promise((r) => setTimeout(r, 1000 * attempt));
+          }
+          console.log(`        putTrackerRaw failed after 3 attempts: ${lastErr}`);
+          return false;
+        };
+        const origSettings = await getTrackerSettings();
+        const origRaw = typeof origSettings?.raw === "string" ? origSettings.raw : "{}";
+        let mergedFullRaw = JSON.stringify({ windowingMode: "full" });
+        try {
+          const parsedOrig = JSON.parse(origRaw || "{}");
+          if (parsedOrig && typeof parsedOrig === "object" && !Array.isArray(parsedOrig)) {
+            mergedFullRaw = JSON.stringify({ ...parsedOrig, windowingMode: "full" });
+          }
+        } catch { /* keep minimal override if raw had comments */ }
+        const fwTab = await openTab(cdp);
+        let savedFull = false;
+        try {
+          savedFull = await putTrackerRaw(mergedFullRaw);
+          if (!savedFull) {
+            fail("Saved windowingMode=full tracker setting");
+          } else {
+            await fwTab.goto(mystLabUrl("smoke_myst_full_windowing.ipynb"));
+            const fwReady = await findClickablePt(
+              fwTab,
+              `document.querySelector('.myst a[href="#Far-Multi-Target"]')`,
+              45000,
+            );
+            const fwErrStart = fwTab.errors.length;
+            if (fwReady) {
+              const startsUnmounted = await fwTab.eval(`document.querySelector('h3[data-jupyter-id="Far-Multi-Target"]') === null`);
+              if (!startsUnmounted) {
+                fail("Far Multi Target started unmounted under windowingMode=full");
+              } else {
+                await fwTab.clickAt(fwReady.x, fwReady.y, 1);
+                // Wait past SETTLE_MAX_MS (5 s) so the settle watcher has exited and
+                // idle placeholder measurement / _onScrollEnd() cannot cause late drift.
+                await new Promise((r) => setTimeout(r, 5500));
+                const sampleFw = () => fwTab.eval(`(() => {
+                  const outer = document.querySelector('.jp-WindowedPanel-outer');
+                  const vp = document.querySelector('.jp-WindowedPanel-viewport');
+                  const el = document.querySelector('h3[data-jupyter-id="Far-Multi-Target"]');
+                  if (!outer || !el || vp?.dataset?.isScrolling === 'true') return null;
+                  const r = el.getBoundingClientRect();
+                  if (r.height <= 0) return null;
+                  const delta = Math.round(r.top - outer.getBoundingClientRect().top);
+                  if (delta < -8 || delta > 140) return null;
+                  return { delta, scrollHeight: Math.round(outer.scrollHeight) };
+                })()`);
+                let settled = null;
+                const deadline = Date.now() + 15000;
+                while (Date.now() < deadline) {
+                  const s1 = await sampleFw();
+                  if (s1) {
+                    await new Promise((r) => setTimeout(r, 500));
+                    const s2 = await sampleFw();
+                    if (s2 && s2.scrollHeight === s1.scrollHeight && Math.abs(s2.delta - s1.delta) <= 2) {
+                      settled = s2;
+                      break;
+                    }
+                  } else {
+                    await new Promise((r) => setTimeout(r, 300));
+                  }
+                }
+                if (settled !== null) pass(`windowingMode=full mounted and kept Far Multi Target aligned after settle (delta=${settled.delta}px)`);
+                else {
+                  const fwDiag = await fwTab.eval(`JSON.stringify({
+                    scrollTop: document.querySelector('.jp-WindowedPanel-outer')?.scrollTop,
+                    scrollHeight: document.querySelector('.jp-WindowedPanel-outer')?.scrollHeight,
+                    isScrolling: document.querySelector('.jp-WindowedPanel-viewport')?.dataset?.isScrolling,
+                    elDelta: (() => {
+                      const outer = document.querySelector('.jp-WindowedPanel-outer');
+                      const el = document.querySelector('h3[data-jupyter-id="Far-Multi-Target"]');
+                      return outer && el ? Math.round(el.getBoundingClientRect().top - outer.getBoundingClientRect().top) : null;
+                    })(),
+                  })`);
+                  fail("windowingMode=full kept Far Multi Target aligned after settle", fwDiag);
+                }
+              }
+            } else {
+              fail("smoke_myst_full_windowing.ipynb rendered");
+            }
+            const fwErrors = fwTab.errors.slice(fwErrStart);
+            if (fwTab.server5xx.length === 0 && fwErrors.length === 0) {
+              pass("MyST full-windowing navigation had zero HTTP 5xx and zero uncaught JS exceptions");
+            } else {
+              fail("MyST full-windowing navigation had zero errors", [...fwTab.server5xx, ...fwErrors].join("\n"));
+            }
+          }
+        } finally {
+          await fwTab.close().catch(() => {});
+          await shutdownMystSessions();
+          if (savedFull) {
+            const restored = await putTrackerRaw(origRaw);
+            if (!restored) fail("Restored notebook tracker settings after windowingMode=full check");
+          }
+        }
+      }
+
+      // 7b-4. Standalone RISE slide with MyST directive and H2 heading
+      const mystRiseTab = await openTab(cdp);
+      await mystRiseTab.goto(`${BASE_URL}/rise/smoke_myst_rise.ipynb?token=${encodeURIComponent(TOKEN)}`);
+      const mystRiseOk = await mystRiseTab.waitFor(`(() => {
+        const h = document.querySelector('.myst h2[data-jupyter-id="RISE-MyST-Slide"]');
+        if (!h) return null;
+        const txt = [...document.querySelectorAll('.myst')].map(n => n.textContent).join('\\n');
+        return {
+          h1Count: document.querySelectorAll('.myst h1').length,
+          hasTip: txt.includes('RISE MyST directive rendered cleanly.') && !txt.includes(':::{tip}'),
+        };
+      })()`, 45000);
+      if (mystRiseOk && mystRiseOk.h1Count === 0 && mystRiseOk.hasTip) {
+        pass("Standalone RISE rendered MyST H2 without duplicate H1 and rendered :::tip directive");
+      } else {
+        fail("Standalone RISE MyST heading and directive", JSON.stringify(mystRiseOk));
+      }
+      if (mystRiseTab.server5xx.length === 0 && mystRiseTab.errors.length === 0) {
+        pass("Standalone RISE MyST check had zero HTTP 5xx and zero uncaught JS exceptions");
+      } else {
+        fail("Standalone RISE MyST check had zero errors", [...mystRiseTab.server5xx, ...mystRiseTab.errors].join("\n"));
+      }
+      await mystRiseTab.close();
+    }
 
     // 8. ipyniivue multi-widget rendering & close/reopen lifecycle (neurodesktop)
     if (HAS_NEUROIMAGING) {

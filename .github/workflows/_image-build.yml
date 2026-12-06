@@ -615,6 +615,7 @@ jobs:
           # `pip install --target` folders: <image>:<tag>:<folder>, frozen with
           # the image's /opt/conda/bin/python.
           PIP_AUDIT_TARGETS: >-
+            scidesktop:ci:/opt/astra-viewer/lib
             scidesktop:ci:/opt/notebook-intelligence/lib
             preclinicaldesktop:ci:/opt/jupyterlab-niivue/lib
             moleculardesktop:ci:/opt/jupyterlab-niivue/lib

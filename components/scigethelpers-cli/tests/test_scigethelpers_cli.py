@@ -46,7 +46,7 @@ def run(s, script):
 @pytest.mark.ports("scigethelpers-cli-smoke.sh", "scigethelpers --help lists the commands")
 def test_help_lists_the_commands(terminal):
     out = run(terminal, "scigethelpers --help")
-    for line in ("usage: scigethelpers <command>", "  cite ", "  kernel ", "  uv ", "  agent preflight "):
+    for line in ("usage: scigethelpers <command>", "  cite ", "  kernel ", "  uv ", "  jobs ", "  agent preflight "):
         assert re.search(f"^{re.escape(line)}", out, re.M), f"--help has no line starting {line!r}:\n{out}"
 
 

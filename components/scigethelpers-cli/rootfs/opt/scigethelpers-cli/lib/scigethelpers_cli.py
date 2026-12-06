@@ -104,7 +104,7 @@ def usage() -> str:
     lines += [
         "",
         "Run 'scigethelpers <command> --help' for the options of a command.",
-        "Standalone commands scigethelpers-cite, scigethelpers-kernel and scigethelpers-uv also work.",
+        "Standalone commands scigethelpers-cite, scigethelpers-kernel, scigethelpers-uv and sciget-jobs also work.",
     ]
     return "\n".join(lines) + "\n"
 
@@ -1167,6 +1167,7 @@ COMMANDS = (
     Command(("cite",), "Analysis", "Write CITATIONS.md for the container tools you loaded", "scigethelpers-cite"),
     Command(("kernel",), "Analysis", "Use a tool container's Python as a notebook kernel", "scigethelpers-kernel"),
     Command(("uv",), "Analysis", "Manage project-local uv notebook kernels", "scigethelpers-uv"),
+    Command(("jobs",), "Analysis", "Run reproducible containerized jobs on a remote Slurm cluster", "sciget-jobs"),
     Command(("check",), "Environment", "Check CVMFS, GPU, Slurm and T3", command_check),
     Command(("info",), "Environment", "Show the image's components, resources, GPU and CVMFS", command_info),
     Command(("agent", "preflight"), "Agents", "Show agent guidance, Lmod, Slurm capacity, GPU and CVMFS",

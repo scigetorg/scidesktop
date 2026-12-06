@@ -10,6 +10,7 @@ ARG UBUNTU_IMAGE
 
 FROM ${UBUNTU_IMAGE} AS build
 ARG VOXL_VERSION
+ARG VOXL_SHA256
 ARG TARGETARCH
 ARG APT_CACHE_ID
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -35,16 +36,26 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
         patchelf \
         binutils \
         ca-certificates \
+        curl \
+        patch \
         dpkg-dev
 
+COPY src/voxl-mac-clipboard.patch /tmp/voxl-mac-clipboard.patch
 RUN --mount=type=cache,id=cargo-registry-${TARGETARCH},target=/tmp/cargo/registry,sharing=locked \
     --mount=type=cache,id=cargo-git-${TARGETARCH},target=/tmp/cargo/git,sharing=locked \
-    : "${VOXL_VERSION:?}" \
-    && CARGO_HOME=/tmp/cargo cargo install --locked --root /opt/voxl voxl-server --version "${VOXL_VERSION}" \
+    --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
+    : "${VOXL_VERSION:?}" "${VOXL_SHA256:?}" \
+    && fetch "https://static.crates.io/crates/voxl-server/voxl-server-${VOXL_VERSION}.crate" \
+        "${VOXL_SHA256}" /tmp/voxl-server.crate \
+    && rm -rf /tmp/voxl-src && mkdir -p /tmp/voxl-src \
+    && tar -xzf /tmp/voxl-server.crate -C /tmp/voxl-src --strip-components=1 \
+    && patch -d /tmp/voxl-src -p1 --fuzz=0 < /tmp/voxl-mac-clipboard.patch \
+    && CARGO_HOME=/tmp/cargo cargo install --locked --path /tmp/voxl-src --root /opt/voxl \
     && /opt/voxl/bin/voxl --version \
     && rm -f /opt/voxl/.crates.toml /opt/voxl/.crates2.json \
     && install -d -m 0755 /opt/voxl/share/licenses/voxl-server \
-    && { find "/tmp/cargo/registry/src" -path "*/voxl-server-${VOXL_VERSION}/LICENSE*" -exec cp {} /opt/voxl/share/licenses/voxl-server/ \; || true; }
+    && cp /tmp/voxl-src/LICENSE* /opt/voxl/share/licenses/voxl-server/ \
+    && rm -rf /tmp/voxl-src /tmp/voxl-server.crate
 
 COPY src/scidesktop-shm-private.c /tmp/scidesktop-shm-private.c
 RUN clang -O2 -Wall -Wextra -Werror -o /opt/voxl/bin/scidesktop-shm-private /tmp/scidesktop-shm-private.c
@@ -102,10 +113,12 @@ RUN : "${VOXL_VERSION:?}" \
     && { find /opt/voxl -type f \( -perm -u+x -o -name '*.so*' \) -exec strip --strip-unneeded {} + 2>/dev/null || true; } \
     && chmod -R a+rX,go-w /opt/voxl \
     && cp -a /opt/voxl /out/opt/voxl \
-    && printf '{"voxl": "%s", "launcher_sha256": "%s", "shm_private_sha256": "%s"}\n' \
+    && printf '{"voxl": "%s", "crate_sha256": "%s", "launcher_sha256": "%s", "shm_private_sha256": "%s", "mac_clipboard_patch_sha256": "%s"}\n' \
         "${VOXL_VERSION}" \
+        "${VOXL_SHA256}" \
         "$(sha256sum /tmp/voxl.sh | cut -d ' ' -f 1)" \
         "$(sha256sum /tmp/scidesktop-shm-private.c | cut -d ' ' -f 1)" \
+        "$(sha256sum /tmp/voxl-mac-clipboard.patch | cut -d ' ' -f 1)" \
         > /out/opt/scidesktop/manifest.d/voxl.json
 
 FROM ${UBUNTU_IMAGE} AS rootfs
@@ -131,6 +144,8 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && test -x /opt/voxl/bin/xauth \
     && test -x /opt/voxl/voxl.sh \
     && test -r /opt/voxl/voxl.svg \
+    && test -r /opt/voxl/share/licenses/voxl-server/LICENSE \
+    && grep -q "__scidesktopVoxlMacPaste" /opt/voxl/bin/voxl \
     && test -r /opt/scidesktop/manifest.d/voxl.json \
     && /opt/conda/bin/python - <<'PY'
 import os, types

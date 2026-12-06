@@ -90,10 +90,10 @@ variable "OPENCODE_VERSION" { default = "2.2.5" }
 variable "OPENCODE_SHA256_AMD64" { default = "92690eee07a680d3cb760ca02ba43878de9eab1b4e5d5dfae8795518c53628f4" }
 variable "OPENCODE_SHA256_ARM64" { default = "f8c5a82075fede9b5b044ed6c8a6d13ad807a7e62caea1cd0a878adef49eb053" }
 
-# Node.js for build stages (acp-adapters, jupyterlab-freebrowse,
-# jupyterlab-slurm, jupyterlab-neuroglancer, jupyterlab-scigethelpers). At
-# runtime acp-adapters shares code-server's Node binary
-# (/opt/code-server/lib/node).
+# Node.js for build stages (acp-adapters, astra-viewer, jupyterlab-freebrowse,
+# jupyterlab-myst, jupyterlab-slurm, jupyterlab-neuroglancer,
+# jupyterlab-scigethelpers). At runtime acp-adapters shares code-server's Node
+# binary (/opt/code-server/lib/node).
 # renovate: datasource=node-version depName=node
 variable "NODE_VERSION" { default = "24.22.3" }
 
@@ -127,9 +127,11 @@ variable "CODE_SERVER_SHA256_ARM64" { default = "e867a34416e2da4a83496b095800018
 variable "CROSS_SPAWN_VERSION" { default = "7.1.2" }
 variable "CROSS_SPAWN_SHA256" { default = "0410553aef3843250cad63603c4d808217ac1ed9f16381879b8617696f64c101" }
 
-# voxl desktop streaming server (components/voxl), built from crates.io with --locked.
+# voxl desktop streaming server (components/voxl), fetched from crates.io with
+# pinned VOXL_SHA256, patched locally (voxl-mac-clipboard.patch), and built with --locked.
 # renovate: datasource=crate depName=voxl-server
 variable "VOXL_VERSION" { default = "0.3.4" }
+variable "VOXL_SHA256" { default = "03609cf33ddac066a399ff9b5bfc24530578c6f2f8d5c22426e99dd9261aa20e" }
 
 # The NiiVue viewer for JupyterLab (components/jupyterlab-niivue): the wheel
 # on PyPI, one file for every architecture.
@@ -198,12 +200,12 @@ variable "VIASH_SHA256" { default = "63f282fa1d49bc6a52fe2e25e265bce8b4223f0d8f5
 variable "BART_VERSION" { default = "1.0.00" }
 variable "BART_SHA256" { default = "cf8ae4ba5d8152d269b059342e57df4e4a303cae15a122095141d69fddeaf9df" }
 
-# Julia 1.13 for KomaMRI simulation (components/julia). Minor/major bumps
-# are gated in renovate.json because Manifest.toml is locked to Julia 1.13.
+# Julia 1.14 for KomaMRI simulation (components/julia). Minor/major bumps
+# are gated in renovate.json because Manifest.toml is locked to Julia 1.14.
 # renovate: datasource=github-releases depName=JuliaLang/julia extractVersion=^v(?<version>.*)$
-variable "JULIA_VERSION" { default = "1.13.4" }
-variable "JULIA_SHA256_AMD64" { default = "cf1658f13b91facccd57d41464d7125a0e48a1d24f49062d71532d04d4ec4130" }
-variable "JULIA_SHA256_ARM64" { default = "d1814cb51e49a1ecd0c95ff0e4ac267ec5ddaba051f5eed2d866d55e40274de5" }
+variable "JULIA_VERSION" { default = "1.14.0-beta2" }
+variable "JULIA_SHA256_AMD64" { default = "6f92c296e1f55745fdaadbaf593206ae3d39cf986843a7153a314498257fcc4a" }
+variable "JULIA_SHA256_ARM64" { default = "07e417f14c84b2c327eb393e32c7f117a981163daf86c8d942060e65a0a30fe2" }
 
 # The notebook user, set in the OS layer and used by components that own files.
 variable "NB_USER" { default = "jovyan" }
@@ -254,6 +256,24 @@ variable "NEUROGLANCER_SRC" { default = "https://github.com/google/neuroglancer.
 # BSD-3-Clause), built from a pinned commit (Renovate tracks its main branch).
 variable "JUPYTERLAB_SLURM_COMMIT" { default = "8dccb39808f8a1b77712a9a5773a7d2601a56683" }
 variable "JUPYTERLAB_SLURM_SRC" { default = "https://github.com/NERSC/jupyterlab-slurm.git#${JUPYTERLAB_SLURM_COMMIT}" }
+
+# MyST Markdown extension for JupyterLab and standalone RISE
+# (jupyter-book/jupyterlab-myst, BSD-3-Clause), rebuilt from source against
+# RISE's core package metadata with YDoc 4 and anchored heading/navigation patches.
+# Version + commit SHA are tracked together by Renovate (git-tags); regenerate
+# components/jupyterlab-myst/{package.json,pnpm-lock.yaml} with ./lock after bumps.
+variable "JUPYTERLAB_MYST_VERSION" { default = "2.7.0" }
+variable "JUPYTERLAB_MYST_COMMIT" { default = "402964a9b28d9dd7b617a125a22372d37359a5a2" }
+variable "JUPYTERLAB_MYST_SRC" { default = "https://github.com/jupyter-book/jupyterlab-myst.git#${JUPYTERLAB_MYST_COMMIT}" }
+# Matches jupyterlab_rise in components/jupyter-env/environment.yml; contract.py
+# and the build both verify equality (bump together with jupyter-env).
+variable "JUPYTERLAB_RISE_VERSION" { default = "0.43.1" }
+variable "JUPYTERLAB_RISE_COMMIT" { default = "4cd877b5d54fcaf1ac79ea62a8e93eaf5945b1f1" }
+variable "JUPYTERLAB_RISE_SRC" { default = "https://github.com/jupyterlab-contrib/rise.git#${JUPYTERLAB_RISE_COMMIT}" }
+# renovate: datasource=npm depName=pnpm
+variable "MYST_PNPM_VERSION" { default = "11.28.10" }
+# renovate: datasource=npm depName=@jupyter/ydoc
+variable "MYST_YDOC_VERSION" { default = "4.2.0" }
 
 # nf-neuro Nextflow modules for neuroimaging pipelines (neurodesk-compat),
 # cloned at a pinned commit (Renovate tracks its main branch).
@@ -310,7 +330,9 @@ group "test" {
     "t3-connect-test",
     "code-server-test",
     "datalad-test",
+    "sciget-jobs-test",
     "lightcone-test",
+    "astra-viewer-test",
     "neurodesk-cvmfs-test",
     "neurodesk-agents-test",
     "scigethelpers-cli-test",
@@ -320,6 +342,7 @@ group "test" {
     "vscode-coding-agents-test",
     "notebook-intelligence-test",
     "virtualgl-test",
+    "jupyterlab-myst-test",
     "jupyterlab-slurm-test",
     "launcher-links-test",
     "workflow-engines-test",
@@ -465,6 +488,7 @@ target "voxl" {
   target   = "component"
   args = {
     VOXL_VERSION = VOXL_VERSION
+    VOXL_SHA256  = VOXL_SHA256
   }
 }
 
@@ -934,6 +958,26 @@ target "datalad-test" {
   output   = ["type=cacheonly"]
 }
 
+# Reproducible containerized Slurm jobs over SSH (`sciget-jobs`), backed by
+# jupyter-env's Python, DataLad/git-annex, and Apptainer.
+target "sciget-jobs" {
+  inherits = ["_component"]
+  context  = "components/sciget-jobs"
+  target   = "component"
+  contexts = {
+    jupyter-env = "target:jupyter-env"
+    datalad     = "target:datalad"
+    apptainer   = "target:apptainer"
+    scripts     = "scripts"
+  }
+}
+
+target "sciget-jobs-test" {
+  inherits = ["sciget-jobs"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 # Lightcone's lc in an isolated venv backed by jupyter-env, with a compute
 # catalog sized to the session's Slurm queue.
 target "lightcone" {
@@ -945,6 +989,26 @@ target "lightcone" {
 
 target "lightcone-test" {
   inherits = ["lightcone"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+# Read-only, universe-aware ASTRA provenance viewer (anywidget + Jupyter
+# server extension + JupyterLab file-browser extension for astra.yaml).
+target "astra-viewer" {
+  inherits = ["_component"]
+  context  = "components/astra-viewer"
+  target   = "component"
+  contexts = { jupyter-env = "target:jupyter-env" }
+  args = {
+    NODE_VERSION = NODE_VERSION
+    NB_UID       = NB_UID
+    NB_GID       = NB_GID
+  }
+}
+
+target "astra-viewer-test" {
+  inherits = ["astra-viewer"]
   target   = "test"
   output   = ["type=cacheonly"]
 }
@@ -1087,6 +1151,7 @@ target "scigethelpers-cli" {
   contexts = {
     lmod        = "target:lmod"
     slurm       = "target:slurm"
+    sciget-jobs = "target:sciget-jobs"
     jupyter-env = "target:jupyter-env"
   }
 }
@@ -1136,6 +1201,31 @@ target "virtualgl-test" {
   inherits = ["virtualgl"]
   target   = "test"
   contexts = { startup = "target:startup" }
+  output   = ["type=cacheonly"]
+}
+
+# MyST Markdown renderer for JupyterLab and RISE (included in scidesktop).
+target "jupyterlab-myst" {
+  inherits = ["_component"]
+  context  = "components/jupyterlab-myst"
+  target   = "component"
+  contexts = {
+    jupyter-env         = "target:jupyter-env"
+    jupyterlab-myst-src = JUPYTERLAB_MYST_SRC
+    jupyterlab-rise-src = JUPYTERLAB_RISE_SRC
+  }
+  args = {
+    NODE_VERSION            = NODE_VERSION
+    JUPYTERLAB_MYST_VERSION = JUPYTERLAB_MYST_VERSION
+    JUPYTERLAB_RISE_VERSION = JUPYTERLAB_RISE_VERSION
+    MYST_PNPM_VERSION       = MYST_PNPM_VERSION
+    MYST_YDOC_VERSION       = MYST_YDOC_VERSION
+  }
+}
+
+target "jupyterlab-myst-test" {
+  inherits = ["jupyterlab-myst"]
+  target   = "test"
   output   = ["type=cacheonly"]
 }
 
@@ -1422,7 +1512,7 @@ target "bart-test" {
   output   = ["type=cacheonly"]
 }
 
-# Optional: Julia 1.13 + precompiled KomaMRI/IJulia kernel and KomaUI
+# Optional: Julia 1.14 + precompiled KomaMRI/IJulia kernel and KomaUI
 # jupyter-server-proxy tile. Copied by mrseqdesktop.
 target "julia" {
   inherits = ["_component"]
@@ -1487,15 +1577,18 @@ target "scidesktop" {
     slurm                    = "target:slurm"
     virtualgl                = "target:virtualgl"
     datalad                  = "target:datalad"
+    sciget-jobs              = "target:sciget-jobs"
     code-server              = "target:code-server"
     vscode-core              = "target:vscode-core"
     vscode-coding-agents     = "target:vscode-coding-agents"
     scigethelpers-cli        = "target:scigethelpers-cli"
     jupyterlab-scigethelpers = "target:jupyterlab-scigethelpers"
+    jupyterlab-myst          = "target:jupyterlab-myst"
     jupyterlab-slurm         = "target:jupyterlab-slurm"
     launcher-links           = "target:launcher-links"
     workflow-engines         = "target:workflow-engines"
     lightcone                = "target:lightcone"
+    astra-viewer             = "target:astra-viewer"
     sciget-all               = "target:sciget-all"
     eessi-cvmfs              = "target:eessi-cvmfs"
     coding-agents            = "target:coding-agents"

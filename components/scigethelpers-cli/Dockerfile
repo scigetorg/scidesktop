@@ -32,6 +32,7 @@ COPY --from=rootfs /rootfs/ /
 FROM os AS test
 COPY --from=lmod / /
 COPY --from=slurm / /
+COPY --from=sciget-jobs / /
 COPY --from=component / /
 USER ${NB_UID}
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \

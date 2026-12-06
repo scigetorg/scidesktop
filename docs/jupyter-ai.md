@@ -111,8 +111,11 @@ workarounds file is MIT, from neurodesktop. The two adapters are Apache-2.0;
 their dependencies' licences are in `/opt/acp-adapters/lib/node_modules`.
 Node.js is MIT (shared from `components/code-server`).
 Notebook Intelligence (`components/notebook-intelligence`) is GPL-3.0,
-installed unmodified from its upstream PyPI release (without neurodesktop's
-settings-refresh or Ollama empty-family patches, so upstream's tagged release
-is the exact corresponding source), with its licence text in
-`/opt/notebook-intelligence/licenses/LICENSE` and corresponding-source
-directions in `/opt/notebook-intelligence/licenses/SOURCE`.
+installed from its upstream PyPI release with one anchored build-time patch
+(`patch_nbi_claude.py`, gating `ClaudeCodeClient.__init__`'s background CLI
+connect on `claude_settings.enabled`, without neurodesktop's settings-refresh
+or Ollama empty-family patches). Its licence text is in
+`/opt/notebook-intelligence/licenses/LICENSE`, the modification notice and
+upstream corresponding-source directions are in
+`/opt/notebook-intelligence/licenses/SOURCE`, and the patch script itself ships
+next to them at `/opt/notebook-intelligence/licenses/patch_nbi_claude.py`.

@@ -53,6 +53,28 @@ const ICONS = {
 const PROXY_SOURCE_CMD = "server-proxy:open";
 const PROXY_OPEN_CMD = "scidesktop-launcher-links:open-proxy";
 const PATCHED_FLAG = Symbol("scidesktopProxyIconsPatched");
+const FIRST_CATEGORY = "Scidesktop";
+const LAST_CATEGORY = "Coding Agent";
+const BUILTIN_CATEGORIES = new Set(["Notebook", "Console", "Other"]);
+const CUSTOM_CATEGORY_RANK = 1000;
+
+function desiredCategoryRank(category, currentRank) {
+  if (category === FIRST_CATEGORY) {
+    return typeof currentRank === "number" ? currentRank : -1;
+  }
+  if (category === LAST_CATEGORY) {
+    return Infinity;
+  }
+  if (
+    typeof category === "string" &&
+    category &&
+    !BUILTIN_CATEGORIES.has(category) &&
+    typeof currentRank !== "number"
+  ) {
+    return CUSTOM_CATEGORY_RANK;
+  }
+  return undefined;
+}
 
 function escapeXml(value) {
   return String(value)
@@ -116,23 +138,47 @@ function installProxyIconShim(app, launcher) {
     });
   }
 
+  // Normalize any items registered before this plugin activated (e.g. Coding
+  // Agent tiles if @plmbr/notebook-intelligence activated earlier).
+  if (typeof launcher.items === "function") {
+    let changed = false;
+    for (const item of launcher.items()) {
+      if (!item || typeof item !== "object" || Object.isFrozen(item)) {
+        continue;
+      }
+      const nextRank = desiredCategoryRank(item.category, item.categoryRank);
+      if (nextRank !== undefined && item.categoryRank !== nextRank) {
+        item.categoryRank = nextRank;
+        changed = true;
+      }
+    }
+    if (
+      changed &&
+      launcher.stateChanged &&
+      typeof launcher.stateChanged.emit === "function"
+    ) {
+      launcher.stateChanged.emit(void 0);
+    }
+  }
+
   // JupyterLab 4.x renders `kernelIconUrl` only for Notebook and Console
   // launcher cards. jupyter-server-proxy 4.6.x passes every tile's icon via
   // `kernelIconUrl` on a shared `server-proxy:open` command without a command
   // icon, leaving tiles in custom categories (Scidesktop, EESSI, AI Ready, ...)
   // blank. Wrap `launcher.add` synchronously before server-proxy's async fetch
-  // finishes so non-kernel proxy cards get a real LabIcon and Scidesktop stays
-  // ranked at the top of the launcher.
+  // finishes so non-kernel proxy cards get a real LabIcon, Scidesktop stays
+  // first, and Coding Agent stays last.
   const origAdd = launcher.add.bind(launcher);
   launcher.add = (options) => {
     if (!options || typeof options !== "object") {
       return origAdd(options);
     }
     const category = options.category;
+    const nextRank = desiredCategoryRank(category, options.categoryRank);
     const isKernelCategory = category === "Notebook" || category === "Console";
     if (options.command !== PROXY_SOURCE_CMD || isKernelCategory) {
-      if (category === "Scidesktop" && typeof options.categoryRank !== "number") {
-        return origAdd({ ...options, categoryRank: -1 });
+      if (nextRank !== undefined && nextRank !== options.categoryRank) {
+        return origAdd({ ...options, categoryRank: nextRank });
       }
       return origAdd(options);
     }
@@ -161,8 +207,8 @@ function installProxyIconShim(app, launcher) {
       ...options,
       command: PROXY_OPEN_CMD,
     };
-    if (category === "Scidesktop" && typeof nextOptions.categoryRank !== "number") {
-      nextOptions.categoryRank = -1;
+    if (nextRank !== undefined) {
+      nextOptions.categoryRank = nextRank;
     }
     return origAdd(nextOptions);
   };

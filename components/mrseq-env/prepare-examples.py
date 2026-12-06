@@ -1,7 +1,7 @@
 """Build step: prepares the upstream mritogetherthon-pipeline examples for mrseqdesktop.
 
 - Binds Python notebooks to the image's locked `mrseq` kernel and Julia
-  notebooks to `julia-1.13`, so opening them in JupyterLab does not fall back
+  notebooks to `julia-1.14`, so opening them in JupyterLab does not fall back
   to the base conda environment or an unavailable Julia 1.10 kernel.
 - Adapts `day2/simulation/setup.jl` to bind loopback (`127.0.0.1`) and route
   Bonito's `proxy_url` and "Open KomaUI" link through JupyterHub's
@@ -21,9 +21,9 @@ PYTHON_KERNELSPEC = {
 }
 
 JULIA_KERNELSPEC = {
-    "display_name": "Julia 1.13",
+    "display_name": "Julia 1.14",
     "language": "julia",
-    "name": "julia-1.13",
+    "name": "julia-1.14",
 }
 
 
