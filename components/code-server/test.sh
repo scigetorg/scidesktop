@@ -41,6 +41,9 @@ grep -q 'vscode-workbench-web-configuration' "${HOME}/page" || { cat "${HOME}/lo
 test -s /usr/local/share/code-server/extensions/git/package.json
 grep -q '"--builtin-extensions-dir", "/usr/local/share/code-server/extensions"' \
     /etc/scidesktop/jupyter_server_config.d/code-server.py
+test -x /opt/scidesktop/code_server_ready.py
+grep -q '"/opt/scidesktop/code_server_ready.py"' \
+    /etc/scidesktop/jupyter_server_config.d/code-server.py
 
 # The tile's icon and the notices redistribution needs come with the release.
 test -s /opt/code-server/src/browser/media/favicon.svg
@@ -48,7 +51,7 @@ test -s /opt/code-server/LICENSE
 test -s /opt/code-server/ThirdPartyNotices.txt
 
 # Nothing root-owned is writable by group or others, and the user can read it all.
-if find /opt/code-server /usr/local/share/code-server ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then
+if find /opt/code-server /usr/local/share/code-server /opt/scidesktop/code_server_ready.py ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then
     echo "bad permissions on the files above" >&2
     exit 1
 fi
