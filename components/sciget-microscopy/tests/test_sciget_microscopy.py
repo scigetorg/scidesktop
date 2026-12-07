@@ -43,7 +43,7 @@ def test_legacy_cvmfs_disable_false_mounts_filtered_microscopy_modules(ref):
         listed = s.sh("module -t avail 2>&1").stdout.splitlines()
         micro = [line for line in listed if re.match(r"[a-z0-9_-]+/[0-9]", line)]
         assert micro, f"no microscopy CVMFS modules listed in Lmod:\n{listed[:50]}"
-        foreign = [line for line in listed if re.match(r"(afni|niimath(_arm64)?)/", line)]
+        foreign = [line for line in listed if re.match(r"(afni|freesurfer|fsl)/", line)]
         assert not foreign, f"foreign neuroimaging CVMFS modules leaked into microdesktop: {foreign[:5]}"
     finally:
         try:
