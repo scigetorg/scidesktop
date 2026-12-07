@@ -15,14 +15,16 @@ mount/transfer tools (`rclone`, `sshfs`, `davfs2`, `s3fs`, `rsync`, `aria2`,
 T3 Connect.
 
 `neurodesktop` adds seven neuroimaging-specific components (see
-[images.md](images.md#optional-components)) on top:
+[images.md](images.md#optional-components)) on top (`neurodesk-cvmfs` is
+inherited from base `scidesktop` so every field desktop can mount
+`neurodesk.ardc.edu.au` in internal mode):
 
 | Component | What it adds | Where |
 | --- | --- | --- |
 | `sciget-neuroimaging` | narrows sciget to the `neuroimaging` catalog ([images.md](images.md#tool-catalogs)) | `/etc/sciget/catalogs.json` |
-| `neurodesk-cvmfs` | the Neurodesk CVMFS repository for the base's CVMFS client: its mirrors, its public key, and the repository as the one to mount in internal mode | `/etc/cvmfs` |
 | `vscode-niivue` | `korbinianeckstein.niivue` VS Code extension for NIfTI and medical images | `/usr/local/share/code-server/extensions` |
 | `jupyterlab-niivue` | NiiVue JupyterLab viewer (default for `.nii`/`.nii.gz`; [viewers.md](viewers.md)) | `/opt/jupyterlab-niivue` |
+| `jupyterlab-freebrowse` | FreeBrowse JupyterLab viewer (`.nvd` and NIfTI via Open With; [viewers.md](viewers.md)) | `/opt/jupyterlab-freebrowse` |
 | `neurodesk-agents` | Neurodesk's defaults for the base's coding agents: instructions for working with Neurodesk tools, and the Neurodesk model provider for OpenCode | `/opt/neurodesk-agents` |
 | `neuroimaging-env` | the `neuroimaging` Jupyter kernel (`nibabel`, `nipype`, `niwrap`, `pydra`, `nipoppy`, `ipyniivue` with shared JupyterLab bundle — requires JupyterLab, not standalone VS Code notebooks/static HTML, `datalad`, `datalad-osf`, `osfclient`, `xnat`, `watermark`, `nf-core`) and neuroimaging CLIs (`nf-core`, `nipoppy`, `bosh`, `nipypecli`) | `/opt/neuroimaging-env`, `/usr/local/share/jupyter/kernels/neuroimaging`, `/usr/local/bin` |
 | `neurodesk-compat` | FreeSurfer (`APPTAINERENV_SUBJECTS_DIR`) and `nf-neuro` (`NF_NEURO_MODULES_DIR`) defaults, pinned `/opt/nf-neuro/modules` (with local `.git` metadata), local `/neurodesktop-storage/containers/modules` discovery, and `~/getting-started.ipynb` | `/opt/nf-neuro/modules`, `/etc/scidesktop/home-defaults/getting-started.ipynb` |
@@ -209,9 +211,9 @@ image.
 ## CVMFS
 
 The base decides how CVMFS is delivered
-([operator runbook](operator-runbook.md#environment)). This image
-adds the Neurodesk repository's configuration, so both ways work without
-further files:
+([operator runbook](operator-runbook.md#environment)) and includes both
+`neurodesk-cvmfs` and `eessi-cvmfs`, so both ways work across all images
+without further files:
 
 | `SCIDESKTOP_CVMFS_MODE` | What happens |
 | --- | --- |
@@ -331,9 +333,12 @@ docker buildx bake neurodesktop code-server-test datalad-test neurodesk-cvmfs-te
 ```
 
 `components/neurodesk-cvmfs/tests/` mounts the repository, loads a module and
-runs its tool. It needs `/dev/fuse` on the host and the network to the
-Neurodesk mirrors. On a host without `/dev/fuse`, or with `SMOKE_CVMFS_MOUNT=0`,
-it skips the mount (`NOT TESTED`) and checks only the configuration.
+runs its tool; because `neurodesk-cvmfs` is part of base `scidesktop`, it runs
+during `./test/image-smoke.sh scidesktop` (and on `neurodesktop` with
+`SMOKE_ALL_COMPONENTS=1`). It needs `/dev/fuse` on the host and the network to
+the Neurodesk mirrors. On a host without `/dev/fuse`, or with
+`SMOKE_CVMFS_MOUNT=0`, it skips the mount (`NOT TESTED`) and checks only the
+configuration.
 
 ## Licences
 

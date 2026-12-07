@@ -30,7 +30,7 @@ images/
                    molecular-imaging-env: molecular imaging
   genomicsdesktop/ FROM scidesktop, plus sciget-genomics, viash-hub,
                    genomics-env and genomics-agents: genomics and single-cell
-  neurodesktop/    FROM scidesktop, plus sciget-neuroimaging, neurodesk-cvmfs,
+  neurodesktop/    FROM scidesktop, plus sciget-neuroimaging,
                    vscode-niivue, jupyterlab-niivue,
                    jupyterlab-freebrowse, neurodesk-agents, neuroimaging-env
                    and neurodesk-compat: neuroimaging
@@ -41,7 +41,7 @@ images/
 | Component | scidesktop | microdesktop | datadesktop | dermdesktop | preclinicaldesktop | moleculardesktop | genomicsdesktop | neurodesktop | mrseqdesktop |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | core base (`startup`, `lmod`, `apptainer`, `selkies`, `voxl`, `jupyter-env`, `sciget`, `slurm`, `jupyterlab-myst`, `jupyterlab-slurm`) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| `eessi-cvmfs` (EESSI `software.eessi.io` CVMFS config, Lmod hook, `eessi-launch`, `eessi-catalog` syncing `<domain>/eessi.json`, explicit **EESSI** desktop launchers) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| `neurodesk-cvmfs`, `eessi-cvmfs` (`neurodesk.ardc.edu.au` and EESSI `software.eessi.io` CVMFS configs, Lmod hooks, `eessi-launch`, `eessi-catalog` syncing `<domain>/eessi.json`, explicit **EESSI** desktop launchers) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `virtualgl`, `datalad`, `sciget-jobs`, `workflow-engines`, `lightcone`, `astra-viewer`, `scigethelpers-cli`, `jupyterlab-scigethelpers` | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `rclone`, `gh`, `aria2`, `tcsh` (data transfer, GitHub CLI and C shell) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `code-server`, `vscode-core`, `vscode-coding-agents` ([neurodesktop.md](neurodesktop.md#vs-code)) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
@@ -60,7 +60,7 @@ images/
 | `jupyterlab-niivue`, `vscode-niivue` ([viewers.md](viewers.md)) | no | no | no | no | yes | yes | no | yes | yes |
 | `ai-ready` ([ai-ready.md](ai-ready.md)) | no | no | yes | no | no | no | no | no | no |
 | `jupyterlab-freebrowse`, `neuroimaging-env`, `neurodesk-compat` ([viewers.md](viewers.md), [neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | yes | no |
-| `neurodesk-cvmfs`, `neurodesk-agents` ([neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | yes | no |
+| `neurodesk-agents` ([neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | yes | no |
 | `bart`, `julia`, `mrseq-env` | no | no | no | no | no | no | no | no | yes |
 
 ## How a domain image gets the base
@@ -125,7 +125,7 @@ brings the rest: its Jupyter tiles and services
 its kernels, start hooks, home defaults, manifest entry and smoke test.
 
 A component can be configuration only, with no software of its own:
-`neurodesk-cvmfs` is two files for the base's CVMFS client, and
+`sciget-microscopy` is one catalog JSON file for `sciget`, and
 `neurodesk-agents` supplies one community's defaults for `coding-agents`
 through that component's
 [extension points](coding-agents.md#extending-them-in-a-domain-image). A

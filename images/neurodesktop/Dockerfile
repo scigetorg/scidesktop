@@ -13,7 +13,6 @@
 # from least to most frequently changed.
 #
 #   sciget-neuroimaging  narrows sciget to the neuroimaging catalog only
-#   neurodesk-cvmfs      the Neurodesk CVMFS repository: its mirrors and key
 #   vscode-niivue        NiiVue VS Code extension for NIfTI and medical images
 #   jupyterlab-niivue     NiiVue JupyterLab viewer (default for NIfTI files)
 #   jupyterlab-freebrowse FreeBrowse JupyterLab viewer (.nvd and NIfTI via Open With)
@@ -21,15 +20,14 @@
 #   neuroimaging-env      neuroimaging Python analysis kernel (nibabel, nipype, niwrap, pydra, nipoppy, ipyniivue, datalad, xnat, nf-core)
 #   neurodesk-compat      FreeSurfer/nf-neuro defaults, local module discovery, getting-started notebook
 #
-# Slurm (+ jupyterlab-slurm), VS Code (+ core and coding-agent extensions), DataLad,
-# workflow engines (Nextflow, nf-test, Snakemake), VirtualGL, scigethelpers,
-# coding agents, ACP adapters, Notebook Intelligence, T3 Code and T3 Connect are
-# inherited from scidesktop.
+# Slurm (+ jupyterlab-slurm), neurodesk-cvmfs, eessi-cvmfs, VS Code (+ core and
+# coding-agent extensions), DataLad, workflow engines (Nextflow, nf-test,
+# Snakemake), VirtualGL, scigethelpers, coding agents, ACP adapters, Notebook
+# Intelligence, T3 Code and T3 Connect are inherited from scidesktop.
 
 FROM scidesktop-base
 
 COPY --link --from=sciget-neuroimaging / /
-COPY --link --from=neurodesk-cvmfs / /
 COPY --link --from=vscode-niivue / /
 COPY --link --from=jupyterlab-niivue / /
 COPY --link --from=jupyterlab-freebrowse / /

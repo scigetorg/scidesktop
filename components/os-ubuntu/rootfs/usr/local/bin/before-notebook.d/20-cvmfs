@@ -6,6 +6,11 @@
 #   internal           mount inside the container; needs /dev/fuse and root
 #   disabled           do nothing
 #
+# CVMFS_DISABLE (legacy fallback, only when SCIDESKTOP_CVMFS_MODE is unset):
+#   false|0|no|off     treated as SCIDESKTOP_CVMFS_MODE=internal (also exported
+#                      by 17-cvmfs-compat.sh during start.sh)
+#   true|1|yes|on      stays external so host/CSI /cvmfs mounts still work
+#
 # SCIDESKTOP_CVMFS_REPOSITORIES: comma-separated, internal mode only.
 # Repository configs and public keys come from the derived image or a mount
 # under /etc/cvmfs; none ship in this image.
@@ -124,6 +129,12 @@ if [ "${1:-}" = "--render-config" ]; then
     exit $?
 fi
 
+_compat_hook="$(dirname "$0")/17-cvmfs-compat.sh"
+if [ -z "${SCIDESKTOP_CVMFS_MODE:-}" ] && [ -r "${_compat_hook}" ]; then
+    # shellcheck source=/dev/null
+    . "${_compat_hook}"
+fi
+unset _compat_hook
 MODE="${SCIDESKTOP_CVMFS_MODE:-external}"
 REPOS="${SCIDESKTOP_CVMFS_REPOSITORIES:-}"
 

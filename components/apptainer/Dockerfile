@@ -103,8 +103,10 @@ RUN set -e \
     && { [ -z "${missing}" ] || { echo "${missing}"; exit 1; }; }
 # APPTAINER_NV=1 only when the driver is loaded and the notebook user can
 # read nvidiactl, also when the hook is sourced as root; an explicit value is
-# kept.
-RUN mock="$(mktemp -d)" && chmod 755 "${mock}" && mkdir -p "${mock}/dev" "${mock}/proc/driver/nvidia" \
+# kept. APPTAINER_UNDERLAY=1 on LinuxKit kernels only (and kept when explicitly
+# set, e.g. APPTAINER_UNDERLAY=0), in both 12-apptainer-env.sh and
+# /etc/profile.d/apptainer.sh + /etc/bash.bashrc.d/apptainer.sh.
+RUN mock="$(mktemp -d)" && chmod 755 "${mock}" && mkdir -p "${mock}/dev" "${mock}/proc/driver/nvidia" "${mock}/proc/sys/kernel" \
     && nv() { env -u APPTAINER_NV SCIDESKTOP_DEV_ROOT="${mock}/dev" SCIDESKTOP_PROC_ROOT="${mock}/proc" "$@" \
         bash -ec '. /usr/local/bin/before-notebook.d/12-apptainer-env.sh; echo "${APPTAINER_NV:-unset}"'; } \
     && touch "${mock}/proc/driver/nvidia/version" && [ "$(nv)" = unset ] \
@@ -112,4 +114,22 @@ RUN mock="$(mktemp -d)" && chmod 755 "${mock}" && mkdir -p "${mock}/dev" "${mock
     && chmod 0666 "${mock}/dev/nvidiactl" && [ "$(nv)" = 1 ] \
     && [ "$(nv runuser -u "${NB_USER}" --)" = 1 ] \
     && [ "$(nv APPTAINER_NV=0)" = 0 ] \
+    && ul() { env -u APPTAINER_UNDERLAY SCIDESKTOP_DEV_ROOT="${mock}/dev" SCIDESKTOP_PROC_ROOT="${mock}/proc" "$@" \
+        bash -ec '. /usr/local/bin/before-notebook.d/12-apptainer-env.sh; echo "${APPTAINER_UNDERLAY:-unset}"'; } \
+    && ul_prof() { env -u APPTAINER_UNDERLAY SCIDESKTOP_PROC_ROOT="${mock}/proc" "$@" \
+        sh -ec '. /etc/profile.d/apptainer.sh; echo "${APPTAINER_UNDERLAY:-unset}"'; } \
+    && ul_bash() { env -u APPTAINER_UNDERLAY SCIDESKTOP_PROC_ROOT="${mock}/proc" "$@" \
+        bash -ec '. /etc/bash.bashrc.d/apptainer.sh; echo "${APPTAINER_UNDERLAY:-unset}"'; } \
+    && printf '6.8.0-49-generic\n' > "${mock}/proc/sys/kernel/osrelease" \
+    && [ "$(ul)" = unset ] && [ "$(ul_prof)" = unset ] && [ "$(ul_bash)" = unset ] \
+    && [ "$(ul APPTAINER_UNDERLAY=1)" = 1 ] \
+    && printf '7.0.0-44-generic' > "${mock}/proc/sys/kernel/osrelease" \
+    && [ "$(ul)" = unset ] && [ "$(ul_prof)" = unset ] && [ "$(ul_bash)" = unset ] \
+    && printf '6.12.5-linuxkit\n' > "${mock}/proc/sys/kernel/osrelease" \
+    && [ "$(ul)" = 1 ] && [ "$(ul_prof)" = 1 ] && [ "$(ul_bash)" = 1 ] \
+    && printf '7.0.14-linuxkit' > "${mock}/proc/sys/kernel/osrelease" \
+    && [ "$(ul)" = 1 ] && [ "$(ul_prof)" = 1 ] && [ "$(ul APPTAINER_UNDERLAY=0)" = 0 ] \
+    && [ "$(ul SINGULARITY_UNDERLAY=0)" = unset ] && [ "$(ul_prof SINGULARITY_UNDERLAY=0)" = unset ] \
+    && [ "$(ul SCIDESKTOP_KERNEL_RELEASE=6.8.0-49-generic)" = unset ] \
+    && [ "$(ul SCIDESKTOP_KERNEL_RELEASE=7.0.14-linuxkit)" = 1 ] \
     && rm -rf "${mock}"

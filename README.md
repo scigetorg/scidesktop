@@ -96,7 +96,7 @@ Any short-SHA tag (`<short sha>`) that has successfully mirrored can be pulled i
 | Desktop | IceWM on Xvfb with Thunar and xfce4-terminal, PipeWire for audio, VirtualGL (`vglrun`) and `mesa-utils` |
 | Streaming | Selkies from PyPI, in its own locked environment at `/opt/selkies` |
 | Containers | Apptainer built from source; sciget with all domain catalogs (`sciget-all`) by default |
-| Modules & EESSI | Lmod built from the upstream release; [EESSI](https://www.eessi.io/) CVMFS repository (`eessi-cvmfs`, `software.eessi.io`) wired into Lmod (`module load EESSI/2025.06`), `eessi-catalog` (syncing live curated `<domain>/eessi.json` catalogs from `apps-catalog` with built-in offline fallback), `eessi-launch`, and dedicated **EESSI** JupyterLab desktop launcher tiles (base `ParaView`, `Octave`, `Julia`, `R` plus domain launchers such as `napari` on `microdesktop` and `dermdesktop`, `R + CRAN` on `datadesktop`, `R + Bioconductor` on `neurodesktop`) when mounted |
+| Modules & CVMFS | Lmod built from the upstream release; Neurodesk (`neurodesk-cvmfs`, `neurodesk.ardc.edu.au`, filtered per domain catalog via `cvmfs-domain-modules`) and [EESSI](https://www.eessi.io/) (`eessi-cvmfs`, `software.eessi.io`) CVMFS repositories wired into Lmod (`module load EESSI/2025.06`), `eessi-catalog` (syncing live curated `<domain>/eessi.json` catalogs from `apps-catalog` with built-in offline fallback), `eessi-launch`, and dedicated **EESSI** JupyterLab desktop launcher tiles (base `ParaView`, `Octave`, `Julia`, `R` plus domain launchers such as `napari` on `microdesktop` and `dermdesktop`, `R + CRAN` on `datadesktop`, `R + Bioconductor` on `neurodesktop`) when mounted |
 | Viewers | [ASTRA Viewer](docs/viewers.md) (`astra-viewer`, for `astra.yaml` specs and `AstraView` notebook widgets) in all images; [Neuroglancer](docs/viewers.md) on `microdesktop` and `dermdesktop`; [NiiVue](docs/viewers.md) on `neurodesktop`, `preclinicaldesktop`, `moleculardesktop` and `mrseqdesktop`; [FreeBrowse](docs/viewers.md) on `neurodesktop` |
 | Coding agents | Codex, Claude Code and OpenCode for terminals: upstream release binaries, checksummed, at `/opt/coding-agents` |
 | AI chat | [Jupyter AI](docs/jupyter-ai.md) in JupyterLab with OpenCode, Codex and Claude personas (`acp-adapters`). No model, key or endpoint comes with it |
@@ -120,7 +120,7 @@ the sciget catalog to their domain; [which image has which](docs/images.md)):
 | Molecular Imaging Python | The `molecular-imaging` Jupyter kernel (`nibabel`, `nilearn`, `SimpleITK`, `pydicom`, `highdicom`, `ipyniivue`, `scikit-image`, `scikit-learn`, `statsmodels`) at `/opt/molecular-imaging-env` |
 | Genomics & Viash Hub | The `genomics` Jupyter kernel (`anndata`, `scanpy`, `mudata`, `biopython`, `polars`, `pyarrow`, `h5py`, `zarr`, `dask`, `xarray`, `igraph`, `leidenalg`, `umap-learn`, `pyyaml`, `jsonschema`, `nf-core`) at `/opt/genomics-env`, the curated Viash Hub & OpenPipelines catalog (`viash-hub` / `viash-catalog`), and genomics coding-agent instructions (`genomics-agents`) |
 | Neuroimaging Python | The `neuroimaging` Jupyter kernel (`nibabel`, `nipype`, `niwrap`, `pydra`, `nipoppy`, `ipyniivue`, `datalad`, `xnat`, `nf-core`) at `/opt/neuroimaging-env` |
-| Neurodesk | The Neurodesk CVMFS repository's mirrors and key (`neurodesk-cvmfs`), Neurodesk's coding-agent defaults (`neurodesk-agents`), Claude Code/Codex VS Code extensions (`vscode-coding-agents`), and FreeSurfer/nf-neuro compatibility (`neurodesk-compat`) |
+| Neurodesk | Neurodesk's coding-agent defaults (`neurodesk-agents`) and FreeSurfer/nf-neuro compatibility (`neurodesk-compat`) |
 | AI Ready | A Python 3.12 kernel with the workshop's libraries and MLflow, Airflow in its own environment, PostgreSQL from conda-forge; all locked, at `/opt/ai-ready` |
 | MR Sequence Development | BART CLI + Python helpers at `/opt/bart`, Julia 1.14 + precompiled KomaMRI/IJulia kernel & KomaUI proxy at `/opt/julia`, and the locked Python 3.12 `mrseq` kernel (`pypulseq`, `MRzeroCore`, CPU `torch`, `sigpy`, `finufft`, `mri-nufft`, `ismrmrd`, `dipy`, `SimpleITK`, `nibabel`, `pydicom`, `voxelmorph`, `neurite`, `medutils-mri`, `merlinpy-mri`, `merlinth-mri`, `ED_MRI`, `TADRED`, `jax`, `ipyniivue`, `ipympl`, `git-lfs`) at `/opt/mrseq-env` |
 
@@ -139,7 +139,7 @@ publisher provides one. Renovate proposes updates rather than builds drifting si
 | `SCIDESKTOP_XVFB_SCREEN` | `8192x4096x24` | Virtual screen; oversized to allow client-driven resize |
 | `SCIDESKTOP_APP_DIRS` | `/opt/sciget/applications` | Colon-separated folders whose desktop entries become launcher tiles; read when Jupyter starts |
 | `SELKIES_BASIC_AUTH_PASSWORD` | generated | Desktop credential; generated per container if unset |
-| `SCIDESKTOP_CVMFS_MODE` | `external` | `external`, `internal` or `disabled`; see the runbook |
+| `SCIDESKTOP_CVMFS_MODE` | `external` | `external`, `internal` or `disabled` (legacy `CVMFS_DISABLE=false` maps to `internal` when unset); see the runbook |
 | `SCIDESKTOP_APPTAINER_SETUID` | unused | Removed: Apptainer is built `--without-suid` and `starter-suid` is not shipped |
 | `SCIDESKTOP_SCIGET_REFRESH` | `yes` | Download the sciget catalogs in the background at start |
 | `SCIDESKTOP_EESSI_CATALOG_REFRESH` | `yes` | Sync curated `<domain>/eessi.json` launchers when EESSI CVMFS is mounted (fail-soft to built-in fallbacks) |

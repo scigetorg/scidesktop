@@ -121,6 +121,22 @@ check "pinning: runtime sources are live" bash -c '! grep -rqs "snapshot\." /etc
 # drop-in points other components rely on
 check "shell: interactive bash sources /etc/bash.bashrc.d" bash -c 'grep -qs "bash.bashrc.d" /etc/bash.bashrc /etc/bashrc'
 check "hooks: CVMFS startup hook" test -x /usr/local/bin/before-notebook.d/20-cvmfs
+check "hooks: CVMFS legacy compat hook" bash -c '
+    set -euo pipefail
+    hook=/usr/local/bin/before-notebook.d/17-cvmfs-compat.sh
+    test -r "${hook}"
+    [ "$(env -u SCIDESKTOP_CVMFS_MODE CVMFS_DISABLE=false bash -c ". ${hook}; echo \"\${SCIDESKTOP_CVMFS_MODE:-unset}\"")" = internal ]
+    [ "$(env -u SCIDESKTOP_CVMFS_MODE CVMFS_DISABLE=FALSE bash -c ". ${hook}; echo \"\${SCIDESKTOP_CVMFS_MODE:-unset}\"")" = internal ]
+    [ "$(env -u SCIDESKTOP_CVMFS_MODE CVMFS_DISABLE=0 bash -c ". ${hook}; echo \"\${SCIDESKTOP_CVMFS_MODE:-unset}\"")" = internal ]
+    [ "$(env -u SCIDESKTOP_CVMFS_MODE CVMFS_DISABLE=true bash -c ". ${hook}; echo \"\${SCIDESKTOP_CVMFS_MODE:-unset}\"")" = unset ]
+    [ "$(SCIDESKTOP_CVMFS_MODE=external CVMFS_DISABLE=false bash -c ". ${hook}; echo \"\${SCIDESKTOP_CVMFS_MODE:-unset}\"")" = external ]
+    [ "$(SCIDESKTOP_CVMFS_MODE=disabled CVMFS_DISABLE=false bash -c ". ${hook}; echo \"\${SCIDESKTOP_CVMFS_MODE:-unset}\"")" = disabled ]
+    # Direct invocation of 20-cvmfs applies the same CVMFS_DISABLE=false fallback.
+    out_false="$(env -u SCIDESKTOP_CVMFS_MODE CVMFS_DISABLE=false SCIDESKTOP_CVMFS_REPOSITORIES="" /usr/local/bin/before-notebook.d/20-cvmfs)"
+    grep -qE "^\[cvmfs\] (internal mode needs |no /dev/fuse)" <<<"${out_false}"
+    out_true="$(env -u SCIDESKTOP_CVMFS_MODE CVMFS_DISABLE=true /usr/local/bin/before-notebook.d/20-cvmfs)"
+    grep -qE "^\[cvmfs\] (using mounted /cvmfs:|/cvmfs is empty;)" <<<"${out_true}"
+'
 check "hooks: CVMFS config renderer and precedence" bash -c '
     set -euo pipefail
     dropin=/etc/cvmfs/default.d/60-scidesktop.conf
