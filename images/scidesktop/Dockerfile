@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 # scidesktop: JupyterLab, an IceWM desktop streamed by Selkies, Apptainer, Lmod,
-# sciget (all domain catalogs), Slurm, Lightcone, coding agents,
-# ACP adapters, T3 Code and T3 Connect on the OS layer. Built with
-# `docker buildx bake`; every component is a named context (see docker-bake.hcl
-# and docs/components.md). Domain images in images/ build FROM this one
-# (docs/images.md).
+# sciget (all domain catalogs), Neurodesk and EESSI CVMFS configs, Slurm,
+# Lightcone, coding agents, ACP adapters, T3 Code and T3 Connect on the OS
+# layer. Built with `docker buildx bake`; every component is a named context
+# (see docker-bake.hcl and docs/components.md). Domain images in images/ build
+# FROM this one (docs/images.md).
 #
 # This file only assembles. Each component ships its own files, hooks, symlinks and
 # manifest entry; what stays here is image metadata that only a Dockerfile can
@@ -40,6 +40,7 @@ COPY --link --from=workflow-engines / /
 COPY --link --from=lightcone / /
 COPY --link --from=astra-viewer / /
 COPY --link --from=sciget-all / /
+COPY --link --from=neurodesk-cvmfs / /
 COPY --link --from=eessi-cvmfs / /
 COPY --link --from=coding-agents / /
 COPY --link --from=acp-adapters / /

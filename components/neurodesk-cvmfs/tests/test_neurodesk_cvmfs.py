@@ -47,20 +47,35 @@ def neurodesk(ref):
                                                  "Only the configuration was checked", diagnose=DIAGNOSE)
 
 
+def active_catalogs(s):
+    """Active catalog names in /etc/sciget/catalogs.json backed by REPOSITORY."""
+    root = f"/cvmfs/{REPOSITORY}"
+    raw = s.out("cat /etc/sciget/catalogs.json", login=False)
+    return [
+        c["name"] for c in json.loads(raw)
+        if c.get("use", True) and c.get("name")
+        and ((c.get("dir") or "") == root or (c.get("dir") or "").startswith(f"{root}/"))
+    ]
+
+
 @pytest.fixture(scope="module")
 def synced(neurodesk):
     """Wait for the background sciget refresh (up to 300 s) and
-    cvmfs-domain-modules sync so the filtered neuroimaging CVMFS module view
+    cvmfs-domain-modules sync so the primary active CVMFS catalog view
     contains symlinked modules."""
+    cats = active_catalogs(neurodesk)
+    assert cats, "no active Neurodesk CVMFS catalogs in /etc/sciget/catalogs.json"
+    primary = "neuroimaging" if "neuroimaging" in cats else cats[0]
+    q_primary = shlex.quote(primary)
     run = neurodesk.sh(
         "for _ in $(seq 1 300); do "
-        "if ls ~/.cache/sciget/cvmfs-modules/.state/*/neuroimaging-*.stamp >/dev/null 2>&1 "
-        "&& [ -n \"$(find ~/.cache/sciget/cvmfs-modules/*/neuroimaging-* -mindepth 2 -maxdepth 2 -type l -print -quit 2>/dev/null)\" ]; "
+        f"if ls ~/.cache/sciget/cvmfs-modules/.state/*/{q_primary}-*.stamp >/dev/null 2>&1 "
+        f"&& [ -n \"$(find ~/.cache/sciget/cvmfs-modules/*/{q_primary}-* -mindepth 2 -maxdepth 2 -type l -print -quit 2>/dev/null)\" ]; "
         "then exit 0; fi; "
         "sleep 1; done; cat ~/.cache/sciget/refresh.log 2>/dev/null || true; exit 1",
         timeout=360,
     )
-    assert run.returncode == 0, f"neuroimaging CVMFS module view did not sync:\n{(run.stdout + run.stderr)[-2000:]}"
+    assert run.returncode == 0, f"{primary} CVMFS module view did not sync:\n{(run.stdout + run.stderr)[-2000:]}"
     return neurodesk
 
 
@@ -69,6 +84,8 @@ def niimath(synced):
     """The latest niimath module. niimath is small and has no licence terms to
     accept. Neurodesk names a tool's arm64 container <tool>_arm64; the plain
     name is the amd64 one. The image's architecture is the one buildx built."""
+    if "neuroimaging" not in active_catalogs(synced):
+        pytest.skip("image does not include the neuroimaging catalog")
     arch = docker("image", "inspect", "-f", "{{.Architecture}}", synced.ref).stdout.strip()
     name = "niimath_arm64" if arch == "arm64" else "niimath"
     module = synced.sh(f'module -t avail {name}/ 2>&1 | grep "^{name}/" | sort -V | tail -n 1').stdout.strip()
@@ -83,18 +100,23 @@ def test_mounts_in_internal_mode(neurodesk):
 
 
 def test_a_terminal_lists_the_modules(synced):
-    """A login shell of the notebook user (a JupyterLab terminal) lists only the
-    neuroimaging CVMFS modules by <tool>/<version>, excluding other domains."""
+    """A login shell of the notebook user (a JupyterLab terminal) lists the
+    active catalog(s)' CVMFS modules by <tool>/<version>, excluding disabled domains."""
+    cats = active_catalogs(synced)
     listed = synced.sh("module -t avail 2>&1").stdout.splitlines()
     modules = sum(1 for line in listed if re.match(r"[a-z0-9_-]*/[0-9]", line))
-    assert modules > 100, f"a terminal lists {modules} neuroimaging modules"
-    foreign = [line for line in listed if re.match(r"(nextpyp|cellpose)/", line)]
-    assert not foreign, f"non-neuroimaging CVMFS modules leaked into Lmod: {foreign[:5]}"
+    minimum = 100 if "neuroimaging" in cats else 1
+    assert modules >= minimum, f"a terminal lists {modules} modules for {cats}"
+    if "microscopy" not in cats:
+        foreign = [line for line in listed if re.match(r"(nextpyp|cellpose)/", line)]
+        assert not foreign, f"non-active CVMFS modules leaked into Lmod: {foreign[:5]}"
 
 
 def test_lmod_panel_has_the_module_folders(synced):
+    cats = active_catalogs(synced)
+    primary = "neuroimaging" if "neuroimaging" in cats else cats[0]
     _, paths = http(synced, "/module/paths", user=None)
-    assert re.search(r"cvmfs-modules/[^/]+/neuroimaging-", paths) \
+    assert re.search(rf"cvmfs-modules/[^/]+/{re.escape(primary)}-", paths) \
         and f"/cvmfs/{REPOSITORY}/neurodesk-modules/" not in paths, paths[:1000]
 
 
@@ -154,7 +176,9 @@ def test_lmod_cache_warmup_and_live_local_modules(synced):
 
     # A local sciget module added after warm-up must appear immediately in
     # `module avail`, `module spider`, and the live Jupyter Lmod panel.
-    local_mod = "~/.local/share/sciget/modules/neuroimaging/localprobe"
+    cats = active_catalogs(synced)
+    primary = "neuroimaging" if "neuroimaging" in cats else cats[0]
+    local_mod = f"~/.local/share/sciget/modules/{primary}/localprobe"
     try:
         probe = synced.sh(
             f"mkdir -p {local_mod} && "

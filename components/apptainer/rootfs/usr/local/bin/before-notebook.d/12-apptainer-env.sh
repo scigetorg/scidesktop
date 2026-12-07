@@ -12,6 +12,11 @@
 # not ship. Set APPTAINER_NV=0 when a host library needs a newer glibc than a
 # tool container has. SCIDESKTOP_DEV_ROOT and SCIDESKTOP_PROC_ROOT override
 # /dev and /proc in tests.
+#
+# APPTAINER_UNDERLAY: 1 on LinuxKit (Docker Desktop) kernels where stacking
+# kernel overlayfs on a FUSE rootfs (CVMFS or squashfuse SIF) fails exec
+# (handled by /etc/profile.d/apptainer.sh). Set APPTAINER_UNDERLAY=0 to keep
+# overlay.
 if [ -z "${APPTAINER_HOME:-}" ]; then
     if [ "$(id -u)" -eq 0 ]; then
         _apptainer_home="$(getent passwd "${NB_USER:-jovyan}" | cut -d: -f6)"
@@ -30,3 +35,6 @@ if [ -z "${APPTAINER_NV+x}" ] && [ -f "${SCIDESKTOP_PROC_ROOT:-/proc}/driver/nvi
     export APPTAINER_NV=1
 fi
 unset _apptainer_test
+if [ -r /etc/profile.d/apptainer.sh ]; then
+    . /etc/profile.d/apptainer.sh
+fi

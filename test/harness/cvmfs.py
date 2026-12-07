@@ -37,7 +37,7 @@ def default_mode(s, repository):
     return repositories, config.splitlines(), log
 
 
-def internal_session(ref, repository, what, env=None, diagnose=None):
+def internal_session(ref, repository, what, env=None, diagnose=None, mode_env=None):
     """A session that mounts its repositories at start: root start, SYS_ADMIN,
     /dev/fuse, seccomp and AppArmor relaxed (Apptainer needs them too to run
     a tool) and a low open-file limit, as some container runtimes set. The
@@ -48,7 +48,8 @@ def internal_session(ref, repository, what, env=None, diagnose=None):
     reason = mount_unavailable(what)
     if reason:
         pytest.skip(reason)
-    s = Session(ref, user="root", env={"SCIDESKTOP_CVMFS_MODE": "internal", **(env or {})},
+    base_env = {"SCIDESKTOP_CVMFS_MODE": "internal"} if mode_env is None else dict(mode_env)
+    s = Session(ref, user="root", env={**base_env, **(env or {})},
                 options=["--cap-add", "SYS_ADMIN", "--device", "/dev/fuse", "--ulimit", "nofile=1024:4096",
                          "--security-opt", "apparmor=unconfined", "--security-opt", "seccomp=unconfined"])
     try:

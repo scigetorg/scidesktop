@@ -552,28 +552,61 @@ def test_desktop_returns_after_its_x_server_dies(desktop, selkies_py):
 
 # --- Containers started differently ----------------------------------------
 
-@pytest.mark.parametrize("mode", ["disabled", "external", "internal"])
-def test_cvmfs_mode_reaches_the_command(ref, mode):
-    """Every CVMFS mode lets start.sh reach its command and reports the
+@pytest.mark.parametrize("env_arg,expected,expected_mode", [
+    ("SCIDESKTOP_CVMFS_MODE=disabled", None, "disabled"),
+    ("SCIDESKTOP_CVMFS_MODE=external", r"^\[cvmfs\] (using mounted /cvmfs:|/cvmfs is empty;)", "external"),
+    ("SCIDESKTOP_CVMFS_MODE=internal", r"^\[cvmfs\] (internal mode needs root|no /dev/fuse|internal mode needs SCIDESKTOP_CVMFS_REPOSITORIES); skipping$", "internal"),
+    ("CVMFS_DISABLE=false", r"^\[cvmfs\] (internal mode needs root|no /dev/fuse|internal mode needs SCIDESKTOP_CVMFS_REPOSITORIES); skipping$", "internal"),
+    ("CVMFS_DISABLE=true", r"^\[cvmfs\] (using mounted /cvmfs:|/cvmfs is empty;)", "unset"),
+])
+def test_cvmfs_mode_reaches_the_command(ref, env_arg, expected, expected_mode):
+    """Every CVMFS mode (and legacy CVMFS_DISABLE fallback) lets start.sh reach
+    its command, exports the expected mode and default repos, and reports the
     decision it made. Disabled mode is silent."""
     name = f"sdtest-cvmfs-{uuid.uuid4().hex[:8]}"
     try:
-        run = docker("run", "--rm", "--name", name, "-e", f"SCIDESKTOP_CVMFS_MODE={mode}",
-                     ref, "bash", "-lc", "echo scidesktop-smoke-command-ran", check=False, timeout=300)
+        run = docker(
+            "run", "--rm", "--name", name, "-e", env_arg, ref, "bash", "-lc",
+            'echo scidesktop-smoke-command-ran; echo "MODE=${SCIDESKTOP_CVMFS_MODE:-unset}"; '
+            'echo "REPOS=${SCIDESKTOP_CVMFS_REPOSITORIES:-unset}"',
+            check=False, timeout=300,
+        )
     finally:
         # A start that hangs outlives the killed docker client, and --rm with it.
         docker("rm", "-f", name, check=False)
     log = run.stdout + run.stderr
-    assert run.returncode == 0 and "scidesktop-smoke-command-ran" in log.splitlines(), log
-    decision = {
-        "disabled": None,
-        "external": r"^\[cvmfs\] (using mounted /cvmfs:|/cvmfs is empty;)",
-        "internal": r"^\[cvmfs\] (internal mode needs root|no /dev/fuse|internal mode needs SCIDESKTOP_CVMFS_REPOSITORIES); skipping$",
-    }[mode]
-    if decision:
-        assert re.search(decision, log, re.M), log
+    lines = log.splitlines()
+    assert run.returncode == 0 and "scidesktop-smoke-command-ran" in lines, log
+    assert f"MODE={expected_mode}" in lines, log
+    assert any(line.startswith("REPOS=") and "neurodesk.ardc.edu.au" in line and "software.eessi.io" in line
+               for line in lines), log
+    if expected:
+        assert re.search(expected, log, re.M), log
     else:
         assert not re.search(r"^\[cvmfs\]", log, re.M), log
+
+
+@pytest.mark.parametrize("env_args,expected", [
+    (["-e", "SCIDESKTOP_KERNEL_RELEASE=7.0.14-linuxkit"], "UNDERLAY=1"),
+    (["-e", "SCIDESKTOP_KERNEL_RELEASE=7.0.14-linuxkit", "-e", "APPTAINER_UNDERLAY=0"], "UNDERLAY=0"),
+    (["-e", "SCIDESKTOP_KERNEL_RELEASE=7.0.14-linuxkit", "-e", "SINGULARITY_UNDERLAY=0"], "UNDERLAY=unset"),
+    (["-e", "SCIDESKTOP_KERNEL_RELEASE=7.0.0-44-generic"], "UNDERLAY=unset"),
+])
+def test_apptainer_underlay_env_on_linuxkit(ref, env_args, expected):
+    """start.sh exports APPTAINER_UNDERLAY=1 on LinuxKit kernels (Docker
+    Desktop) while keeping explicit overrides and leaving non-LinuxKit kernels
+    unset."""
+    name = f"sdtest-underlay-{uuid.uuid4().hex[:8]}"
+    try:
+        run = docker(
+            "run", "--rm", "--name", name, *env_args, ref, "sh", "-c",
+            'echo "UNDERLAY=${APPTAINER_UNDERLAY:-unset}"',
+            check=False, timeout=120,
+        )
+    finally:
+        docker("rm", "-f", name, check=False)
+    log = run.stdout + run.stderr
+    assert run.returncode == 0 and expected in log.splitlines(), log
 
 
 FAKE_HUB = """import http.server, json

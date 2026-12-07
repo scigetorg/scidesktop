@@ -1013,7 +1013,7 @@ target "astra-viewer-test" {
   output   = ["type=cacheonly"]
 }
 
-# Optional: the Neurodesk CVMFS repository's configuration and public key.
+# Base: the Neurodesk CVMFS repository's configuration and public key.
 target "neurodesk-cvmfs" {
   inherits = ["_component"]
   context  = "components/neurodesk-cvmfs"
@@ -1590,6 +1590,7 @@ target "scidesktop" {
     lightcone                = "target:lightcone"
     astra-viewer             = "target:astra-viewer"
     sciget-all               = "target:sciget-all"
+    neurodesk-cvmfs          = "target:neurodesk-cvmfs"
     eessi-cvmfs              = "target:eessi-cvmfs"
     coding-agents            = "target:coding-agents"
     acp-adapters             = "target:acp-adapters"
@@ -1701,7 +1702,6 @@ target "neurodesktop" {
   contexts = {
     scidesktop-base       = "target:scidesktop"
     sciget-neuroimaging   = "target:sciget-neuroimaging"
-    neurodesk-cvmfs       = "target:neurodesk-cvmfs"
     vscode-niivue         = "target:vscode-niivue"
     jupyterlab-niivue     = "target:jupyterlab-niivue"
     jupyterlab-freebrowse = "target:jupyterlab-freebrowse"
