@@ -120,6 +120,13 @@ def test_shared_folders_traversable(session):
     assert closed == ""
 
 
+def test_systemd_installed(session):
+    run = session.exec("/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status}", "systemd")
+    assert run.returncode == 0 and run.stdout.strip() == "installed", (
+        f"systemd package status: {run.stdout}{run.stderr}"
+    )
+
+
 def test_image_hygiene(session):
     run = session.exec("/opt/conda/bin/python", "-c", HYGIENE_PY, user="root")
     assert run.returncode == 0, f"image hygiene: {run.stdout}{run.stderr}"
