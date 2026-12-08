@@ -311,7 +311,8 @@ jobs:
         if: always() && steps.apt-key.outputs.key != '' && steps.apt-restore.outputs.cache-hit != 'true'
         run: |
           .github/scripts/apt-cache save "${{ matrix.arch }}" "${RUNNER_TEMP}/apt-cache"
-          if [ -n "$(find "${RUNNER_TEMP}/apt-cache" -maxdepth 1 -name '*.deb' -print -quit)" ]; then
+          first_deb="$(find "${RUNNER_TEMP}/apt-cache" -maxdepth 1 -type f -name '*.deb' -print -quit)"
+          if [ -n "${first_deb}" ]; then
             echo "has-files=true" >> "${GITHUB_OUTPUT}"
           else
             echo "has-files=false" >> "${GITHUB_OUTPUT}"

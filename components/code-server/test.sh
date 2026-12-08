@@ -23,10 +23,24 @@ code-server --auth none --disable-telemetry --disable-update-check \
     --builtin-extensions-dir /usr/local/share/code-server/extensions \
     --socket "${socket}" --socket-mode 0600 "${HOME}" >"${HOME}/log" 2>&1 &
 pid=$!
-for _ in $(seq 1 60); do
-    [ "$(curl -s -o /dev/null -w '%{http_code}' --unix-socket "${socket}" http://localhost/healthz)" = 200 ] && break
+ready=0
+deadline=$((SECONDS + 180))
+while [ "${SECONDS}" -lt "${deadline}" ]; do
+    if ! kill -0 "${pid}" 2>/dev/null; then
+        echo "code-server exited before becoming ready" >&2
+        break
+    fi
+    if [ "$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' --unix-socket "${socket}" http://localhost/healthz || true)" = 200 ]; then
+        ready=1
+        break
+    fi
     sleep 1
 done
+if [ "${ready}" -ne 1 ]; then
+    echo "code-server did not become ready within 180s" >&2
+    tail -n 60 "${HOME}/log" >&2 || true
+    exit 1
+fi
 [ "$(stat -c %a "${socket}")" = 600 ]
 # Each answer is saved before it is searched: grep -q stops reading at the
 # first match, and curl then fails on a page it could not finish writing.

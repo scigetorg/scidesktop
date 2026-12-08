@@ -48,7 +48,8 @@ save)
     dir="${3:?${usage}}"
     mkdir -p "${dir}"
     # Clear any previously restored .deb files so dir reflects only what is still
-    # present in the BuildKit cache mount (and stays empty if GC evicted it).
+    # present in the BuildKit cache mount (intentionally discarding prefix-restored
+    # files after eviction so an incomplete set is never saved under the exact key).
     rm -f "${dir}"/*.deb
     empty="$(mktemp -d)"
     trap 'rm -rf "${empty}"' EXIT
@@ -60,7 +61,7 @@ FROM ${IMAGE} AS copy
 ARG ID
 ARG RUN
 RUN --mount=type=cache,id=${ID},target=/var/cache/apt,sharing=locked \
-    mkdir /out && if [ -d /var/cache/apt/archives ]; then find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -a {} /out/ \; ; fi
+    mkdir /out && if [ -d /var/cache/apt/archives ]; then find /var/cache/apt/archives -maxdepth 1 -type f -name '*.deb' -exec cp -a -t /out/ -- {} +; fi
 FROM scratch
 COPY --from=copy /out/ /
 EOF

@@ -35,7 +35,8 @@ port="$("${python}" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1",
     >"${work}/jupyter.log" 2>&1 &
 server=$!
 ready=0
-for _ in $(seq 180); do
+deadline=$((SECONDS + 180))
+while [ "${SECONDS}" -lt "${deadline}" ]; do
     if ! kill -0 "${server}" 2>/dev/null; then
         echo "jupyter lab exited before becoming ready" >&2
         break
@@ -47,7 +48,8 @@ for _ in $(seq 180); do
     sleep 1
 done
 if [ "${ready}" -ne 1 ]; then
-    grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 100 >&2
+    echo "jupyter lab did not become ready within 180s" >&2
+    { grep -v "Skipped non-installed" "${work}/jupyter.log" || true; } | tail -n 100 >&2
     exit 1
 fi
 
