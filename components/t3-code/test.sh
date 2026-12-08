@@ -236,10 +236,22 @@ port=18888
     --ServerApp.base_url="${base}" --IdentityProvider.token=t3-test --ServerApp.root_dir="${HOME}" \
     >"${work}/jupyter.log" 2>&1 &
 server=$!
-for _ in $(seq 60); do
-    if curl -fsS -o /dev/null "http://127.0.0.1:${port}${base}api/status?token=t3-test" 2>/dev/null; then break; fi
+ready=0
+for _ in $(seq 180); do
+    if ! kill -0 "${server}" 2>/dev/null; then
+        echo "jupyter server exited before becoming ready" >&2
+        break
+    fi
+    if curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:${port}${base}api/status?token=t3-test" 2>/dev/null; then
+        ready=1
+        break
+    fi
     sleep 1
 done
+if [ "${ready}" -ne 1 ]; then
+    grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 60 >&2
+    exit 1
+fi
 "${python}" /tmp/t3-code-check.py "http://127.0.0.1:${port}${base}" t3-test \
     || { grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 60; exit 1; }
 

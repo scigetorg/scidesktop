@@ -36,10 +36,22 @@ port="$("${python}" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1",
     '--ServerApp.tornado_settings={"headers":{"Content-Security-Policy":"default-src '\''self'\'', frame-ancestors '\''none'\''; report-uri /hub/security/csp-report"}}' \
     >"${work}/jupyter.log" 2>&1 &
 server=$!
-for _ in $(seq 60); do
-    if curl -fsS -o /dev/null "http://127.0.0.1:${port}${base}api/status?token=viewer-test" 2>/dev/null; then break; fi
+ready=0
+for _ in $(seq 180); do
+    if ! kill -0 "${server}" 2>/dev/null; then
+        echo "jupyter lab exited before becoming ready" >&2
+        break
+    fi
+    if curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:${port}${base}api/status?token=viewer-test" 2>/dev/null; then
+        ready=1
+        break
+    fi
     sleep 1
 done
+if [ "${ready}" -ne 1 ]; then
+    grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 60 >&2
+    exit 1
+fi
 "${python}" /tmp/viewer-check.py "http://127.0.0.1:${port}${base}" viewer-test "${component}" \
     || { grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 60; exit 1; }
 

@@ -307,11 +307,18 @@ jobs:
 
       # Also after a failed build, so a rerun keeps what it had downloaded.
       - name: Collect apt downloads
+        id: apt-collect
         if: always() && steps.apt-key.outputs.key != '' && steps.apt-restore.outputs.cache-hit != 'true'
-        run: .github/scripts/apt-cache save "${{ matrix.arch }}" "${RUNNER_TEMP}/apt-cache"
+        run: |
+          .github/scripts/apt-cache save "${{ matrix.arch }}" "${RUNNER_TEMP}/apt-cache"
+          if [ -n "$(find "${RUNNER_TEMP}/apt-cache" -maxdepth 1 -name '*.deb' -print -quit)" ]; then
+            echo "has-files=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "has-files=false" >> "${GITHUB_OUTPUT}"
+          fi
 
       - name: Save apt downloads
-        if: always() && steps.apt-key.outputs.key != '' && steps.apt-restore.outputs.cache-hit != 'true'
+        if: always() && steps.apt-key.outputs.key != '' && steps.apt-restore.outputs.cache-hit != 'true' && steps.apt-collect.outputs.has-files == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/apt-cache

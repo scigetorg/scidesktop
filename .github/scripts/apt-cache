@@ -47,7 +47,11 @@ EOF
 save)
     dir="${3:?${usage}}"
     mkdir -p "${dir}"
+    # Clear any previously restored .deb files so dir reflects only what is still
+    # present in the BuildKit cache mount (and stays empty if GC evicted it).
+    rm -f "${dir}"/*.deb
     empty="$(mktemp -d)"
+    trap 'rm -rf "${empty}"' EXIT
     docker buildx build --platform "linux/${arch}" --output "type=local,dest=${dir}" \
         --build-arg IMAGE="${image}" --build-arg ID="${id}" --build-arg RUN="${run}" -f - "${empty}" <<'EOF'
 # syntax=docker/dockerfile:1
@@ -56,11 +60,10 @@ FROM ${IMAGE} AS copy
 ARG ID
 ARG RUN
 RUN --mount=type=cache,id=${ID},target=/var/cache/apt,sharing=locked \
-    mkdir /out && find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -a {} /out/ \;
+    mkdir /out && if [ -d /var/cache/apt/archives ]; then find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -a {} /out/ \; ; fi
 FROM scratch
 COPY --from=copy /out/ /
 EOF
-    rmdir "${empty}"
     ;;
 *)
     echo "${usage}" >&2
