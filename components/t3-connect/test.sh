@@ -361,10 +361,24 @@ port="$("${python}" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1",
     --ServerApp.base_url="${base}" --IdentityProvider.token=t3-connect-test --ServerApp.root_dir="${HOME}" \
     >"${work}/jupyter.log" 2>&1 &
 server=$!
-for _ in $(seq 60); do
-    if curl -fsS -o /dev/null "http://127.0.0.1:${port}${base}api/status?token=t3-connect-test" 2>/dev/null; then break; fi
+ready=0
+deadline=$((SECONDS + 180))
+while [ "${SECONDS}" -lt "${deadline}" ]; do
+    if ! kill -0 "${server}" 2>/dev/null; then
+        echo "jupyter server exited before becoming ready" >&2
+        break
+    fi
+    if curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:${port}${base}api/status?token=t3-connect-test" 2>/dev/null; then
+        ready=1
+        break
+    fi
     sleep 1
 done
+if [ "${ready}" -ne 1 ]; then
+    echo "jupyter server did not become ready within 180s" >&2
+    { grep -v "Skipped non-installed" "${work}/jupyter.log" || true; } | tail -n 40 >&2
+    exit 1
+fi
 "${python}" /tmp/t3-connect-check.py "http://127.0.0.1:${port}${base}" t3-connect-test \
     || { grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 40; exit 1; }
 # Looking at the page started nothing.

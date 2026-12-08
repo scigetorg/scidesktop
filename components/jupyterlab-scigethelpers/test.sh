@@ -34,10 +34,24 @@ port="$("${python}" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1",
     --ServerApp.base_url="${base}" --IdentityProvider.token=helpers-test --ServerApp.root_dir="${HOME}" \
     >"${work}/jupyter.log" 2>&1 &
 server=$!
-for _ in $(seq 60); do
-    if curl -fsS -o /dev/null "http://127.0.0.1:${port}${base}api/status?token=helpers-test" 2>/dev/null; then break; fi
+ready=0
+deadline=$((SECONDS + 180))
+while [ "${SECONDS}" -lt "${deadline}" ]; do
+    if ! kill -0 "${server}" 2>/dev/null; then
+        echo "jupyter lab exited before becoming ready" >&2
+        break
+    fi
+    if curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:${port}${base}api/status?token=helpers-test" 2>/dev/null; then
+        ready=1
+        break
+    fi
     sleep 1
 done
+if [ "${ready}" -ne 1 ]; then
+    echo "jupyter lab did not become ready within 180s" >&2
+    { grep -v "Skipped non-installed" "${work}/jupyter.log" || true; } | tail -n 100 >&2
+    exit 1
+fi
 
 "${python}" /tmp/jupyterlab-scigethelpers-check.py "http://127.0.0.1:${port}${base}" helpers-test \
     || { grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 100; exit 1; }

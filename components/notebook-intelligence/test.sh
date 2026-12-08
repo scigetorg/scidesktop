@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory() as home, tempfile.TemporaryFile(mode="w+") as
     )
     try:
         url = f"http://127.0.0.1:{port}/notebook-intelligence/capabilities"
-        deadline = time.monotonic() + 120
+        deadline = time.monotonic() + 180
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 log.seek(0)
