@@ -1,0 +1,11 @@
+[
+  {
+    "id": "ai-ready-workshop",
+    "title": "AI Ready Workshop",
+    "caption": "Open the AI Ready Workshop start page",
+    "path": "ai-ready/",
+    "category": "AI Ready",
+    "icon_url": "ai-ready/img/ai-ready-workshop.svg",
+    "rank": 0
+  }
+]

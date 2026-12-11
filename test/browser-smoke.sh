@@ -324,6 +324,10 @@ PY
     args+=("--has-neuroimaging")
 fi
 
+if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/ai-ready.json 2>/dev/null; then
+    args+=("--has-ai-ready")
+fi
+
 node_flags=()
 if ! node -e 'process.exit(typeof WebSocket === "function" ? 0 : 1)' 2>/dev/null; then
     node_flags+=(--experimental-websocket)

@@ -59,7 +59,14 @@ FROM build AS upstream
 ARG AI_READY_COMMIT
 COPY --from=ai-ready-src content/ /out/etc/scidesktop/home-defaults/ai-ready/
 COPY --from=ai-ready-src LICENSE docker/airflow/variables.json /out/opt/ai-ready/upstream/
-COPY --from=ai-ready-src docker/nginx/html/img/airflow.svg docker/nginx/html/img/mlflow.svg /out/opt/ai-ready/upstream/icons/
+COPY --from=ai-ready-src \
+    docker/nginx/html/img/Nectar-logo.svg \
+    docker/nginx/html/img/Intersect-logo.svg \
+    docker/nginx/html/img/jupyterlab.svg \
+    docker/nginx/html/img/mlflow.svg \
+    docker/nginx/html/img/airflow.svg \
+    docker/nginx/html/img/desktop.svg \
+    /out/opt/ai-ready/upstream/icons/
 RUN --mount=type=bind,source=prepare.py,target=/tmp/prepare.py \
     install -d -m 0755 /out/opt/scidesktop/manifest.d \
     && /opt/ai-ready/env/bin/python /tmp/prepare.py /out/etc/scidesktop/home-defaults/ai-ready \

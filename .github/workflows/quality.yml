@@ -66,9 +66,14 @@ jobs:
           python3 -m venv /tmp/pip-audit-venv
           /tmp/pip-audit-venv/bin/pip install --quiet --no-deps --require-hashes \
             -r .github/requirements/pip-audit.txt
+          pip_audit_ignore_args=()
+          ignore_raw="$(.github/scripts/pip-audit-ignore-args)"
+          if [ -n "${ignore_raw}" ]; then
+            mapfile -t pip_audit_ignore_args <<<"${ignore_raw}"
+          fi
           for lock in components/*/*requirements.lock; do
             echo "=== pip-audit ${lock} ==="
-            /tmp/pip-audit-venv/bin/pip-audit -r "${lock}" --no-deps --disable-pip
+            /tmp/pip-audit-venv/bin/pip-audit -r "${lock}" --no-deps --disable-pip "${pip_audit_ignore_args[@]}"
           done
           rm -rf /tmp/pip-audit-venv
           for pkg in components/acp-adapters \
