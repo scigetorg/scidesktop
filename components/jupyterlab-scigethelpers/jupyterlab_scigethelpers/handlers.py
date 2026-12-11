@@ -191,10 +191,10 @@ class OverviewHandler(_BaseHelpersHandler):
     @web.authenticated
     @authorized("read", "status")
     async def get(self) -> None:
-        info_task = _run_cli([SCIGETHELPERS, "info", "--no-probes", "--json"], timeout=15)
-        cite_task = _run_cli([SCIGETHELPERS, "cite", "--status", "--json"], timeout=15)
-        kernel_task = _run_cli([SCIGETHELPERS, "kernel", "list", "--json"], timeout=15)
-        uv_task = _run_cli([SCIGETHELPERS, "uv", "list", "--json"], timeout=15)
+        info_task = _run_cli([SCIGETHELPERS, "info", "--no-probes", "--json"], timeout=45)
+        cite_task = _run_cli([SCIGETHELPERS, "cite", "--status", "--json"], timeout=45)
+        kernel_task = _run_cli([SCIGETHELPERS, "kernel", "list", "--json"], timeout=45)
+        uv_task = _run_cli([SCIGETHELPERS, "uv", "list", "--json"], timeout=45)
 
         (info_rc, info_out, _), (cite_rc, cite_out, _), (k_rc, k_out, _), (uv_rc, uv_out, _) = (
             await asyncio.gather(info_task, cite_task, kernel_task, uv_task)
