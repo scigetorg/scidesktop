@@ -1,0 +1,14 @@
+# Temporary pip-audit vulnerability ignores with hard UTC expiry dates.
+# Format: <VULN_ID> <YYYY-MM-DD> # <reason>
+#
+# .github/scripts/pip-audit-ignore-args reads this file in CI (both
+# quality.yml and _image-build.yml) and fails the run as soon as today (UTC)
+# passes an entry's expiry date, so temporary ignores cannot linger silently.
+#
+# orjson 3.13.0 unpatched advisories (published 2026-12-10, no fix release on
+# PyPI or conda-forge yet; transitive dependency in all conda envs):
+# https://blog.trailofbits.com/2026/12/10/unpatched-critical-vulnerabilities-in-orjson/
+PYSEC-2026-4403 2026-12-25 # orjson 3.13.0: unpatched hash collisions in orjson.loads()
+PYSEC-2026-4404 2026-12-25 # orjson 3.13.0: unpatched heap buffer overflow in orjson.dumps()
+PYSEC-2026-4405 2026-12-25 # orjson 3.13.0: unpatched use-after-free in orjson.loads()
+PYSEC-2026-4406 2026-12-25 # orjson 3.13.0: unpatched heap buffer overflow in orjson.dumps()

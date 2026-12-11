@@ -658,6 +658,11 @@ jobs:
           python3 -m venv /tmp/pip-audit-venv
           /tmp/pip-audit-venv/bin/pip install --quiet --no-deps --require-hashes \
               -r .github/requirements/pip-audit.txt
+          pip_audit_ignore_args=()
+          ignore_raw="$(.github/scripts/pip-audit-ignore-args)"
+          if [ -n "${ignore_raw}" ]; then
+              mapfile -t pip_audit_ignore_args <<<"${ignore_raw}"
+          fi
 
           # Run pip-audit workers (network-bound, sharing an atomic cache dir)
           # in parallel alongside the sequential Trivy pass below.
@@ -719,7 +724,7 @@ jobs:
                       if docker run --rm --entrypoint "${py}" "${img}" -c \
                           'import importlib.metadata as im; seen = set(); [print(n + "==" + d.version) for d in im.distributions() if (n := d.metadata.get("Name")) and (n.lower(), d.version) not in seen and not seen.add((n.lower(), d.version))]' \
                           > "${freeze}"; then
-                          /tmp/pip-audit-venv/bin/pip-audit -r "${freeze}" --cache-dir "${audit_dir}/cache" --no-deps --disable-pip
+                          /tmp/pip-audit-venv/bin/pip-audit -r "${freeze}" --cache-dir "${audit_dir}/cache" --no-deps --disable-pip "${pip_audit_ignore_args[@]}"
                       else
                           exit 1
                       fi
@@ -829,7 +834,7 @@ jobs:
               if docker run --rm --entrypoint /opt/conda/bin/python "${img}" -c \
                   'import importlib.metadata as im, sys; seen = set(); [print(n + "==" + d.version) for d in im.distributions(path=[sys.argv[1]]) if (n := d.metadata.get("Name")) and (n.lower(), d.version) not in seen and not seen.add((n.lower(), d.version))]' "${dir}" \
                   > "${audit_dir}/freeze-target.txt"; then
-                  /tmp/pip-audit-venv/bin/pip-audit -r "${audit_dir}/freeze-target.txt" --cache-dir "${audit_dir}/cache" --no-deps --disable-pip || failed=1
+                  /tmp/pip-audit-venv/bin/pip-audit -r "${audit_dir}/freeze-target.txt" --cache-dir "${audit_dir}/cache" --no-deps --disable-pip "${pip_audit_ignore_args[@]}" || failed=1
               else
                   failed=1
               fi
