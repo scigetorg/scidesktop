@@ -1,8 +1,7 @@
 # launcher-links' part of the notebook server's configuration: serves
-# operator-configured external launcher tiles (such as WEBKNOSSOS via
-# SCIDESKTOP_WEBKNOSSOS_URL or SCIDESKTOP_LAUNCHER_LINKS) behind the notebook
-# server's login. The JupyterLab extension is linked under
-# /usr/local/share/jupyter/labextensions.
+# operator-configured external launcher tiles (via /etc/scidesktop/launcher-links.d/
+# drop-ins or SCIDESKTOP_LAUNCHER_LINKS) behind the notebook server's login.
+# The JupyterLab extension is linked under /usr/local/share/jupyter/labextensions.
 import sys
 
 _lib = "/opt/launcher-links/lib"

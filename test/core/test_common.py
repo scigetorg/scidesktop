@@ -127,6 +127,27 @@ def test_systemd_installed(session):
     )
 
 
+def test_webknossos_launcher_link_only_in_microdesktop(session):
+    """SCIDESKTOP_WEBKNOSSOS_URL registers a WEBKNOSSOS tile only in microdesktop."""
+    flavour = session.exec("printenv", "SCIDESKTOP_FLAVOUR").stdout.strip()
+    run = session.exec("/opt/conda/bin/python", "-c", """
+import sys
+sys.path.append("/opt/launcher-links/lib")
+from scidesktop_launcher_links.handlers import collect_links
+
+flavour = sys.argv[1]
+links = collect_links(environ={"SCIDESKTOP_WEBKNOSSOS_URL": "https://webknossos.example.org/jh-auth/login"})
+wk_links = [l for l in links if l["id"] == "webknossos"]
+if flavour == "microdesktop":
+    assert len(wk_links) == 1, links
+    assert wk_links[0]["title"] == "WEBKNOSSOS", links
+    assert wk_links[0]["icon"] == "webknossos", links
+else:
+    assert wk_links == [], f"unexpected WEBKNOSSOS link in {flavour}: {links}"
+""", flavour)
+    assert run.returncode == 0, f"webknossos flavour gating ({flavour}): {run.stdout}{run.stderr}"
+
+
 def test_image_hygiene(session):
     run = session.exec("/opt/conda/bin/python", "-c", HYGIENE_PY, user="root")
     assert run.returncode == 0, f"image hygiene: {run.stdout}{run.stderr}"

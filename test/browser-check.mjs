@@ -21,9 +21,10 @@ const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
 const HAS_AI_READY = process.argv.includes("--has-ai-ready");
+const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ai-ready] [--has-webknossos]");
   process.exit(2);
 }
 
@@ -347,7 +348,8 @@ async function main() {
     // 1. JupyterLab boot, WebGL2 availability, and launcher tiles
     const lab = await openTab(cdp);
     await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
-    const expectedCards = ["Desktop", "Desktop (voxl)", "scigent.ai", "Sciget Helpers", "Chat", "Slurm Dashboard", "WEBKNOSSOS", "Claude Code", "Codex", "opencode"];
+    const expectedCards = ["Desktop", "Desktop (voxl)", "scigent.ai", "Sciget Helpers", "Chat", "Slurm Dashboard", "Claude Code", "Codex", "opencode"];
+    if (HAS_WEBKNOSSOS) expectedCards.push("WEBKNOSSOS");
     if (HAS_VSCODE) expectedCards.push("VS Code");
     if (HAS_NEUROGLANCER) expectedCards.push("Neuroglancer");
     if (HAS_AI_READY) expectedCards.push("AI Ready Workshop", "Airflow", "MLflow");
@@ -373,6 +375,25 @@ async function main() {
           pass(`launcher offers "${expected}" tile`);
         } else {
           fail(`launcher offers "${expected}" tile`, `saw: ${launcher.cards.join(", ")}`);
+        }
+      }
+      const linksResp = await lab.eval(`(async () => {
+        const resp = await fetch(${JSON.stringify(`${BASE_URL}/scidesktop-launcher-links/links`)}, { credentials: 'same-origin' });
+        return { ok: resp.ok, status: resp.status, body: resp.ok ? await resp.json() : null };
+      })()`);
+      const apiLinkIds = (linksResp?.body?.links || []).map((l) => l.id);
+      if (HAS_WEBKNOSSOS) {
+        if (linksResp?.ok && apiLinkIds.includes("webknossos")) {
+          pass("launcher-links API serves WEBKNOSSOS in microdesktop");
+        } else {
+          fail("launcher-links API serves WEBKNOSSOS in microdesktop", JSON.stringify(linksResp));
+        }
+      } else {
+        const hasWkCard = launcher.cards.some((c) => c.toLowerCase().includes("webknossos"));
+        if (linksResp?.ok && !apiLinkIds.includes("webknossos") && !hasWkCard) {
+          pass('launcher omits "WEBKNOSSOS" tile outside microdesktop');
+        } else {
+          fail('launcher omits "WEBKNOSSOS" tile outside microdesktop', JSON.stringify({ apiLinkIds, cards: launcher.cards }));
         }
       }
 

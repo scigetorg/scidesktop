@@ -126,6 +126,10 @@ with open("/home/jovyan/smoke_slides.ipynb", "w") as f:
 PY
 
 args=("http://127.0.0.1:${PORT}" "${TOKEN}")
+flavour="$(docker exec "${NAME}" printenv SCIDESKTOP_FLAVOUR 2>/dev/null || true)"
+if [ "${flavour}" = "microdesktop" ]; then
+    args+=("--has-webknossos")
+fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/code-server.json 2>/dev/null; then
     args+=("--has-vscode")
 fi
@@ -213,7 +217,6 @@ with open("/home/jovyan/smoke_myst_full_windowing.ipynb", "w") as f:
     json.dump(myst_full_windowing, f)
 PY
     args+=("--has-myst")
-    flavour="$(docker exec "${NAME}" printenv SCIDESKTOP_FLAVOUR 2>/dev/null || true)"
     if [ "${flavour}" = "scidesktop" ]; then
         args+=("--has-myst-full")
     fi

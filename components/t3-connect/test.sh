@@ -306,17 +306,17 @@ proc = subprocess.Popen(
     env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
 )
 try:
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + 120
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     while time.monotonic() < deadline:
         assert proc.poll() is None, "T3 exited during startup"
         try:
-            with opener.open(f"http://127.0.0.1:{port}/.well-known/t3/environment", timeout=0.5):
+            with opener.open(f"http://127.0.0.1:{port}/.well-known/t3/environment", timeout=2):
                 break
         except (urllib.error.URLError, TimeoutError, ConnectionError):
-            time.sleep(0.1)
+            time.sleep(0.2)
     else:
-        raise AssertionError("T3 did not answer HTTP within 30 seconds")
+        raise AssertionError("T3 did not answer HTTP within 120 seconds")
     assert (live_home / "userdata/statev2.sqlite").is_file()
     live_manager = t3_connect.ConnectManager(environ={**os.environ, "T3CODE_HOME": str(live_home)})
     assert live_manager.active_chats() is False

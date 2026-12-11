@@ -1,0 +1,9 @@
+{
+  "env": "SCIDESKTOP_WEBKNOSSOS_URL",
+  "id": "webknossos",
+  "title": "WEBKNOSSOS",
+  "caption": "Open WEBKNOSSOS 3D microscopy viewer and annotation platform",
+  "category": "Scidesktop",
+  "icon": "webknossos",
+  "rank": 20
+}
