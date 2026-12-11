@@ -147,6 +147,8 @@ with tempfile.TemporaryDirectory() as tmp:
             "rank": 0,
         },
         {"title": "BadTraversal", "path": "../etc/passwd"},
+        {"title": "BadEncodedTraversal", "path": "%2e%2e/hub/"},
+        {"title": "BadEmbeddedScheme", "path": "x?next=http://example.org"},
         {"title": "BadLeadingSlash", "path": "/ai-ready/"},
         {"title": "BadScheme", "path": "javascript:alert(1)"},
         {"title": "BadIconUrl", "path": "ok/", "icon_url": "//evil.example/a.svg"},

@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
-from urllib.parse import urlsplit, urlparse
+from urllib.parse import unquote, urlparse, urlsplit
 
 from jupyter_server.base.handlers import APIHandler
 from jupyter_server.utils import url_path_join
@@ -37,15 +37,24 @@ def _valid_session_path(raw: object) -> str | None:
     if not isinstance(raw, str):
         return None
     path = raw.strip()
-    if not path or len(path) > 2048 or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in path):
+    if (
+        not path
+        or len(path) > 2048
+        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in path)
+    ):
         return None
-    if path.startswith("/") or "\\" in path:
+    if path.startswith("/") or "\\" in path or "://" in path:
         return None
-    parsed = urlsplit(path)
-    if parsed.scheme or parsed.netloc:
+    try:
+        parsed = urlsplit(path)
+    except ValueError:
         return None
-    if not parsed.path or ".." in parsed.path.split("/"):
+    if parsed.scheme or parsed.netloc or not parsed.path:
         return None
+    for seg in parsed.path.split("/"):
+        decoded = unquote(seg)
+        if decoded in {".", ".."} or "/" in decoded or "\\" in decoded:
+            return None
     return path
 
 

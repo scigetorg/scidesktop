@@ -231,12 +231,38 @@ function safeSessionUrl(baseUrl, rawPath) {
   if (
     rel.startsWith("/") ||
     rel.includes("://") ||
-    rel.includes("\\") ||
-    rel.split(/[?#]/, 1)[0].split("/").includes("..")
+    rel.includes("\\")
   ) {
     return null;
   }
-  return safeSameOriginIconHref(URLExt.join(baseUrl, rel));
+  const pathPart = rel.split(/[?#]/, 1)[0];
+  for (const seg of pathPart.split("/")) {
+    let decoded = seg;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return null;
+    }
+    if (decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\\")) {
+      return null;
+    }
+  }
+  try {
+    const base = new URL(baseUrl, window.location.origin);
+    const basePrefix = base.pathname.endsWith("/") ? base.pathname : `${base.pathname}/`;
+    const baseWithSlash = new URL(basePrefix, base.origin);
+    const resolved = new URL(rel, baseWithSlash);
+    if (
+      resolved.origin !== window.location.origin ||
+      (resolved.protocol !== "http:" && resolved.protocol !== "https:") ||
+      !resolved.pathname.startsWith(basePrefix)
+    ) {
+      return null;
+    }
+    return resolved.href;
+  } catch {
+    return null;
+  }
 }
 
 function makeImageIcon(prefix, slugSource, href, seq) {

@@ -32,6 +32,7 @@ class AiReadyAsset(JupyterHandler):
         if path is None or not path.is_file():
             raise HTTPError(404)
         self.set_header("Content-Type", "image/svg+xml; charset=utf-8")
+        self.set_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
         self.set_header("X-Content-Type-Options", "nosniff")
         self.set_header("Cache-Control", "private, max-age=3600")
         self.finish(path.read_bytes())
