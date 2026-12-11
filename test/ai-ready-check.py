@@ -80,10 +80,29 @@ def tools():
     ok("the session opens JupyterLab")
 
     body, _ = request("ai-ready/")
-    links = set(re.findall(r'href="([^"]+)" target="_blank"', body.decode()))
+    html = body.decode()
+    assert "AI-Ready Container" in html, "the workshop page is missing the Intersect banner"
+    links = set(re.findall(r'data-ai-ready-app href="([^"]+)" target="_blank"', html))
     assert links == {BASE_PATH + path for path in
                      ("lab/tree/ai-ready/notebooks", "airflow/", "mlflow/", "desktop/")}, links
-    ok("the workshop page links JupyterLab, Airflow, MLflow and the desktop")
+    imgs = set(re.findall(r'<img[^>]+src="([^"]+)"', html))
+    assert imgs == {BASE_PATH + "ai-ready/img/" + name for name in
+                    ("Nectar-logo.svg", "Intersect-logo.svg", "jupyterlab.svg",
+                     "mlflow.svg", "airflow.svg", "desktop.svg")}, imgs
+    for src in sorted(imgs):
+        asset, _ = request(src.removeprefix(BASE_PATH))
+        assert b"<svg" in asset, f"{src} is not an SVG"
+    ok("the workshop page renders Intersect's start page with logos and tool links")
+
+    launcher_links = {item["id"]: item for item in get_json("scidesktop-launcher-links/links")["links"]}
+    workshop_tile = launcher_links.get("ai-ready-workshop")
+    assert workshop_tile and workshop_tile["title"] == "AI Ready Workshop", launcher_links
+    assert workshop_tile["category"] == "AI Ready", workshop_tile
+    assert workshop_tile["path"] == "ai-ready/", workshop_tile
+    assert workshop_tile.get("icon_url") == "ai-ready/img/ai-ready-workshop.svg", workshop_tile
+    workshop_icon, _ = request(workshop_tile["icon_url"])
+    assert b"<svg" in workshop_icon, "AI Ready Workshop tile icon is not an SVG"
+    ok("JupyterLab's launcher has an AI Ready Workshop tile opening /ai-ready/")
 
     tiles = {server["name"]: server["launcher_entry"]
              for server in get_json("server-proxy/servers-info")["server_processes"]}
@@ -98,7 +117,8 @@ def tools():
     # desktop/ starts the desktop on first use; that it still serves proves
     # the component's proxy entries were added to the base's, not put in
     # their place.
-    for path in ("api/status", "ai-ready/", "lab", "airflow/", "mlflow/", "desktop/"):
+    for path in ("api/status", "ai-ready/", "ai-ready/img/Nectar-logo.svg",
+                 "ai-ready/img/ai-ready-workshop.svg", "lab", "airflow/", "mlflow/", "desktop/"):
         assert wait_for(path), path
         try:
             _, url = request(path, authenticated=False)

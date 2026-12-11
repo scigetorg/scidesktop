@@ -20,6 +20,7 @@ const HAS_NIIVUE = process.argv.includes("--has-niivue");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
+const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 
 if (!BASE_URL || !TOKEN) {
   console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging]");
@@ -349,6 +350,7 @@ async function main() {
     const expectedCards = ["Desktop", "Desktop (voxl)", "scigent.ai", "Sciget Helpers", "Chat", "Slurm Dashboard", "WEBKNOSSOS", "Claude Code", "Codex", "opencode"];
     if (HAS_VSCODE) expectedCards.push("VS Code");
     if (HAS_NEUROGLANCER) expectedCards.push("Neuroglancer");
+    if (HAS_AI_READY) expectedCards.push("AI Ready Workshop", "Airflow", "MLflow");
     const launcher = await lab.waitFor(`(() => {
       const panel = document.querySelector('#jp-main-dock-panel');
       const cards = [...document.querySelectorAll('.jp-LauncherCard-label')].map(e => e.textContent.trim());
@@ -1484,6 +1486,33 @@ async function main() {
         fail("smoke_ipyniivue.ipynb opened in JupyterLab");
       }
       await nvTab.close();
+    }
+
+    if (HAS_AI_READY) {
+      const aiTab = await openTab(cdp);
+      await aiTab.goto(`${BASE_URL}/ai-ready/?token=${encodeURIComponent(TOKEN)}`);
+      const aiState = await aiTab.waitFor(`(() => {
+        const title = (document.querySelector('.banner-title')?.textContent || '').trim();
+        const imgs = [...document.querySelectorAll('img')];
+        if (!title || imgs.length < 6) return null;
+        if (!imgs.every(i => i.complete && i.naturalWidth > 0)) return null;
+        const apps = [...document.querySelectorAll('a[data-ai-ready-app]')].map(a => ({
+          label: (a.textContent || '').trim(),
+          href: a.getAttribute('href') || '',
+        }));
+        return { title, imgCount: imgs.length, apps };
+      })()`, 30000);
+      if (aiState && aiState.title === "AI-Ready Container" && aiState.apps.length === 4) {
+        pass(`AI Ready start page rendered (${aiState.imgCount} SVGs, ${aiState.apps.length} app links)`);
+      } else {
+        fail("AI Ready start page rendered with logos and app links", JSON.stringify(aiState));
+      }
+      if (aiTab.server5xx.length === 0 && aiTab.errors.length === 0) {
+        pass("AI Ready start page had zero HTTP 5xx and zero JS exceptions");
+      } else {
+        fail("AI Ready start page had zero errors", [...aiTab.server5xx, ...aiTab.errors].join("\n"));
+      }
+      await aiTab.close();
     }
   } finally {
     if (cdp) cdp.close();

@@ -223,6 +223,34 @@ function isSafeHttpUrl(raw) {
   }
 }
 
+function safeSessionUrl(baseUrl, rawPath) {
+  if (typeof rawPath !== "string" || !rawPath.trim()) {
+    return null;
+  }
+  const rel = rawPath.trim();
+  if (
+    rel.startsWith("/") ||
+    rel.includes("://") ||
+    rel.includes("\\") ||
+    rel.split(/[?#]/, 1)[0].split("/").includes("..")
+  ) {
+    return null;
+  }
+  return safeSameOriginIconHref(URLExt.join(baseUrl, rel));
+}
+
+function makeImageIcon(prefix, slugSource, href, seq) {
+  const slug = String(slugSource || seq)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-");
+  const iconName = `scidesktop-launcher-links:${prefix}-${slug}-${seq}`;
+  const svgstr =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">` +
+    `<image href="${escapeXml(href)}" width="24" height="24" preserveAspectRatio="xMidYMid meet"/>` +
+    `</svg>`;
+  return new LabIcon({ name: iconName, svgstr });
+}
+
 async function registerLinks(app, launcher) {
   const settings = ServerConnection.makeSettings();
   const endpoint = URLExt.join(
@@ -243,16 +271,26 @@ async function registerLinks(app, launcher) {
     return;
   }
   const links = Array.isArray(payload?.links) ? payload.links : [];
+  let linkIconSeq = 0;
   for (const item of links) {
-    if (!item || typeof item.title !== "string" || !isSafeHttpUrl(item.url)) {
+    if (!item || typeof item.title !== "string") {
+      continue;
+    }
+    const sessionUrl = safeSessionUrl(settings.baseUrl, item.path);
+    const isSessionLink = Boolean(sessionUrl);
+    const targetUrl = sessionUrl || (isSafeHttpUrl(item.url) ? item.url : null);
+    if (!targetUrl) {
       continue;
     }
     const cmdId = `scidesktop-launcher-links:open-${item.id || item.title}`;
-    const icon = ICONS[item.icon] || ICONS.external;
-    const targetUrl = item.url;
+    const iconHref = safeSessionUrl(settings.baseUrl, item.icon_url);
+    const icon = iconHref
+      ? makeImageIcon("link", item.id || item.title, iconHref, ++linkIconSeq)
+      : ICONS[item.icon] || (isSessionLink ? ICONS.app : ICONS.external);
+    const label = isSessionLink ? item.title : `${item.title} [\u2197]`;
     if (!app.commands.hasCommand(cmdId)) {
       app.commands.addCommand(cmdId, {
-        label: `${item.title} [\u2197]`,
+        label,
         caption: item.caption || `Open ${item.title}`,
         icon,
         execute: () => {

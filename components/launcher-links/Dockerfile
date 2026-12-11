@@ -111,21 +111,22 @@ esac
 body="$(curl -fsS -H 'Authorization: token links-test' "http://127.0.0.1:${port}${base}scidesktop-launcher-links/links")"
 printf '%s\n' "${body}"
 /opt/conda/bin/python -c 'import json, sys; links = json.loads(sys.argv[1])["links"]; assert [l["title"] for l in links] == ["WEBKNOSSOS", "Docs"], links; assert links[0]["url"] == "https://webknossos.example.org/jh-auth/login"; assert links[0]["icon"] == "webknossos"' "${body}"
-# Edge-case unit checks: unset env, malformed IPv6/port URLs, and duplicate ID collisions.
+# Edge-case unit checks: unset env, malformed IPv6/port URLs, duplicate IDs, and drop-in session paths.
 /opt/conda/bin/python - <<'PY'
-import json, sys
+import json, pathlib, sys, tempfile
 sys.path.append("/opt/launcher-links/lib")
 from scidesktop_launcher_links.handlers import collect_links
 
-assert collect_links(environ={}) == []
+assert collect_links(environ={}, links_dir=None) == []
 items = [
     {"title": "BadIPv6", "url": "https://[::1"},
     {"title": "BadPort", "url": "https://example.org:notaport"},
+    {"title": "EnvPathBlocked", "path": "ai-ready/"},
     {"title": "Docs-2", "url": "https://docs2.example.org"},
     {"title": "Docs", "url": "https://docs1.example.org"},
     {"title": "Docs", "url": "https://docs3.example.org"},
 ]
-out = collect_links(environ={"SCIDESKTOP_LAUNCHER_LINKS": json.dumps(items)})
+out = collect_links(environ={"SCIDESKTOP_LAUNCHER_LINKS": json.dumps(items)}, links_dir=None)
 ids = [x["id"] for x in out]
 assert len(ids) == len(set(ids)) == 3, out
 assert [x["url"] for x in out] == [
@@ -133,6 +134,27 @@ assert [x["url"] for x in out] == [
     "https://docs1.example.org",
     "https://docs3.example.org",
 ], out
+
+with tempfile.TemporaryDirectory() as tmp:
+    dropin = pathlib.Path(tmp)
+    (dropin / "10-workshop.json").write_text(json.dumps([
+        {
+            "id": "ai-ready-workshop",
+            "title": "AI Ready Workshop",
+            "path": "ai-ready/",
+            "category": "AI Ready",
+            "icon_url": "ai-ready/img/ai-ready-workshop.svg",
+            "rank": 0,
+        },
+        {"title": "BadTraversal", "path": "../etc/passwd"},
+        {"title": "BadLeadingSlash", "path": "/ai-ready/"},
+        {"title": "BadScheme", "path": "javascript:alert(1)"},
+        {"title": "BadIconUrl", "path": "ok/", "icon_url": "//evil.example/a.svg"},
+    ]))
+    got = collect_links(environ={}, links_dir=dropin)
+    assert [x["id"] for x in got] == ["ai-ready-workshop", "badiconurl"], got
+    assert got[0]["path"] == "ai-ready/" and got[0]["icon_url"] == "ai-ready/img/ai-ready-workshop.svg"
+    assert "icon_url" not in got[1], got[1]
 PY
 test -r /opt/scidesktop/manifest.d/launcher-links.json
 EOF

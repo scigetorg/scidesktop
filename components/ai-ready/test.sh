@@ -37,8 +37,12 @@ json.load(open("/opt/scidesktop/manifest.d/ai-ready.json"))
 print(spec["display_name"], "-", len(notebooks), "notebooks")
 PYTHON
 grep -q '"sklearn.tree._tree.Tree"' "${content}/src/vep_pipeline.py"
-test -s /opt/ai-ready/upstream/REVISION -a -f /opt/ai-ready/upstream/variables.json \
-    -a -f /opt/ai-ready/upstream/icons/airflow.svg -a -f /opt/ai-ready/upstream/icons/mlflow.svg
+test -s /opt/ai-ready/upstream/REVISION -a -f /opt/ai-ready/upstream/variables.json
+for icon in Nectar-logo.svg Intersect-logo.svg jupyterlab.svg mlflow.svg airflow.svg desktop.svg; do
+    test -f "/opt/ai-ready/upstream/icons/${icon}"
+done
+test -f /opt/ai-ready/lib/ai_ready_workshop.svg
+"${env}/python" -c 'import json; items = json.load(open("/etc/scidesktop/launcher-links.d/ai-ready.json")); assert len(items) == 1 and items[0]["path"] == "ai-ready/" and items[0]["title"] == "AI Ready Workshop", items'
 
 # The hook parses, and the supervisor prints the exports the hook evaluates.
 bash -n /usr/local/bin/before-notebook.d/40-ai-ready.sh
@@ -50,7 +54,9 @@ JUPYTERHUB_SERVICE_PREFIX=/user/x/ "${env}/python" /opt/ai-ready/lib/ai_ready_se
 
 # Nothing root-owned is writable by group or others, and the user can read it all.
 if find /opt/ai-ready "${content}" /usr/local/bin/before-notebook.d/40-ai-ready.sh \
-        /etc/scidesktop/jupyter_server_config.d/ai-ready.py /usr/local/share/jupyter/kernels/ai-ready \
+        /etc/scidesktop/jupyter_server_config.d/ai-ready.py \
+        /etc/scidesktop/launcher-links.d/ai-ready.json \
+        /usr/local/share/jupyter/kernels/ai-ready \
         ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then
     echo "bad permissions on the files above" >&2
     exit 1

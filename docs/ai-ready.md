@@ -9,10 +9,11 @@ component, `components/ai-ready`, which the image copies
 
 ## Using a session
 
-A session opens JupyterLab. Its launcher has **Airflow** and **MLflow** tiles
-under **AI Ready**, beside the desktop's. The **AI Ready Workshop** page at
-`<session>/ai-ready/` links JupyterLab, Airflow, MLflow and the desktop; each
-opens in a new browser tab.
+A session opens JupyterLab. Its launcher has **AI Ready Workshop**, **Airflow**
+and **MLflow** tiles under **AI Ready**, beside the desktop's. Clicking
+**AI Ready Workshop** opens the workshop start page at `<session>/ai-ready/`,
+which links JupyterLab, MLflow, Apache Airflow and the desktop (each in a new
+browser tab).
 
 Airflow and MLflow start in the background and are ready about half a minute
 after the session. Until then their pages show an error; reload them.
