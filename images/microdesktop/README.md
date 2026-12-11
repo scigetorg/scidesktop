@@ -10,7 +10,9 @@ locked Python bioimaging kernel.
   [Tool catalogs](../../docs/images.md#tool-catalogs).
 - **Viewers.** OME-Zarr, N5, Precomputed, NIfTI and mesh datasets open in
   Neuroglancer from JupyterLab's file browser or launcher tile. See
-  [docs/viewers.md](../../docs/viewers.md).
+  [docs/viewers.md](../../docs/viewers.md). When `SCIDESKTOP_WEBKNOSSOS_URL` is
+  configured by the operator, `microdesktop` also exposes a **WEBKNOSSOS**
+  launcher tile (via `/etc/scidesktop/launcher-links.d/webknossos.json`).
 - **Microscopy Python kernel.** The `Microscopy (Python 3.13)` kernel at
   `/opt/microscopy-env` provides `numpy`, `scipy`, `pandas`, `scikit-image`,
   `scikit-learn`, `matplotlib`, `seaborn`, `dask`, `xarray`, `imageio`,

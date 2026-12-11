@@ -767,8 +767,8 @@ target "jupyterlab-neuroglancer-test" {
   output   = ["type=cacheonly"]
 }
 
-# Operator-configured external launcher tiles (e.g. WEBKNOSSOS via
-# SCIDESKTOP_WEBKNOSSOS_URL or SCIDESKTOP_LAUNCHER_LINKS).
+# Operator-configured external launcher tiles (via /etc/scidesktop/launcher-links.d/
+# drop-ins such as microdesktop's WEBKNOSSOS tile, or SCIDESKTOP_LAUNCHER_LINKS).
 target "launcher-links" {
   inherits = ["_component"]
   context  = "components/launcher-links"

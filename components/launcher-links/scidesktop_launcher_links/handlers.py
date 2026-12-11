@@ -10,7 +10,6 @@ from jupyter_server.base.handlers import APIHandler
 from jupyter_server.utils import url_path_join
 from tornado.web import authenticated
 
-WEBKNOSSOS_ENV = "SCIDESKTOP_WEBKNOSSOS_URL"
 LINKS_ENV = "SCIDESKTOP_LAUNCHER_LINKS"
 LINKS_DIR = Path("/etc/scidesktop/launcher-links.d")
 ALLOWED_ICONS = {"webknossos", "external", "app", "eessi"}
@@ -62,7 +61,14 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9-]+", "-", text.lower()).strip("-") or "link"
 
 
-def _normalize_item(item: object, idx: int, seen_ids: set[str], allow_session_path: bool = False) -> dict | None:
+def _normalize_item(
+    item: object,
+    idx: int,
+    seen_ids: set[str],
+    allow_session_path: bool = False,
+    env: dict[str, str] | os._Environ[str] | None = None,
+    log=None,
+) -> dict | None:
     if not isinstance(item, dict):
         return None
     title = item.get("title")
@@ -70,10 +76,27 @@ def _normalize_item(item: object, idx: int, seen_ids: set[str], allow_session_pa
         return None
     title = title.strip()[:80]
 
-    session_path = _valid_session_path(item.get("path")) if allow_session_path else None
-    url = None if session_path else _valid_http_url(item.get("url"))
-    if not session_path and not url:
-        return None
+    if allow_session_path and "env" in item:
+        env_name = item.get("env")
+        if not isinstance(env_name, str) or not env_name.strip():
+            if log is not None:
+                log.warning("launcher-links: ignoring drop-in entry with invalid env")
+            return None
+        env_name = env_name.strip()
+        raw_url = (env or {}).get(env_name, "")
+        if not isinstance(raw_url, str) or not raw_url.strip():
+            return None
+        session_path = None
+        url = _valid_http_url(raw_url)
+        if not url:
+            if log is not None:
+                log.warning("launcher-links: ignoring invalid %s", env_name)
+            return None
+    else:
+        session_path = _valid_session_path(item.get("path")) if allow_session_path else None
+        url = None if session_path else _valid_http_url(item.get("url"))
+        if not session_path and not url:
+            return None
 
     category = item.get("category")
     if not isinstance(category, str) or not category.strip():
@@ -130,6 +153,8 @@ def collect_links(environ=None, log=None, links_dir: Path | str | None = LINKS_D
         dropin_dir = Path(links_dir)
         if dropin_dir.is_dir():
             for path in sorted(dropin_dir.glob("*.json")):
+                if not path.is_file():
+                    continue
                 try:
                     parsed = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
@@ -138,28 +163,9 @@ def collect_links(environ=None, log=None, links_dir: Path | str | None = LINKS_D
                     continue
                 items = [parsed] if isinstance(parsed, dict) else parsed if isinstance(parsed, list) else []
                 for idx, item in enumerate(items):
-                    entry = _normalize_item(item, idx, seen_ids, allow_session_path=True)
+                    entry = _normalize_item(item, idx, seen_ids, allow_session_path=True, env=env, log=log)
                     if entry is not None:
                         links.append(entry)
-
-    wk_raw = env.get(WEBKNOSSOS_ENV, "")
-    if wk_raw.strip():
-        wk_url = _valid_http_url(wk_raw)
-        if wk_url:
-            links.append(
-                {
-                    "id": "webknossos",
-                    "title": "WEBKNOSSOS",
-                    "caption": "Open WEBKNOSSOS 3D microscopy viewer and annotation platform",
-                    "url": wk_url,
-                    "category": "Scidesktop",
-                    "icon": "webknossos",
-                    "rank": 20,
-                }
-            )
-            seen_ids.add("webknossos")
-        elif log is not None:
-            log.warning("launcher-links: ignoring invalid %s", WEBKNOSSOS_ENV)
 
     raw_json = env.get(LINKS_ENV, "").strip()
     if raw_json:

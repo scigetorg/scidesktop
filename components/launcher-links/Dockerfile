@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
-# Operator-configured external launcher tiles (such as WEBKNOSSOS via
-# SCIDESKTOP_WEBKNOSSOS_URL or SCIDESKTOP_LAUNCHER_LINKS) for JupyterLab at
-# /opt/launcher-links. Builds a tiny federated JupyterLab extension against
-# jupyter-env's JupyterLab and an authenticated server extension outside
-# /opt/conda so the component stays self-contained.
+# Operator-configured external launcher tiles (via drop-ins under
+# /etc/scidesktop/launcher-links.d/*.json such as microdesktop's WEBKNOSSOS
+# tile or datadesktop's AI Ready tile, and SCIDESKTOP_LAUNCHER_LINKS) for
+# JupyterLab at /opt/launcher-links. Builds a tiny federated JupyterLab
+# extension against jupyter-env's JupyterLab and an authenticated server
+# extension outside /opt/conda so the component stays self-contained.
 
 # Versions come from docker-bake.hcl.
 ARG NODE_VERSION
@@ -36,7 +37,8 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
 
 FROM ${UBUNTU_IMAGE} AS rootfs
 COPY rootfs/ /rootfs/
-RUN chmod -R a+rX,go-w /rootfs
+RUN install -d -m 0755 /rootfs/etc/scidesktop/launcher-links.d \
+    && chmod -R a+rX,go-w /rootfs
 
 FROM scratch AS component
 COPY --from=rootfs /rootfs/ /
@@ -110,23 +112,34 @@ esac
 
 body="$(curl -fsS -H 'Authorization: token links-test' "http://127.0.0.1:${port}${base}scidesktop-launcher-links/links")"
 printf '%s\n' "${body}"
-/opt/conda/bin/python -c 'import json, sys; links = json.loads(sys.argv[1])["links"]; assert [l["title"] for l in links] == ["WEBKNOSSOS", "Docs"], links; assert links[0]["url"] == "https://webknossos.example.org/jh-auth/login"; assert links[0]["icon"] == "webknossos"' "${body}"
-# Edge-case unit checks: unset env, malformed IPv6/port URLs, duplicate IDs, and drop-in session paths.
+# Without a domain drop-in (such as microdesktop's webknossos.json),
+# SCIDESKTOP_WEBKNOSSOS_URL is ignored and only SCIDESKTOP_LAUNCHER_LINKS applies.
+/opt/conda/bin/python -c 'import json, sys; links = json.loads(sys.argv[1])["links"]; assert [l["title"] for l in links] == ["Docs"], links; assert links[0]["url"] == "https://docs.example.org"; assert links[0]["icon"] == "external"' "${body}"
+# Edge-case unit checks: unset env, malformed IPv6/port URLs, duplicate IDs,
+# drop-in session paths, and env-backed drop-in links.
 /opt/conda/bin/python - <<'PY'
 import json, pathlib, sys, tempfile
 sys.path.append("/opt/launcher-links/lib")
 from scidesktop_launcher_links.handlers import collect_links
 
 assert collect_links(environ={}, links_dir=None) == []
+assert collect_links(environ={"SCIDESKTOP_WEBKNOSSOS_URL": "https://webknossos.example.org/jh-auth/login"}) == []
 items = [
     {"title": "BadIPv6", "url": "https://[::1"},
     {"title": "BadPort", "url": "https://example.org:notaport"},
     {"title": "EnvPathBlocked", "path": "ai-ready/"},
+    {"title": "EnvRefBlocked", "env": "SCIDESKTOP_WEBKNOSSOS_URL"},
     {"title": "Docs-2", "url": "https://docs2.example.org"},
     {"title": "Docs", "url": "https://docs1.example.org"},
     {"title": "Docs", "url": "https://docs3.example.org"},
 ]
-out = collect_links(environ={"SCIDESKTOP_LAUNCHER_LINKS": json.dumps(items)}, links_dir=None)
+out = collect_links(
+    environ={
+        "SCIDESKTOP_WEBKNOSSOS_URL": "https://webknossos.example.org/jh-auth/login",
+        "SCIDESKTOP_LAUNCHER_LINKS": json.dumps(items),
+    },
+    links_dir=None,
+)
 ids = [x["id"] for x in out]
 assert len(ids) == len(set(ids)) == 3, out
 assert [x["url"] for x in out] == [
@@ -137,6 +150,7 @@ assert [x["url"] for x in out] == [
 
 with tempfile.TemporaryDirectory() as tmp:
     dropin = pathlib.Path(tmp)
+    (dropin / "05-bad.json").write_text("{not-json", encoding="utf-8")
     (dropin / "10-workshop.json").write_text(json.dumps([
         {
             "id": "ai-ready-workshop",
@@ -153,10 +167,36 @@ with tempfile.TemporaryDirectory() as tmp:
         {"title": "BadScheme", "path": "javascript:alert(1)"},
         {"title": "BadIconUrl", "path": "ok/", "icon_url": "//evil.example/a.svg"},
     ]))
+    (dropin / "20-webknossos.json").write_text(json.dumps({
+        "env": "SCIDESKTOP_WEBKNOSSOS_URL",
+        "id": "webknossos",
+        "title": "WEBKNOSSOS",
+        "caption": "Open WEBKNOSSOS 3D microscopy viewer and annotation platform",
+        "category": "Scidesktop",
+        "icon": "webknossos",
+        "rank": 20,
+    }))
     got = collect_links(environ={}, links_dir=dropin)
     assert [x["id"] for x in got] == ["ai-ready-workshop", "badiconurl"], got
     assert got[0]["path"] == "ai-ready/" and got[0]["icon_url"] == "ai-ready/img/ai-ready-workshop.svg"
     assert "icon_url" not in got[1], got[1]
+
+    got_bad_wk = collect_links(environ={"SCIDESKTOP_WEBKNOSSOS_URL": "javascript:alert(1)"}, links_dir=dropin)
+    assert [x["id"] for x in got_bad_wk] == ["ai-ready-workshop", "badiconurl"], got_bad_wk
+
+    got_wk = collect_links(
+        environ={
+            "SCIDESKTOP_WEBKNOSSOS_URL": "https://webknossos.example.org/jh-auth/login",
+            "SCIDESKTOP_LAUNCHER_LINKS": json.dumps([
+                {"id": "webknossos", "title": "Docs", "url": "https://docs.example.org"},
+            ]),
+        },
+        links_dir=dropin,
+    )
+    assert [x["id"] for x in got_wk] == ["ai-ready-workshop", "badiconurl", "webknossos", "webknossos-2"], got_wk
+    assert got_wk[2]["url"] == "https://webknossos.example.org/jh-auth/login"
+    assert got_wk[2]["icon"] == "webknossos"
 PY
 test -r /opt/scidesktop/manifest.d/launcher-links.json
+test -d /etc/scidesktop/launcher-links.d
 EOF

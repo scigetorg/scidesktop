@@ -50,6 +50,6 @@ COPY --from=build /out/ /
 FROM os AS test
 COPY --from=component / /
 USER ${NB_UID}
-RUN /opt/microscopy-env/bin/python -c 'import json, os, numpy, scipy, pandas, matplotlib, skimage, sklearn, seaborn, dask, xarray, imageio, tifffile, imagecodecs, zarr, ome_zarr, bioio, bioio_ome_tiff, bioio_ome_zarr, bioio_tifffile, watermark; spec = json.load(open("/usr/local/share/jupyter/kernels/microscopy/kernel.json")); assert os.access(spec["argv"][0], os.X_OK), spec["argv"]; assert spec["env"].get("PYTHONNOUSERSITE") == "1", spec["env"]; print("microscopy-env ok:", spec["display_name"])' \
+RUN /opt/microscopy-env/bin/python -c 'import json, os, numpy, scipy, pandas, matplotlib, skimage, sklearn, seaborn, dask, xarray, imageio, tifffile, imagecodecs, zarr, ome_zarr, bioio, bioio_ome_tiff, bioio_ome_zarr, bioio_tifffile, watermark; spec = json.load(open("/usr/local/share/jupyter/kernels/microscopy/kernel.json")); assert os.access(spec["argv"][0], os.X_OK), spec["argv"]; assert spec["env"].get("PYTHONNOUSERSITE") == "1", spec["env"]; wk = json.load(open("/etc/scidesktop/launcher-links.d/webknossos.json")); assert wk["env"] == "SCIDESKTOP_WEBKNOSSOS_URL" and wk["id"] == "webknossos" and wk["icon"] == "webknossos", wk; print("microscopy-env ok:", spec["display_name"])' \
     && /opt/microscopy-env/bin/python -m pip check \
     && test -r /opt/scidesktop/manifest.d/microscopy-env.json

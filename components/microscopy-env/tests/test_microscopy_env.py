@@ -55,3 +55,20 @@ def test_eessi_launcher_registers(eessi_session):
 
 def test_eessi_terminal_launchers_disable_server(eessi_session):
     assert terminal_launchers_without_disable_server(eessi_session) == ""
+
+
+def test_webknossos_launcher_link_enabled(eessi_session):
+    """microdesktop enables the optional WEBKNOSSOS launcher tile via drop-in."""
+    run = eessi_session.exec("/opt/conda/bin/python", "-c", """
+import sys
+sys.path.append("/opt/launcher-links/lib")
+from scidesktop_launcher_links.handlers import collect_links
+
+assert collect_links(environ={}) == []
+links = collect_links(environ={"SCIDESKTOP_WEBKNOSSOS_URL": "https://webknossos.example.org/jh-auth/login"})
+assert [l["id"] for l in links] == ["webknossos"], links
+assert links[0]["title"] == "WEBKNOSSOS", links
+assert links[0]["url"] == "https://webknossos.example.org/jh-auth/login", links
+assert links[0]["icon"] == "webknossos", links
+""")
+    assert run.returncode == 0, f"webknossos launcher link: {run.stdout}{run.stderr}"
