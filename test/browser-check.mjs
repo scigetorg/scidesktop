@@ -348,7 +348,7 @@ async function main() {
     // 1. JupyterLab boot, WebGL2 availability, and launcher tiles
     const lab = await openTab(cdp);
     await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
-    const expectedCards = ["Desktop", "Desktop (voxl)", "scigent.ai", "Sciget Helpers", "Chat", "Slurm Dashboard", "Claude Code", "Codex", "opencode"];
+    const expectedCards = ["Desktop", "Desktop (voxl)", "scigent.ai", "T3 Connect", "Sciget Helpers", "Chat", "Slurm Dashboard", "Claude Code", "Codex", "opencode"];
     if (HAS_WEBKNOSSOS) expectedCards.push("WEBKNOSSOS");
     if (HAS_VSCODE) expectedCards.push("VS Code");
     if (HAS_NEUROGLANCER) expectedCards.push("Neuroglancer");
@@ -382,6 +382,11 @@ async function main() {
         return { ok: resp.ok, status: resp.status, body: resp.ok ? await resp.json() : null };
       })()`);
       const apiLinkIds = (linksResp?.body?.links || []).map((l) => l.id);
+      if (linksResp?.body?.links?.some((link) => link.id === "t3-connect" && link.path === "t3-connect/")) {
+        pass("T3 Connect tile opens this session’s setup page");
+      } else {
+        fail("T3 Connect launcher path", JSON.stringify(apiLinkIds));
+      }
       if (HAS_WEBKNOSSOS) {
         if (linksResp?.ok && apiLinkIds.includes("webknossos")) {
           pass("launcher-links API serves WEBKNOSSOS in microdesktop");

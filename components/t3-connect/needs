@@ -2,3 +2,4 @@
 # (test/contract.py S9).
 t3-code  # connects T3 Code sessions
 jupyter-env  # served through the Jupyter server
+launcher-links  # opens the setup page independently of the T3 Code UI
