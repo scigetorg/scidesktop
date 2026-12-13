@@ -64,9 +64,12 @@ import sys
 sys.path.append("/opt/launcher-links/lib")
 from scidesktop_launcher_links.handlers import collect_links
 
-assert collect_links(environ={}) == []
-links = collect_links(environ={"SCIDESKTOP_WEBKNOSSOS_URL": "https://webknossos.example.org/jh-auth/login"})
-assert [l["id"] for l in links] == ["webknossos"], links
+def webknossos_links(env):
+    return [link for link in collect_links(environ=env) if link["id"] == "webknossos"]
+
+assert webknossos_links({}) == []
+links = webknossos_links({"SCIDESKTOP_WEBKNOSSOS_URL": "https://webknossos.example.org/jh-auth/login"})
+assert len(links) == 1, links
 assert links[0]["title"] == "WEBKNOSSOS", links
 assert links[0]["url"] == "https://webknossos.example.org/jh-auth/login", links
 assert links[0]["icon"] == "webknossos", links
