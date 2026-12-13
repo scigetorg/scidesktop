@@ -9,7 +9,8 @@ nothing of it and contacts nobody.
 
 ## Setting it up
 
-1. Open `<session URL>/t3-connect/` (for example
+1. In the JupyterLab Launcher, select **T3 Connect** under **Scidesktop**.
+   If your image predates the tile, open `<session URL>/t3-connect/` (for example
    `https://hub.example.org/user/you/t3-connect/`). T3 Code's own **T3
    Connect** button, where its interface shows one, opens the same page.
 2. Choose **Set up T3 Connect**. The page shows a code.
