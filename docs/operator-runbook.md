@@ -139,6 +139,7 @@ the launcher.
 | `SCIDESKTOP_SLURM` | `yes` | Start the session's Slurm queue, sized from `CPU_LIMIT` and `MEM_LIMIT`. It needs no privilege. `SCIDESKTOP_SLURM_PARTITION` and `SCIDESKTOP_SLURM_MEMORY_RESERVE_MB` are in [slurm.md](slurm.md). |
 | `SELKIES_BASIC_AUTH_PASSWORD` | generated | The desktop's internal credential; generated per container when unset. |
 | `SCIDESKTOP_WEBKNOSSOS_URL` | unset | Optional URL for a **WEBKNOSSOS** tile on the `microdesktop` JupyterLab launcher (`components/microscopy-env` drop-in for `components/launcher-links`; ignored on other flavours), opened in a new browser tab (e.g. a cluster's JupyterHub OAuth2 bridge `https://webknossos.<domain>/jh-auth/login`). |
+| `SCIDESKTOP_OPENMETADATA_URL` | unset | Optional URL for an **OpenMetadata** tile on the `datadesktop` JupyterLab launcher (`components/datascience-env` drop-in for `components/launcher-links`; ignored on other flavours), opened in a new browser tab pointing at a shared OpenMetadata deployment (e.g. `https://openmetadata.<domain>`). |
 | `SCIDESKTOP_LAUNCHER_LINKS` | unset | Optional JSON array of `{"title","url","category"?,"caption"?,"icon"?}` entries rendered as external JupyterLab launcher tiles (`http`/`https` only). |
 | `CPU_LIMIT`, `MEM_LIMIT` | from the pod's cgroup | Set by KubeSpawner, or derived at start from the cgroup when it does not. `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `NUMEXPR_NUM_THREADS` follow `CPU_LIMIT` unless set, so numerical libraries use the pod's CPUs. |
 

@@ -14,10 +14,22 @@ its own in every session. A session opens JupyterLab, whose launcher has
 workshop start page is at `/ai-ready/`
 ([docs/ai-ready.md](../../docs/ai-ready.md)).
 
+## OpenMetadata
+
+When `SCIDESKTOP_OPENMETADATA_URL` is configured by the operator, `datadesktop`
+exposes an **OpenMetadata** tile on JupyterLab's launcher (via
+`/etc/scidesktop/launcher-links.d/openmetadata.json`) that opens your platform's
+shared OpenMetadata deployment in a new browser tab.
+
+Because OpenMetadata's ingestion SDK/CLI (`openmetadata-ingestion`) must match
+the hosted server's version, keep it out of `/opt/datascience-env` and run it
+from a project-local `uv` environment (`scigethelpers uv init`) or a matching
+neurocontainer when publishing metadata or lineage from a session.
+
 | Component | What it adds |
 | --- | --- |
 | `sciget-datascience` | narrows sciget to the datascience catalog |
-| `datascience-env` | locked Python 3.13 data science kernel (`/opt/datascience-env`) |
+| `datascience-env` | locked Python 3.13 data science kernel (`/opt/datascience-env`) and optional OpenMetadata launcher tile (`SCIDESKTOP_OPENMETADATA_URL`) |
 | `ai-ready` | AI Ready workshop: notebooks, kernel, Airflow, MLflow and PostgreSQL |
 
 ```sh

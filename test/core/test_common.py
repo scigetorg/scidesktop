@@ -148,6 +148,27 @@ else:
     assert run.returncode == 0, f"webknossos flavour gating ({flavour}): {run.stdout}{run.stderr}"
 
 
+def test_openmetadata_launcher_link_only_in_datadesktop(session):
+    """SCIDESKTOP_OPENMETADATA_URL registers an OpenMetadata tile only in datadesktop."""
+    flavour = session.exec("printenv", "SCIDESKTOP_FLAVOUR").stdout.strip()
+    run = session.exec("/opt/conda/bin/python", "-c", """
+import sys
+sys.path.append("/opt/launcher-links/lib")
+from scidesktop_launcher_links.handlers import collect_links
+
+flavour = sys.argv[1]
+links = collect_links(environ={"SCIDESKTOP_OPENMETADATA_URL": "https://openmetadata.example.org"})
+om_links = [l for l in links if l["id"] == "openmetadata"]
+if flavour == "datadesktop":
+    assert len(om_links) == 1, links
+    assert om_links[0]["title"] == "OpenMetadata", links
+    assert om_links[0]["icon"] == "openmetadata", links
+else:
+    assert om_links == [], f"unexpected OpenMetadata link in {flavour}: {links}"
+""", flavour)
+    assert run.returncode == 0, f"openmetadata flavour gating ({flavour}): {run.stdout}{run.stderr}"
+
+
 def test_image_hygiene(session):
     run = session.exec("/opt/conda/bin/python", "-c", HYGIENE_PY, user="root")
     assert run.returncode == 0, f"image hygiene: {run.stdout}{run.stderr}"

@@ -1,0 +1,9 @@
+{
+  "env": "SCIDESKTOP_OPENMETADATA_URL",
+  "id": "openmetadata",
+  "title": "OpenMetadata",
+  "caption": "Open OpenMetadata data catalog, discovery, and lineage platform",
+  "category": "Scidesktop",
+  "icon": "openmetadata",
+  "rank": 20
+}
