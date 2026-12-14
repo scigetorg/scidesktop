@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 # Operator-configured external launcher tiles (via drop-ins under
 # /etc/scidesktop/launcher-links.d/*.json such as microdesktop's WEBKNOSSOS
-# tile or datadesktop's AI Ready tile, and SCIDESKTOP_LAUNCHER_LINKS) for
+# tile, datadesktop's OpenMetadata and AI Ready tiles, and
+# SCIDESKTOP_LAUNCHER_LINKS) for
 # JupyterLab at /opt/launcher-links. Builds a tiny federated JupyterLab
 # extension against jupyter-env's JupyterLab and an authenticated server
 # extension outside /opt/conda so the component stays self-contained.
@@ -68,6 +69,7 @@ grep -q 'scidesktop-launcher-links .*enabled.*OK' <<<"${labs}"
 seed_port="$(/opt/conda/bin/python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 base="/user/links-test/"
 SCIDESKTOP_WEBKNOSSOS_URL="https://webknossos.example.org/jh-auth/login" \
+SCIDESKTOP_OPENMETADATA_URL="https://openmetadata.example.org" \
 SCIDESKTOP_LAUNCHER_LINKS='[{"title":"Docs","url":"https://docs.example.org"},{"title":"Bad","url":"javascript:alert(1)"}]' \
 /opt/conda/bin/python -m jupyter lab --no-browser --ip=127.0.0.1 --port="${seed_port}" --ServerApp.port_retries=50 \
     --MCPExtensionApp.mcp_port=0 --ServerApp.base_url="${base}" --IdentityProvider.token=links-test \
@@ -124,11 +126,13 @@ from scidesktop_launcher_links.handlers import collect_links
 
 assert collect_links(environ={}, links_dir=None) == []
 assert collect_links(environ={"SCIDESKTOP_WEBKNOSSOS_URL": "https://webknossos.example.org/jh-auth/login"}) == []
+assert collect_links(environ={"SCIDESKTOP_OPENMETADATA_URL": "https://openmetadata.example.org"}) == []
 items = [
     {"title": "BadIPv6", "url": "https://[::1"},
     {"title": "BadPort", "url": "https://example.org:notaport"},
     {"title": "EnvPathBlocked", "path": "ai-ready/"},
     {"title": "EnvRefBlocked", "env": "SCIDESKTOP_WEBKNOSSOS_URL"},
+    {"title": "OpenMetadataEnvRefBlocked", "env": "SCIDESKTOP_OPENMETADATA_URL"},
     {"title": "Docs-2", "url": "https://docs2.example.org"},
     {"title": "Docs", "url": "https://docs1.example.org"},
     {"title": "Docs", "url": "https://docs3.example.org"},
@@ -136,6 +140,7 @@ items = [
 out = collect_links(
     environ={
         "SCIDESKTOP_WEBKNOSSOS_URL": "https://webknossos.example.org/jh-auth/login",
+        "SCIDESKTOP_OPENMETADATA_URL": "https://openmetadata.example.org",
         "SCIDESKTOP_LAUNCHER_LINKS": json.dumps(items),
     },
     links_dir=None,
@@ -176,6 +181,15 @@ with tempfile.TemporaryDirectory() as tmp:
         "icon": "webknossos",
         "rank": 20,
     }))
+    (dropin / "25-openmetadata.json").write_text(json.dumps({
+        "env": "SCIDESKTOP_OPENMETADATA_URL",
+        "id": "openmetadata",
+        "title": "OpenMetadata",
+        "caption": "Open OpenMetadata data catalog, discovery, and lineage platform",
+        "category": "Scidesktop",
+        "icon": "openmetadata",
+        "rank": 20,
+    }))
     got = collect_links(environ={}, links_dir=dropin)
     assert [x["id"] for x in got] == ["ai-ready-workshop", "badiconurl"], got
     assert got[0]["path"] == "ai-ready/" and got[0]["icon_url"] == "ai-ready/img/ai-ready-workshop.svg"
@@ -184,18 +198,24 @@ with tempfile.TemporaryDirectory() as tmp:
     got_bad_wk = collect_links(environ={"SCIDESKTOP_WEBKNOSSOS_URL": "javascript:alert(1)"}, links_dir=dropin)
     assert [x["id"] for x in got_bad_wk] == ["ai-ready-workshop", "badiconurl"], got_bad_wk
 
+    got_bad_om = collect_links(environ={"SCIDESKTOP_OPENMETADATA_URL": "javascript:alert(1)"}, links_dir=dropin)
+    assert [x["id"] for x in got_bad_om] == ["ai-ready-workshop", "badiconurl"], got_bad_om
+
     got_wk = collect_links(
         environ={
             "SCIDESKTOP_WEBKNOSSOS_URL": "https://webknossos.example.org/jh-auth/login",
+            "SCIDESKTOP_OPENMETADATA_URL": "https://openmetadata.example.org",
             "SCIDESKTOP_LAUNCHER_LINKS": json.dumps([
                 {"id": "webknossos", "title": "Docs", "url": "https://docs.example.org"},
             ]),
         },
         links_dir=dropin,
     )
-    assert [x["id"] for x in got_wk] == ["ai-ready-workshop", "badiconurl", "webknossos", "webknossos-2"], got_wk
+    assert [x["id"] for x in got_wk] == ["ai-ready-workshop", "badiconurl", "webknossos", "openmetadata", "webknossos-2"], got_wk
     assert got_wk[2]["url"] == "https://webknossos.example.org/jh-auth/login"
     assert got_wk[2]["icon"] == "webknossos"
+    assert got_wk[3]["url"] == "https://openmetadata.example.org"
+    assert got_wk[3]["icon"] == "openmetadata"
 PY
 test -r /opt/scidesktop/manifest.d/launcher-links.json
 test -d /etc/scidesktop/launcher-links.d

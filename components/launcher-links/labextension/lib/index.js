@@ -11,6 +11,15 @@ const WEBKNOSSOS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 
   <path d="M8.4,11.2 L12,13.2 L15.6,11.2" fill="none" stroke="#f8fafc" stroke-width="1.2" stroke-linecap="round"/>
 </svg>`;
 
+const OPENMETADATA_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <rect x="2" y="2" width="20" height="20" rx="4" fill="#132238" stroke="#38bdf8" stroke-width="1.5"/>
+  <path d="M7.5 8.5 L12 12 L16.5 8.5 M12 12 L12 16.5" fill="none" stroke="#93c5fd" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="7.5" cy="8.5" r="2.1" fill="#38bdf8"/>
+  <circle cx="16.5" cy="8.5" r="2.1" fill="#818cf8"/>
+  <circle cx="12" cy="12" r="2.3" fill="#0284c7" stroke="#f8fafc" stroke-width="1.1"/>
+  <circle cx="12" cy="16.8" r="2.1" fill="#34d399"/>
+</svg>`;
+
 const EXTERNAL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
   <rect x="2" y="2" width="20" height="20" rx="4" fill="#182232" stroke="#60a5fa" stroke-width="1.5"/>
   <path d="M13 6h5v5M18 6l-7.5 7.5" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -35,6 +44,10 @@ const ICONS = {
   webknossos: new LabIcon({
     name: "scidesktop-launcher-links:webknossos",
     svgstr: WEBKNOSSOS_SVG,
+  }),
+  openmetadata: new LabIcon({
+    name: "scidesktop-launcher-links:openmetadata",
+    svgstr: OPENMETADATA_SVG,
   }),
   external: new LabIcon({
     name: "scidesktop-launcher-links:external",

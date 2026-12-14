@@ -12,7 +12,7 @@ from tornado.web import authenticated
 
 LINKS_ENV = "SCIDESKTOP_LAUNCHER_LINKS"
 LINKS_DIR = Path("/etc/scidesktop/launcher-links.d")
-ALLOWED_ICONS = {"webknossos", "external", "app", "eessi"}
+ALLOWED_ICONS = {"webknossos", "openmetadata", "external", "app", "eessi"}
 
 
 def _valid_http_url(raw: object) -> str | None:

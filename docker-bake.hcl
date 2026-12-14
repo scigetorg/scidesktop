@@ -770,7 +770,8 @@ target "jupyterlab-neuroglancer-test" {
 }
 
 # Operator-configured external launcher tiles (via /etc/scidesktop/launcher-links.d/
-# drop-ins such as microdesktop's WEBKNOSSOS tile, or SCIDESKTOP_LAUNCHER_LINKS).
+# drop-ins such as microdesktop's WEBKNOSSOS or datadesktop's OpenMetadata tile,
+# or SCIDESKTOP_LAUNCHER_LINKS).
 target "launcher-links" {
   inherits = ["_component"]
   context  = "components/launcher-links"

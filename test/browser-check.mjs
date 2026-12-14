@@ -22,9 +22,10 @@ const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
 const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
+const HAS_OPENMETADATA = process.argv.includes("--has-openmetadata");
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ai-ready] [--has-webknossos]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ai-ready] [--has-webknossos] [--has-openmetadata]");
   process.exit(2);
 }
 
@@ -350,6 +351,7 @@ async function main() {
     await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
     const expectedCards = ["Desktop", "Desktop (voxl)", "scigent.ai", "T3 Connect", "Sciget Helpers", "Chat", "Slurm Dashboard", "Claude Code", "Codex", "opencode"];
     if (HAS_WEBKNOSSOS) expectedCards.push("WEBKNOSSOS");
+    if (HAS_OPENMETADATA) expectedCards.push("OpenMetadata");
     if (HAS_VSCODE) expectedCards.push("VS Code");
     if (HAS_NEUROGLANCER) expectedCards.push("Neuroglancer");
     if (HAS_AI_READY) expectedCards.push("AI Ready Workshop", "Airflow", "MLflow");
@@ -399,6 +401,20 @@ async function main() {
           pass('launcher omits "WEBKNOSSOS" tile outside microdesktop');
         } else {
           fail('launcher omits "WEBKNOSSOS" tile outside microdesktop', JSON.stringify({ apiLinkIds, cards: launcher.cards }));
+        }
+      }
+      if (HAS_OPENMETADATA) {
+        if (linksResp?.ok && apiLinkIds.includes("openmetadata")) {
+          pass("launcher-links API serves OpenMetadata in datadesktop");
+        } else {
+          fail("launcher-links API serves OpenMetadata in datadesktop", JSON.stringify(linksResp));
+        }
+      } else {
+        const hasOmCard = launcher.cards.some((c) => c.toLowerCase().includes("openmetadata"));
+        if (linksResp?.ok && !apiLinkIds.includes("openmetadata") && !hasOmCard) {
+          pass('launcher omits "OpenMetadata" tile outside datadesktop');
+        } else {
+          fail('launcher omits "OpenMetadata" tile outside datadesktop', JSON.stringify({ apiLinkIds, cards: launcher.cards }));
         }
       }
 
