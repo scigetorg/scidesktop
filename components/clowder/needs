@@ -1,0 +1,4 @@
+# Components this one needs in the same image at runtime
+# (test/contract.py S9).
+jupyter-env     # /opt/conda/bin/python3 interpreter and httpx
+launcher-links  # optional SCIDESKTOP_CLOWDER_URL launcher tile drop-in

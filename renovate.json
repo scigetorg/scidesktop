@@ -557,7 +557,7 @@
       ]
     },
     {
-      "description": "Shared Node.js build version (acp-adapters, astra-viewer, jupyterlab-freebrowse, jupyterlab-myst, jupyterlab-slurm, jupyterlab-neuroglancer, jupyterlab-scigethelpers).",
+      "description": "Shared Node.js build version (acp-adapters, astra-viewer, jupyterlab-freebrowse, jupyterlab-myst, jupyterlab-slurm, jupyterlab-neuroglancer, jupyterlab-scigethelpers, jupyterlab-clowder).",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
@@ -571,7 +571,8 @@
         "component:jupyterlab-freebrowse",
         "component:jupyterlab-myst",
         "component:jupyterlab-slurm",
-        "component:jupyterlab-scigethelpers"
+        "component:jupyterlab-scigethelpers",
+        "component:jupyterlab-clowder"
       ]
     },
     {
@@ -598,6 +599,16 @@
       "groupName": "component jupyterlab-scigethelpers",
       "addLabels": [
         "component:jupyterlab-scigethelpers"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-clowder: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/jupyterlab-clowder/**"
+      ],
+      "groupName": "component jupyterlab-clowder",
+      "addLabels": [
+        "component:jupyterlab-clowder"
       ]
     },
     {

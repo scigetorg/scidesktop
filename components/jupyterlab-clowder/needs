@@ -1,0 +1,4 @@
+# Components this one needs in the same image at runtime
+# (test/contract.py S9).
+jupyter-env  # JupyterLab and the server that hosts the extension
+clowder      # the /usr/local/bin/clowder CLI the API delegates to

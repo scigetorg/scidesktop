@@ -305,11 +305,18 @@ const plugin = {
       label: "Open in Neuroglancer",
       caption: "Open OME-Zarr, N5 or Precomputed folder in Neuroglancer",
       icon: neuroglancerIcon,
-      isEnabled: () => {
+      isEnabled: (args) => {
+        if (args && typeof args.path === "string" && args.path.trim()) {
+          return true;
+        }
         const item = selectedItem();
         return Boolean(item && item.type === "directory");
       },
-      execute: async () => {
+      execute: async (args) => {
+        if (args && typeof args.path === "string" && args.path.trim()) {
+          await openDirectoryInNeuroglancer(app, args.path.trim());
+          return;
+        }
         const item = selectedItem();
         if (item && item.type === "directory") {
           await openDirectoryInNeuroglancer(app, item.path);
