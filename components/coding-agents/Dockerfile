@@ -89,7 +89,9 @@ RUN --mount=type=bind,from=components,source=agent-launcher,target=/agent-launch
 RUN --mount=type=bind,from=codex,source=/out/versions,target=/versions/codex \
     --mount=type=bind,from=claude-code,source=/out/versions,target=/versions/claude-code \
     --mount=type=bind,from=opencode,source=/out/versions,target=/versions/opencode \
-    install -d -m 0755 /rootfs/opt/scidesktop/manifest.d \
+    sed -i "s/@IMAGE_VERSION@/$(cat /versions/codex/codex)/" /rootfs/opt/coding-agents/bin/codex \
+    && sed -i "s/@IMAGE_VERSION@/$(cat /versions/claude-code/claude-code)/" /rootfs/opt/coding-agents/bin/claude \
+    && install -d -m 0755 /rootfs/opt/scidesktop/manifest.d \
     && printf '{"codex": "%s", "claude-code": "%s", "opencode": "%s"}\n' \
         "$(cat /versions/codex/codex)" "$(cat /versions/claude-code/claude-code)" \
         "$(cat /versions/opencode/opencode)" > /rootfs/opt/scidesktop/manifest.d/coding-agents.json

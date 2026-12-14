@@ -47,10 +47,14 @@ class Responses(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-def call(ws, method, **payload):
+def call(ws, method, *, timeout=60, **payload):
     request_id = str(uuid.uuid4())
+    deadline = time.monotonic() + timeout
     ws.send(json.dumps({"_tag": "Request", "id": request_id, "tag": method, "payload": payload, "headers": []}))
     while True:
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, f"{method} timed out"
+        ws.settimeout(remaining)
         msg = json.loads(ws.recv())
         if msg["_tag"] == "Ping":
             ws.send(json.dumps({"_tag": "Pong"}))
@@ -60,15 +64,16 @@ def call(ws, method, **payload):
 
 
 def provider(ws, name):
-    result = call(ws, "server.refreshProviders", instanceId=name, refreshModels=name == "codex")
+    # A fresh profile checks for updates even on sites with no Internet access.
+    result = call(ws, "server.refreshProviders", timeout=30, instanceId=name, refreshModels=name == "codex")
     return next(p for p in result["providers"] if p["instanceId"] == name)
 
 
-def check_turn(ws, home):
+def check_turn(ws, home, legacy):
     config = call(ws, "server.getConfig")["settings"]
     mode = config["defaultRuntimeMode"]
     assert mode == "auto-accept-edits", mode
-    assert not config["enableProviderUpdateChecks"]
+    assert config["enableProviderUpdateChecks"] is (not legacy)
     assert config["providerInstances"]["codex"]["config"]["setupMode"] == "existing"
     codex = provider(ws, "codex")
     assert codex["status"] == "ready", codex["status"]
@@ -116,11 +121,11 @@ def probe(home, endpoint, legacy):
     kept = json.loads(custom_settings.read_text())
     assert kept["defaultRuntimeMode"] == "approval-required" and not kept["enableProviderUpdateChecks"]
     assert kept["providerInstances"]["antigravity"] == choices["providerInstances"]["antigravity"]
-    settings = {"enableProviderUpdateChecks": False}
     if legacy:
-        settings["providers"] = {"codex": {"binaryPath": "/opt/coding-agents/bin/codex"}}
-    (base / "userdata").mkdir(parents=True)
-    (base / "userdata/settings.json").write_text(json.dumps(settings))
+        settings = {"enableProviderUpdateChecks": False,
+                    "providers": {"codex": {"binaryPath": "/opt/coding-agents/bin/codex"}}}
+        (base / "userdata").mkdir(parents=True)
+        (base / "userdata/settings.json").write_text(json.dumps(settings))
     scratch = home / "scratch"
     scratch.mkdir()
     env = dict(HOME=str(home), PATH=os.environ["PATH"], SHELL="/bin/bash", TMPDIR=str(scratch),
@@ -145,7 +150,7 @@ def probe(home, endpoint, legacy):
         ws = websocket.create_connection(f"ws://127.0.0.1:{port}/ws?orchestrationProtocol={protocol}",
                                          header={"Authorization": f"Bearer {token}"}, timeout=60)
         try:
-            check_turn(ws, home)
+            check_turn(ws, home, legacy)
             if not legacy:
                 for name in ("claudeAgent", "antigravity"):
                     agent = provider(ws, name)

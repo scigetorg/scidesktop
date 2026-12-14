@@ -30,6 +30,7 @@ case "$agent" in
 esac
 cat > new <<SH
 #!/bin/bash
+if [[ $agent == agy && \$AGY_CLI_DISABLE_AUTO_UPDATE != 1 ]]; then exit 1; fi
 if [[ \$1 == --version ]]; then echo '$version'; else echo "new \$*"; cat; fi
 SH
 case "$agent" in
@@ -59,6 +60,11 @@ mv good payload
 "$agent" update
 [ "$("$agent" --version)" = "$version" ]
 [ "$(echo hello | "$agent" serve --test)" = $'new serve --test\nhello' ]
+# A second update must succeed without trying to fetch the archive again.
+mv payload unavailable
+[ "$("$agent" update)" = "$agent 99.0.0 is up to date." ]
+if "$agent" update --force </dev/null 2>usage; then echo "forwarded update flags" >&2; exit 1; fi
+grep -Fxq "Usage: $agent update" usage
 candidate="$HOME/.local/share/scidesktop/agents/$agent"
 for change in 0.0.1 99.0.0-beta broken; do
     sed "s/99.0.0/$change/" new > "$candidate"

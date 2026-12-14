@@ -24,11 +24,11 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && tar -xzf /tmp/agy.tar.gz -C /tmp --no-same-owner antigravity \
     && install -Dm755 /tmp/antigravity /out/opt/antigravity-acp/libexec/agy \
     && install -Dm755 /agent-launcher /out/opt/antigravity-acp/bin/agy \
-    && sed -i "s/@TARGETARCH@/${TARGETARCH:?}/" /out/opt/antigravity-acp/bin/agy \
     && install -d -m 0755 /out/usr/local/bin /out/opt/scidesktop/manifest.d \
     && ln -s /opt/antigravity-acp/bin/agy /out/usr/local/bin/agy \
     && version="$(HOME=/tmp/home /out/opt/antigravity-acp/libexec/agy --version)" \
     && test "$version" = "${ANTIGRAVITY_ACP_VERSION%%-*}" \
+    && sed -i "s/@TARGETARCH@/${TARGETARCH:?}/; s/@IMAGE_VERSION@/$version/" /out/opt/antigravity-acp/bin/agy \
     && printf '{"antigravity-acp": "%s"}\n' "$version" > /out/opt/scidesktop/manifest.d/antigravity-acp.json \
     && chmod -R a+rX,go-w /out
 

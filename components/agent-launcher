@@ -5,7 +5,12 @@ set -euo pipefail
 agent=$(basename "$0")
 case "$agent" in
     codex|claude) bundled="/opt/coding-agents/libexec/$agent" ;;
-    agy) bundled=/opt/antigravity-acp/libexec/agy ;;
+    agy)
+        # Both the terminal and T3 enter here, even when T3 clears this
+        # variable. Only the explicit, verified update below may replace agy.
+        export AGY_CLI_DISABLE_AUTO_UPDATE=1
+        bundled=/opt/antigravity-acp/libexec/agy
+        ;;
     *) exit 2 ;;
 esac
 if [[ -z ${HOME:-} || $EUID == 0 ]]; then
@@ -28,15 +33,21 @@ version() {
     printf '%s\n' "$output"
 }
 
-# A broken or outdated home install must not block a newer image.
+# The build already verified the bundled version. Only probe the mutable copy.
+current=@IMAGE_VERSION@
 selected=$bundled
 if [[ -f $candidate && -x $candidate && ! $candidate -ef $0 ]] &&
-    local_version=$(version "$candidate") && image_version=$(version "$bundled") &&
-    dpkg --compare-versions "$local_version" gt "$image_version"; then
+    local_version=$(version "$candidate") &&
+    dpkg --compare-versions "$local_version" gt "$current"; then
     selected=$candidate
+    current=$local_version
 fi
-if [[ $# != 1 || $1 != update ]]; then
+if [[ ${1:-} != update ]]; then
     exec "$selected" "$@"
+fi
+if [[ $# != 1 ]]; then
+    echo "Usage: $agent update" >&2
+    exit 2
 fi
 
 # The native image binaries are read-only. Stage and verify a complete release
@@ -87,7 +98,6 @@ case "$agent" in
         ;;
 esac
 [[ $release =~ $stable ]]
-current=$(version "$selected")
 if dpkg --compare-versions "$release" le "$current"; then
     echo "$agent $current is up to date."
     exit 0

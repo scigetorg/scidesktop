@@ -24,9 +24,11 @@ What an agent stores (its sign-in, settings and history) is in your home:
 
 ### Updating your agents
 
-Run any of these in a terminal as the notebook user. No sudo or npm is
-needed. Each command checks the vendor's stable release and installs an
-upgrade only if it is newer.
+T3 can report a new Codex or Claude release without showing an update
+button for the bundled CLI. Run the matching command in a terminal as
+the notebook user. Use these commands without extra flags. Each checks
+the vendor's stable release and installs an upgrade only if it is newer.
+No sudo or npm is needed.
 
 ```sh
 codex update
@@ -46,10 +48,15 @@ upgrade, move the corresponding file out of that directory. Jupyter AI's
 Codex and Claude adapters use the same launchers. The build verifies those
 adapters against the bundled versions.
 
-The image disables background self-updates in new Codex, Claude and OpenCode
-config files. Existing files are preserved. T3's **Settings → Maintenance →
-Provider update checks** controls version checks separately. New profiles
-enable checks. Profiles created with checks off keep that choice.
+The `agy` launcher disables background self-updates. The image does the
+same in new Codex, Claude and OpenCode config files. Existing files are
+preserved.
+
+T3 checks vendor release services when refreshing providers on new
+profiles. To avoid those requests on a restricted network, turn off
+**Settings → Maintenance → Provider update checks**. T3 preserves that
+choice across restarts. Manual updates still work with checks off if the
+release services are reachable.
 
 ## Using T3 Code
 
