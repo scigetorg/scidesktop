@@ -68,9 +68,11 @@ atexit.register(_cleanup_short_children)
 
 
 def _http_error(status: int, message: str) -> web.HTTPError:
-    """Create an HTTPError safely (passing reason + escaped log_message so '%' never breaks logging)."""
+    """Create an HTTPError safely with single-line HTTP reason and redacted log_message."""
     clean = redact_output(message)
-    return web.HTTPError(status, "%s", clean, reason=clean)
+    # HTTP/1.1 status-line reason phrases cannot contain CR/LF; keep single-line and bounded.
+    reason = " ".join(clean.splitlines()).strip()[:200] or None
+    return web.HTTPError(status, clean, reason=reason)
 
 
 def _env_server_url() -> str | None:

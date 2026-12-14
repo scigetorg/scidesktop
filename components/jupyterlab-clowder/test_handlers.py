@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 from pathlib import Path
@@ -93,11 +92,13 @@ class ClowderJobsUnitTests(unittest.IsolatedAsyncioTestCase):
         if handlers is None:
             self.skipTest("tornado not installed on host Python")
 
-        # Regression: _http_error must not raise TypeError on '%' or normal messages!
-        err = handlers._http_error(400, "50% invalid input ?key=secret123")
+        # Regression: _http_error must handle '%' and multi-line CLI errors cleanly.
+        err = handlers._http_error(400, "50% invalid input\nsecond line ?key=secret123")
         self.assertEqual(err.status_code, 400)
         self.assertIn("50%", err.reason)
+        self.assertNotIn("\n", err.reason)
         self.assertNotIn("secret123", err.reason)
+        self.assertNotEqual(err.log_message, "%s")
         self.assertIn("50%", str(err))
 
         # URL userinfo stripped before display
