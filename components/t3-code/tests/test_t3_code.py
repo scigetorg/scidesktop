@@ -70,6 +70,8 @@ s = json.loads((pathlib.Path.home() / ".t3/userdata/settings.json").read_text())
 pi = s.get("providerInstances", {})
 assert pi.get("codex", {}).get("config", {}).get("binaryPath") == "/opt/coding-agents/bin/codex", pi
 assert pi.get("codex", {}).get("config", {}).get("setupMode") == "existing", pi
+assert pi["claudeAgent"]["config"]["binaryPath"] == "/opt/coding-agents/bin/claude", pi
+assert s["defaultRuntimeMode"] == "auto-accept-edits", s["defaultRuntimeMode"]
 assert pi.get("opencode", {}).get("enabled") is True, pi
 assert pi.get("opencode", {}).get("config", {}).get("binaryPath") == "/opt/coding-agents/bin/opencode", pi
 """
@@ -78,7 +80,7 @@ SEEDS_ANTIGRAVITY = """
 import json, pathlib
 s = json.loads((pathlib.Path.home() / ".t3/userdata/settings.json").read_text())
 pi = s.get("providerInstances", {})
-assert pi.get("antigravity") == {"driver": "antigravity", "enabled": True}, pi
+assert pi.get("antigravity") == {"driver": "antigravity", "enabled": True, "config": {}}, pi
 """
 
 

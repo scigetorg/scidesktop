@@ -75,9 +75,9 @@ variable "SCIGET_GO_VERSION" { default = "1.27.4-bookworm" }
 # The command-line coding agents (components/coding-agents). Each is its
 # upstream's release binary; docs/coding-agents.md has their licences.
 # renovate: datasource=github-releases depName=openai/codex extractVersion=^rust-v(?<version>.*)$
-variable "CODEX_VERSION" { default = "0.172.0" }
-variable "CODEX_SHA256_AMD64" { default = "a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392" }
-variable "CODEX_SHA256_ARM64" { default = "0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e" }
+variable "CODEX_VERSION" { default = "0.177.4" }
+variable "CODEX_SHA256_AMD64" { default = "ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c" }
+variable "CODEX_SHA256_ARM64" { default = "191243322a421a9d6004051abae7258438566b726ac748d91a10c6aaf01bfeff" }
 # Set to the exact CODEX_VERSION only for a deliberate out-of-range codex-acp
 # pairing; verify with CODEX_ACP_RANGE_EXCEPTION=<version> docker buildx bake acp-adapters-test.
 variable "CODEX_ACP_RANGE_EXCEPTION" { default = "" }
@@ -100,15 +100,15 @@ variable "NODE_VERSION" { default = "24.22.3" }
 # T3 Code (components/t3-code). Its base-path adapter is written against the
 # web client of this release; the component's test says when a bump moves it.
 # renovate: datasource=github-releases depName=pingdotgg/t3code extractVersion=^v(?<version>.*)$
-variable "T3_CODE_VERSION" { default = "0.1.5" }
-variable "T3_CODE_SHA256_AMD64" { default = "21d50dcc9c634221b11b58d6a94350d2c6ee36905737b054b11fa4eba295a98b" }
-variable "T3_CODE_SHA256_ARM64" { default = "389362e2a349ea62b38d9bc708f4fca2381936cccb2d326b5fc5d074b072aef1" }
+variable "T3_CODE_VERSION" { default = "0.1.16" }
+variable "T3_CODE_SHA256_AMD64" { default = "f1ba7ef3a640126cfdffd328e2ddbc3d634aa251189889f10b2242a481d413ca" }
+variable "T3_CODE_SHA256_ARM64" { default = "44663d582c950774ef9fb1507349d96102dd3e71f5b728a88e20acf67b447c04" }
 
 # Google Antigravity ACP server for Gemini models in T3 Code (components/antigravity-acp).
-# Version and checksums match T3 Code's embedded antigravityRelease.ts table.
-variable "ANTIGRAVITY_ACP_VERSION" { default = "1.4.1" }
-variable "ANTIGRAVITY_ACP_SHA256_AMD64" { default = "2e37012ceb2a5c7fc7309b6e6596234fb637ee3c62a5199f65d4cbe777871384" }
-variable "ANTIGRAVITY_ACP_SHA256_ARM64" { default = "609336a1c97545487e3ddd55dbd153dc0f40f4e6534486cc1c5f4c0ebb85c2da" }
+# Google publishes the native CLI under a version and build ID.
+variable "ANTIGRAVITY_ACP_VERSION" { default = "1.5.30-6546581994995712" }
+variable "ANTIGRAVITY_ACP_SHA256_AMD64" { default = "716f4af3c71492cb6b42a71bce39cce7f861c301f6919ba5348c295adb036060" }
+variable "ANTIGRAVITY_ACP_SHA256_ARM64" { default = "7e03cd5ba796e4ee2c961e3085a1fe6561e7bb554e5f27f4c7535171c33ed192" }
 
 # The relay client T3 Connect uses (components/t3-connect): cloudflared's
 # release executable. T3 Code checks the version it is given.
@@ -897,6 +897,11 @@ target "t3-code" {
 
 target "t3-code-test" {
   inherits = ["t3-code"]
+  contexts = {
+    code-server     = "target:code-server"
+    coding-agents   = "target:coding-agents"
+    antigravity-acp = "target:antigravity-acp"
+  }
   target   = "test"
   output   = ["type=cacheonly"]
 }

@@ -1,4 +1,5 @@
 {
+  "defaultRuntimeMode": "auto-accept-edits",
   "providerInstances": {
     "codex": {
       "driver": "codex",
@@ -12,6 +13,12 @@
       "enabled": true,
       "config": {
         "binaryPath": "/opt/coding-agents/bin/opencode"
+      }
+    },
+    "claudeAgent": {
+      "driver": "claudeAgent",
+      "config": {
+        "binaryPath": "/opt/coding-agents/bin/claude"
       }
     }
   }

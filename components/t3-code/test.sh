@@ -33,7 +33,7 @@ for file in sorted(client.rglob("*")):
         if proxy.rewrite_client(body, content_type, path, prefix) != body:
             adapted[path] = True
 names = " ".join(adapted)
-for bundle in ("main", "index", "assets"):
+for bundle in ("main", "preload-helper", "diffRendering"):
     assert re.search(rf"/assets/{bundle}-[\w-]+\.js", names), f"{bundle} bundle was not adapted: {names}"
 shell = proxy.rewrite_client((client / "index.html").read_bytes(), "text/html; charset=utf-8", "/", prefix).decode()
 local = re.findall(r'(?:src|href)="(/(?!/)[^"]*)"', shell)
@@ -42,6 +42,24 @@ assert f"const prefix = \"{prefix}\"" in shell and 'crossorigin="use-credentials
 preview = b"<html><head></head><body>a file the user previews</body></html>"
 assert proxy.rewrite_client(preview, "text/html", "/api/files/x.html", prefix) is preview
 assert proxy.rewrite_client(preview, "text/html", "/x.html", prefix) is preview
+# The iframe exception is restricted to the T3 application shell and the
+# release's exact framing headers. Even a preview that resembles it is private.
+from types import SimpleNamespace
+proxy._prefix = lambda: prefix
+shell_body = (client / "index.html").read_bytes()
+deny = "frame-ancestors 'none'"
+for path, payload, policy, allowed in (
+    ("/", shell_body, deny, True),
+    ("/api/files/x.html", shell_body, deny, False),
+    ("/", preview, deny, False),
+    ("/", shell_body, deny + "; default-src 'self'", False),
+):
+    response = SimpleNamespace(code=200, body=payload, headers={
+        "Content-Type": "text/html", "Content-Security-Policy": policy, "X-Frame-Options": "DENY",
+    })
+    proxy.rewrite_response(response, path)
+    assert response.headers["Content-Security-Policy"] == ("frame-ancestors 'self'" if allowed else policy)
+    assert response.headers["X-Frame-Options"] == ("SAMEORIGIN" if allowed else "DENY")
 print(f"adapter fits the client: {len(adapted)} files adapted")
 PYTHON
 
@@ -265,7 +283,7 @@ t3_port="$(sed -n 's/.*"port":\([0-9]*\).*/\1/p' "${HOME}/.t3/userdata/server-ru
 grep -q '"host":"127.0.0.1"' "${HOME}/.t3/userdata/server-runtime.json"
 [ "$(stat -c %a "${HOME}/.t3")" = 700 ]
 [ "$(stat -c %a "${HOME}/.t3/jupyter-proxy-session.json")" = 600 ]
-grep -q '"enableProviderUpdateChecks": false' "${HOME}/.t3/userdata/settings.json"
+grep -q '"enableProviderUpdateChecks": true' "${HOME}/.t3/userdata/settings.json"
 # The pairing token T3 prints at start is not in the notebook server's log.
 if grep -qE 'Pairing URL|pair#token' "${work}/jupyter.log"; then
     echo "T3's pairing token reached the notebook server's log" >&2

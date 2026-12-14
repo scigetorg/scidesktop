@@ -1,13 +1,5 @@
 # syntax=docker/dockerfile:1
-# Google Antigravity ACP server (agy_acp_server.par + localharness_external)
-# at /opt/antigravity-acp, matching T3 Code's embedded antigravityRelease.ts
-# table so T3 Code supports Google/Gemini models out of the box without
-# downloading ~336 MB into each user's home on first use.
-#
-# T3 Code's AntigravityInstallation.resolve() discovers agy_acp_server.par on
-# PATH, resolves its realpath, and locates the sibling localharness_external.
-
-# Versions and checksums come from docker-bake.hcl.
+# T3 discovers agy on PATH and runs its native ACP server.
 ARG UBUNTU_IMAGE
 
 FROM ${UBUNTU_IMAGE} AS build
@@ -19,29 +11,25 @@ ARG ANTIGRAVITY_ACP_SHA256_ARM64
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
-    apt-get update && apt-get install --no-install-recommends -y curl ca-certificates unzip
-# T3 Code's default settings: the Antigravity provider is on, so Gemini models
-# show in the model picker and only the Google sign-in is left to the user.
+    apt-get update && apt-get install --no-install-recommends -y curl ca-certificates
 COPY rootfs/ /out/
-RUN --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
+RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
+    --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
+    --mount=type=bind,from=components,source=agent-launcher,target=/agent-launcher \
     : "${ANTIGRAVITY_ACP_VERSION:?}" "${ANTIGRAVITY_ACP_SHA256_AMD64:?}" "${ANTIGRAVITY_ACP_SHA256_ARM64:?}" \
-    && case "${TARGETARCH}" in \
-        amd64) agy_arch=x86_64 ;; \
-        arm64) agy_arch=arm64 ;; \
-        *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
-       esac \
+    && arch="$(target-arch node)" \
     && sha256="ANTIGRAVITY_ACP_SHA256_${TARGETARCH^^}" \
-    && fetch "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-${ANTIGRAVITY_ACP_VERSION}-linux-${agy_arch}.zip" \
-        "${!sha256}" /tmp/antigravity-acp.zip \
-    && install -d -m 0755 /out/opt/antigravity-acp /out/usr/local/bin /out/opt/scidesktop/manifest.d \
-    && unzip -q /tmp/antigravity-acp.zip -d /out/opt/antigravity-acp \
-    && rm -f /tmp/antigravity-acp.zip \
-    && test -f /out/opt/antigravity-acp/agy_acp_server.par \
-    && test -f /out/opt/antigravity-acp/localharness_external \
-    && chmod 0755 /out/opt/antigravity-acp/agy_acp_server.par /out/opt/antigravity-acp/localharness_external \
-    && ln -s /opt/antigravity-acp/agy_acp_server.par /out/usr/local/bin/agy_acp_server.par \
-    && printf '{"antigravity-acp": "%s"}\n' "${ANTIGRAVITY_ACP_VERSION}" \
-        > /out/opt/scidesktop/manifest.d/antigravity-acp.json \
+    && fetch "https://storage.googleapis.com/antigravity-public/antigravity-cli/${ANTIGRAVITY_ACP_VERSION}/linux-${arch/arm64/arm}/cli_linux_${arch}.tar.gz" \
+        "${!sha256}" /tmp/agy.tar.gz \
+    && tar -xzf /tmp/agy.tar.gz -C /tmp --no-same-owner antigravity \
+    && install -Dm755 /tmp/antigravity /out/opt/antigravity-acp/libexec/agy \
+    && install -Dm755 /agent-launcher /out/opt/antigravity-acp/bin/agy \
+    && install -d -m 0755 /out/usr/local/bin /out/opt/scidesktop/manifest.d \
+    && ln -s /opt/antigravity-acp/bin/agy /out/usr/local/bin/agy \
+    && version="$(HOME=/tmp/home /out/opt/antigravity-acp/libexec/agy --version)" \
+    && test "$version" = "${ANTIGRAVITY_ACP_VERSION%%-*}" \
+    && sed -i "s/@TARGETARCH@/${TARGETARCH:?}/; s/@IMAGE_VERSION@/$version/" /out/opt/antigravity-acp/bin/agy \
+    && printf '{"antigravity-acp": "%s"}\n' "$version" > /out/opt/scidesktop/manifest.d/antigravity-acp.json \
     && chmod -R a+rX,go-w /out
 
 FROM scratch AS component
@@ -53,3 +41,5 @@ USER ${NB_UID}
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,source=test.py,target=/tmp/test.py \
     /opt/conda/bin/python /tmp/test.py
+RUN --network=none --mount=type=bind,from=tests,source=agent-update-check.sh,target=/agent-update-check.sh \
+    bash /agent-update-check.sh agy

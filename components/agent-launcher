@@ -1,0 +1,115 @@
+#!/bin/bash
+# Invoked by name from the terminal, T3, and the ACP adapters. Never write
+# status text to the provider's protocol streams during normal startup.
+set -euo pipefail
+agent=$(basename "$0")
+case "$agent" in
+    codex|claude) bundled="/opt/coding-agents/libexec/$agent" ;;
+    agy)
+        # Both the terminal and T3 enter here, even when T3 clears this
+        # variable. Only the explicit, verified update below may replace agy.
+        export AGY_CLI_DISABLE_AUTO_UPDATE=1
+        bundled=/opt/antigravity-acp/libexec/agy
+        ;;
+    *) exit 2 ;;
+esac
+if [[ -z ${HOME:-} || $EUID == 0 ]]; then
+    exec "$bundled" "$@"
+fi
+directory="$HOME/.local/share/scidesktop/agents"
+candidate="$directory/$agent"
+stable='^[0-9]+\.[0-9]+\.[0-9]+$'
+
+version() {
+    local output
+    output=$(timeout -k 1 5 "$1" --version </dev/null 2>/dev/null) || return 1
+    case "$agent:$output" in
+        "codex:codex-cli "*) output=${output#codex-cli } ;;
+        claude:*" (Claude Code)") output=${output% (Claude Code)} ;;
+        agy:*) ;;
+        *) return 1 ;;
+    esac
+    [[ $output =~ $stable ]] || return 1
+    printf '%s\n' "$output"
+}
+
+# The build already verified the bundled version. Only probe the mutable copy.
+current=@IMAGE_VERSION@
+selected=$bundled
+if [[ -f $candidate && -x $candidate && ! $candidate -ef $0 ]] &&
+    local_version=$(version "$candidate") &&
+    dpkg --compare-versions "$local_version" gt "$current"; then
+    selected=$candidate
+    current=$local_version
+fi
+if [[ ${1:-} != update ]]; then
+    exec "$selected" "$@"
+fi
+if [[ $# != 1 ]]; then
+    echo "Usage: $agent update" >&2
+    exit 2
+fi
+
+# The native image binaries are read-only. Stage and verify a complete release
+# on the same filesystem as its destination, without npm or installer scripts.
+trap 'echo "Could not verify or install the $agent update. The previous version is unchanged." >&2' ERR
+umask 077
+mkdir -p "$directory"
+stage=$(mktemp -d "$directory/.update-$agent.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+download() {
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "$2" "$1"
+}
+arch=@TARGETARCH@
+case "$arch" in
+    amd64) node=x64; machine=x86_64 ;;
+    arm64) node=arm64; machine=aarch64 ;;
+    *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+esac
+metadata="$stage/release.json"
+payload="$stage/payload"
+checksum=sha256sum
+case "$agent" in
+    codex)
+        download https://api.github.com/repos/openai/codex/releases/latest "$metadata"
+        release=$(jq -er '.tag_name | capture("^rust-v(?<version>[0-9.]+)$").version' "$metadata")
+        member="codex-$machine-unknown-linux-musl"
+        digest=$(jq -er --arg asset "$member.tar.gz" '.assets[] | select(.name == $asset) |
+            .digest | capture("^sha256:(?<hash>[a-f0-9]{64})$").hash' "$metadata")
+        url="https://github.com/openai/codex/releases/download/rust-v$release/$member.tar.gz"
+        ;;
+    claude)
+        base=https://downloads.claude.ai/claude-code-releases
+        download "$base/latest" "$stage/latest"
+        release=$(cat "$stage/latest")
+        [[ $release =~ $stable ]]
+        download "$base/$release/manifest.json" "$metadata"
+        digest=$(jq -er --arg platform "linux-$node" '.platforms[$platform].checksum |
+            select(test("^[a-f0-9]{64}$"))' "$metadata")
+        url="$base/$release/linux-$node/claude"
+        ;;
+    agy)
+        download "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_$arch.json" "$metadata"
+        release=$(jq -er '.version' "$metadata")
+        url=$(jq -er '.url | select(startswith("https://storage.googleapis.com/antigravity-public/antigravity-cli/"))' "$metadata")
+        digest=$(jq -er '.sha512 | select(test("^[a-f0-9]{128}$"))' "$metadata")
+        checksum=sha512sum
+        member=antigravity
+        ;;
+esac
+[[ $release =~ $stable ]]
+if dpkg --compare-versions "$release" le "$current"; then
+    echo "$agent $current is up to date."
+    exit 0
+fi
+download "$url" "$payload"
+printf '%s  %s\n' "$digest" "$payload" | "$checksum" --check --status
+if [[ $agent == claude ]]; then
+    mv "$payload" "$stage/$agent"
+else
+    tar -xOzf "$payload" "$member" > "$stage/$agent"
+fi
+chmod 700 "$stage/$agent"
+[[ $(version "$stage/$agent") == "$release" ]]
+mv -fT "$stage/$agent" "$candidate"
+echo "Installed $agent $release for this user. Start a new chat to use it."

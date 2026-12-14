@@ -1,0 +1,76 @@
+#!/bin/bash
+# Exercise the installed launcher without downloading anything. Only curl is
+# replaced; the release parsing, integrity checks, unpacking and exec are real.
+set -euo pipefail
+agent=$1
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export HOME="$work/home" PATH="$work:$PATH"
+mkdir -p "$HOME"
+cd "$work"
+original=$("$agent" --version)
+cat > curl <<'SH'
+#!/bin/bash
+set -eu
+while [[ $1 != -o ]]; do shift; done
+case "$3" in
+    */codex/releases/latest) cp codex.json "$2" ;;
+    */claude-code-releases/latest) echo 99.0.0 > "$2" ;;
+    */manifest.json) cp claude.json "$2" ;;
+    */manifests/linux_*.json) cp agy.json "$2" ;;
+    https://*/codex-*.tar.gz|https://*/cli.tar.gz|https://*/claude) cp payload "$2" ;;
+    *) exit 1 ;;
+esac
+SH
+chmod +x curl
+case "$agent" in
+    codex) version="codex-cli 99.0.0" ;;
+    claude) version="99.0.0 (Claude Code)" ;;
+    agy) version="99.0.0" ;;
+esac
+cat > new <<SH
+#!/bin/bash
+if [[ $agent == agy && \$AGY_CLI_DISABLE_AUTO_UPDATE != 1 ]]; then exit 1; fi
+if [[ \$1 == --version ]]; then echo '$version'; else echo "new \$*"; cat; fi
+SH
+case "$agent" in
+    codex)
+        for machine in aarch64 x86_64; do cp new "codex-$machine-unknown-linux-musl"; done
+        tar -czf payload codex-*-unknown-linux-musl
+        hash=$(sha256sum payload | cut -d' ' -f1)
+        printf '{"tag_name":"rust-v99.0.0","assets":[{"name":"codex-x86_64-unknown-linux-musl.tar.gz","digest":"sha256:%s"},{"name":"codex-aarch64-unknown-linux-musl.tar.gz","digest":"sha256:%s"}]}' "$hash" "$hash" > codex.json
+        ;;
+    claude)
+        cp new payload
+        hash=$(sha256sum payload | cut -d' ' -f1)
+        printf '{"platforms":{"linux-x64":{"checksum":"%s"},"linux-arm64":{"checksum":"%s"}}}' "$hash" "$hash" > claude.json
+        ;;
+    agy)
+        cp new antigravity
+        tar -czf payload antigravity
+        hash=$(sha512sum payload | cut -d' ' -f1)
+        printf '{"version":"99.0.0","url":"https://storage.googleapis.com/antigravity-public/antigravity-cli/test/cli.tar.gz","sha512":"%s"}' "$hash" > agy.json
+        ;;
+esac
+cp payload good
+echo corrupt > payload
+if "$agent" update; then echo "accepted a corrupt download" >&2; exit 1; fi
+[ "$("$agent" --version)" = "$original" ]
+mv good payload
+"$agent" update
+[ "$("$agent" --version)" = "$version" ]
+[ "$(echo hello | "$agent" serve --test)" = $'new serve --test\nhello' ]
+# A second update must succeed without trying to fetch the archive again.
+mv payload unavailable
+[ "$("$agent" update)" = "$agent 99.0.0 is up to date." ]
+if "$agent" update --force </dev/null 2>usage; then echo "forwarded update flags" >&2; exit 1; fi
+grep -Fxq "Usage: $agent update" usage
+candidate="$HOME/.local/share/scidesktop/agents/$agent"
+for change in 0.0.1 99.0.0-beta broken; do
+    sed "s/99.0.0/$change/" new > "$candidate"
+    [ "$("$agent" --version)" = "$original" ]
+done
+if [[ $agent != agy ]]; then
+    printf '#!/bin/bash\necho 99.0.0\n' > "$candidate"
+    [ "$("$agent" --version)" = "$original" ]
+fi

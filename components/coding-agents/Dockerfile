@@ -14,7 +14,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
     apt-get update && apt-get install --no-install-recommends -y curl ca-certificates
-RUN install -d -m 0755 /opt/coding-agents/bin /opt/coding-agents/licenses /out/versions
+RUN install -d -m 0755 /opt/coding-agents/bin /opt/coding-agents/libexec /opt/coding-agents/licenses /out/versions
 
 # One agent per stage, so updating one downloads only that one.
 FROM build AS codex
@@ -29,8 +29,8 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && fetch "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/${release}.tar.gz" \
         "${!sha256}" /tmp/codex.tar.gz \
     && tar -xzf /tmp/codex.tar.gz -C /tmp --no-same-owner "${release}" \
-    && install -m 0755 "/tmp/${release}" /opt/coding-agents/bin/codex \
-    && test "$(/opt/coding-agents/bin/codex --version)" = "codex-cli ${CODEX_VERSION}" \
+    && install -m 0755 "/tmp/${release}" /opt/coding-agents/libexec/codex \
+    && test "$(/opt/coding-agents/libexec/codex --version)" = "codex-cli ${CODEX_VERSION}" \
     && for file in LICENSE NOTICE; do \
         curl -fsSL --retry 5 -o "/opt/coding-agents/licenses/codex-${file}" \
             "https://raw.githubusercontent.com/openai/codex/rust-v${CODEX_VERSION}/${file}"; \
@@ -48,8 +48,8 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && sha256="CLAUDE_CODE_SHA256_${TARGETARCH^^}" \
     && fetch "https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/linux-$(target-arch node)/claude" \
         "${!sha256}" /tmp/claude \
-    && install -m 0755 /tmp/claude /opt/coding-agents/bin/claude \
-    && HOME=/tmp/home /opt/coding-agents/bin/claude --version | grep -qxF "${CLAUDE_CODE_VERSION} (Claude Code)" \
+    && install -m 0755 /tmp/claude /opt/coding-agents/libexec/claude \
+    && HOME=/tmp/home /opt/coding-agents/libexec/claude --version | grep -qxF "${CLAUDE_CODE_VERSION} (Claude Code)" \
     # Not open source: the notice says whose terms apply (docs/coding-agents.md).
     && curl -fsSL --retry 5 -o /opt/coding-agents/licenses/claude-code-LICENSE.md \
         "https://raw.githubusercontent.com/anthropics/claude-code/v${CLAUDE_CODE_VERSION}/LICENSE.md" \
@@ -79,12 +79,19 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
 # paths, readable and without group or other write permission whatever the
 # checkout's umask.
 FROM ${UBUNTU_IMAGE} AS rootfs
+ARG TARGETARCH
 COPY rootfs/ /rootfs/
-RUN chmod -R a+rX,go-w /rootfs
+RUN --mount=type=bind,from=components,source=agent-launcher,target=/agent-launcher \
+    install -Dm755 /agent-launcher /rootfs/opt/coding-agents/bin/codex \
+    && install -Dm755 /agent-launcher /rootfs/opt/coding-agents/bin/claude \
+    && sed -i "s/@TARGETARCH@/${TARGETARCH:?}/" /rootfs/opt/coding-agents/bin/codex /rootfs/opt/coding-agents/bin/claude \
+    && chmod -R a+rX,go-w /rootfs
 RUN --mount=type=bind,from=codex,source=/out/versions,target=/versions/codex \
     --mount=type=bind,from=claude-code,source=/out/versions,target=/versions/claude-code \
     --mount=type=bind,from=opencode,source=/out/versions,target=/versions/opencode \
-    install -d -m 0755 /rootfs/opt/scidesktop/manifest.d \
+    sed -i "s/@IMAGE_VERSION@/$(cat /versions/codex/codex)/" /rootfs/opt/coding-agents/bin/codex \
+    && sed -i "s/@IMAGE_VERSION@/$(cat /versions/claude-code/claude-code)/" /rootfs/opt/coding-agents/bin/claude \
+    && install -d -m 0755 /rootfs/opt/scidesktop/manifest.d \
     && printf '{"codex": "%s", "claude-code": "%s", "opencode": "%s"}\n' \
         "$(cat /versions/codex/codex)" "$(cat /versions/claude-code/claude-code)" \
         "$(cat /versions/opencode/opencode)" > /rootfs/opt/scidesktop/manifest.d/coding-agents.json
@@ -99,3 +106,5 @@ FROM os AS test
 COPY --from=component / /
 USER ${NB_UID}
 RUN --mount=type=bind,source=test.sh,target=/tmp/test.sh bash /tmp/test.sh
+RUN --network=none --mount=type=bind,from=tests,source=agent-update-check.sh,target=/agent-update-check.sh \
+    bash /agent-update-check.sh codex && bash /agent-update-check.sh claude
