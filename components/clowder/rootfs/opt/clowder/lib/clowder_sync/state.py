@@ -143,6 +143,10 @@ class LocalTransferState:
     def get(self, rel_path: str) -> FileStateRecord | None:
         return self.files.get(rel_path)
 
+    def remove(self, rel_path: str) -> None:
+        if self.files.pop(rel_path, None) is not None:
+            self._dirty_count += 1
+
     def maybe_checkpoint(self) -> None:
         """Persist receipts periodically without quadratic per-file JSON rewrites."""
         if self._dirty_count <= 0:

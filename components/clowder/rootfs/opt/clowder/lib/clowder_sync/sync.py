@@ -417,8 +417,9 @@ def pull_dataset(
                         version=rf.version_num,
                     )
                     # Record verified download receipt immediately (with extracted_to=None)
-                    # so a subsequent extraction failure can be retried cleanly on the next
-                    # run without redownloading or falsely skipping the archive.
+                    # and flush to disk before starting Zarr extraction so even an abrupt
+                    # SIGTERM/SIGKILL during extraction still leaves a durable receipt and
+                    # the next default pull retries extraction instead of skipping.
                     st = dest_path.stat()
                     with state_lock:
                         state.record(
@@ -430,7 +431,10 @@ def pull_dataset(
                             version_num=rf.version_num,
                             extracted_to=None,
                         )
-                        state.maybe_checkpoint()
+                        if extract_rel is not None:
+                            state.flush()
+                        else:
+                            state.maybe_checkpoint()
                 else:
                     written = dest_path.stat().st_size
                     digest = sha256_file(dest_path)
@@ -453,7 +457,7 @@ def pull_dataset(
                             version_num=rf.version_num,
                             extracted_to=extract_rel,
                         )
-                        state.maybe_checkpoint()
+                        state.flush()
 
                 return TransferItemResult(
                     rel_path=target_rel,
@@ -573,6 +577,18 @@ def _collect_local_plan(
             rel_sub = (rel_dir / fname).as_posix() if str(rel_dir) != "." else fname
             full_rel = posixpath.join(prefix, rel_sub) if prefix else rel_sub
             entries.append((fpath, sanitize_rel_path(full_rel), False))
+
+    seen_remote: dict[str, Path] = {}
+    for src_item, rel_item, _ in entries:
+        prev = seen_remote.get(rel_item)
+        if prev is not None:
+            raise ConfigError(
+                f"Conflicting local inputs map to the same remote path {rel_item!r}: "
+                f"{prev.name!r} and {src_item.name!r}. "
+                "Remove one of them (for example an extracted .zarr alongside its .zarr.zip) "
+                "or push a specific file/directory instead."
+            )
+        seen_remote[rel_item] = src_item
 
     return entries, warnings
 
@@ -855,6 +871,11 @@ def push_dataset(
                 upload_path: Path, rel_path: str, mode: str, existing_rf: RemoteFile | None
             ) -> TransferItemResult:
                 try:
+                    # Snapshot stat + digest BEFORE upload and re-verify AFTER upload so a
+                    # source mutated mid-flight is never certified as "unchanged" in state.
+                    pre_st = upload_path.stat()
+                    pre_digest = sha256_file(upload_path)
+
                     if mode == "version":
                         assert existing_rf is not None
                         uploaded = client.update_file_version(
@@ -875,29 +896,57 @@ def push_dataset(
                         )
                         action = "pushed"
 
-                    st = upload_path.stat()
-                    digest = sha256_file(upload_path)
-                    with state_lock:
-                        state.record(
+                    source_stable = False
+                    try:
+                        post_st = upload_path.stat()
+                        if (
+                            post_st.st_size == pre_st.st_size
+                            and post_st.st_mtime_ns == pre_st.st_mtime_ns
+                            and post_st.st_ino == pre_st.st_ino
+                        ):
+                            source_stable = sha256_file(upload_path) == pre_digest
+                    except OSError:
+                        source_stable = False
+
+                    if source_stable:
+                        with state_lock:
+                            state.record(
+                                rel_path=rel_path,
+                                file_id=uploaded.id,
+                                size=pre_st.st_size,
+                                mtime_ns=pre_st.st_mtime_ns,
+                                sha256=pre_digest,
+                                version_num=uploaded.version_num,
+                            )
+                            try:
+                                state.maybe_checkpoint()
+                            except OSError as exc:
+                                summary.warnings.append(
+                                    f"Could not save transfer receipt ({state.path}): {exc}"
+                                )
+                        return TransferItemResult(
                             rel_path=rel_path,
+                            action=action,
                             file_id=uploaded.id,
-                            size=st.st_size,
-                            mtime_ns=st.st_mtime_ns,
-                            sha256=digest,
+                            size=pre_st.st_size,
+                            sha256=pre_digest,
                             version_num=uploaded.version_num,
                         )
-                        try:
-                            state.maybe_checkpoint()
-                        except OSError as exc:
-                            summary.warnings.append(f"Could not save transfer receipt ({state.path}): {exc}")
 
+                    with state_lock:
+                        state.remove(rel_path)
+                        summary.warnings.append(
+                            f"Local source {rel_path!r} changed during upload; omitted transfer "
+                            "receipt so the next push will re-verify and upload the latest bytes."
+                        )
                     return TransferItemResult(
                         rel_path=rel_path,
                         action=action,
                         file_id=uploaded.id,
-                        size=st.st_size,
-                        sha256=digest,
+                        size=uploaded.size if uploaded.size is not None else pre_st.st_size,
+                        sha256=None,
                         version_num=uploaded.version_num,
+                        reason="source changed during upload (receipt omitted)",
                     )
                 except Exception as exc:
                     return TransferItemResult(

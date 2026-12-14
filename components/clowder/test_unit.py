@@ -30,6 +30,7 @@ for _lib in _CANDIDATE_LIBS:
         break
 
 import clowder_cli  # noqa: E402
+import clowder_sync.sync as sync_mod  # noqa: E402
 from clowder_sync.client import create_client  # noqa: E402
 from clowder_sync.config import (  # noqa: E402
     add_or_update_profile,
@@ -1166,6 +1167,100 @@ class ClowderSyncTests(unittest.TestCase):
             ok_res = pull_dataset(client, res_ds, ok_dest, state_file=self.root / "outside-state.json")
             self.assertTrue(ok_res.ok)
             self.assertEqual((ok_dest / ".clowder-state.json").read_bytes(), b"user")
+        finally:
+            client.transport.close()
+
+    def test_final_review_regressions_zarr_dups_midupload_mutation_and_preextract_flush(self) -> None:
+        prof = Profile(name="v2", url=self.v2_url, api_version="2", api_key=self.state.v2_key)
+        client = create_client(prof)
+        try:
+            # 1. Duplicate planned remote paths (e.g. extracted .ome.zarr + .ome.zarr.zip
+            #    side-by-side) must be rejected BEFORE dataset creation or upload.
+            rt_dir = self.root / "zarr_roundtrip"
+            (rt_dir / "sample.ome.zarr").mkdir(parents=True)
+            (rt_dir / "sample.ome.zarr" / "zarr.json").write_text('{"zarr_format": 3}\n', encoding="utf-8")
+            with zipfile.ZipFile(rt_dir / "sample.ome.zarr.zip", "w") as zf:
+                zf.writestr("zarr.json", '{"zarr_format": 3}\n')
+            ds_count_before = len(self.state.v2_datasets)
+            for dry in (True, False):
+                with self.assertRaises(ConfigError):
+                    push_dataset(
+                        client,
+                        rt_dir,
+                        create_dataset_name="ShouldNotBeCreated",
+                        archive_zarr=True,
+                        dry_run=dry,
+                    )
+            self.assertEqual(len(self.state.v2_datasets), ds_count_before)
+
+            # 2. Source mutated during upload must NOT be certified as "unchanged" in state,
+            #    so a subsequent --on-conflict version push uploads the latest bytes.
+            mut_dir = self.root / "mut_src"
+            mut_dir.mkdir()
+            mut_file = mut_dir / "series.txt"
+            mut_file.write_bytes(b"version-1-bytes")
+            orig_upload = client.upload_file
+
+            def mutating_upload(dataset_id: str, local_path: Path, **kwargs: Any):
+                res = orig_upload(dataset_id, local_path, **kwargs)
+                # Mutate the source file right after upload reads it (same size or different)
+                mut_file.write_bytes(b"version-2-bytes")
+                return res
+
+            client.upload_file = mutating_upload  # type: ignore[method-assign]
+            try:
+                p1 = push_dataset(client, mut_dir, create_dataset_name="Mutated Upload")
+            finally:
+                client.upload_file = orig_upload  # type: ignore[method-assign]
+            self.assertTrue(p1.ok, p1.to_dict())
+            self.assertTrue(any("changed during upload" in w for w in p1.warnings), p1.warnings)
+            self.assertIsNone(p1.items[0].sha256)
+
+            # Next version push MUST update instead of skipping as unchanged!
+            p2 = push_dataset(client, mut_dir, dataset_id=p1.dataset_id, on_conflict="version")
+            self.assertTrue(p2.ok, p2.to_dict())
+            self.assertEqual(p2.counts(), {"updated": 1}, p2.to_dict())
+            fid = p2.items[0].file_id
+            assert fid is not None
+            self.assertEqual(self.state.v2_blobs[fid], b"version-2-bytes")
+
+            # 3. Pre-extraction receipt flush: even if SIGTERM kills the process inside
+            #    safe_extract_zip (bypassing finally: state.flush()), .clowder-state.json
+            #    MUST already exist on disk with extracted_to=None BEFORE extraction starts.
+            z_buf = io.BytesIO()
+            with zipfile.ZipFile(z_buf, "w") as zf:
+                zf.writestr("zarr.json", '{"zarr_format": 3}\n')
+            zb = z_buf.getvalue()
+            fl_ds = "v2flushz"
+            self.state.v2_datasets[fl_ds] = {"id": fl_ds, "name": "PreExtractFlush"}
+            self.state.v2_folders[fl_ds] = []
+            self.state.v2_files[fl_ds] = [
+                {"id": "zf1", "name": "fast.zarr.zip", "bytes": len(zb), "version_num": 1, "dataset_id": fl_ds}
+            ]
+            self.state.v2_blobs["zf1"] = zb
+            fl_dest = self.root / "pre_extract_flush"
+            seen_on_disk: list[dict[str, Any]] = []
+            orig_extract = sync_mod.safe_extract_zip
+
+            def spy_extract(archive_path: Path, target_dir: Path, **kwargs: Any):
+                state_path = fl_dest / ".clowder-state.json"
+                self.assertTrue(state_path.is_file(), "state receipt must be flushed before extraction")
+                seen_on_disk.append(json.loads(state_path.read_text(encoding="utf-8")))
+                return orig_extract(archive_path, target_dir, **kwargs)
+
+            sync_mod.safe_extract_zip = spy_extract  # type: ignore[assignment]
+            try:
+                res = pull_dataset(client, fl_ds, fl_dest, extract_zarr=True)
+            finally:
+                sync_mod.safe_extract_zip = orig_extract  # type: ignore[assignment]
+            self.assertTrue(res.ok, res.to_dict())
+            self.assertEqual(len(seen_on_disk), 1)
+            entry_before = seen_on_disk[0]["files"]["fast.zarr.zip"]
+            self.assertEqual(entry_before["file_id"], "zf1")
+            self.assertIsNone(entry_before["extracted_to"])
+            # After extraction completes, extracted_to is flushed as "fast.zarr".
+            after_disk = json.loads((fl_dest / ".clowder-state.json").read_text(encoding="utf-8"))
+            self.assertEqual(after_disk["files"]["fast.zarr.zip"]["extracted_to"], "fast.zarr")
         finally:
             client.transport.close()
 

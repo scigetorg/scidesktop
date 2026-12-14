@@ -400,6 +400,18 @@ class ClowderPanelContent extends Widget {
     this._updateConnectionButtons();
   }
 
+  _profileSignature(profileKey, profilesData) {
+    if (!profileKey || !profilesData) {
+      return "";
+    }
+    if (profileKey === "__env__") {
+      const env = profilesData.env_server || {};
+      return env.configured ? `env|${env.url || ""}|${env.api_version || ""}` : "";
+    }
+    const prof = (profilesData.profiles || []).find((p) => p.name === profileKey);
+    return prof ? `prof|${prof.name}|${prof.url || ""}|${prof.api_version || ""}` : "";
+  }
+
   async refreshProfiles() {
     try {
       const data = await apiRequest("profiles", "GET");
@@ -407,6 +419,7 @@ class ClowderPanelContent extends Widget {
         return;
       }
       const prevProfile = this._selectedProfile;
+      const prevSig = this._profileSignature(prevProfile, this._profilesData);
       this._profilesData = data;
       const names = (data.profiles || []).map((p) => p.name);
       const envConfigured = Boolean(data.env_server && data.env_server.configured);
@@ -426,7 +439,8 @@ class ClowderPanelContent extends Widget {
           nextProfile = "__env__";
         }
       }
-      if (nextProfile !== prevProfile) {
+      const nextSig = this._profileSignature(nextProfile, data);
+      if (nextProfile !== prevProfile || (prevSig && nextSig !== prevSig)) {
         this._onProfileChanged(nextProfile);
       } else {
         this._syncVersionConstraints();
