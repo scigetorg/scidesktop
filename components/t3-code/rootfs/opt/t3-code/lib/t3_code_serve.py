@@ -26,6 +26,19 @@ SETTINGS_DEFAULTS = Path("/etc/scidesktop/t3-code/settings.d")
 ENVIRONMENT_DEFAULTS = Path("/etc/scidesktop/t3-code/environment.d")
 # The proxy's session outlives any notebook server; each start replaces it.
 SESSION_TTL = "3650d"
+# Bundled provider binary paths written by earlier Neurodesktop or scidesktop
+# images that no longer exist in current images. When absent on disk, they are
+# updated in place to the current seed's path (or cleared when the seed relies
+# on PATH discovery), preserving all other user configuration.
+RETIRED_PROVIDER_PATHS = {
+    "codex": ("/opt/neurodesktop/t3-provider-bin/codex",),
+    "claudeAgent": ("/opt/neurodesktop/t3-provider-bin/claude",),
+    "opencode": ("/opt/neurodesktop/t3-provider-bin/opencode",),
+    "antigravity": (
+        "/opt/antigravity-acp/agy_acp_server.par",
+        "/usr/local/bin/agy_acp_server.par",
+    ),
+}
 
 
 def log(message):
@@ -113,6 +126,66 @@ def _prepare_provider_instance(instance_id, seed, instances, providers):
     return copy.deepcopy(seed)
 
 
+def _migrate_retired_binary_path(config, driver, seed_config):
+    """Rewrite a retired image binaryPath to the current seed's path if absent on disk."""
+    if not isinstance(config, dict):
+        return False
+    current_path = config.get("binaryPath")
+    retired = RETIRED_PROVIDER_PATHS.get(driver, ())
+    if not isinstance(current_path, str) or current_path not in retired:
+        return False
+    if os.path.exists(current_path):
+        return False
+    replacement = seed_config.get("binaryPath") if isinstance(seed_config, dict) else None
+    if isinstance(replacement, str):
+        if current_path == replacement:
+            return False
+        config["binaryPath"] = replacement
+        return True
+    del config["binaryPath"]
+    return True
+
+
+def _migrate_retired_provider_paths(instances, providers, seeds):
+    """Update retired image binary paths in place without disturbing other settings."""
+    changed = False
+    seeds_by_driver = {}
+    for instance_id, seed in seeds.items():
+        if isinstance(seed, dict) and isinstance(seed.get("driver"), str):
+            seeds_by_driver.setdefault(seed["driver"], (instance_id, seed))
+    for instance in instances.values():
+        driver = instance.get("driver")
+        if (
+            isinstance(driver, str)
+            and driver in seeds_by_driver
+            and _migrate_retired_binary_path(
+                instance.get("config"), driver, seeds_by_driver[driver][1].get("config")
+            )
+        ):
+            changed = True
+    preserved_disabled = {}
+    for driver, (instance_id, seed) in seeds_by_driver.items():
+        if driver in providers and _migrate_retired_binary_path(
+            providers[driver], driver, seed.get("config")
+        ):
+            changed = True
+            # Removing a retired binaryPath from a disabled legacy entry leaves
+            # {"enabled": False}, which seeding treats as inert default-off
+            # bookkeeping. Record the disabled instance so the user's choice
+            # survives this and later startups.
+            if (
+                providers[driver] == {"enabled": False}
+                and instance_id not in instances
+                and not any(inst.get("driver") == driver for inst in instances.values())
+            ):
+                preserved_disabled[instance_id] = {
+                    "driver": driver,
+                    "enabled": False,
+                    "config": {},
+                }
+    return changed, preserved_disabled
+
+
 def apply_provider_instance_defaults(settings, seeds):
     """Seed `providerInstances` entries without overwriting user configuration."""
     if not isinstance(seeds, dict):
@@ -125,15 +198,19 @@ def apply_provider_instance_defaults(settings, seeds):
         and all(isinstance(instance, dict) for instance in instances.values())
     ):
         return False
-    seeded = {}
+    migrated, preserved_disabled = _migrate_retired_provider_paths(
+        instances, providers, seeds
+    )
+    if preserved_disabled:
+        instances = {**instances, **preserved_disabled}
+    seeded = dict(preserved_disabled)
     for instance_id, seed in seeds.items():
         prepared = _prepare_provider_instance(instance_id, seed, instances, providers)
         if prepared is not None:
             seeded[instance_id] = prepared
-    if not seeded:
-        return False
-    settings["providerInstances"] = {**instances, **seeded}
-    return True
+    if seeded:
+        settings["providerInstances"] = {**instances, **seeded}
+    return bool(seeded) or migrated
 
 
 def apply_settings_defaults(base, defaults_dir=SETTINGS_DEFAULTS):
