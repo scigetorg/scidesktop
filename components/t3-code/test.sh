@@ -236,6 +236,181 @@ assert json.loads((malformed / "userdata/settings.json").read_text()) == {
     "providerInstances": [],
     "enableProviderUpdateChecks": False,
 }
+
+# 6. Retired Neurodesktop and old Antigravity image paths migrate in place while
+#    preserving user flags, extra fields, custom paths, and existing files.
+retired_defaults = work / "retired-defaults"
+retired_defaults.mkdir()
+(retired_defaults / "20-agents.json").write_text(json.dumps({
+    "providerInstances": {
+        "codex": {
+            "driver": "codex",
+            "config": {"binaryPath": "/opt/coding-agents/bin/codex", "setupMode": "existing"},
+        },
+        "opencode": {
+            "driver": "opencode",
+            "enabled": True,
+            "config": {"binaryPath": "/opt/coding-agents/bin/opencode"},
+        },
+        "claudeAgent": {
+            "driver": "claudeAgent",
+            "config": {"binaryPath": "/opt/coding-agents/bin/claude"},
+        },
+    }
+}))
+(retired_defaults / "30-antigravity.json").write_text(json.dumps({
+    "providerInstances": {
+        "antigravity": {"driver": "antigravity", "enabled": True, "config": {}},
+    }
+}))
+
+neuro = work / "neurodesktop-home"
+(neuro / "userdata").mkdir(parents=True)
+neuro_file = neuro / "userdata/settings.json"
+neuro_file.write_text(json.dumps({
+    "providerInstances": {
+        "codex": {
+            "driver": "codex",
+            "config": {"binaryPath": "/opt/neurodesktop/t3-provider-bin/codex"},
+        },
+        "work": {
+            "driver": "codex",
+            "config": {
+                "binaryPath": "/opt/neurodesktop/t3-provider-bin/codex",
+                "homePath": "/custom/home",
+            },
+        },
+        "claudeAgent": {
+            "driver": "claudeAgent",
+            "config": {"binaryPath": "/opt/neurodesktop/t3-provider-bin/claude"},
+        },
+        "customClaude": {
+            "driver": "claudeAgent",
+            "config": {"binaryPath": "/custom/claude"},
+        },
+        "opencode": {
+            "driver": "opencode",
+            "enabled": False,
+            "config": {"binaryPath": "/opt/neurodesktop/t3-provider-bin/opencode"},
+        },
+        "antigravity": {
+            "driver": "antigravity",
+            "enabled": True,
+            "config": {"binaryPath": "/opt/antigravity-acp/agy_acp_server.par"},
+        },
+    }
+}))
+serve.apply_settings_defaults(neuro, retired_defaults)
+neuro_instances = json.loads(neuro_file.read_text())["providerInstances"]
+assert neuro_instances == {
+    "codex": {
+        "driver": "codex",
+        "config": {"binaryPath": "/opt/coding-agents/bin/codex", "setupMode": "existing"},
+    },
+    "work": {
+        "driver": "codex",
+        "config": {"binaryPath": "/opt/coding-agents/bin/codex", "homePath": "/custom/home"},
+    },
+    "claudeAgent": {
+        "driver": "claudeAgent",
+        "config": {"binaryPath": "/opt/coding-agents/bin/claude"},
+    },
+    "customClaude": {
+        "driver": "claudeAgent",
+        "config": {"binaryPath": "/custom/claude"},
+    },
+    "opencode": {
+        "driver": "opencode",
+        "enabled": False,
+        "config": {"binaryPath": "/opt/coding-agents/bin/opencode"},
+    },
+    "antigravity": {
+        "driver": "antigravity",
+        "enabled": True,
+        "config": {},
+    },
+}, neuro_instances
+neuro_mtime = neuro_file.stat().st_mtime_ns
+serve.apply_settings_defaults(neuro, retired_defaults)
+assert neuro_file.stat().st_mtime_ns == neuro_mtime
+
+neuro_legacy = work / "neurodesktop-legacy-providers"
+(neuro_legacy / "userdata").mkdir(parents=True)
+neuro_legacy_file = neuro_legacy / "userdata/settings.json"
+neuro_legacy_file.write_text(json.dumps({
+    "providers": {
+        "codex": {"binaryPath": "/opt/neurodesktop/t3-provider-bin/codex"},
+        "claudeAgent": {
+            "binaryPath": "/opt/neurodesktop/t3-provider-bin/claude",
+            "enabled": False,
+        },
+        "opencode": {"enabled": False},
+        "antigravity": {
+            "binaryPath": "/opt/antigravity-acp/agy_acp_server.par",
+            "enabled": False,
+        },
+    }
+}))
+serve.apply_settings_defaults(neuro_legacy, retired_defaults)
+neuro_legacy_data = json.loads(neuro_legacy_file.read_text())
+assert neuro_legacy_data["providers"]["claudeAgent"] == {
+    "binaryPath": "/opt/coding-agents/bin/claude",
+    "enabled": False,
+}, neuro_legacy_data
+assert neuro_legacy_data["providers"]["antigravity"] == {"enabled": False}, neuro_legacy_data
+assert neuro_legacy_data["providerInstances"]["codex"] == {
+    "driver": "codex",
+    "config": {"binaryPath": "/opt/coding-agents/bin/codex", "setupMode": "existing"},
+}, neuro_legacy_data
+assert neuro_legacy_data["providerInstances"]["antigravity"] == {
+    "driver": "antigravity",
+    "enabled": False,
+    "config": {},
+}, neuro_legacy_data
+assert "claudeAgent" not in neuro_legacy_data["providerInstances"], neuro_legacy_data
+assert "opencode" in neuro_legacy_data["providerInstances"], neuro_legacy_data
+neuro_legacy_mtime = neuro_legacy_file.stat().st_mtime_ns
+serve.apply_settings_defaults(neuro_legacy, retired_defaults)
+assert neuro_legacy_file.stat().st_mtime_ns == neuro_legacy_mtime
+assert json.loads(neuro_legacy_file.read_text())["providerInstances"]["antigravity"] == {
+    "driver": "antigravity",
+    "enabled": False,
+    "config": {},
+}
+
+bad_driver = work / "bad-driver"
+(bad_driver / "userdata").mkdir(parents=True)
+(bad_driver / "userdata/settings.json").write_text(json.dumps({
+    "providerInstances": {
+        "bad_list": {"driver": ["codex"], "config": {"binaryPath": "/opt/neurodesktop/t3-provider-bin/codex"}},
+        "bad_obj": {"driver": {"name": "codex"}, "config": {"binaryPath": "/opt/neurodesktop/t3-provider-bin/codex"}},
+    }
+}))
+serve.apply_settings_defaults(bad_driver, retired_defaults)
+bad_instances = json.loads((bad_driver / "userdata/settings.json").read_text())["providerInstances"]
+assert bad_instances["bad_list"]["driver"] == ["codex"]
+assert bad_instances["bad_obj"]["driver"] == {"name": "codex"}
+assert bad_instances["codex"]["config"]["binaryPath"] == "/opt/coding-agents/bin/codex"
+
+existing_bin = work / "existing-retired-codex"
+existing_bin.write_text("#!/bin/sh\n")
+keep_existing = work / "keep-existing-retired"
+(keep_existing / "userdata").mkdir(parents=True)
+(keep_existing / "userdata/settings.json").write_text(json.dumps({
+    "providerInstances": {
+        "codex": {"driver": "codex", "config": {"binaryPath": str(existing_bin)}},
+    }
+}))
+saved_retired = serve.RETIRED_PROVIDER_PATHS["codex"]
+try:
+    serve.RETIRED_PROVIDER_PATHS["codex"] = (str(existing_bin),)
+    serve.apply_settings_defaults(keep_existing, retired_defaults)
+finally:
+    serve.RETIRED_PROVIDER_PATHS["codex"] = saved_retired
+assert json.loads((keep_existing / "userdata/settings.json").read_text())["providerInstances"]["codex"] == {
+    "driver": "codex",
+    "config": {"binaryPath": str(existing_bin)},
+}
 print("settings defaults merge and provider seeding")
 PYTHON
 for file in /etc/scidesktop/t3-code/settings.d/*.json; do "${python}" -m json.tool "${file}" >/dev/null; done

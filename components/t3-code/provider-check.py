@@ -69,11 +69,11 @@ def provider(ws, name):
     return next(p for p in result["providers"] if p["instanceId"] == name)
 
 
-def check_turn(ws, home, legacy):
+def check_turn(ws, home, profile):
     config = call(ws, "server.getConfig")["settings"]
     mode = config["defaultRuntimeMode"]
     assert mode == "auto-accept-edits", mode
-    assert config["enableProviderUpdateChecks"] is (not legacy)
+    assert config["enableProviderUpdateChecks"] is (profile != "legacy")
     assert config["providerInstances"]["codex"]["config"]["setupMode"] == "existing"
     codex = provider(ws, "codex")
     assert codex["status"] == "ready", codex["status"]
@@ -98,7 +98,7 @@ def check_turn(ws, home, legacy):
     raise AssertionError("Codex did not complete a local turn")
 
 
-def probe(home, endpoint, legacy):
+def probe(home, endpoint, profile):
     codex = home / ".codex"
     codex.mkdir()
     (codex / "auth.json").write_text(json.dumps({"OPENAI_API_KEY": "sk-local-fixture-only"}))
@@ -121,9 +121,20 @@ def probe(home, endpoint, legacy):
     kept = json.loads(custom_settings.read_text())
     assert kept["defaultRuntimeMode"] == "approval-required" and not kept["enableProviderUpdateChecks"]
     assert kept["providerInstances"]["antigravity"] == choices["providerInstances"]["antigravity"]
-    if legacy:
+    if profile == "legacy":
         settings = {"enableProviderUpdateChecks": False,
                     "providers": {"codex": {"binaryPath": "/opt/coding-agents/bin/codex"}}}
+        (base / "userdata").mkdir(parents=True)
+        (base / "userdata/settings.json").write_text(json.dumps(settings))
+    elif profile == "neurodesktop":
+        settings = {
+            "providerInstances": {
+                "codex": {"driver": "codex", "config": {"binaryPath": "/opt/neurodesktop/t3-provider-bin/codex"}},
+                "claudeAgent": {"driver": "claudeAgent", "config": {"binaryPath": "/opt/neurodesktop/t3-provider-bin/claude"}},
+                "opencode": {"driver": "opencode", "enabled": True, "config": {"binaryPath": "/opt/neurodesktop/t3-provider-bin/opencode"}},
+                "antigravity": {"driver": "antigravity", "enabled": True, "config": {"binaryPath": "/opt/antigravity-acp/agy_acp_server.par"}},
+            }
+        }
         (base / "userdata").mkdir(parents=True)
         (base / "userdata/settings.json").write_text(json.dumps(settings))
     scratch = home / "scratch"
@@ -150,18 +161,19 @@ def probe(home, endpoint, legacy):
         ws = websocket.create_connection(f"ws://127.0.0.1:{port}/ws?orchestrationProtocol={protocol}",
                                          header={"Authorization": f"Bearer {token}"}, timeout=60)
         try:
-            check_turn(ws, home, legacy)
-            if not legacy:
-                for name in ("claudeAgent", "antigravity"):
+            check_turn(ws, home, profile)
+            if profile != "legacy":
+                for name in ("claudeAgent", "opencode", "antigravity"):
                     agent = provider(ws, name)
-                    assert agent["enabled"] and agent["installed"] and agent["version"], (name, agent.get("message"))
-                    assert agent["setup"]["canAuthenticate"], name
+                    assert agent["enabled"] and agent["installed"] and agent["version"], (name, agent)
                     if name == "claudeAgent":
-                        assert agent["message"].startswith("Claude Code is not signed in.")
-                    else:
-                        assert agent["status"] == "warning" and "installed" in agent["message"]
+                        assert agent["setup"]["canAuthenticate"], name
+                        assert agent["message"].startswith("Claude Code is not signed in."), agent
+                    elif name == "antigravity":
+                        assert agent["setup"]["canAuthenticate"], name
+                        assert agent["status"] == "warning" and "installed" in agent["message"], agent
                     print(name, agent["version"], "installed")
-            print("Codex turn completed with", "legacy" if legacy else "fresh", "provider settings")
+            print("Codex turn completed with", profile, "provider settings")
         finally:
             ws.close()
     finally:
@@ -178,8 +190,8 @@ if __name__ == "__main__":
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Responses) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            for legacy in (False, True):
+            for profile in ("fresh", "legacy", "neurodesktop"):
                 with tempfile.TemporaryDirectory() as tmp:
-                    probe(Path(tmp), f"http://127.0.0.1:{server.server_port}/v1", legacy)
+                    probe(Path(tmp), f"http://127.0.0.1:{server.server_port}/v1", profile)
         finally:
             server.shutdown()
