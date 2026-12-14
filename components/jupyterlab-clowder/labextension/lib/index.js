@@ -137,6 +137,7 @@ class ClowderPanelContent extends Widget {
     this._startingPush = false;
     this._datasetsReqSeq = 0;
     this._filesReqSeq = 0;
+    this._profileEpoch = 0;
 
     // Persistent DOM containers so search typing and job polling never destroy inputs.
     this._profSelectEl = null;
@@ -275,6 +276,7 @@ class ClowderPanelContent extends Widget {
 
   _onProfileChanged(newProfile) {
     this._selectedProfile = newProfile;
+    this._profileEpoch += 1;
     this._datasetsReqSeq += 1;
     this._filesReqSeq += 1;
     this._busy = false;
@@ -478,12 +480,13 @@ class ClowderPanelContent extends Widget {
       return;
     }
     const targetProfile = this._selectedProfile;
+    const epoch = this._profileEpoch;
     this._busy = true;
     this._updateConnectionButtons();
     this._setStatus("Checking Clowder server connection...");
     try {
       const info = await apiRequest("check", "POST", { profile: targetProfile });
-      if (this.isDisposed || this._selectedProfile !== targetProfile) {
+      if (this.isDisposed || this._profileEpoch !== epoch || this._selectedProfile !== targetProfile) {
         return;
       }
       this._serverInfo = info;
@@ -502,12 +505,12 @@ class ClowderPanelContent extends Widget {
       }
       await this.loadDatasets();
     } catch (err) {
-      if (!this.isDisposed && this._selectedProfile === targetProfile) {
+      if (!this.isDisposed && this._profileEpoch === epoch && this._selectedProfile === targetProfile) {
         this._serverInfo = null;
         this._setStatus(`Connection check failed: ${err.message}`, "error");
       }
     } finally {
-      if (!this.isDisposed) {
+      if (!this.isDisposed && this._profileEpoch === epoch) {
         this._busy = false;
         this._updateConnectionButtons();
       }
@@ -520,6 +523,7 @@ class ClowderPanelContent extends Widget {
     }
     const reqId = ++this._datasetsReqSeq;
     const targetProfile = this._selectedProfile;
+    const epoch = this._profileEpoch;
     this._busy = true;
     this._updateConnectionButtons();
     try {
@@ -534,7 +538,12 @@ class ClowderPanelContent extends Widget {
         params.set("collection_id", this._collectionFilter);
       }
       const data = await apiRequest(`browse?${params.toString()}`, "GET");
-      if (this.isDisposed || reqId !== this._datasetsReqSeq || this._selectedProfile !== targetProfile) {
+      if (
+        this.isDisposed ||
+        reqId !== this._datasetsReqSeq ||
+        this._profileEpoch !== epoch ||
+        this._selectedProfile !== targetProfile
+      ) {
         return;
       }
       this._datasets = data.datasets || [];
@@ -543,23 +552,28 @@ class ClowderPanelContent extends Widget {
         this._syncVersionConstraints();
       }
       if (data.api_version === "1" && this._spaces.length === 0) {
-        void this._loadV1Filters(targetProfile);
+        void this._loadV1Filters(targetProfile, epoch);
       }
       this._renderDatasetList();
       this._setStatus(`Loaded ${this._datasets.length} dataset(s) from Clowder v${data.api_version}.`, "ok");
     } catch (err) {
-      if (!this.isDisposed && reqId === this._datasetsReqSeq && this._selectedProfile === targetProfile) {
+      if (
+        !this.isDisposed &&
+        reqId === this._datasetsReqSeq &&
+        this._profileEpoch === epoch &&
+        this._selectedProfile === targetProfile
+      ) {
         this._setStatus(`Failed to list datasets: ${err.message}`, "error");
       }
     } finally {
-      if (!this.isDisposed && reqId === this._datasetsReqSeq) {
+      if (!this.isDisposed && reqId === this._datasetsReqSeq && this._profileEpoch === epoch) {
         this._busy = false;
         this._updateConnectionButtons();
       }
     }
   }
 
-  async _loadV1Filters(targetProfile) {
+  async _loadV1Filters(targetProfile, epoch = this._profileEpoch) {
     let spaces = [];
     let collections = [];
     try {
@@ -571,6 +585,9 @@ class ClowderPanelContent extends Widget {
     } catch {
       spaces = [];
     }
+    if (this.isDisposed || this._profileEpoch !== epoch || this._selectedProfile !== targetProfile) {
+      return;
+    }
     try {
       const co = await apiRequest(
         `browse?${new URLSearchParams({ resource: "collections", profile: targetProfile, limit: "100" }).toString()}`,
@@ -580,7 +597,7 @@ class ClowderPanelContent extends Widget {
     } catch {
       collections = [];
     }
-    if (this.isDisposed || this._selectedProfile !== targetProfile) {
+    if (this.isDisposed || this._profileEpoch !== epoch || this._selectedProfile !== targetProfile) {
       return;
     }
     this._spaces = spaces;
@@ -591,6 +608,7 @@ class ClowderPanelContent extends Widget {
   async selectDataset(datasetId) {
     const reqId = ++this._filesReqSeq;
     const targetProfile = this._selectedProfile;
+    const epoch = this._profileEpoch;
     this._selectedDatasetId = datasetId;
     if (!this._pullDest || this._datasets.some((d) => d.id === this._pullDest)) {
       this._pullDest = datasetId;
@@ -612,13 +630,23 @@ class ClowderPanelContent extends Widget {
         limit: "500",
       });
       const data = await apiRequest(`browse?${params.toString()}`, "GET");
-      if (this.isDisposed || reqId !== this._filesReqSeq || this._selectedProfile !== targetProfile) {
+      if (
+        this.isDisposed ||
+        reqId !== this._filesReqSeq ||
+        this._profileEpoch !== epoch ||
+        this._selectedProfile !== targetProfile
+      ) {
         return;
       }
       this._datasetFiles = data.files || [];
       this._renderFileList();
     } catch (err) {
-      if (!this.isDisposed && reqId === this._filesReqSeq && this._selectedProfile === targetProfile) {
+      if (
+        !this.isDisposed &&
+        reqId === this._filesReqSeq &&
+        this._profileEpoch === epoch &&
+        this._selectedProfile === targetProfile
+      ) {
         this._setStatus(`Failed to list files for ${datasetId}: ${err.message}`, "error");
       }
     }
