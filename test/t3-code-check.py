@@ -94,6 +94,9 @@ if not check(status == 200 and '<div id="root">' in shell, "T3 Code starts and s
 print(f"        (first answer after {time.monotonic() - started:.1f} s)")
 check("window.__t3CodeTarget" in shell and f"const prefix = {json.dumps(PREFIX)}" in shell,
       "the page carries the adapter for this session's path")
+check(headers.get("Content-Security-Policy") == "frame-ancestors 'self'"
+      and headers.get("X-Frame-Options") == "SAMEORIGIN",
+      "only the notebook origin can frame the T3 shell")
 local = re.findall(r'(?:src|href)="(/(?!/)[^"]*)"', shell)
 check(local and all(url.startswith(PREFIX) for url in local),
       "everything the page loads is under the session's path", local)
@@ -104,9 +107,13 @@ if not check(entry is not None, "the page loads its entry script from the sessio
 origin = BASE[: len(BASE) - len(urlsplit(BASE).path)]
 status, headers, body = fetch(origin + entry[1])
 script = body.decode(errors="replace")
-check(status == 200 and "javascript" in headers.get("Content-Type", "")
-      and f"return{json.dumps(PREFIX)}+e" in script,
-      "the entry script preloads from the session's path", status)
+check(status == 200 and "javascript" in headers.get("Content-Type", ""),
+      "the entry script loads", status)
+loader = re.search(r"preload-helper-[\w-]+\.js", script)
+if check(loader is not None, "the entry script names the preload helper"):
+    status, headers, body = fetch(T3 + "assets/" + loader[0])
+    check(status == 200 and f"return{json.dumps(PREFIX)}+e".encode() in body,
+          "the helper preloads from the session's path", status)
 main = re.search(r"main-[\w-]+\.js", script)
 if check(main is not None, "the entry script names the application bundle"):
     status, headers, body = fetch(T3 + "assets/" + main[0])

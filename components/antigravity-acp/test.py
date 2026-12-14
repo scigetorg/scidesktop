@@ -15,24 +15,23 @@ def main():
     manifest = json.loads(pathlib.Path("/opt/scidesktop/manifest.d/antigravity-acp.json").read_text())
     expected_version = manifest["antigravity-acp"]
 
-    found = shutil.which("agy_acp_server.par")
-    assert found == "/usr/local/bin/agy_acp_server.par", f"unexpected PATH lookup: {found}"
+    found = shutil.which("agy")
+    assert found == "/usr/local/bin/agy", f"unexpected PATH lookup: {found}"
     real_exe = pathlib.Path(found).resolve()
-    assert real_exe == pathlib.Path("/opt/antigravity-acp/agy_acp_server.par"), real_exe
-    harness = real_exe.parent / "localharness_external"
-    assert os.access(real_exe, os.X_OK) and os.access(harness, os.X_OK), (real_exe, harness)
-
-    for p in (real_exe, harness):
+    assert real_exe == pathlib.Path("/opt/antigravity-acp/bin/agy"), real_exe
+    native = pathlib.Path("/opt/antigravity-acp/libexec/agy")
+    for p in (real_exe, native):
+        assert os.access(p, os.X_OK), p
         mode = p.stat().st_mode
         assert not (mode & 0o022), f"group/other writable: {p} ({oct(mode)})"
 
-    ldd = subprocess.run(["ldd", str(harness)], capture_output=True, text=True, check=False)
+    ldd = subprocess.run(["ldd", str(native)], capture_output=True, text=True, check=False)
     assert "not found" not in ldd.stdout, ldd.stdout
 
     defaults = json.loads(
         pathlib.Path("/etc/scidesktop/t3-code/settings.d/30-antigravity-acp.json").read_text()
     )
-    assert defaults == {"providerInstances": {"antigravity": {"driver": "antigravity", "enabled": True}}}, defaults
+    assert defaults == {"providerInstances": {"antigravity": {"driver": "antigravity", "enabled": True, "config": {}}}}, defaults
 
     with tempfile.TemporaryDirectory(prefix="agy-acp-test-") as tmp:
         env = dict(os.environ)
@@ -40,9 +39,8 @@ def main():
         env["TMPDIR"] = tmp
         env["XDG_CONFIG_HOME"] = os.path.join(tmp, ".config")
         env["XDG_DATA_HOME"] = os.path.join(tmp, ".local", "share")
-        env["ANTIGRAVITY_HARNESS_PATH"] = str(harness)
         proc = subprocess.Popen(
-            [str(real_exe), "--uid="],
+            [found, "acp"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -89,10 +87,10 @@ def main():
 
             result = answer.get("result") or {}
             info = result.get("agentInfo") or {}
-            assert info.get("name") == "antigravity-acp", answer
+            assert result["protocolVersion"] == 1 and info.get("name") == "Antigravity ACP Server", answer
             assert info.get("version") == expected_version, (info, expected_version)
             auth_ids = [m.get("id") for m in result.get("authMethods") or []]
-            assert "oauth-personal" in auth_ids, answer
+            assert {"oauth-personal", "gemini-api-key"} <= set(auth_ids), answer
             print(f"antigravity-acp {info['version']} initialized cleanly (auth={auth_ids})")
         finally:
             proc.kill()

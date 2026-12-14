@@ -76,9 +76,9 @@ def rewrite_client(body, content_type, path, prefix):
         if re.fullmatch(r"/assets/main-[\w-]+\.js", path):
             text = _replace_once(text, ROUTER_ANCHOR,
                                  "basepath:" + json.dumps(prefix[:-1]) + "," + ROUTER_ANCHOR, "router")
-        if re.fullmatch(r"/assets/index-[\w-]+\.js", path):
+        if re.fullmatch(r"/assets/preload-helper-[\w-]+\.js", path):
             text = _replace_once(text, PRELOAD_ANCHOR, "return" + json.dumps(prefix) + "+e", "asset loader")
-        if re.fullmatch(r"/assets/assets-[\w-]+\.js", path):
+        if re.fullmatch(r"/assets/diffRendering-[\w-]+\.js", path):
             text = _replace_once(
                 text, FILE_URL_ANCHOR,
                 "try{return window.__t3CodeTarget(new URL(t,e).toString()).url}catch{return null}",
@@ -145,8 +145,17 @@ def rewrite_response(response, path):
     # A HEAD request's answer has the headers of a file and none of its text.
     if response.code != 200 or not response.body:
         return
-    body = rewrite_client(response.body, response.headers.get("Content-Type", ""), path, _prefix())
+    content_type = response.headers.get("Content-Type", "")
+    body = rewrite_client(response.body, content_type, path, _prefix())
     if body is not response.body:
+        # T3 denies framing by default. Allow only Jupyter on this origin to
+        # embed the adapted app shell. Leave previews and other policies alone.
+        if (content_type.split(";", 1)[0].strip() == "text/html"
+                and body != response.body
+                and response.headers.get("Content-Security-Policy") == "frame-ancestors 'none'"
+                and response.headers.get("X-Frame-Options") == "DENY"):
+            response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+            response.headers["X-Frame-Options"] = "SAMEORIGIN"
         response.body = body
         # The adapted file depends on this module as well as on T3's build, so
         # T3's validators and its one-year lifetime no longer describe it. The

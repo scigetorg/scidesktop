@@ -1,20 +1,20 @@
 # Coding agents and T3 Code
 
-`scidesktop` (and every domain image built on it) comes with three command-line
+`scidesktop` (and every domain image built on it) comes with four command-line
 coding agents and a browser interface for them. They are separate components in
 `components/`:
 
 | Component | What it adds | Where |
 | --- | --- | --- |
 | `coding-agents` | [Codex](https://github.com/openai/codex), [Claude Code](https://code.claude.com/docs) and [OpenCode](https://opencode.ai) for terminals | `/opt/coding-agents`, commands `codex`, `claude`, `opencode` |
+| `antigravity-acp` | Native Google Antigravity CLI and its ACP server for Gemini | `/opt/antigravity-acp`, command `agy` |
 | `t3-code` | [T3 Code](https://github.com/pingdotgg/t3code), opened from the **scigent.ai** launcher tile | `/opt/t3-code`, command `t3` |
 
-`t3-code` works without `coding-agents`, but then it has no agent to drive
-until the user installs one.
+`t3-code` can also use separately installed agents.
 
 ## Using the agents
 
-Open a terminal and run `codex`, `claude` or `opencode`. Each asks you to sign
+Open a terminal and run `codex`, `claude`, `agy` or `opencode`. Each asks you to sign
 in to its provider the first time. The image presets no provider, model,
 endpoint or key, and makes no request to a model on its own.
 
@@ -22,10 +22,34 @@ What an agent stores (its sign-in, settings and history) is in your home:
 `~/.codex`, `~/.claude` and `~/.claude.json`, `~/.config/opencode` and
 `~/.local/share/opencode`. Treat these folders as private.
 
-A new home gets one settings file per agent, each with one setting that turns
-off the agent's self-update: the binaries belong to the image, and a newer
-image brings newer agents. The files are yours to edit. They are copied only
-when missing, so your changes survive restarts and image updates.
+### Updating your agents
+
+Run any of these in a terminal as the notebook user. No sudo or npm is
+needed. Each command checks the vendor's stable release and installs an
+upgrade only if it is newer.
+
+```sh
+codex update
+claude update
+agy update
+```
+
+The launchers verify the download digest and executable version before
+replacing the file at `~/.local/share/scidesktop/agents/<command>`. The
+upgrade persists with the home directory. Refresh the provider in **Settings →
+Providers** and start a new chat. Running processes keep their version.
+User-configured provider paths take precedence.
+
+An older, prerelease, unresponsive or unreadable user binary falls back to
+the image. To return to the tested image version after an incompatible
+upgrade, move the corresponding file out of that directory. Jupyter AI's
+Codex and Claude adapters use the same launchers. The build verifies those
+adapters against the bundled versions.
+
+The image disables background self-updates in new Codex, Claude and OpenCode
+config files. Existing files are preserved. T3's **Settings → Maintenance →
+Provider update checks** controls version checks separately. New profiles
+enable checks. Profiles created with checks off keep that choice.
 
 ## Using T3 Code
 
@@ -36,18 +60,26 @@ T3 Code starts when it is first opened, not with the session. The first page
 appears after about four seconds and shows "T3 Code is starting" until then.
 A session that never opens the tile runs no T3 process.
 
+New chats default to **Auto-accept edits** when the profile has no explicit
+permission setting. This applies across providers. Managed Codex accounts
+can reject **Full access** even after sign-in. If an existing chat fails to
+start, choose **Auto-accept edits** in that chat and retry. Existing chats
+and explicit permissions stay unchanged.
+
 T3 Code drives the agents installed in the image. When `coding-agents` is
 installed, T3 starts with bundled provider defaults for Codex
-(`config.setupMode: "existing"`, reusing the CLI's login under `~/.codex`) and
+(`config.setupMode: "existing"`, reusing the CLI's login under `~/.codex`), Claude and
 OpenCode (`enabled: true`), without overwriting any explicit user provider
-configuration under `providerInstances`. Because T3 0.1.5 writes
+configuration under `providerInstances`. Because T3 writes
 `providers.opencode: {"enabled": false}` automatically for its own default-off
 bookkeeping, that exact legacy entry is treated as inert on upgrade; to disable
 OpenCode persistently, turn it off in T3 Code's **Settings → Providers** (which
 records `providerInstances.opencode.enabled: false` and is always preserved).
 When `antigravity-acp` is installed, the Antigravity provider (Google's Gemini
-models) is also on by default; sign in with a Google account in T3 Code's
-provider settings.
+models) is on by default. In **Settings → Providers → Antigravity**, sign
+in with Google or configure a Gemini API key and refresh models. Leave the
+binary path empty for automatic discovery of `agy`. If you previously
+configured the old `agy_acp_server.par` manually, clear that path first.
 Sign in to an agent in a terminal first, or in T3 Code's provider settings,
 where each agent can also be turned on or off.
 
@@ -143,8 +175,8 @@ fails the build, not a session.
 No `cmd` or extra port is needed in a JupyterHub profile. Everything in the
 [operator runbook](operator-runbook.md) applies as for scidesktop.
 
-**Sizing.** The two components add 1.3 GB to an image: 0.9 GB for the three
-agents and 0.4 GB for T3 Code. An idle T3 Code server holds about 400 MB of
+**Sizing.** On amd64, the four agents and T3 Code add about 1.7 GiB
+uncompressed. An idle T3 Code server holds about 400 MB of
 memory once opened, and each running agent adds its own.
 
 ## Extending them in a domain image
@@ -154,7 +186,7 @@ supplies them through the same places, without changing a component:
 
 | To set | Put |
 | --- | --- |
-| an agent's default settings (a provider, an MCP server, instructions) | the file at its home path under `/etc/scidesktop/home-defaults/`, for example `.codex/AGENTS.md`, `.claude/CLAUDE.md`, `.config/opencode/AGENTS.md`. An image's own Dockerfile may also replace one of the three settings files this component ships: the image's layer wins. Another component may not (rule L1) |
+| an agent's default settings (a provider, an MCP server, instructions) | the file at its home path under `/etc/scidesktop/home-defaults/`, for example `.codex/AGENTS.md`, `.claude/CLAUDE.md`, `.config/opencode/AGENTS.md`. An image's own Dockerfile may also replace one of the settings files this component ships: the image's layer wins. Another component may not (rule L1) |
 | an OpenCode provider or MCP server, from a component | a JSON file of its own, and a start hook in `/usr/local/bin/before-notebook.d/` that sets `OPENCODE_CONFIG` to it. OpenCode merges that file with the user's `~/.config/opencode/opencode.json` |
 | Defaults for the T3 Code server's environment | a JSON file of variable names and values in `/etc/scidesktop/t3-code/environment.d/`. A variable the deployment set is kept. `t3-connect` names T3's relay client there |
 | T3 Code's default settings (provider instances, binary paths) | a JSON file in `/etc/scidesktop/t3-code/settings.d/`. The files are applied in name order to `~/.t3/userdata/settings.json` when T3 starts. Top-level keys fill gaps recursively without changing existing values. `providerInstances` uses instance-ID and driver-level precedence (first drop-in in name order wins per driver/ID; later fragments do not merge into existing instances), with two migration exceptions: an earlier bundled Codex instance (`binaryPath` only) is upgraded in place to add `setupMode: "existing"`, and T3's default-off `providers.opencode: {"enabled": false}` bookkeeping (plus an exact legacy `providers.codex` `binaryPath`-only default) is treated as inert |
@@ -182,8 +214,7 @@ integration were not:
   retry dialog: if T3 exits, the next request starts it again.
 - **Node.js on `PATH`.** The agents are self-contained binaries. The two
   Jupyter AI adapters, `codex-acp` and `claude-agent-acp`, are Node.js
-  programs and come with a Node.js of their own in the `acp-adapters`
-  component ([jupyter-ai.md](jupyter-ai.md#the-adapters-for-codex-and-claude-code)).
+  programs that share the Node.js interpreter from `code-server` ([jupyter-ai.md](jupyter-ai.md#the-adapters-for-codex-and-claude-code)).
 
 ## Updating
 
@@ -196,20 +227,22 @@ updated:
 | Codex | the `sha256` digests of `codex-{x86_64,aarch64}-unknown-linux-musl.tar.gz` on the GitHub release `rust-v<version>` |
 | Claude Code | `platforms.linux-{x64,arm64}.checksum` in `https://downloads.claude.ai/claude-code-releases/<version>/manifest.json` |
 | OpenCode | `sha256sum` of `https://registry.npmjs.org/@opencode/cli-linux-{x64,arm64}/-/cli-linux-{x64,arm64}-<version>.tgz` |
+| Antigravity | Google's [amd64](https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json) and [arm64](https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json) manifests. Verify each archive's SHA-512, record its SHA-256 and pin the version with its build ID from the URL. |
 | T3 Code | the `sha256` digests of `t3-<version>-linux-{x64,arm64}.tar.gz` on the GitHub release `v<version>` |
 
 Check an image with:
 
 ```sh
-docker buildx bake microdesktop coding-agents-test t3-code-test
-./test/image-smoke.sh microdesktop
+docker buildx bake scidesktop coding-agents-test acp-adapters-test antigravity-acp-test t3-code-test t3-connect-test
+./test/image-smoke.sh scidesktop
 ```
 
 A T3 Code update whose web client moved an anchor fails `t3-code-test` with
 the anchor's name. Find the new spelling in the bundle under
 `/opt/t3-code/app/client/assets` and update the anchor in `t3_code_proxy.py`.
-T3 Code 0.1.5 is pinned because 0.1.10, the newest release at the time of
-writing, has already moved one.
+The T3 component also runs an offline Codex turn against a loopback Responses
+fixture with managed account restrictions. It checks both new and legacy
+provider settings and verifies that Claude and Antigravity offer sign-in.
 
 ## Licences
 

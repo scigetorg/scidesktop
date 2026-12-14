@@ -67,12 +67,13 @@ starts for its Codex and Claude personas, at `/opt/acp-adapters`.
 - **They are installed from a lock.** `npm ci` installs exactly
   `components/acp-adapters/package-lock.json`, checks each package's
   integrity hash and runs no install script.
-- **They run the image's agents.** Each adapter's package would bring its
+- **They run the shared agent launchers.** Each adapter's package would bring its
   own copy of its agent, about 250 MB each. The lock's optional packages are
   left out, and the commands point the adapters at
   `/opt/coding-agents/bin/codex` and `/opt/coding-agents/bin/claude`
   (`CODEX_PATH` and `CLAUDE_CODE_EXECUTABLE` name others). The build fails
-  if a copy is installed after all.
+  if a copy is installed after all. The launchers also honor
+  [per-user upgrades](coding-agents.md#updating-your-agents).
 - **Codex compatibility is enforced at build time.**
   `components/acp-adapters/verify_codex_acp_compatibility.cjs` checks that
   `CODEX_VERSION` satisfies `codex-acp`'s declared `@openai/codex` semver
@@ -84,7 +85,7 @@ To update an adapter, change its version in
 An adapter is written against a range of its agent's versions; the
 component's test verifies `initialize` (adapter handshake) and `session/new`
 (agent launch) both through the default wrappers and through a recording shim
-confirming the image binaries receive their expected flags.
+confirming the agent launchers receive their expected flags.
 
 ## What is left out
 

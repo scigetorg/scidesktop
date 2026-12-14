@@ -64,3 +64,13 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=tests,source=t3-code-check.py,target=/tmp/t3-code-check.py \
     --mount=type=bind,source=test.sh,target=/tmp/test.sh \
     bash /tmp/test.sh
+
+# The installed agents must start through T3 using the actual seeded settings.
+COPY --from=coding-agents / /
+COPY --from=antigravity-acp / /
+RUN --network=none \
+    --mount=type=bind,from=code-server,source=/opt/code-server/lib/node,target=/opt/code-server/lib/node \
+    --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
+    --mount=type=bind,source=managed-requirements.toml,target=/etc/codex/requirements.toml \
+    --mount=type=bind,source=provider-check.py,target=/opt/provider-check.py \
+    PYTHONPATH=/opt/t3-code/lib /opt/conda/bin/python /opt/provider-check.py
