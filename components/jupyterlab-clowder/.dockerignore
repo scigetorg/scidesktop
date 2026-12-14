@@ -1,0 +1,5 @@
+**/__pycache__
+**/*.pyc
+**/*.pyo
+labextension/node_modules
+labextension/labextension

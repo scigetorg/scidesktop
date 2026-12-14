@@ -18,6 +18,22 @@ locked Python bioimaging kernel.
   `scikit-learn`, `matplotlib`, `seaborn`, `dask`, `xarray`, `imageio`,
   `tifffile`, `imagecodecs`, `zarr`, `ome-zarr`, `bioio` (`bioio-ome-tiff`,
   `bioio-ome-zarr`, `bioio-tifffile`) and `watermark`.
+- **Clowder data transfer (v1 and v2).** The `clowder` CLI pulls and pushes
+  datasets and nested folders against NCSA Clowder v1 (`/api/...`) and Clowder
+  v2 (`/api/v2/...`) servers with profile management (`clowder profile add`),
+  API version detection (`clowder check`), atomic per-file downloads with local
+  transfer receipts (`.clowder-state.json`), optional metadata sidecar export
+  (`--metadata`), and opt-in ZIP64 OME-Zarr archiving/extraction
+  (`--archive-zarr` / `--extract-zarr`). On Clowder v1, read-only accounts
+  without dataset-edit permission fall back to each file's immediate leaf folder
+  name because v1's `/folders` endpoint requires edit permission. When
+  `SCIDESKTOP_CLOWDER_URL` is configured by the operator, `microdesktop` also
+  exposes a **Clowder** launcher tile (via
+  `/etc/scidesktop/launcher-links.d/clowder.json`). The **Clowder Data Sync**
+  JupyterLab extension (`jupyterlab-clowder`) adds a Launcher tile and panel
+  under *Scidesktop* for browsing datasets, starting and cancelling background
+  pull/push transfers, and opening pulled OME-Zarr stores directly in
+  Neuroglancer.
 - **Coding agents.** `codex`, `claude` and `opencode` in terminals, and the
   **scigent.ai** launcher tile. See
   [docs/coding-agents.md](../../docs/coding-agents.md).
@@ -48,6 +64,8 @@ Connect) plus the microscopy components:
 | `sciget-microscopy` | narrows sciget to the microscopy catalog |
 | `jupyterlab-neuroglancer` | Neuroglancer WebGL2 viewer for OME-Zarr, N5, Precomputed and microscopy volumes |
 | `microscopy-env` | locked Python 3.13 microscopy kernel (`/opt/microscopy-env`) |
+| `clowder` | Clowder v1/v2 data pull/push CLI (`/opt/clowder`) and optional `SCIDESKTOP_CLOWDER_URL` launcher tile |
+| `jupyterlab-clowder` | JupyterLab Clowder Data Sync panel (`/opt/jupyterlab-clowder`) wrapping `clowder` |
 
 The microscopy tools are whatever the catalog publishes; none is listed in
 this repository. See [docs/images.md](../../docs/images.md) for what an image

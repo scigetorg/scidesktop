@@ -92,8 +92,8 @@ variable "OPENCODE_SHA256_ARM64" { default = "f8c5a82075fede9b5b044ed6c8a6d13ad8
 
 # Node.js for build stages (acp-adapters, astra-viewer, jupyterlab-freebrowse,
 # jupyterlab-myst, jupyterlab-slurm, jupyterlab-neuroglancer,
-# jupyterlab-scigethelpers). At runtime acp-adapters shares code-server's Node
-# binary (/opt/code-server/lib/node).
+# jupyterlab-scigethelpers, jupyterlab-clowder). At runtime acp-adapters shares
+# code-server's Node binary (/opt/code-server/lib/node).
 # renovate: datasource=node-version depName=node
 variable "NODE_VERSION" { default = "24.22.3" }
 
@@ -348,6 +348,8 @@ group "test" {
     "workflow-engines-test",
     "viash-hub-test",
     "microscopy-env-test",
+    "clowder-test",
+    "jupyterlab-clowder-test",
     "datascience-env-test",
     "dermatology-env-test",
     "preclinical-env-test",
@@ -1167,6 +1169,46 @@ target "scigethelpers-cli-test" {
   output   = ["type=cacheonly"]
 }
 
+# The `clowder` CLI for pulling and pushing datasets with NCSA Clowder v1 and
+# Clowder v2 servers, plus an optional SCIDESKTOP_CLOWDER_URL launcher tile.
+# Pure Python running on jupyter-env's /opt/conda interpreter (which locks httpx).
+target "clowder" {
+  inherits = ["_component"]
+  context  = "components/clowder"
+  target   = "component"
+  contexts = {
+    jupyter-env    = "target:jupyter-env"
+    launcher-links = "target:launcher-links"
+  }
+}
+
+target "clowder-test" {
+  inherits = ["clowder"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+# Clowder Data Sync panel for JupyterLab (Launcher tile, Command Palette, and
+# authenticated Tornado API wrapping `clowder`), optional component in microdesktop.
+target "jupyterlab-clowder" {
+  inherits = ["_component"]
+  context  = "components/jupyterlab-clowder"
+  target   = "component"
+  contexts = {
+    jupyter-env = "target:jupyter-env"
+    clowder     = "target:clowder"
+  }
+  args = {
+    NODE_VERSION = NODE_VERSION
+  }
+}
+
+target "jupyterlab-clowder-test" {
+  inherits = ["jupyterlab-clowder"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 # Sciget Helpers panel for JupyterLab (Launcher tile, Command Palette,
 # background startup tab on fresh workspaces, and authenticated API for
 # scigethelpers), included in scidesktop.
@@ -1626,6 +1668,8 @@ target "microdesktop" {
     sciget-microscopy       = "target:sciget-microscopy"
     jupyterlab-neuroglancer = "target:jupyterlab-neuroglancer"
     microscopy-env          = "target:microscopy-env"
+    clowder                 = "target:clowder"
+    jupyterlab-clowder      = "target:jupyterlab-clowder"
   }
   tags   = [MICRODESKTOP_IMAGE]
   output = ["type=docker"]
