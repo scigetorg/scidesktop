@@ -264,10 +264,10 @@ retired_defaults.mkdir()
     }
 }))
 
-nd = work / "neurodesktop-home"
-(nd / "userdata").mkdir(parents=True)
-nd_file = nd / "userdata/settings.json"
-nd_file.write_text(json.dumps({
+neuro = work / "neurodesktop-home"
+(neuro / "userdata").mkdir(parents=True)
+neuro_file = neuro / "userdata/settings.json"
+neuro_file.write_text(json.dumps({
     "providerInstances": {
         "codex": {
             "driver": "codex",
@@ -300,9 +300,9 @@ nd_file.write_text(json.dumps({
         },
     }
 }))
-serve.apply_settings_defaults(nd, retired_defaults)
-nd_instances = json.loads(nd_file.read_text())["providerInstances"]
-assert nd_instances == {
+serve.apply_settings_defaults(neuro, retired_defaults)
+neuro_instances = json.loads(neuro_file.read_text())["providerInstances"]
+assert neuro_instances == {
     "codex": {
         "driver": "codex",
         "config": {"binaryPath": "/opt/coding-agents/bin/codex", "setupMode": "existing"},
@@ -329,15 +329,15 @@ assert nd_instances == {
         "enabled": True,
         "config": {},
     },
-}, nd_instances
-nd_mtime = nd_file.stat().st_mtime_ns
-serve.apply_settings_defaults(nd, retired_defaults)
-assert nd_file.stat().st_mtime_ns == nd_mtime
+}, neuro_instances
+neuro_mtime = neuro_file.stat().st_mtime_ns
+serve.apply_settings_defaults(neuro, retired_defaults)
+assert neuro_file.stat().st_mtime_ns == neuro_mtime
 
-nd_legacy = work / "neurodesktop-legacy-providers"
-(nd_legacy / "userdata").mkdir(parents=True)
-nd_legacy_file = nd_legacy / "userdata/settings.json"
-nd_legacy_file.write_text(json.dumps({
+neuro_legacy = work / "neurodesktop-legacy-providers"
+(neuro_legacy / "userdata").mkdir(parents=True)
+neuro_legacy_file = neuro_legacy / "userdata/settings.json"
+neuro_legacy_file.write_text(json.dumps({
     "providers": {
         "codex": {"binaryPath": "/opt/neurodesktop/t3-provider-bin/codex"},
         "claudeAgent": {
@@ -351,28 +351,28 @@ nd_legacy_file.write_text(json.dumps({
         },
     }
 }))
-serve.apply_settings_defaults(nd_legacy, retired_defaults)
-nd_legacy_data = json.loads(nd_legacy_file.read_text())
-assert nd_legacy_data["providers"]["claudeAgent"] == {
+serve.apply_settings_defaults(neuro_legacy, retired_defaults)
+neuro_legacy_data = json.loads(neuro_legacy_file.read_text())
+assert neuro_legacy_data["providers"]["claudeAgent"] == {
     "binaryPath": "/opt/coding-agents/bin/claude",
     "enabled": False,
-}, nd_legacy_data
-assert nd_legacy_data["providers"]["antigravity"] == {"enabled": False}, nd_legacy_data
-assert nd_legacy_data["providerInstances"]["codex"] == {
+}, neuro_legacy_data
+assert neuro_legacy_data["providers"]["antigravity"] == {"enabled": False}, neuro_legacy_data
+assert neuro_legacy_data["providerInstances"]["codex"] == {
     "driver": "codex",
     "config": {"binaryPath": "/opt/coding-agents/bin/codex", "setupMode": "existing"},
-}, nd_legacy_data
-assert nd_legacy_data["providerInstances"]["antigravity"] == {
+}, neuro_legacy_data
+assert neuro_legacy_data["providerInstances"]["antigravity"] == {
     "driver": "antigravity",
     "enabled": False,
     "config": {},
-}, nd_legacy_data
-assert "claudeAgent" not in nd_legacy_data["providerInstances"], nd_legacy_data
-assert "opencode" in nd_legacy_data["providerInstances"], nd_legacy_data
-nd_legacy_mtime = nd_legacy_file.stat().st_mtime_ns
-serve.apply_settings_defaults(nd_legacy, retired_defaults)
-assert nd_legacy_file.stat().st_mtime_ns == nd_legacy_mtime
-assert json.loads(nd_legacy_file.read_text())["providerInstances"]["antigravity"] == {
+}, neuro_legacy_data
+assert "claudeAgent" not in neuro_legacy_data["providerInstances"], neuro_legacy_data
+assert "opencode" in neuro_legacy_data["providerInstances"], neuro_legacy_data
+neuro_legacy_mtime = neuro_legacy_file.stat().st_mtime_ns
+serve.apply_settings_defaults(neuro_legacy, retired_defaults)
+assert neuro_legacy_file.stat().st_mtime_ns == neuro_legacy_mtime
+assert json.loads(neuro_legacy_file.read_text())["providerInstances"]["antigravity"] == {
     "driver": "antigravity",
     "enabled": False,
     "config": {},
