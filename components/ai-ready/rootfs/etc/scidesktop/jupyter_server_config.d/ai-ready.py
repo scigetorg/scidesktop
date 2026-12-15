@@ -28,8 +28,11 @@ c.ServerProxy.servers.update({  # noqa: F821
     }
     for name, title, port in (("airflow", "Airflow", AIRFLOW_PORT), ("mlflow", "MLflow", MLFLOW_PORT))
 })
-c.ServerApp.extra_services.append("ai_ready_dashboard")  # noqa: F821
-c.ServerApp.extra_template_paths.append("/opt/ai-ready/lib")  # noqa: F821
+# Register the dashboard as a server extension (idempotent dict update) rather
+# than appending to ServerApp list traits: traitlets LazyConfigValue lists
+# double exponentially across extension linking and kernel channel connects
+# once jupyter_lsp duplicates ServerApp in its MRO via add_traits().
+c.ServerApp.jpserver_extensions.update({"ai_ready_dashboard": True})  # noqa: F821
 
 # Set by the start hook (40-ai-ready.sh); removed here so kernels and
 # terminals do not inherit it.

@@ -1,12 +1,19 @@
 """The AI Ready start page and its SVG assets, served at <base_url>ai-ready/."""
 
 from pathlib import Path
+import re
 
+from jinja2 import Environment, FileSystemLoader, select_autoescape
 from jupyter_server.base.handlers import JupyterHandler
+from jupyter_server.utils import url_path_join
 from tornado.web import HTTPError, authenticated
 
 LIB_DIR = Path(__file__).resolve().parent
 UPSTREAM_ICONS = Path("/opt/ai-ready/upstream/icons")
+TEMPLATES = Environment(
+    loader=FileSystemLoader(str(LIB_DIR)),
+    autoescape=select_autoescape(["html"]),
+)
 
 ASSETS = {
     "Nectar-logo.svg": UPSTREAM_ICONS / "Nectar-logo.svg",
@@ -22,7 +29,9 @@ ASSETS = {
 class AiReadyDashboard(JupyterHandler):
     @authenticated
     def get(self):
-        self.finish(self.render_template("ai_ready_dashboard.html"))
+        self.set_header("Content-Type", "text/html; charset=utf-8")
+        template = TEMPLATES.get_template("ai_ready_dashboard.html")
+        self.finish(template.render(base_url=self.base_url))
 
 
 class AiReadyAsset(JupyterHandler):
@@ -38,7 +47,13 @@ class AiReadyAsset(JupyterHandler):
         self.finish(path.read_bytes())
 
 
-default_handlers = [
-    (r"/ai-ready/?", AiReadyDashboard),
-    (r"/ai-ready/img/([A-Za-z0-9._-]+\.svg)", AiReadyAsset),
-]
+def _jupyter_server_extension_points():
+    return [{"module": "ai_ready_dashboard"}]
+
+
+def _load_jupyter_server_extension(server_app):
+    base = re.escape(server_app.web_app.settings["base_url"])
+    server_app.web_app.add_handlers(".*$", [
+        (url_path_join(base, "ai-ready") + "/?", AiReadyDashboard),
+        (url_path_join(base, "ai-ready", "img", r"([A-Za-z0-9._-]+\.svg)"), AiReadyAsset),
+    ])
