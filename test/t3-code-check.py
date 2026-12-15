@@ -80,23 +80,40 @@ except websocket.WebSocketBadStatusException as error:
     check(error.status_code in (302, 403), "a WebSocket needs the notebook server's login", error.status_code)
 
 # The first request starts T3. T3 answers 503 for a moment before it can
-# serve; a browser then gets a page that reloads itself.
+# serve; a browser then gets a page that reloads itself inside the JupyterLab
+# iframe, so the 503 response itself must allow same-origin framing.
 started = time.monotonic()
 status, headers, body = fetch(T3)
+starting_503_checked = False
+starting_503_ok = True
+starting_503_detail = ""
 while status == 503 and time.monotonic() - started < 120:
+    csp_values = headers.get_all("Content-Security-Policy") or []
+    xfo_values = headers.get_all("X-Frame-Options") or []
+    starting_503_checked = True
+    if (csp_values != ["default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'"]
+            or xfo_values != ["SAMEORIGIN"]):
+        starting_503_ok = False
+        starting_503_detail = f"CSP={csp_values} XFO={xfo_values}"
+        break
     if b"T3 Code is starting" not in body or headers.get("Retry-After") != "1":
         break
     time.sleep(0.5)
     status, headers, body = fetch(T3)
+if starting_503_checked:
+    check(starting_503_ok,
+          "the 503 starting page allows only the notebook origin to frame it",
+          starting_503_detail)
 shell = body.decode(errors="replace")
 if not check(status == 200 and '<div id="root">' in shell, "T3 Code starts and serves its page", f"{status} {shell}"):
     finish()
 print(f"        (first answer after {time.monotonic() - started:.1f} s)")
 check("window.__t3CodeTarget" in shell and f"const prefix = {json.dumps(PREFIX)}" in shell,
       "the page carries the adapter for this session's path")
-check(headers.get("Content-Security-Policy") == "frame-ancestors 'self'"
-      and headers.get("X-Frame-Options") == "SAMEORIGIN",
-      "only the notebook origin can frame the T3 shell")
+check((headers.get_all("Content-Security-Policy") or []) == ["frame-ancestors 'self'"]
+      and (headers.get_all("X-Frame-Options") or []) == ["SAMEORIGIN"],
+      "only the notebook origin can frame the T3 shell",
+      f"CSP={headers.get_all('Content-Security-Policy')} XFO={headers.get_all('X-Frame-Options')}")
 local = re.findall(r'(?:src|href)="(/(?!/)[^"]*)"', shell)
 check(local and all(url.startswith(PREFIX) for url in local),
       "everything the page loads is under the session's path", local)
