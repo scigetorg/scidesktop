@@ -13,6 +13,7 @@
 Exit status is non-zero when any rule is broken; each violation is printed
 with the rule it breaks.
 """
+import ast
 import concurrent.futures
 from collections import deque
 import json
@@ -734,10 +735,43 @@ def static():
         if path.parent.as_posix().endswith(JUPYTER_PARTS):
             if path.name != f"{u}.py":
                 fail("S8", f"{rel(path)}: a component's part of the Jupyter configuration is named {u}.py")
-            for n, line in enumerate(path.read_text().splitlines(), 1):
+            text = path.read_text()
+            for n, line in enumerate(text.splitlines(), 1):
                 if re.match(r"\s*c\.ServerProxy\.servers\s*=[^=]", line):
                     fail("S8", f"{rel(path)}:{n}: assigns c.ServerProxy.servers, dropping other components' "
                                f"entries; use c.ServerProxy.servers.update(...)")
+            try:
+                tree = ast.parse(text, filename=str(path))
+            except SyntaxError as exc:
+                fail("S8", f"{rel(path)}:{exc.lineno}: syntax error: {exc.msg}")
+            else:
+                for node in ast.walk(tree):
+                    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                        continue
+                    if node.func.attr not in {"append", "extend", "insert", "prepend"}:
+                        continue
+                    target = node.func.value
+                    # Match c.ServerApp.<trait>.<op>(...), c.ServerApp["<trait>"].<op>(...),
+                    # c["ServerApp"].<trait>.<op>(...), c["ServerApp"]["<trait>"].<op>(...).
+                    if isinstance(target, ast.Attribute):
+                        section = target.value
+                    elif isinstance(target, ast.Subscript):
+                        section = target.value
+                    else:
+                        continue
+                    is_server_app = (
+                        (isinstance(section, ast.Attribute) and section.attr == "ServerApp"
+                         and isinstance(section.value, ast.Name) and section.value.id == "c")
+                        or (isinstance(section, ast.Subscript)
+                            and isinstance(section.value, ast.Name) and section.value.id == "c"
+                            and isinstance(section.slice, ast.Constant) and section.slice.value == "ServerApp")
+                    )
+                    if is_server_app:
+                        fail("S8", f"{rel(path)}:{node.lineno}: mutates a ServerApp list trait via "
+                                   f"LazyConfigValue (.{node.func.attr}()), which doubles exponentially "
+                                   f"once jupyter_lsp duplicates ServerApp in its MRO; avoid lazy list "
+                                   f"mutations on ServerApp (for handlers, use "
+                                   f"c.ServerApp.jpserver_extensions.update(...))")
         elif path.name == "jupyter_server_config.py" and inside != JUPYTER_LOADER:
             fail("S8", f"{rel(path)}: a Jupyter config file of its own; move it to "
                        f"rootfs/{JUPYTER_PARTS}/{u}.py")

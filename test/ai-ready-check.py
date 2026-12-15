@@ -222,22 +222,36 @@ def kernel():
     started = get_json("api/kernels", data={"name": "ai-ready"})
 
     async def run():
-        url = f"ws{BASE.removeprefix('http')}api/kernels/{started['id']}/channels?token={TOKEN}"
-        socket = await websocket_connect(url)
-        await socket.write_message(json.dumps({
-            "channel": "shell",
-            "header": {"msg_id": uuid.uuid4().hex, "msg_type": "execute_request",
-                       "username": "", "session": uuid.uuid4().hex, "version": "5.3"},
-            "parent_header": {}, "metadata": {},
-            "content": {"code": code, "silent": False},
-        }))
-        while True:
-            message = json.loads(await asyncio.wait_for(socket.read_message(), 120))
-            content = message["content"]
-            if message["msg_type"] == "error":
-                raise AssertionError("\n".join(content["traceback"]))
-            if message["msg_type"] == "stream" and content["text"].startswith("KERNEL"):
-                return content["text"].split()[1:]
+        base_ws = f"ws{BASE.removeprefix('http')}api/kernels/{started['id']}/channels?token={TOKEN}"
+        # Reconnect repeatedly with distinct session IDs to exercise the
+        # /channels WebSocket upgrade path in integration (guarding against
+        # ServerApp LazyConfigValue list doubling on connect).
+        for _ in range(8):
+            probe = await websocket_connect(f"{base_ws}&session_id={uuid.uuid4().hex}")
+            probe.close()
+            try:
+                while await asyncio.wait_for(probe.read_message(), 2) is not None:
+                    pass
+            except asyncio.TimeoutError:
+                pass
+        socket = await websocket_connect(f"{base_ws}&session_id={uuid.uuid4().hex}")
+        try:
+            await socket.write_message(json.dumps({
+                "channel": "shell",
+                "header": {"msg_id": uuid.uuid4().hex, "msg_type": "execute_request",
+                           "username": "", "session": uuid.uuid4().hex, "version": "5.3"},
+                "parent_header": {}, "metadata": {},
+                "content": {"code": code, "silent": False},
+            }))
+            while True:
+                message = json.loads(await asyncio.wait_for(socket.read_message(), 120))
+                content = message["content"]
+                if message["msg_type"] == "error":
+                    raise AssertionError("\n".join(content["traceback"]))
+                if message["msg_type"] == "stream" and content["text"].startswith("KERNEL"):
+                    return content["text"].split()[1:]
+        finally:
+            socket.close()
 
     try:
         executable, tracking, module = asyncio.run(run())

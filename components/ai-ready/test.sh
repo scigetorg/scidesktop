@@ -52,6 +52,30 @@ JUPYTERHUB_SERVICE_PREFIX=/user/x/ "${env}/python" /opt/ai-ready/lib/ai_ready_se
 "${env}/python" -c 'import ast, sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' \
     /etc/scidesktop/jupyter_server_config.d/ai-ready.py /opt/ai-ready/lib/ai_ready_dashboard.py
 
+# Deterministic regression check: loading ai-ready.py must not leave any
+# list-mutating LazyConfigValue on ServerApp (which doubles exponentially on
+# duplicate ServerApp MRO merges once jupyter_lsp calls add_traits()).
+"${env}/python" - <<'PYTHON'
+from traitlets.config.loader import Config, LazyConfigValue, PyFileConfigLoader
+
+cfg = PyFileConfigLoader("/etc/scidesktop/jupyter_server_config.d/ai-ready.py").load_config()
+server_cfg = cfg.get("ServerApp", {})
+exts = server_cfg.get("jpserver_extensions")
+resolved_exts = exts.get_value({}) if isinstance(exts, LazyConfigValue) else (exts or {})
+assert resolved_exts.get("ai_ready_dashboard") is True, resolved_exts
+# Simulate Configurable._find_my_config merging ServerApp twice.
+for _ in range(4):
+    merged = Config()
+    merged.merge(server_cfg)
+    merged.merge(server_cfg)
+for key, val in server_cfg.items():
+    if isinstance(val, LazyConfigValue):
+        assert not (val._extend or val._prepend or val._inserts), (
+            f"ServerApp.{key} carries a list LazyConfigValue: "
+            f"extend={len(val._extend)} prepend={len(val._prepend)} inserts={len(val._inserts)}"
+        )
+PYTHON
+
 # Nothing root-owned is writable by group or others, and the user can read it all.
 if find /opt/ai-ready "${content}" /usr/local/bin/before-notebook.d/40-ai-ready.sh \
         /etc/scidesktop/jupyter_server_config.d/ai-ready.py \
