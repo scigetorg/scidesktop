@@ -141,6 +141,13 @@ def rewrite_response(response, path):
         response.headers["Content-Type"] = "text/html; charset=utf-8"
         response.headers["Retry-After"] = "1"
         response.headers["Cache-Control"] = "no-store"
+        # T3's 503 readiness page sends frame-ancestors 'none'; allow only
+        # Jupyter on this origin to frame the starting page so its meta refresh
+        # runs inside the scigent.ai iframe.
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'"
+        )
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
         return
     # A HEAD request's answer has the headers of a file and none of its text.
     if response.code != 200 or not response.body:

@@ -18,6 +18,7 @@ from harness.session import TOKEN, Session, defer_sigterm, docker
 
 CHECK = Path(__file__).resolve().parents[3] / "test" / "t3-code-check.py"
 BASE_URL = "/user/t3-code-smoke/"
+HUB_CSP = "frame-ancestors 'none'; report-uri /hub/security/csp-report"
 STATE = "${HOME}/.t3/userdata"
 # Prints the PID of the T3 server the notebook user runs, if there is one.
 T3_PID = 'pgrep -u jovyan -f "^/opt/t3-code/app/t3 serve "'
@@ -28,7 +29,8 @@ def t3(ref):
     """The session, its home a Docker volume of its own."""
     volume = f"sdtest-home-{uuid.uuid4().hex[:8]}"
     s = Session(ref, shm_size="2g", volumes=[f"{volume}:/home/jovyan"], base_url=BASE_URL,
-                env={"JUPYTERHUB_SERVICE_PREFIX": BASE_URL})
+                env={"JUPYTERHUB_SERVICE_PREFIX": BASE_URL},
+                args=['--ServerApp.tornado_settings={"headers":{"Content-Security-Policy":"' + HUB_CSP + '"}}'])
     try:
         docker("volume", "create", volume)
         yield s.run()

@@ -45,6 +45,7 @@ assert proxy.rewrite_client(preview, "text/html", "/x.html", prefix) is preview
 # The iframe exception is restricted to the T3 application shell and the
 # release's exact framing headers. Even a preview that resembles it is private.
 from types import SimpleNamespace
+from tornado.httputil import HTTPHeaders
 proxy._prefix = lambda: prefix
 shell_body = (client / "index.html").read_bytes()
 deny = "frame-ancestors 'none'"
@@ -54,12 +55,33 @@ for path, payload, policy, allowed in (
     ("/", preview, deny, False),
     ("/", shell_body, deny + "; default-src 'self'", False),
 ):
-    response = SimpleNamespace(code=200, body=payload, headers={
+    response = SimpleNamespace(code=200, body=payload, headers=HTTPHeaders({
         "Content-Type": "text/html", "Content-Security-Policy": policy, "X-Frame-Options": "DENY",
-    })
+    }))
     proxy.rewrite_response(response, path)
-    assert response.headers["Content-Security-Policy"] == ("frame-ancestors 'self'" if allowed else policy)
-    assert response.headers["X-Frame-Options"] == ("SAMEORIGIN" if allowed else "DENY")
+    assert response.headers.get_list("Content-Security-Policy") == ["frame-ancestors 'self'" if allowed else policy]
+    assert response.headers.get_list("X-Frame-Options") == ["SAMEORIGIN" if allowed else "DENY"]
+
+# The 503 starting page is served inside the JupyterLab iframe on cold start, so
+# it must override T3's frame-ancestors 'none' while keeping API 503s untouched.
+starting_csp = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+allowed_starting_csp = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'"
+for path, extra_headers, is_page in (
+    ("/", {}, True),
+    ("/settings", {"X-Frame-Options": "DENY"}, True),
+    ("/api/auth/session", {"X-Frame-Options": "DENY"}, False),
+):
+    headers = HTTPHeaders({"content-security-policy": starting_csp, **extra_headers})
+    response = SimpleNamespace(code=503, body=b"starting", headers=headers)
+    proxy.rewrite_response(response, path)
+    if is_page:
+        assert response.body == proxy.STARTING_PAGE
+        assert response.headers.get_list("Content-Security-Policy") == [allowed_starting_csp]
+        assert response.headers.get_list("X-Frame-Options") == ["SAMEORIGIN"]
+    else:
+        assert response.body == b"starting"
+        assert response.headers.get_list("Content-Security-Policy") == [starting_csp]
+        assert response.headers.get_list("X-Frame-Options") == ["DENY"]
 print(f"adapter fits the client: {len(adapted)} files adapted")
 PYTHON
 
@@ -427,6 +449,7 @@ port=18888
 "${python}" -m jupyter server --no-browser --ip=127.0.0.1 --port="${port}" --ServerApp.port_retries=0 \
     --MCPExtensionApp.mcp_port=0 \
     --ServerApp.base_url="${base}" --IdentityProvider.token=t3-test --ServerApp.root_dir="${HOME}" \
+    '--ServerApp.tornado_settings={"headers":{"Content-Security-Policy":"frame-ancestors '\''none'\''; report-uri /hub/security/csp-report"}}' \
     >"${work}/jupyter.log" 2>&1 &
 server=$!
 ready=0
