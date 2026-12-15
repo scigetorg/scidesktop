@@ -765,32 +765,15 @@ async function main() {
 
     if (lab.server5xx.length === 0) pass("JupyterLab + viewers + Chat had zero HTTP 5xx responses");
     else fail("JupyterLab + viewers + Chat had zero HTTP 5xx responses", lab.server5xx.join("\n"));
+    await lab.close();
 
-    // 3b. Open scigent.ai inside JupyterLab's iframe from the Launcher while T3
-    // is still cold so Chromium exercises both the 503 starting page (and its
-    // meta refresh) and the 200 app shell under JupyterHub's frame-ancestors CSP.
-    const scigent5xxStart = lab.server5xx.length;
-    const scigentErrStart = lab.errors.length;
-    await lab.pressKey("Escape", "Escape", 27);
-    const launcherTab2 = await lab.eval(`(() => {
-      const t = [...document.querySelectorAll('.lm-TabBar-tabLabel')].find(n => n.textContent.trim() === 'Launcher');
-      if (!t) return null;
-      const r = t.getBoundingClientRect();
-      return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
-    })()`);
-    if (launcherTab2) {
-      await lab.clickAt(launcherTab2.x, launcherTab2.y, 1);
-    } else {
-      const newLauncherBtn = await lab.eval(`(() => {
-        const b = document.querySelector('[data-command="launcher:create"], button[title*="New Launcher" i], .lm-TabBar-addButton');
-        if (!b) return null;
-        const r = b.getBoundingClientRect();
-        return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
-      })()`);
-      if (newLauncherBtn) await lab.clickAt(newLauncherBtn.x, newLauncherBtn.y, 1);
-    }
-
-    const scigentCard = await lab.waitFor(`(() => {
+    // 3b. Open scigent.ai inside JupyterLab's iframe from a clean Launcher
+    // workspace while T3 is still cold so Chromium exercises both the 503
+    // starting page (and its meta refresh) and the 200 app shell under
+    // JupyterHub's frame-ancestors CSP, isolated from Chat's tab/menu state.
+    const scigentLab = await openTab(cdp);
+    await scigentLab.goto(`${BASE_URL}/lab/workspaces/scigent?reset&token=${encodeURIComponent(TOKEN)}`);
+    const scigentCard = await scigentLab.waitFor(`(() => {
       const label = [...document.querySelectorAll('.jp-LauncherCard-label')]
         .find(n => n.textContent.trim().toLowerCase() === 'scigent.ai');
       if (!label) return null;
@@ -799,10 +782,13 @@ async function main() {
       const r = card.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) return null;
       return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
-    })()`, 15000);
+    })()`, 60000);
     if (scigentCard) {
-      await lab.clickAt(scigentCard.x, scigentCard.y, 1);
-      const iframeOk = await lab.waitFor(`(() => {
+      // Track exceptions from clicking the tile onward (ignoring pre-existing
+      // JupyterLab boot messages like server-proxy command re-registration).
+      const scigentErrStart = scigentLab.errors.length;
+      await scigentLab.clickAt(scigentCard.x, scigentCard.y, 1);
+      const iframeOk = await scigentLab.waitFor(`(() => {
         const frame = [...document.querySelectorAll('iframe')]
           .find(f => (f.getAttribute('src') || '').includes('t3-code'));
         if (!frame) return null;
@@ -827,7 +813,7 @@ async function main() {
       if (iframeOk) {
         pass(`scigent.ai tile rendered T3 Code inside JupyterLab iframe (${iframeOk.len} chars)`);
       } else {
-        const diag = await lab.eval(`(() => {
+        const diag = await scigentLab.eval(`(() => {
           const frame = [...document.querySelectorAll('iframe')]
             .find(f => (f.getAttribute('src') || '').includes('t3-code'));
           if (!frame) return 'no t3-code iframe found';
@@ -849,19 +835,23 @@ async function main() {
         })()`);
         fail("scigent.ai tile rendered T3 Code inside JupyterLab iframe", diag);
       }
-      const unexpectedIframe5xx = lab.server5xx
-        .slice(scigent5xxStart)
-        .filter((e) => !/^503 https?:\/\/[^/]+\/t3-code\/?$/.test(e));
-      const iframeErrors = lab.errors.slice(scigentErrStart);
+      const unexpectedIframe5xx = scigentLab.server5xx.filter(
+        (e) => !/^503 https?:\/\/[^/]+\/t3-code\/?$/.test(e)
+      );
+      const iframeErrors = scigentLab.errors.slice(scigentErrStart);
       if (unexpectedIframe5xx.length === 0 && iframeErrors.length === 0) {
         pass("scigent.ai JupyterLab iframe had zero unexpected HTTP 5xx and zero uncaught JS exceptions");
       } else {
         fail("scigent.ai JupyterLab iframe loaded cleanly", [...unexpectedIframe5xx, ...iframeErrors].join("\n"));
       }
     } else {
-      fail("scigent.ai launcher card clickable");
+      const diag = await scigentLab.eval(`JSON.stringify({
+        tabs: [...document.querySelectorAll('.lm-TabBar-tabLabel')].map(n => n.textContent.trim()),
+        cards: [...document.querySelectorAll('.jp-LauncherCard-label')].map(n => n.textContent.trim()),
+      })`);
+      fail("scigent.ai launcher card clickable", diag);
     }
-    await lab.close();
+    await scigentLab.close();
 
     // 4. FreeBrowse WebGL2 app loading the real NIfTI volume (neurodesktop)
     if (HAS_FREEBROWSE) {
