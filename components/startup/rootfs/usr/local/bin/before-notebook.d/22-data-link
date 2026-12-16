@@ -1,8 +1,9 @@
 #!/bin/bash
 # If a host or cluster mounts /data into the container, expose it at ~/data
 # when ~/data does not already exist (matching neurodesktop's convention).
-# Likewise expose the app's storage mount (/$NEURODESK_STORAGE_MOUNT, e.g.
+# Likewise expose the storage mount (/$SCIDESKTOP_STORAGE_MOUNT, e.g.
 # /microscopy-storage) at ~/<name>, so it shows in the JupyterLab file browser.
+# NEURODESK_STORAGE_MOUNT is the name released Neurodesk App versions set.
 set -u
 home_dir="${HOME:-/home/${NB_USER:-jovyan}}"
 if [ "$(id -u)" -eq 0 ]; then
@@ -21,7 +22,7 @@ link_into_home() {
 }
 
 link_into_home data
-storage="${NEURODESK_STORAGE_MOUNT:-}"
+storage="${SCIDESKTOP_STORAGE_MOUNT:-${NEURODESK_STORAGE_MOUNT:-}}"
 # Only a single directory name; anything else could point the link elsewhere.
 if [[ "${storage}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [ "${storage}" != data ]; then
     link_into_home "${storage}"
