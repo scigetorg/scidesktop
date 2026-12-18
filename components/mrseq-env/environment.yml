@@ -8,7 +8,7 @@ channels:
   - conda-forge
 dependencies:
   - python=3.12
-  - pip==26.2.2
+  - pip==26.3.1
   - setuptools
   - wheel
   - setuptools-scm
