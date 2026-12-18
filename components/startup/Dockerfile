@@ -67,6 +67,17 @@ RUN printf '#!/bin/bash\necho hook-ran\n' > /usr/local/bin/before-notebook.d/10-
     && mkdir -p /data && start.sh true >/dev/null 2>&1 \
     && [ "$(readlink "/home/${NB_USER}/data")" = /data ] \
     && rm -f "/home/${NB_USER}/data" && rmdir /data \
+    # Storage mount hook: links /$SCIDESKTOP_STORAGE_MOUNT (or the legacy NEURODESK_STORAGE_MOUNT)
+    # into ~/<name>; the new name wins; names with a path are ignored.
+    && mkdir -p /probe-storage && SCIDESKTOP_STORAGE_MOUNT=probe-storage start.sh true >/dev/null 2>&1 \
+    && [ "$(readlink "/home/${NB_USER}/probe-storage")" = /probe-storage ] \
+    && rm -f "/home/${NB_USER}/probe-storage" \
+    && NEURODESK_STORAGE_MOUNT=probe-storage start.sh true >/dev/null 2>&1 \
+    && [ "$(readlink "/home/${NB_USER}/probe-storage")" = /probe-storage ] \
+    && rm -f "/home/${NB_USER}/probe-storage" \
+    && SCIDESKTOP_STORAGE_MOUNT=../probe-storage NEURODESK_STORAGE_MOUNT=probe-storage start.sh true >/dev/null 2>&1 \
+    && ! [ -e "/home/${NB_USER}/../probe-storage" ] && ! [ -L "/home/${NB_USER}/probe-storage" ] \
+    && rmdir /probe-storage \
     # Root-started session with renamed NB_USER resolves MPLCONFIGDIR to the renamed home.
     && useradd -m -u 22222 -g "${NB_GID}" alice \
     && out=$(env -u MPLCONFIGDIR HOME=/home/jovyan NB_USER=alice bash -ec \
