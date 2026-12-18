@@ -12,17 +12,12 @@ set -euo pipefail
 PORT="${1:?port argument required}"
 SUBFOLDER="${2:-}"
 
-export DISPLAY="${DISPLAY:-:20}"
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/runtime-$(id -u)}"
+. /opt/scidesktop/session.sh
 export PULSE_RUNTIME_PATH="${XDG_RUNTIME_DIR}/pulse"
 export PULSE_SERVER="unix:${PULSE_RUNTIME_PATH}/native"
-
-# Strip any ".screen" suffix: DISPLAY=:20.0 would look for X20.0.
-DISPLAY_NUM="${DISPLAY#*:}"
-X_SOCKET="/tmp/.X11-unix/X${DISPLAY_NUM%%.*}"
-# A server that answers, not just its socket: a container restart leaves the
-# socket behind with no server (start_desktop.sh removes it).
-x_alive() { [ -S "${X_SOCKET}" ] && xrdb -query >/dev/null 2>&1; }
+# start_desktop.sh's log, beside the session's own: in a /tmp shared with
+# other users, a log file of theirs cannot be opened.
+DESKTOP_LOG="${XDG_RUNTIME_DIR}/scidesktop-desktop.log"
 # The session has set its starting resources (start_desktop.sh), which
 # Selkies reads at start.
 session_ready() { xrdb -query 2>/dev/null | grep -q '^Xft\.dpi:'; }
@@ -30,19 +25,26 @@ session_ready() { xrdb -query 2>/dev/null | grep -q '^Xft\.dpi:'; }
 # Start the session if it is not running and wait for it. Selkies starts
 # while the rest of the session (IceWM, audio) comes up.
 start_session() {
+    local desktop_pid=
     if ! x_alive; then
         echo "[selkies] starting desktop session"
-        setsid /opt/scidesktop/start_desktop.sh </dev/null >>/tmp/scidesktop-desktop.log 2>&1 &
+        setsid /opt/scidesktop/start_desktop.sh </dev/null >>"${DESKTOP_LOG}" 2>&1 &
+        desktop_pid=$!
     fi
     # Up to 60 s, checked often: jupyter-server-proxy re-checks readiness at
     # doubling intervals (~1.3 s, then ~2.6 s), so starting Selkies sooner
     # can save a whole interval.
     for _ in $(seq 1 1200); do
         x_alive && session_ready && break
+        # It exits 0 when another caller is starting the session.
+        if [ -n "${desktop_pid}" ] && ! kill -0 "${desktop_pid}" 2>/dev/null; then
+            wait "${desktop_pid}" || break
+            desktop_pid=
+        fi
         sleep 0.05
     done
     if ! x_alive; then
-        echo "[selkies] ERROR: no X server at ${X_SOCKET}; see /tmp/Xvfb.log and /tmp/scidesktop-desktop.log" >&2
+        echo "[selkies] ERROR: the desktop did not start; see ${XDG_RUNTIME_DIR}/Xvfb.log and ${DESKTOP_LOG}" >&2
         return 1
     fi
 }
@@ -69,7 +71,7 @@ selkies_pid=
 trap '[ -z "${selkies_pid}" ] || kill "${selkies_pid}" 2>/dev/null; exit 0' TERM INT HUP
 start_session || exit 1
 while true; do
-    echo "[selkies] starting on 127.0.0.1:${PORT} under '${SUBFOLDER:-/}'"
+    echo "[selkies] starting on 127.0.0.1:${PORT} under '${SUBFOLDER:-/}' for ${DISPLAY}"
     # Selkies refuses to start without a password; the Jupyter config
     # generates one per container and the proxy sends the matching header.
     selkies \
@@ -78,7 +80,8 @@ while true; do
         ${SUBFOLDER:+--subfolder="${SUBFOLDER}"} \
         --basic-auth-user="${SELKIES_BASIC_AUTH_USER:-${NB_USER:-jovyan}}" &
     selkies_pid=$!
-    while kill -0 "${selkies_pid}" 2>/dev/null && x_alive; do
+    selkies_display="${DISPLAY}"
+    while kill -0 "${selkies_pid}" 2>/dev/null && x_alive && [ "${DISPLAY}" = "${selkies_display}" ]; do
         sleep 2
     done
     if kill -0 "${selkies_pid}" 2>/dev/null; then

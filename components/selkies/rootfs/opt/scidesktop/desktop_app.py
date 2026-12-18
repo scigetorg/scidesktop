@@ -3,7 +3,6 @@
 import asyncio
 import os
 import re
-import socket
 import subprocess
 import threading
 import time
@@ -17,11 +16,14 @@ from scidesktop_apps import applications, launch_command
 from Xlib import X, display as xdisplay
 from Xlib.protocol import event as xevent
 
-DISPLAY = os.environ.get("DISPLAY", ":20")
-X_SOCKET = f"/tmp/.X11-unix/X{DISPLAY.split(':', 1)[1].split('.')[0]}"
 RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", f"/tmp/runtime-{os.getuid()}")
-# Written by start_desktop.sh: the session's D-Bus and PulseAudio addresses.
+# Written by start_desktop.sh: the session's display and its Xvfb's PID, and
+# its D-Bus and PulseAudio addresses.
+DISPLAY_FILE = os.path.join(RUNTIME_DIR, "display")
 SESSION_ENV = os.path.join(RUNTIME_DIR, "desktop.env")
+# In the runtime folder: in a /tmp shared with other users, a log file of
+# theirs cannot be opened.
+DESKTOP_LOG = os.path.join(RUNTIME_DIR, "scidesktop-desktop.log")
 WINDOW_WAIT_S = 120
 running = {}
 lock = threading.Lock()
@@ -40,25 +42,49 @@ def wait_for(test, timeout, step=0.05):
     return test()
 
 
+def check_runtime_dir():
+    """Refuse a runtime folder, or a link to one, that someone else made in a
+    shared /tmp (as session.sh does)."""
+    os.makedirs(RUNTIME_DIR, mode=0o700, exist_ok=True)
+    if {os.lstat(RUNTIME_DIR).st_uid, os.stat(RUNTIME_DIR).st_uid} != {os.getuid()}:
+        raise RuntimeError(f"{RUNTIME_DIR} is not ours")
+    os.chmod(RUNTIME_DIR, 0o700)
+
+
+def session_display():
+    """The session's display, while the Xvfb recorded for it runs (x_alive in
+    session.sh says why)."""
+    try:
+        with open(DISPLAY_FILE) as f:
+            display, pid = f.read().split()
+        with open(f"/proc/{int(pid)}/cmdline") as f:
+            argv = f.read().split("\0")
+        if argv[:2] == ["/usr/bin/Xvfb", display] and os.stat(f"/proc/{int(pid)}").st_uid == os.getuid():
+            return display
+    except (OSError, ValueError):
+        pass
+    raise RuntimeError("the desktop session is not running")
+
+
 def x_alive():
-    """An X server answers; a container restart leaves its socket file behind."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        try:
-            s.connect(X_SOCKET)
-            return True
-        except OSError:
-            return False
+    """The session's X server runs and accepts us."""
+    try:
+        xdisplay.Display(session_display()).close()
+        return True
+    except Exception:  # python-xlib raises several types for a refused or missing display
+        return False
 
 
 def ensure_session():
+    check_runtime_dir()
     if not x_alive():
         log("starting desktop session")
-        with open("/tmp/scidesktop-desktop.log", "ab") as out:
+        with open(DESKTOP_LOG, "ab") as out:
             subprocess.Popen(["/opt/scidesktop/start_desktop.sh"], stdin=subprocess.DEVNULL,
                              stdout=out, stderr=out, start_new_session=True)
     if not wait_for(x_alive, 30):
-        raise RuntimeError(f"no X server at {X_SOCKET}")
-    d = xdisplay.Display(DISPLAY)
+        raise RuntimeError(f"the desktop did not start; see {DESKTOP_LOG}")
+    d = xdisplay.Display(session_display())
     try:
         root = d.screen().root
         check = d.intern_atom("_NET_SUPPORTING_WM_CHECK")
@@ -71,7 +97,7 @@ def ensure_session():
 
 
 def session_env():
-    env = dict(os.environ, DISPLAY=DISPLAY, XDG_RUNTIME_DIR=RUNTIME_DIR)
+    env = dict(os.environ, DISPLAY=session_display(), XDG_RUNTIME_DIR=RUNTIME_DIR)
     try:
         with open(SESSION_ENV) as f:
             env.update(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
@@ -133,7 +159,7 @@ def is_ours(d, wid, proc):
 
 def watch_for_window(before, proc, windows):
     """Maximise and raise the first main window the launched process shows."""
-    d = xdisplay.Display(DISPLAY)
+    d = xdisplay.Display(session_display())
     try:
         end = time.monotonic() + WINDOW_WAIT_S
         while time.monotonic() < end:
@@ -162,7 +188,7 @@ def launch_or_raise(key, argv):
     """Serialize cold starts, and track each action/version independently."""
     with lock:
         ensure_session()
-        d = xdisplay.Display(DISPLAY)
+        d = xdisplay.Display(session_display())
         try:
             before = set(client_list(d))
             for old, (proc, _, _) in list(running.items()):
