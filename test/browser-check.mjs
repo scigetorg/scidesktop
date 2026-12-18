@@ -841,6 +841,19 @@ async function main() {
       })()`, 60000);
       if (iframeOk) {
         pass(`scigent.ai tile rendered T3 Code inside JupyterLab iframe (${iframeOk.len} chars)`);
+        // Use the real proxy frame and adapter without sending a sign-in request.
+        const googlePopup = await scigentLab.eval(`(() => {
+          const app = document.querySelector('iframe[src*="t3-code"]').contentWindow;
+          const host = app.__t3CodePopupHost;
+          const auth = 'https://accounts.google.com/o/oauth2/auth';
+          return typeof host === 'function' && host(auth + '?state=fixture') === window &&
+            host('https://accounts.google.com/o/oauth2/v2/auth') === window &&
+            [auth.replace('https:', 'http:'), auth.replace('.com/', '.com.example.org/'),
+             auth.replace('.com/', '.com:8443/'), auth.replace('accounts', 'user@accounts'),
+             auth + '/other', '/user/test/', 'about:blank'].every(url => host(url) === app);
+        })()`);
+        if (googlePopup) pass("only Google authorization uses the JupyterLab window for its popup");
+        else fail("Google authorization popup routing in the SciGent iframe");
       } else {
         const diag = await scigentLab.eval(`(() => {
           const frame = [...document.querySelectorAll('iframe')]

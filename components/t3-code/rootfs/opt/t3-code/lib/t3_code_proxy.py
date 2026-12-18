@@ -52,6 +52,8 @@ STARTING_PAGE = b"""<!doctype html>
 ROUTER_ANCHOR = "context:{},defaultPreload:`intent`"
 PRELOAD_ANCHOR = "return`/`+e"
 FILE_URL_ANCHOR = "try{return new URL(t,e).toString()}catch{return null}"
+EXTERNAL_POPUP = 'let t=window.open(``,`_blank`);if(!t)throw'
+CONSENT_POPUP = 't=e&&!window.desktopBridge?window.open(``,`_blank`):null'
 
 
 def base_dir(environ=os.environ):
@@ -83,6 +85,15 @@ def rewrite_client(body, content_type, path, prefix):
                 text, FILE_URL_ANCHOR,
                 "try{return window.__t3CodeTarget(new URL(t,e).toString()).url}catch{return null}",
                 "file URL resolver")
+            # T3's openExternal(e) opens a blank tab before navigating it.
+            text = _replace_once(
+                text, EXTERNAL_POPUP, EXTERNAL_POPUP.replace("window.open", "window.__t3CodePopupHost(e).open"),
+                "external link popup")
+        if re.fullmatch(r"/assets/AddProviderInstanceDialog-[\w-]+\.js", path):
+            # Some providers pre-open the tab before awaiting consent for fe.
+            text = _replace_once(
+                text, CONSENT_POPUP, CONSENT_POPUP.replace("window.open", "window.__t3CodePopupHost(fe).open"),
+                "provider consent popup")
         # Worker and WASM files are named by absolute URL even where script
         # imports are relative.
         text = re.sub(r'(["\'`])/assets/', lambda m: m[1] + prefix + "assets/", text)
