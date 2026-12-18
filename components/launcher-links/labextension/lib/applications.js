@@ -110,7 +110,7 @@ class Applications extends Widget {
     const filters = el("div", "sd-apps-filters");
     this.search = el("input");
     this.search.type = "search";
-    this.search.placeholder = "Search by name, task or version";
+    this.search.placeholder = "Search by name, task, version or source";
     this.search.setAttribute("aria-label", "Search applications");
     this.category = select("Category", [["", "All categories"]]);
     this.mode = select("Launch type", [["", "All types"], ["gui", "Graphical"], ["terminal", "Terminal"]]);
@@ -232,16 +232,21 @@ class Applications extends Widget {
       [i, [v.version, v.origin].filter(Boolean).join(" · ")]
     );
     const build = select("Version of " + app.name, builds);
+    const hasEessi = app.variants.some(v => v.origin.startsWith("EESSI"));
     const current = app.variants.findIndex(v => v.buildId === this.selected.get(app.name));
     build.selectedIndex = Math.max(current, 0);
     if (build.length > 1) controls.append(build);
-    else if (app.variants[0].version) name.append(el("small", "", app.variants[0].version));
+    else if (hasEessi || app.variants[0].version) {
+      name.append(el("small", "", hasEessi ? builds[0][1] : app.variants[0].version));
+    }
     controls.append(choices);
     const show = () => {
       const variant = app.variants[build.selectedIndex];
       description.textContent = variant.description;
       description.title = variant.description;
-      tags.textContent = variant.categories.slice(0, 3).join("  ·  ");
+      const topics = variant.categories.slice(0, 3);
+      if (hasEessi && !variant.origin.startsWith("EESSI")) topics.push("EESSI available");
+      tags.textContent = topics.join("  ·  ");
       choices.replaceChildren();
       const [first, ...others] = variant.actions;
       const launch = (action, style) => {

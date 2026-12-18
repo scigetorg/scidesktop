@@ -6,6 +6,7 @@
 #   eessi-catalog urls             Print resolved EESSI catalog URLs or local files
 #   eessi-catalog apps-dir         Print active EESSI .desktop snapshot directory
 #   eessi-catalog session-apps-dir Stage a container-local copy of active launchers for JupyterLab
+#   eessi-catalog session-dirs     Stage both desktop launchers and loadable Lmod shortcuts
 #   eessi-catalog json             Print merged cached EESSI catalog JSON
 #
 # Environment overrides:
@@ -42,7 +43,7 @@ trap cleanup_staging EXIT
 
 usage() {
     cat >&2 <<'EOF'
-usage: eessi-catalog [list|sync|refresh|urls|apps-dir|session-apps-dir|json]
+usage: eessi-catalog [list|sync|refresh|urls|apps-dir|session-apps-dir|session-dirs|json]
 EOF
 }
 
@@ -159,10 +160,79 @@ active_apps_dir() {
     active_apps_dir_for_sources "${expected}"
 }
 
+# A shortcut depends on the stack and then its package. Keep the public
+# name distinct from both the underlying module and any container module.
+write_module() {
+    local dir="$1" stack="$2" mod="$3" version="$4" gpu="$5" task="$6"
+    local root="${EESSI_MODULE_ROOT:-/cvmfs/software.eessi.io/init/modules}"
+    # Only these validated identifiers enter paths or generated Lua. The
+    # merged catalog and the session's .desktop files are user-writable.
+    [[ "${stack}" =~ ^[0-9]{4}\.[0-9]{2}$ ]] || return 0
+    [[ "${mod}" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*(/[A-Za-z0-9][A-Za-z0-9._+-]*)?$ ]] || return 0
+    [[ "${version}" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || return 0
+    [ -f "${root}/EESSI/${stack}.lua" ] || [ -f "${root}/EESSI/${stack}" ] || return 0
+    local name="${mod%%/*}-EESSI"
+    [ "${gpu}" != true ] || name+="-CUDA"
+    mkdir -p "${dir}/${name}"
+    printf 'whatis("EESSI/%s  %s")\ndepends_on("EESSI/%s")\ndepends_on("%s")\n' \
+        "${stack}" "${mod}" "${stack}" "${mod}" > "${dir}/${name}/${version}.lua"
+    printf '%s\t%s\n' "${name}" "${task}" >> "${dir}/.scidesktop-categories"
+}
+
+print_session_dirs() {
+    local apps="$1" catalog="${2:-}" dir stack mod version gpu task f line
+    [ -d "${apps}" ] || return 0
+    printf '%s\n' "${apps}"
+    [ "${cmd}" = session-dirs ] || return 0
+
+    local session_root="${EESSI_SESSION_APPS_ROOT:-${TMPDIR:-/tmp}}"
+    dir="$(mktemp -d "${session_root}/scidesktop-eessi-modules.XXXXXX")"
+    STAGING_DIR="${dir}"
+    if [ -n "${catalog}" ]; then
+        # Include command-line tools and libraries independently of GUI
+        # visibility. Older catalogs only specified show_in_menu.
+        while IFS=$'\t' read -r stack mod version gpu task; do
+            write_module "${dir}" "${stack}" "${mod}" "${version}-${stack}" "${gpu}" "${task}"
+        done < <(jq -r --arg arch "$(arch)" '
+            .tools[] | (.categories[0] // "other") as $task
+            | .apps[]
+            | select(if .show_in_applist == null then .show_in_menu else .show_in_applist == true end)
+            | select(.arch == null or (.arch | type == "array" and index($arch) != null))
+            | select(.module | type == "string" and contains("/"))
+            | [.stack, .module, (.software_version // (.module | split("/")[1])),
+               (.gpu // false), $task] | @tsv
+        ' "${catalog}")
+    fi
+
+    # Only bundled launchers use an unversioned package. The session
+    # merge already omitted those superseded or hidden by the catalog.
+    stack="${EESSI_DEFAULT_VERSION:-2025.06}"
+    for f in "${apps}"/*.desktop; do
+        [ -f "${f}" ] || continue
+        mod="" task=other
+        while IFS= read -r line; do
+            case "${line}" in
+                "Exec=/usr/local/bin/eessi-launch "*) mod="${line#* }"; mod="${mod%% *}" ;;
+                X-Scidesktop-Category=*) task="${line#*=}"; task="${task%%;*}" ;;
+            esac
+        done < "${f}"
+        [[ "${mod}" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || continue
+        write_module "${dir}" "${stack}" "${mod}" "${stack}" false "${task}"
+    done
+    if [ -s "${dir}/.scidesktop-categories" ]; then
+        # Login shells opened independently of Jupyter do not inherit
+        # SCIDESKTOP_EESSI_MODULES. Publish a per-user, container-local link.
+        ln -s "${dir}" "${dir}/.current" \
+            && mv -fT "${dir}/.current" "${session_root}/.scidesktop-eessi-${UID}" || true
+        printf '%s\n' "${dir}"
+        STAGING_DIR=""
+    fi
+}
+
 session_apps_dir() {
     local expected="" ns_dir lock_fd="" src_dir session_root session_dir f copied=0
     if ! expected="$(resolve_sources 2>/dev/null)" || [ -z "${expected}" ]; then
-        [ -d "${STATIC_APPS_DIR}" ] && printf '%s\n' "${STATIC_APPS_DIR}"
+        print_session_dirs "${STATIC_APPS_DIR}"
         return 0
     fi
     ns_dir="$(namespace_dir_for_sources "${expected}")"
@@ -173,13 +243,13 @@ session_apps_dir() {
         exec {lock_fd}>>"${ns_dir}/.lock"
         flock -s "${lock_fd}"
     else
-        [ -d "${STATIC_APPS_DIR}" ] && printf '%s\n' "${STATIC_APPS_DIR}"
+        print_session_dirs "${STATIC_APPS_DIR}"
         return 0
     fi
 
     if ! cache_matches_sources_for "${expected}"; then
         exec {lock_fd}>&-
-        [ -d "${STATIC_APPS_DIR}" ] && printf '%s\n' "${STATIC_APPS_DIR}"
+        print_session_dirs "${STATIC_APPS_DIR}"
         return 0
     fi
 
@@ -196,7 +266,7 @@ session_apps_dir() {
     fi
 
     src_dir="$(readlink -f -- "${ns_dir}/current/applications" 2>/dev/null || true)"
-    session_root="${EESSI_SESSION_APPS_ROOT:-/tmp}"
+    session_root="${EESSI_SESSION_APPS_ROOT:-${TMPDIR:-/tmp}}"
     mkdir -p "${session_root}"
     session_dir="$(mktemp -d "${session_root}/scidesktop-eessi-apps.XXXXXX")"
     STAGING_DIR="${session_dir}"
@@ -209,8 +279,6 @@ session_apps_dir() {
             copied=$((copied + 1))
         done
     fi
-    exec {lock_fd}>&-
-
     # Merge any image-bundled domain launchers whose canonical filename is NOT
     # managed by the live catalog (so live entries win on collision and tools
     # explicitly hidden with `show_in_menu: false` stay hidden, even when a
@@ -230,7 +298,8 @@ session_apps_dir() {
     fi
 
     STAGING_DIR=""
-    printf '%s\n' "${session_dir}"
+    print_session_dirs "${session_dir}" "${merged_json}"
+    exec {lock_fd}>&-
 }
 
 validate_catalog_json() {
@@ -416,7 +485,9 @@ sync_catalogs() {
                         .[$t.key] = (
                             if has($t.key) then
                                 .[$t.key]
-                                | .categories = ((.categories + $t.value.categories) | unique | sort)
+                                # Keep the primary category when combining domains.
+                                | .categories = (reduce (.categories + $t.value.categories)[] as $c
+                                    ([]; if index($c) then . else . + [$c] end))
                                 | .apps = (.apps * $t.value.apps)
                             else
                                 $t.value
@@ -610,6 +681,8 @@ show_catalog() {
 
     echo
     echo "Quick start:"
+    echo "  ml av EESSI           # curated applications grouped by task"
+    echo "  ml R-EESSI            # load R and its stack"
     echo "  module load EESSI/${EESSI_DEFAULT_VERSION:-2025.06}"
     echo "  module avail"
     echo "  eessi-catalog sync    # refresh curated catalog & JupyterLab launchers"
@@ -625,7 +698,7 @@ show_catalog() {
     fi
 
     echo
-    echo "Desktop launchers (shown in JupyterLab EESSI section when EESSI is mounted):"
+    echo "Desktop launchers in JupyterLab Applications when EESSI is mounted:"
     local f base name exec_cmd
     local -A seen_launchers=()
     local -A live_filenames=()
@@ -715,7 +788,7 @@ case "${cmd}" in
     apps-dir)
         active_apps_dir
         ;;
-    session-apps-dir)
+    session-apps-dir|session-dirs)
         session_apps_dir
         ;;
     json)

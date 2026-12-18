@@ -44,6 +44,17 @@ RUN --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
            done'; } > /out/hooks/15-lmod.sh \
     && chmod 0644 /out/hooks/15-lmod.sh
 
+# The standard avail hook only sees whole MODULEPATH directories. Add a
+# display style at Lmod's grouping step, after terse output has returned.
+# Fail the build if a new release moves either integration point.
+RUN --mount=type=bind,source=ScidesktopAvail.lua,target=/ScidesktopAvail.lua \
+    cd /opt/apps/lmod/lmod/libexec \
+    && install -m 0644 /ScidesktopAvail.lua . \
+    && test "$(grep -Fxc 'local function regroup_avail_blocks(availStyle, availA)' Hub.lua)" = 1 \
+    && sed -i '/^local function regroup_avail_blocks(availStyle, availA)$/a\   if availStyle == "categories" then availA = require("ScidesktopAvail")(availA) end' Hub.lua \
+    && test "$(grep -Fc 'default = "<system>",' myGlobals.lua)" = 1 \
+    && sed -i 's/default = "<system>",/default = "categories:system",/' myGlobals.lua
+
 # Integration files from rootfs/ (hooks, symlinks, config) at their image paths,
 # without group or other write permission whatever the checkout's umask.
 FROM ${UBUNTU_IMAGE} AS rootfs
@@ -62,6 +73,7 @@ COPY --from=build /out/hooks/ /usr/local/bin/before-notebook.d/
 FROM os AS test
 COPY --from=tcsh / /
 COPY --from=component / /
+RUN --mount=type=bind,source=test-avail.sh,target=/test-avail.sh bash /test-avail.sh
 RUN bash -lc 'module --version 2>&1 | grep -q "Modules based on Lua"' \
     && bash -ic 'type -t module' 2>/dev/null | grep -qx function \
     && bash -c 'source /opt/apps/lmod/lmod/init/bash && module avail 2>&1 | tail -1' \

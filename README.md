@@ -53,6 +53,14 @@ Apps share a desktop tab. Opening a running app again brings its window forward.
 The desktop taskbar's **Applications** button searches the same list. Type a
 name and press **Enter** to start it. The taskbar also opens Thunar and a terminal.
 
+In a terminal, `ml av` groups applications by their first catalog category.
+Use `ml -d av` for one default version per name or `ml av EESSI` to find
+curated EESSI builds, including command-line tools and libraries. When EESSI
+is mounted, `ml R-EESSI` loads the matching stack and R in the current shell.
+Run `R` to start it and `ml -R-EESSI` to unload it. The full upstream catalog
+is still available through `ml EESSI/2025.06`. Use `module --style system avail`
+to see the underlying directories or `module -t avail` for scripts.
+
 **Your own Python environments** live in your home and become notebook kernels the
 standard Jupyter way:
 

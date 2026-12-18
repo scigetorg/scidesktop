@@ -167,6 +167,7 @@ cat >"${tmp}/neuro.eessi.json" <<'EOF'
           "module": "Biopython/1.86-gfbf-2025b",
           "exec": [],
           "gui": false,
+          "show_in_applist": true,
           "show_in_menu": false
         }
       }
@@ -592,10 +593,44 @@ rm -rf "${live_stage}"
 chmod 0755 "${tmp}"
 chmod 0644 "${tmp}/neuro.eessi.json" "${tmp}/data.eessi.json"
 install -d -m 0755 -o jovyan "${tmp}/hook-cache" "${tmp}/session-apps"
+mkdir -p "${tmp}/modroot/EESSI"
+touch "${tmp}/modroot/EESSI/2025.06.lua"
 mounted_dirs="$(env -u SCIDESKTOP_APP_DIRS EESSI_MODULE_ROOT="${tmp}/modroot" \
     EESSI_CACHE_DIR="${tmp}/hook-cache" EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" \
     EESSI_CATALOG_FILES="${files}" \
-    bash -c ". ${app_hook}; echo \"\${SCIDESKTOP_APP_DIRS}\"")"
+    bash -c ". ${app_hook}; echo \"\${SCIDESKTOP_APP_DIRS}\"; echo \"\${SCIDESKTOP_EESSI_MODULES}\"")"
+modules="${mounted_dirs#*$'\n'}"
+mounted_dirs="${mounted_dirs%%$'\n'*}"
+[ "$(stat -c '%U:%a' "${modules}")" = "jovyan:700" ]
+grep -Fxq $'ParaView-EESSI\tvisualization' "${modules}/.scidesktop-categories"
+grep -Fxq 'depends_on("EESSI/2025.06")' "${modules}/ParaView-EESSI/"*.lua
+grep -Fxq 'depends_on("ParaView/6.0.1-foss-2025b")' "${modules}/ParaView-EESSI/"*.lua
+[ "$(find "${modules}/ParaView-EESSI" -name '*.lua' | wc -l)" -eq 1 ] # 2023.06 is absent
+test -d "${modules}/Biopython-EESSI" # Library with no desktop launcher.
+test -f "${modules}/R-EESSI/2025.06.lua" # Bundled fallback.
+provider=/etc/scidesktop/modulepath.d/65-eessi
+paths="$(runuser -u jovyan -- env EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" "${provider}")"
+[ "${paths}" = "$(printf '%s\n%s' "${modules}" "${tmp}/modroot")" ]
+[ -z "$(SCIDESKTOP_CVMFS_MODE=disabled SCIDESKTOP_EESSI_MODULES="${modules}" EESSI_MODULE_ROOT="${tmp}/modroot" "${provider}")" ]
+
+# Metadata outside the desktop menu still controls Lmod discovery. A GPU
+# build must not overwrite its CPU counterpart, and version strings are data.
+jq '.tools.biopython.apps |= ((first(.[]) + {software_version:"1.86"}) as $a | {
+    "Library": $a,
+    "GPU": ($a + {module:"Biopython/1.86-CUDA", gpu:true}),
+    "Hidden": ($a + {module:"Hidden/1", show_in_applist:false}),
+    "Other arch": ($a + {module:"WrongArch/1", arch:["other"]}),
+    "Bad version": ($a + {module:"Invalid/1", software_version:"../x"})
+})' "${tmp}/neuro.eessi.json" > "${tmp}/modules.json"
+(
+    export EESSI_CACHE_DIR="${tmp}/cache" EESSI_CATALOG_FILES="${tmp}/modules.json"
+    export EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" EESSI_MODULE_ROOT="${tmp}/modroot"
+    /usr/local/bin/eessi-catalog sync
+    dir="$(/usr/local/bin/eessi-catalog session-dirs | tail -n 1)"
+    test -f "${dir}/Biopython-EESSI/1.86-2025.06.lua"
+    test -f "${dir}/Biopython-EESSI-CUDA/1.86-2025.06.lua"
+    for name in Hidden WrongArch Invalid; do test ! -e "${dir}/${name}-EESSI"; done
+)
 hook_session_dir="${mounted_dirs#/opt/sciget/applications:}"
 [ "${mounted_dirs}" = "/opt/sciget/applications:${hook_session_dir}" ]
 case "${hook_session_dir}" in

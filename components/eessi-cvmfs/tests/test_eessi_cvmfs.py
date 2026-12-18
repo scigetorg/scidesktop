@@ -54,6 +54,13 @@ def test_lmod_finds_the_eessi_stack(eessi):
     assert "EESSI/2025.06" in run.stdout.splitlines(), run.stdout[:1000]
 
 
+def test_curated_module_loads_the_stack_and_package(eessi):
+    listing = eessi.out("ml av EESSI 2>&1")
+    assert "Programming" in listing and "R-EESSI/" in listing, listing[:2000]
+    run = eessi.sh("ml R-EESSI && R --version | head -n 1 && ml -R-EESSI")
+    assert run.returncode == 0 and re.search(r"^R version ", run.stdout, re.M), run.stdout + run.stderr
+
+
 def test_eessi_launch_runs_eessi_r(eessi):
     run = eessi.sh("eessi-launch --stack 2025.06 -- R R --version | head -n 1")
     out = run.stdout + run.stderr

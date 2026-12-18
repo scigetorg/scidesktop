@@ -19,6 +19,8 @@ if [ "${SCIDESKTOP_CVMFS_MODE:-external}" != disabled ] \
     _eessi_cache="${EESSI_CACHE_DIR:-${_eessi_xdg_cache}/scidesktop/eessi}"
     _eessi_static_dir="${EESSI_STATIC_APPS_DIR:-/etc/scidesktop/eessi-apps.d}"
     _eessi_env=("EESSI_CACHE_DIR=${_eessi_cache}")
+    [ -n "${EESSI_MODULE_ROOT:-}" ] && _eessi_env+=("EESSI_MODULE_ROOT=${EESSI_MODULE_ROOT}")
+    [ -n "${EESSI_DEFAULT_VERSION:-}" ] && _eessi_env+=("EESSI_DEFAULT_VERSION=${EESSI_DEFAULT_VERSION}")
     [ -n "${EESSI_CATALOG_FILES:-}" ] && _eessi_env+=("EESSI_CATALOG_FILES=${EESSI_CATALOG_FILES}")
     [ -n "${EESSI_CATALOG_URLS:-}" ] && _eessi_env+=("EESSI_CATALOG_URLS=${EESSI_CATALOG_URLS}")
     [ -n "${SCIGET_CATALOGS_FILE:-}" ] && _eessi_env+=("SCIGET_CATALOGS_FILE=${SCIGET_CATALOGS_FILE}")
@@ -50,7 +52,12 @@ if [ "${SCIDESKTOP_CVMFS_MODE:-external}" != disabled ] \
 
     _eessi_selected_dir=""
     if [ -x /usr/local/bin/eessi-catalog ]; then
-        _eessi_selected_dir="$("${_eessi_run_cmd[@]}" timeout 5 /usr/local/bin/eessi-catalog session-apps-dir 2>/dev/null || true)"
+        mapfile -t _eessi_dirs < <("${_eessi_run_cmd[@]}" timeout 5 /usr/local/bin/eessi-catalog session-dirs)
+        _eessi_selected_dir="${_eessi_dirs[0]:-}"
+        if [ -n "${_eessi_dirs[1]:-}" ]; then
+            export SCIDESKTOP_EESSI_MODULES="${_eessi_dirs[1]}"
+        fi
+        unset _eessi_dirs
     fi
     if [ -z "${_eessi_selected_dir}" ] && [ -d "${_eessi_static_dir}" ]; then
         _eessi_selected_dir="${_eessi_static_dir}"
