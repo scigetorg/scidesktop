@@ -119,9 +119,9 @@ variable "T3_CLOUDFLARED_SHA256_ARM64" { default = "b155cec3e48e489cfb8e5c602769
 
 # code-server (components/code-server): the upstream release, unmodified.
 # renovate: datasource=github-releases depName=coder/code-server extractVersion=^v(?<version>.*)$
-variable "CODE_SERVER_VERSION" { default = "4.145.2" }
-variable "CODE_SERVER_SHA256_AMD64" { default = "2f6db6c3e8b733dd6b3aeee83532e148b2bae2e392353ba85452d03572348962" }
-variable "CODE_SERVER_SHA256_ARM64" { default = "e867a34416e2da4a83496b09580001893e7a4e5bb58a0624c4fcd22819e7d53d" }
+variable "CODE_SERVER_VERSION" { default = "4.151.0" }
+variable "CODE_SERVER_SHA256_AMD64" { default = "91df6a8166151ff511b353a9e6b55eb07ac510c72f22d1ec2b6283e97a3bdd1a" }
+variable "CODE_SERVER_SHA256_ARM64" { default = "c63a93feaf4f902ca3af7a0ce784777d0a0abbcfcf29376a722406696b75b4ef" }
 # Security patch for cross-spawn bundled inside code-server (CVE-2026-137199).
 # renovate: datasource=npm depName=cross-spawn
 variable "CROSS_SPAWN_VERSION" { default = "7.1.2" }
