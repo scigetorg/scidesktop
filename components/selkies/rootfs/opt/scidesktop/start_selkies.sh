@@ -51,6 +51,16 @@ start_session() {
 # browser (start_desktop.sh sets the same size before any browser connects).
 export SELKIES_CURSOR_SIZE="${SELKIES_CURSOR_SIZE:-24}"
 
+# WebSocket streaming only. WebRTC sends its media over a separate UDP (or
+# TURN) path to the browser, which the Jupyter proxy does not carry, and the
+# sidebar's mode switch restarts the stream in the new mode for every
+# connected client.
+export SELKIES_MODE="${SELKIES_MODE:-websockets}"
+export SELKIES_ENABLE_DUAL_MODE="${SELKIES_ENABLE_DUAL_MODE:-false}"
+# Turbo off: frames are encoded as the screen changes rather than at the full
+# frame rate, so a still desktop costs little CPU. The sidebar can turn it on.
+export SELKIES_VIDEO_STREAMING_MODE="${SELKIES_VIDEO_STREAMING_MODE:-false}"
+
 # jupyter-server-proxy starts this once and never again, even after it exits,
 # so it stays up and keeps the desktop serving: Selkies outlives a dead X
 # server, and a session whose X server dies (or a Selkies that exits) is
