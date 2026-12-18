@@ -148,7 +148,7 @@ publisher provides one. Renovate proposes updates rather than builds drifting si
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DISPLAY` | `:20` | X display for the desktop session |
+| `DISPLAY` | `:20` | X display for the desktop session. Where users share `/tmp` (Apptainer on a shared node) and it is taken, the session takes the next free one up to `:59`. New terminals follow it; in a notebook or an open terminal, set `DISPLAY` to the first word of `$XDG_RUNTIME_DIR/display` (default folder `/tmp/runtime-<uid>`). Clients need the display's cookie, which the session adds to `$XAUTHORITY` (default `~/.Xauthority`) |
 | `SCIDESKTOP_XVFB_SCREEN` | `8192x4096x24` | Virtual screen; oversized to allow client-driven resize |
 | `SCIDESKTOP_APP_DIRS` | `/opt/sciget/applications` | Colon-separated folders of desktop shortcuts included in **Applications** on refresh |
 | `SELKIES_BASIC_AUTH_PASSWORD` | generated | Desktop credential; generated per container if unset |
