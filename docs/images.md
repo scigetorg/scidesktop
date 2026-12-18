@@ -300,9 +300,9 @@ that list equal to the folders.
   `ghcr.io/<owner>/scidesktop-cache` (`.github/scripts/bake-args`). Each
   component has separate `<component>-<arch>` and `<component>-test-<arch>`
   tags so `bake test` and `bake scidesktop` never overwrite each other's cache
-  index, and both targets read from both tags. `scidesktop` caches its assembly
-  with `mode=min`; domain images are baked together in one `read-cache` pass
-  without writing separate image cache tags. Only
+  index, and both targets read from both tags. `scidesktop` and each domain
+  image cache their assembly with `mode=min` under `<image>-<arch>`; domain
+  images are baked together in one pass. Only
   non-PR runs on `main` write cache tags; pull requests and
   `privileged-smoke.yml` read only. Make
   the `scidesktop-cache` GHCR package public after its first push so fork PRs
