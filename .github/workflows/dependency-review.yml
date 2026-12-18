@@ -1,0 +1,24 @@
+name: Dependency review
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    name: New dependencies with known advisories
+    runs-on: ubuntu-latest
+
+    steps:
+      # Compares the pull request's dependency graph with its base and fails
+      # when the pull request adds or changes a dependency to a version with a
+      # high or critical advisory. Dependencies that are already on main are
+      # not reported.
+      - name: Dependency review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          license-check: false
