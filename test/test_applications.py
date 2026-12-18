@@ -29,12 +29,12 @@ class ApplicationsTest(unittest.TestCase):
 
     def test_mixed_versions_and_commands(self):
         catalog = [
-            dict(name="Napari", version=v, catalog="microscopy", categories=["visualization"],
-                 description="Image viewer", launchers=[
+            dict(name=f"Napari/{v}", tool="Napari", version=v, catalog=c, categories=["visualization"],
+                 description="Image viewer", shadowed=c == "lab", launchers=[
                      dict(label="Alternative", args=["napari-alt"]),
                      dict(label="napari", args=["napari", "--viewer"]),
                  ])
-            for v in ["0.9", "0.10"]
+            for v, c in [("0.9", "microscopy"), ("0.10", "microscopy"), ("0.10", "lab")]
         ]
         with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(catalog))):
             data, commands = apps.applications()

@@ -76,13 +76,16 @@ def shortcuts():
 
 
 def catalog():
-    output = subprocess.run([SCIGET, "app-list"], check=True, capture_output=True, timeout=5)
+    output = subprocess.run([SCIGET, "find", "--json"], check=True, capture_output=True, timeout=5)
     # sciget sorts versions numerically, oldest first.
     for app in reversed(json.loads(output.stdout)):
-        name = app["name"]
-        target = ["--catalog", app["catalog"], "--", f"{name}/{app['version']}"]
+        # Another catalog's copy of this name is the one sciget runs.
+        if app["shadowed"]:
+            continue
+        name = app["tool"]
+        target = ["--catalog", app["catalog"], "--", app["name"]]
         actions = []
-        for launcher in app["launchers"] or []:
+        for launcher in app["launchers"]:
             label = launcher["label"].strip()
             primary = label.casefold() == name.casefold()
             action = ("Open" if primary else f"Open {label}", [SCIGET, "exec", *target, *launcher["args"]])
