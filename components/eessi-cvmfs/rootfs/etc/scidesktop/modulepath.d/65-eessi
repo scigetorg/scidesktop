@@ -11,6 +11,9 @@ if [ -z "${modules}" ]; then
     link="${EESSI_SESSION_APPS_ROOT:-${TMPDIR:-/tmp}}/.scidesktop-eessi-${uid}"
     if [ -L "${link}" ] && [ "$(stat -c %u "${link}")" = "${uid}" ]; then
         modules=$(readlink -f "${link}")
+        # A folder removed from a shared /tmp can be made again by another
+        # user under the same name; only the user's own private one counts.
+        [ "$(stat -c '%u:%a' "${modules}" 2>/dev/null)" = "${uid}:700" ] || modules=
     fi
 fi
 if [ -n "${modules}" ] && [ -d "${modules}" ]; then
