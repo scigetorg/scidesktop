@@ -9,10 +9,10 @@ nothing of it and contacts nobody.
 
 ## Setting it up
 
-1. In the JupyterLab Launcher, select **T3 Connect** under **Scidesktop**.
-   If your image predates the tile, open `<session URL>/t3-connect/` (for example
-   `https://hub.example.org/user/you/t3-connect/`). T3 Code's own **T3
-   Connect** button, where its interface shows one, opens the same page.
+1. Open **scigent.ai** (T3 Code) and select **T3 Connect** in the sidebar
+   footer, or open `<session URL>/t3-connect/` directly (for example
+   `https://hub.example.org/user/you/t3-connect/`). Any **T3 Connect** button
+   inside T3 Code's Settings opens the same page.
 2. Choose **Set up T3 Connect**. The page shows a code.
 3. Open <https://accounts.t3.codes/device>, sign in with the account of your
    T3 app, and approve the code.

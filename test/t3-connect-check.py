@@ -10,6 +10,7 @@ refused. It never asks to link: that would contact T3's account service.
 """
 
 import json
+import re
 import sys
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -63,6 +64,8 @@ page = body.decode(errors="replace")
 check(status == 200 and "<title>T3 Connect</title>" in page
       and f"const base = {json.dumps(urlsplit(BASE).path)};" in page,
       "the page is served for this session's path", status)
+check(page.count("headers: { 'X-XSRFToken': xsrf }") == 2 and page.count("'X-XSRFToken': xsrf") == 3,
+      "the page sends X-XSRFToken on both GET requests and POST actions for JupyterHub 6+ Sec-Fetch-Mode checks")
 check("default-src 'none'" in headers.get("Content-Security-Policy", ""),
       "the page may load nothing from elsewhere", headers.get("Content-Security-Policy"))
 
@@ -76,9 +79,24 @@ check(state.get("state") == "idle" and state.get("linked") is False and state.ge
 # A browser logged in to the notebook server sends its cookie with requests
 # other sites make. Those cannot switch Connect on.
 status, headers, _ = fetch(BASE + "lab?token=" + TOKEN, authenticated=False)
-cookie = "; ".join(value.split(";", 1)[0] for value in headers.get_all("Set-Cookie") or [])
-status, _, _ = fetch(API, authenticated=False, headers={"Cookie": cookie})
-check(status == 200, "the browser's cookie is the login for the state", status)
+cookies = {value.split("=", 1)[0]: value.split(";", 1)[0] for value in headers.get_all("Set-Cookie") or []}
+cookie = "; ".join(cookies.values())
+page_status, page_headers, page_body = fetch(PAGE, authenticated=False, headers={"Cookie": cookie})
+for value in page_headers.get_all("Set-Cookie") or []:
+    cookies[value.split("=", 1)[0]] = value.split(";", 1)[0]
+cookie = "; ".join(cookies.values())
+xsrf_match = re.search(r"const xsrf = (\"[^\"]+\");", page_body.decode(errors="replace"))
+xsrf = json.loads(xsrf_match.group(1)) if xsrf_match else ""
+check(page_status == 200 and bool(xsrf) and "_xsrf" in cookies,
+      "the page sets a non-empty XSRF token and cookie for browser requests",
+      f"status={page_status} has_xsrf={bool(xsrf)} cookies={sorted(cookies)}")
+status, _, _ = fetch(API, authenticated=False, headers={
+    "Cookie": cookie,
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Site": "same-origin",
+    "X-XSRFToken": xsrf,
+})
+check(status == 200, "the browser's cookie and XSRF token are accepted for CORS-mode GET state requests", status)
 for origin in ("https://elsewhere.example.org", None):
     sent = {"Cookie": cookie, **({"Origin": origin} if origin else {})}
     status, _, body = fetch(API, authenticated=False, data=b'{"action": "link"}', headers=sent)

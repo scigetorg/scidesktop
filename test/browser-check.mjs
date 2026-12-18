@@ -163,8 +163,7 @@ async function launchChrome(browserBin, userDataDir) {
   }
 }
 
-async function openTab(cdp) {
-  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+async function attachTab(cdp, targetId) {
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const errors = [];
   const server5xx = [];
@@ -257,6 +256,11 @@ async function openTab(cdp) {
       try { await cdp.send("Target.closeTarget", { targetId }); } catch { /* ignore */ }
     },
   };
+}
+
+async function openTab(cdp) {
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  return attachTab(cdp, targetId);
 }
 
 // A popup that inherits the proxy frame's sandbox cannot load this response.
@@ -404,7 +408,7 @@ async function main() {
     // 1. JupyterLab boot, WebGL2 availability, and launcher tiles
     const lab = await openTab(cdp);
     await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
-    const expectedCards = ["Applications", "Desktop", "Desktop (voxl)", "scigent.ai", "T3 Connect", "Sciget Helpers", "Chat", "Slurm Dashboard", "Claude Code", "Codex", "opencode"];
+    const expectedCards = ["Applications", "Desktop", "Desktop (voxl)", "scigent.ai", "Sciget Helpers", "Chat", "Slurm Dashboard", "Claude Code", "Codex", "opencode"];
     if (HAS_WEBKNOSSOS) expectedCards.push("WEBKNOSSOS");
     if (HAS_OPENMETADATA) expectedCards.push("OpenMetadata");
     if (HAS_VSCODE) expectedCards.push("VS Code");
@@ -439,10 +443,11 @@ async function main() {
         return { ok: resp.ok, status: resp.status, body: resp.ok ? await resp.json() : null };
       })()`);
       const apiLinkIds = (linksResp?.body?.links || []).map((l) => l.id);
-      if (linksResp?.body?.links?.some((link) => link.id === "t3-connect" && link.path === "t3-connect/")) {
-        pass("T3 Connect tile opens this session’s setup page");
+      const hasT3ConnectCard = launcher.cards.some((c) => c.toLowerCase().includes("t3 connect"));
+      if (linksResp?.ok && !apiLinkIds.includes("t3-connect") && !hasT3ConnectCard) {
+        pass('launcher omits separate "T3 Connect" tile (moved into T3 Code sidebar)');
       } else {
-        fail("T3 Connect launcher path", JSON.stringify(apiLinkIds));
+        fail('launcher omits separate "T3 Connect" tile', JSON.stringify({ apiLinkIds, cards: launcher.cards }));
       }
       if (HAS_WEBKNOSSOS) {
         if (linksResp?.ok && apiLinkIds.includes("webknossos")) {
@@ -998,8 +1003,62 @@ async function main() {
       if (!root || !txt || txt.includes('T3 Code is starting')) return null;
       return { len: txt.length };
     })()`, 45000);
-    if (t3Ok) pass(`T3 Code SPA rendered through base-path proxy (${t3Ok.len} chars)`);
-    else fail("T3 Code SPA rendered through base-path proxy");
+    if (t3Ok) {
+      pass(`T3 Code SPA rendered through base-path proxy (${t3Ok.len} chars)`);
+      const sidebarConnect = await t3.waitFor(`(() => {
+        const btn = document.querySelector('[data-slot="sidebar-footer"] button[data-session-connect="true"]');
+        if (!btn) return null;
+        btn.scrollIntoView({ block: 'center', inline: 'center' });
+        const r = btn.getBoundingClientRect();
+        return r.width > 0 && r.height > 0
+          ? { text: btn.textContent.trim(), x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
+          : null;
+      })()`, 15000);
+      if (sidebarConnect && sidebarConnect.text.includes("T3 Connect")) {
+        pass(`T3 Code sidebar shows "${sidebarConnect.text}" button`);
+        const beforeTargets = new Set(
+          (await cdp.send("Target.getTargets")).targetInfos.map((t) => t.targetId)
+        );
+        await t3.clickAt(sidebarConnect.x, sidebarConnect.y);
+        let popupTarget = null;
+        const deadline = Date.now() + 10000;
+        while (Date.now() < deadline && !popupTarget) {
+          const { targetInfos } = await cdp.send("Target.getTargets");
+          popupTarget = targetInfos.find((t) => t.type === "page" && !beforeTargets.has(t.targetId));
+          if (!popupTarget) await new Promise((r) => setTimeout(r, 200));
+        }
+        if (popupTarget) {
+          const t3c = await attachTab(cdp, popupTarget.targetId);
+          const t3cOk = await t3c.waitFor(`(() => {
+            const status = (document.getElementById('status')?.textContent || '').trim();
+            const btn = [...document.querySelectorAll('#actions button:not([hidden])')]
+              .map(b => b.textContent.trim());
+            if (!status || status === 'Checking.') return null;
+            return { href: location.href, status, buttons: btn };
+          })()`, 20000);
+          const expectedPrefix = `${BASE_URL}/t3-connect/`;
+          if (t3cOk && t3cOk.href.startsWith(expectedPrefix)
+              && t3cOk.status.includes("T3 Connect is off")
+              && t3cOk.buttons.includes("Set up T3 Connect")) {
+            pass(`Clicking T3 Connect sidebar button opened ${t3cOk.href} and loaded state from API`);
+          } else {
+            fail("Clicking T3 Connect sidebar button opened working setup page", JSON.stringify(t3cOk));
+          }
+          if (t3c.server5xx.length === 0 && t3c.errors.length === 0) {
+            pass("T3 Connect page had zero HTTP 5xx and zero uncaught JS exceptions");
+          } else {
+            fail("T3 Connect page loaded cleanly", [...t3c.server5xx, ...t3c.errors].join("\n"));
+          }
+          await t3c.close();
+        } else {
+          fail("Clicking T3 Connect sidebar button opened a new tab");
+        }
+      } else {
+        fail("T3 Code sidebar shows T3 Connect button", JSON.stringify(sidebarConnect));
+      }
+    } else {
+      fail("T3 Code SPA rendered through base-path proxy");
+    }
     const unexpectedT35xx = t3.server5xx.filter((e) => !/^503 https?:\/\/[^/]+\/t3-code\/?$/.test(e));
     if (unexpectedT35xx.length === 0 && t3.errors.length === 0) {
       pass("T3 Code loaded with zero unexpected HTTP 5xx and zero uncaught JS exceptions");

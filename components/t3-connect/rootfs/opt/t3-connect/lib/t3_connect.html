@@ -59,7 +59,10 @@ scigent.ai tile starts it.</p>
     buttons.disconnect.hidden = busy || (!value.linked && value.state === 'idle');
     // T3 Code opens the tunnel, and Jupyter starts T3 Code when it is asked for a page.
     if (value.needs_server && value.state !== 'ready') {
-      fetch(base + 't3-code/api/auth/session', { credentials: 'same-origin' }).catch(() => {});
+      fetch(base + 't3-code/api/auth/session', {
+        credentials: 'same-origin',
+        headers: { 'X-XSRFToken': xsrf }
+      }).catch(() => {});
     }
   }
   async function request(action) {
@@ -72,7 +75,10 @@ scigent.ai tile starts it.</p>
         method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-XSRFToken': xsrf },
         body: JSON.stringify({ action })
-      } : { credentials: 'same-origin' });
+      } : {
+        credentials: 'same-origin',
+        headers: { 'X-XSRFToken': xsrf }
+      });
       if (!response.ok) throw new Error(response.status === 409
         ? 'Another setup request is still running.' : 'Could not reach the session. Check your connection and retry.');
       render(await response.json());
