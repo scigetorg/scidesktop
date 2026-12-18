@@ -15,7 +15,8 @@ python3 test/contract.py layers                # the rules below, after building
 ./test/image-smoke.sh scidesktop               # the assembled image end to end
 ```
 
-CI runs all of these on every pull request, once on amd64 and once on arm64.
+CI runs all of these on every pull request, once on amd64 and once on arm64,
+except a pull request that changes only docs/ or the top-level README.md.
 A pull request that breaks a rule fails with the rule's code (S1-S10, L1-L5, I1)
 and what to change.
 
