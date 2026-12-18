@@ -49,7 +49,7 @@ variable "MICROMAMBA_SHA256_ARM64" { default = "3bb56786e21b9b24024f599fe9185b4a
 variable "APPTAINER_VERSION" { default = "1.5.5" }
 variable "APPTAINER_SHA256" { default = "d61347c9e554954ae662f40077a163d2af6422e65bbd254797606a8a36cf31c6" }
 # renovate: datasource=docker depName=apptainer-go packageName=golang
-variable "APPTAINER_GO_VERSION" { default = "1.27.4-bookworm" }
+variable "APPTAINER_GO_VERSION" { default = "1.27.5-bookworm" }
 # renovate: datasource=go depName=google.golang.org/grpc
 variable "APPTAINER_GRPC_VERSION" { default = "1.85.0" }
 # renovate: datasource=go depName=golang.org/x/crypto
@@ -70,7 +70,7 @@ variable "SLURM_TAG" { default = "slurm-25-11-9-1" }
 variable "SLURM_SHA256" { default = "c1aa51d19899cd874b0d40c30bd9a1a380ed1643ed1d351d6d3c8b4b33afed06" }
 
 # renovate: datasource=docker depName=sciget-go packageName=golang
-variable "SCIGET_GO_VERSION" { default = "1.27.4-bookworm" }
+variable "SCIGET_GO_VERSION" { default = "1.27.5-bookworm" }
 
 # The command-line coding agents (components/coding-agents). Each is its
 # upstream's release binary; docs/coding-agents.md has their licences.
