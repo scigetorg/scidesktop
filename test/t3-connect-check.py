@@ -64,8 +64,6 @@ page = body.decode(errors="replace")
 check(status == 200 and "<title>T3 Connect</title>" in page
       and f"const base = {json.dumps(urlsplit(BASE).path)};" in page,
       "the page is served for this session's path", status)
-check(page.count("headers: { 'X-XSRFToken': xsrf }") == 2 and page.count("'X-XSRFToken': xsrf") == 3,
-      "the page sends X-XSRFToken on both GET requests and POST actions for JupyterHub 6+ Sec-Fetch-Mode checks")
 check("default-src 'none'" in headers.get("Content-Security-Policy", ""),
       "the page may load nothing from elsewhere", headers.get("Content-Security-Policy"))
 
@@ -90,6 +88,10 @@ xsrf = json.loads(xsrf_match.group(1)) if xsrf_match else ""
 check(page_status == 200 and bool(xsrf) and "_xsrf" in cookies,
       "the page sets a non-empty XSRF token and cookie for browser requests",
       f"status={page_status} has_xsrf={bool(xsrf)} cookies={sorted(cookies)}")
+# Plain Jupyter Server does not enforce XSRF on GET (JupyterHub 6.2+ does when
+# Sec-Fetch-Mode: cors is set), so we verify both a CORS-mode GET and a cookie+
+# XSRF POST (which Jupyter Server enforces) using the page's embedded token.
+own_origin = f"{urlsplit(BASE).scheme}://{urlsplit(BASE).netloc}"
 status, _, _ = fetch(API, authenticated=False, headers={
     "Cookie": cookie,
     "Sec-Fetch-Mode": "cors",
@@ -97,6 +99,20 @@ status, _, _ = fetch(API, authenticated=False, headers={
     "X-XSRFToken": xsrf,
 })
 check(status == 200, "the browser's cookie and XSRF token are accepted for CORS-mode GET state requests", status)
+status, _, body = fetch(API, authenticated=False, data=b'{"action": "format-disk"}', headers={
+    "Cookie": cookie,
+    "Origin": own_origin,
+    "X-XSRFToken": xsrf,
+})
+check(status == 400, "a cookie-authenticated POST with the page's embedded XSRF token passes XSRF check (reaches action validation)",
+      f"{status} {body[:200]}")
+status, _, body = fetch(API, authenticated=False, data=b'{"action": "format-disk"}', headers={
+    "Cookie": cookie,
+    "Origin": own_origin,
+    "X-XSRFToken": "wrong-token",
+})
+check(status == 403, "a cookie-authenticated POST with a mismatched XSRF token is refused",
+      f"{status} {body[:200]}")
 for origin in ("https://elsewhere.example.org", None):
     sent = {"Cookie": cookie, **({"Origin": origin} if origin else {})}
     status, _, body = fetch(API, authenticated=False, data=b'{"action": "link"}', headers=sent)

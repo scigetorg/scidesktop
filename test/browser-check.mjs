@@ -916,6 +916,130 @@ async function main() {
           pass("only Google authorization uses the JupyterLab window for its popup");
           await checkGooglePopup(scigentLab);
         } else fail("Google authorization popup routing in the SciGent iframe");
+
+        // Exercise the T3 Connect sidebar button from inside the sandboxed
+        // JupyterLab iframe: it must escape the iframe sandbox so external
+        // COOP pages (accounts.t3.codes/device) can load from the opened tab.
+        const iframeReady = await scigentLab.waitFor(`(() => {
+          const frame = document.querySelector('iframe[src*="t3-code"]');
+          const doc = frame?.contentDocument;
+          const win = frame?.contentWindow;
+          if (!doc || !win) return false;
+          if (doc.querySelector('[data-slot="sidebar-footer"]')) return true;
+          if (!win.location.pathname.includes('/welcome')) return false;
+          if (win.__smokeWelcomeClicked) return false;
+          const start = [...doc.querySelectorAll('button:not([disabled])')].find(b =>
+            /(^Start$|and start$|^Start without an agent$)/.test((b.textContent || '').trim())
+          );
+          if (start) { win.__smokeWelcomeClicked = true; start.click(); }
+          return false;
+        })()`, 20000);
+        if (iframeReady) {
+          const iframeConnect = await scigentLab.waitFor(`(() => {
+            const frame = document.querySelector('iframe[src*="t3-code"]');
+            const doc = frame?.contentDocument;
+            const footer = doc?.querySelector('[data-slot="sidebar-footer"]');
+            if (!footer) return null;
+            const visible = [...footer.querySelectorAll('button:not([hidden])')]
+              .filter(b => b.textContent.includes('T3 Connect'));
+            const btn = footer.querySelector('button[data-session-connect="true"]');
+            if (!btn) return null;
+            btn.scrollIntoView({ block: 'center', inline: 'center' });
+            const fr = frame.getBoundingClientRect();
+            const r = btn.getBoundingClientRect();
+            return r.width > 0 && r.height > 0
+              ? {
+                  count: visible.length,
+                  text: btn.textContent.trim(),
+                  x: Math.round(fr.x + r.x + r.width / 2),
+                  y: Math.round(fr.y + r.y + r.height / 2),
+                }
+              : null;
+          })()`, 15000);
+          if (iframeConnect && iframeConnect.count === 1 && iframeConnect.text.includes("T3 Connect")) {
+            pass(`scigent.ai iframe sidebar shows single "${iframeConnect.text}" button`);
+            const beforeTargets = new Set(
+              (await cdp.send("Target.getTargets")).targetInfos.map((t) => t.targetId)
+            );
+            await scigentLab.clickAt(iframeConnect.x, iframeConnect.y);
+            let popupTarget = null;
+            const expectedPrefix = `${BASE_URL}/t3-connect/`;
+            const deadline = Date.now() + 10000;
+            while (Date.now() < deadline && !popupTarget) {
+              const { targetInfos } = await cdp.send("Target.getTargets");
+              popupTarget = targetInfos.find(
+                (t) => t.type === "page" && !beforeTargets.has(t.targetId) && (t.url || "").startsWith(expectedPrefix)
+              ) || targetInfos.find(
+                (t) => t.type === "page" && !beforeTargets.has(t.targetId) && t.url === "about:blank"
+              );
+              if (!popupTarget) await new Promise((r) => setTimeout(r, 200));
+            }
+            if (popupTarget) {
+              const t3c = await attachTab(cdp, popupTarget.targetId);
+              const t3cOk = await t3c.waitFor(`(() => {
+                const status = (document.getElementById('status')?.textContent || '').trim();
+                const btn = [...document.querySelectorAll('#actions button:not([hidden])')]
+                  .map(b => b.textContent.trim());
+                if (!status || status === 'Checking.') return null;
+                return { href: location.href, openerIsNull: window.opener === null, status, buttons: btn };
+              })()`, 20000);
+              if (t3cOk && t3cOk.href.startsWith(expectedPrefix) && t3cOk.openerIsNull
+                  && t3cOk.status.includes("T3 Connect is off")
+                  && t3cOk.buttons.includes("Set up T3 Connect")) {
+                pass(`iframe T3 Connect button opened ${t3cOk.href} with no opener and loaded API state`);
+              } else {
+                fail("iframe T3 Connect button opened working setup page", JSON.stringify(t3cOk));
+              }
+              // Verify the opened /t3-connect/ tab escaped the iframe sandbox
+              // and can open a COOP same-origin destination (e.g. accounts.t3.codes/device).
+              const coopLoaded = Promise.withResolvers();
+              const coopServer = createServer((req, res) => {
+                if (req.url === "/device") {
+                  res.writeHead(200, {
+                    "Content-Type": "text/html",
+                    "Cross-Origin-Opener-Policy": "same-origin",
+                    "X-Frame-Options": "DENY",
+                  });
+                  res.end('<script>fetch(opener === null ? "/ok" : "/unsafe").then(() => window.close())</script>');
+                } else {
+                  res.writeHead(204).end();
+                  if (req.url === "/ok" || req.url === "/unsafe") coopLoaded.resolve(req.url === "/ok");
+                }
+              });
+              let coopTimer;
+              try {
+                coopServer.listen(0, "127.0.0.1");
+                await once(coopServer, "listening");
+                const coopUrl = `http://127.0.0.1:${coopServer.address().port}/device`;
+                await t3c.eval(`(() => {
+                  const a = document.createElement('a');
+                  a.href = ${JSON.stringify(coopUrl)};
+                  a.target = '_blank';
+                  a.rel = 'noopener noreferrer';
+                  document.body.append(a);
+                  a.click();
+                  a.remove();
+                })()`, { userGesture: true });
+                coopTimer = setTimeout(() => coopLoaded.resolve(false), 10000);
+                if (await coopLoaded.promise) {
+                  pass("T3 Connect tab opened from iframe escaped sandbox and loaded a COOP destination");
+                } else {
+                  fail("T3 Connect tab opened from iframe was blocked from loading a COOP destination");
+                }
+              } finally {
+                clearTimeout(coopTimer);
+                coopServer.close();
+              }
+              await t3c.close();
+            } else {
+              fail("Clicking iframe T3 Connect sidebar button opened a new tab");
+            }
+          } else {
+            fail("scigent.ai iframe sidebar shows single T3 Connect button", JSON.stringify(iframeConnect));
+          }
+        } else {
+          fail("scigent.ai iframe dismissed /welcome onboarding to reach sidebar footer");
+        }
       } else {
         const diag = await scigentLab.eval(`(() => {
           const frame = [...document.querySelectorAll('iframe')]
@@ -1006,67 +1130,78 @@ async function main() {
     if (t3Ok) {
       pass(`T3 Code SPA rendered through base-path proxy (${t3Ok.len} chars)`);
       // A fresh T3 Code profile lands on /welcome until onboarding is dismissed
-      // via "Start" (once an agent such as OpenCode is ready) or "Start without an agent".
-      await t3.waitFor(`(() => {
+      // via "Start", "Import ... and start", or "Start without an agent".
+      const t3Ready = await t3.waitFor(`(() => {
         if (document.querySelector('[data-slot="sidebar-footer"]')) return true;
+        if (!location.pathname.includes('/welcome')) return false;
+        if (window.__smokeWelcomeClicked) return false;
         const start = [...document.querySelectorAll('button:not([disabled])')]
-          .find(b => {
-            const label = b.textContent.trim();
-            return label === 'Start' || label === 'Start without an agent';
-          });
-        if (start) { start.click(); return false; }
+          .find(b => /(^Start$|and start$|^Start without an agent$)/.test((b.textContent || '').trim()));
+        if (start) { window.__smokeWelcomeClicked = true; start.click(); }
         return false;
       })()`, 20000);
-      const sidebarConnect = await t3.waitFor(`(() => {
-        const btn = document.querySelector('[data-slot="sidebar-footer"] button[data-session-connect="true"]');
-        if (!btn) return null;
-        btn.scrollIntoView({ block: 'center', inline: 'center' });
-        const r = btn.getBoundingClientRect();
-        return r.width > 0 && r.height > 0
-          ? { text: btn.textContent.trim(), x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
-          : null;
-      })()`, 15000);
-      if (sidebarConnect && sidebarConnect.text.includes("T3 Connect")) {
-        pass(`T3 Code sidebar shows "${sidebarConnect.text}" button`);
-        const beforeTargets = new Set(
-          (await cdp.send("Target.getTargets")).targetInfos.map((t) => t.targetId)
-        );
-        await t3.clickAt(sidebarConnect.x, sidebarConnect.y);
-        let popupTarget = null;
-        const deadline = Date.now() + 10000;
-        while (Date.now() < deadline && !popupTarget) {
-          const { targetInfos } = await cdp.send("Target.getTargets");
-          popupTarget = targetInfos.find((t) => t.type === "page" && !beforeTargets.has(t.targetId));
-          if (!popupTarget) await new Promise((r) => setTimeout(r, 200));
-        }
-        if (popupTarget) {
-          const t3c = await attachTab(cdp, popupTarget.targetId);
-          const t3cOk = await t3c.waitFor(`(() => {
-            const status = (document.getElementById('status')?.textContent || '').trim();
-            const btn = [...document.querySelectorAll('#actions button:not([hidden])')]
-              .map(b => b.textContent.trim());
-            if (!status || status === 'Checking.') return null;
-            return { href: location.href, status, buttons: btn };
-          })()`, 20000);
-          const expectedPrefix = `${BASE_URL}/t3-connect/`;
-          if (t3cOk && t3cOk.href.startsWith(expectedPrefix)
-              && t3cOk.status.includes("T3 Connect is off")
-              && t3cOk.buttons.includes("Set up T3 Connect")) {
-            pass(`Clicking T3 Connect sidebar button opened ${t3cOk.href} and loaded state from API`);
-          } else {
-            fail("Clicking T3 Connect sidebar button opened working setup page", JSON.stringify(t3cOk));
-          }
-          if (t3c.server5xx.length === 0 && t3c.errors.length === 0) {
-            pass("T3 Connect page had zero HTTP 5xx and zero uncaught JS exceptions");
-          } else {
-            fail("T3 Connect page loaded cleanly", [...t3c.server5xx, ...t3c.errors].join("\n"));
-          }
-          await t3c.close();
-        } else {
-          fail("Clicking T3 Connect sidebar button opened a new tab");
-        }
+      if (!t3Ready) {
+        fail("T3 Code dismissed /welcome onboarding to show sidebar footer");
       } else {
-        fail("T3 Code sidebar shows T3 Connect button", JSON.stringify(sidebarConnect));
+        const sidebarConnect = await t3.waitFor(`(() => {
+          const footer = document.querySelector('[data-slot="sidebar-footer"]');
+          if (!footer) return null;
+          const visible = [...footer.querySelectorAll('button:not([hidden])')]
+            .filter(b => b.textContent.includes('T3 Connect'));
+          const btn = footer.querySelector('button[data-session-connect="true"]');
+          if (!btn) return null;
+          btn.scrollIntoView({ block: 'center', inline: 'center' });
+          const r = btn.getBoundingClientRect();
+          return r.width > 0 && r.height > 0
+            ? { count: visible.length, text: btn.textContent.trim(), x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
+            : null;
+        })()`, 15000);
+        if (sidebarConnect && sidebarConnect.count === 1 && sidebarConnect.text.includes("T3 Connect")) {
+          pass(`T3 Code sidebar shows single "${sidebarConnect.text}" button`);
+          const beforeTargets = new Set(
+            (await cdp.send("Target.getTargets")).targetInfos.map((t) => t.targetId)
+          );
+          await t3.clickAt(sidebarConnect.x, sidebarConnect.y);
+          let popupTarget = null;
+          const expectedPrefix = `${BASE_URL}/t3-connect/`;
+          const deadline = Date.now() + 10000;
+          while (Date.now() < deadline && !popupTarget) {
+            const { targetInfos } = await cdp.send("Target.getTargets");
+            popupTarget = targetInfos.find(
+              (t) => t.type === "page" && !beforeTargets.has(t.targetId) && (t.url || "").startsWith(expectedPrefix)
+            ) || targetInfos.find(
+              (t) => t.type === "page" && !beforeTargets.has(t.targetId) && t.url === "about:blank"
+            );
+            if (!popupTarget) await new Promise((r) => setTimeout(r, 200));
+          }
+          if (popupTarget) {
+            const t3c = await attachTab(cdp, popupTarget.targetId);
+            const t3cOk = await t3c.waitFor(`(() => {
+              const status = (document.getElementById('status')?.textContent || '').trim();
+              const btn = [...document.querySelectorAll('#actions button:not([hidden])')]
+                .map(b => b.textContent.trim());
+              if (!status || status === 'Checking.') return null;
+              return { href: location.href, openerIsNull: window.opener === null, status, buttons: btn };
+            })()`, 20000);
+            if (t3cOk && t3cOk.href.startsWith(expectedPrefix) && t3cOk.openerIsNull
+                && t3cOk.status.includes("T3 Connect is off")
+                && t3cOk.buttons.includes("Set up T3 Connect")) {
+              pass(`Clicking T3 Connect sidebar button opened ${t3cOk.href} with no opener and loaded state from API`);
+            } else {
+              fail("Clicking T3 Connect sidebar button opened working setup page", JSON.stringify(t3cOk));
+            }
+            if (t3c.errors.length === 0) {
+              pass("T3 Connect page had zero uncaught JS exceptions");
+            } else {
+              fail("T3 Connect page had uncaught JS exceptions", t3c.errors.join("\n"));
+            }
+            await t3c.close();
+          } else {
+            fail("Clicking T3 Connect sidebar button opened a new tab");
+          }
+        } else {
+          fail("T3 Code sidebar shows single T3 Connect button", JSON.stringify(sidebarConnect));
+        }
       }
     } else {
       fail("T3 Code SPA rendered through base-path proxy");

@@ -39,6 +39,11 @@ shell = proxy.rewrite_client((client / "index.html").read_bytes(), "text/html; c
 local = re.findall(r'(?:src|href)="(/(?!/)[^"]*)"', shell)
 assert local and all(url.startswith(prefix) for url in local), f"the page still loads from the root of the origin: {local}"
 assert f"const prefix = \"{prefix}\"" in shell and 'crossorigin="use-credentials"' in shell
+# The sidebar-footer injection in t3_code_adapter.js depends on T3's footer slot
+# and menu-button styling; fail at build time if a T3 update renames them.
+client_js = b"".join(f.read_bytes() for f in sorted((client / "assets").glob("*.js")))
+for anchor in (b"sidebar-footer", b"peer/menu-button"):
+    assert anchor in client_js, f"T3 client bundle no longer contains {anchor.decode()!r}"
 preview = b"<html><head></head><body>a file the user previews</body></html>"
 assert proxy.rewrite_client(preview, "text/html", "/api/files/x.html", prefix) is preview
 assert proxy.rewrite_client(preview, "text/html", "/x.html", prefix) is preview
@@ -118,7 +123,9 @@ class Handler(RequestHandler):
 
 own = Handler("POST", "https://session.example.org")
 foreign = Handler("POST", "https://elsewhere.example.org")
-assert own.ask(own)["Authorization"] == "Bearer guard-test"
+own_headers = own.ask(own)
+assert own_headers["Authorization"] == "Bearer guard-test"
+assert own_headers["Cookie"] == "" and own_headers["X-XSRFToken"] == ""
 for asking, serving, expected in ((own, foreign, HTTPError), (own, None, RuntimeError)):
     try:
         headers = asking.ask(serving)

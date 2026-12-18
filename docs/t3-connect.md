@@ -10,9 +10,10 @@ nothing of it and contacts nobody.
 ## Setting it up
 
 1. Open **scigent.ai** (T3 Code) and select **T3 Connect** in the sidebar
-   footer, or open `<session URL>/t3-connect/` directly (for example
-   `https://hub.example.org/user/you/t3-connect/`). Any **T3 Connect** button
-   inside T3 Code's Settings opens the same page.
+   footer, select **T3 Connect** in **Sciget Helpers**, or open
+   `<session URL>/t3-connect/` directly (for example
+   `https://hub.example.org/user/you/t3-connect/`). Inside T3 Code's Settings,
+   the **Set up T3 Connect** button opens the same page.
 2. Choose **Set up T3 Connect**. The page shows a code.
 3. Open <https://accounts.t3.codes/device>, sign in with the account of your
    T3 app, and approve the code.
