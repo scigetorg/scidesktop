@@ -611,6 +611,14 @@ test -f "${modules}/R-EESSI/2025.06.lua" # Bundled fallback.
 provider=/etc/scidesktop/modulepath.d/65-eessi
 paths="$(runuser -u jovyan -- env EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" "${provider}")"
 [ "${paths}" = "$(printf '%s\n%s' "${modules}" "${tmp}/modroot")" ]
+# The user's link to a folder someone else now owns (cleaned from /tmp and
+# made again under the same name) gives no module path.
+link="${tmp}/session-apps/.scidesktop-eessi-$(id -u jovyan)"
+install -d -m 0777 "${tmp}/session-apps/planted"
+runuser -u jovyan -- ln -sfn "${tmp}/session-apps/planted" "${link}"
+paths="$(runuser -u jovyan -- env EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" "${provider}")"
+[ "${paths}" = "${tmp}/modroot" ]
+runuser -u jovyan -- ln -sfn "${modules}" "${link}"
 [ -z "$(SCIDESKTOP_CVMFS_MODE=disabled SCIDESKTOP_EESSI_MODULES="${modules}" EESSI_MODULE_ROOT="${tmp}/modroot" "${provider}")" ]
 
 # Metadata outside the desktop menu still controls Lmod discovery. A GPU
