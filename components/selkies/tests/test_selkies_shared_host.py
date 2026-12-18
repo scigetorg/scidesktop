@@ -67,11 +67,14 @@ def desktop(s, user, runtime, display=":20", env=None):
     with background(s, user, log, "/opt/scidesktop/start_desktop.sh",
                     env={"XDG_RUNTIME_DIR": runtime, "DISPLAY": display, **(env or {})}) as exit_code:
         for _ in range(120):
+            # The exit code is read before the log, so the log of a start that
+            # has ended holds all of its output.
+            ended = exit_code() is not None
             out = s.exec("cat", log, user="root").stdout
             if "Xvfb ready on " in out:
                 yield out.split("Xvfb ready on ")[1].split()[0], out
                 return
-            if exit_code() is not None:
+            if ended:
                 break
             time.sleep(0.5)
         yield None, out
