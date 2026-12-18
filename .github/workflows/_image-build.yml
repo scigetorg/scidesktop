@@ -147,7 +147,8 @@ jobs:
       # scidesktop once, then the domain images' deltas in parallel.
       # Only main runs (inputs.write-cache=true) write GHCR registry cache tags,
       # with separate export modes so `test` writes only `*-test-<arch>` tags
-      # and `scidesktop` writes only component + `scidesktop-<arch>` tags.
+      # and `scidesktop` writes only component + `scidesktop-<arch>` tags; the
+      # domain images' bake writes only their own `<image>-<arch>` tags.
       - name: Build components, component tests and images
         env:
           PLATFORM: linux/${{ matrix.arch }}
@@ -197,9 +198,11 @@ jobs:
           }
           test_cache_mode=read-cache
           base_cache_mode=read-cache
+          domain_cache_mode=read-cache
           if [ "${WRITE_CACHE}" = true ]; then
               test_cache_mode=write-test-cache
               base_cache_mode=write-cache
+              domain_cache_mode=write-image-cache
           fi
 
           t0=$SECONDS
@@ -226,11 +229,12 @@ jobs:
 
           if [ "${#domain_images[@]}" -gt 0 ]; then
               t0=$SECONDS
-              # Use full read-cache here: with type=registry export, bake scidesktop
+              # Read every cache tag here: with type=registry export, bake scidesktop
               # can satisfy base components lazily from GHCR without materializing
               # their intermediate stages locally, so the single batched domain bake
-              # needs cache-from for base components too.
-              run_bake read-cache "${domain_images[@]}"
+              # needs cache-from for base components too. Main runs also write each
+              # domain image's own assembly cache.
+              run_bake "${domain_cache_mode}" "${domain_images[@]}"
               echo "Timing: bake ${#domain_images[@]} domain images -> local registry = $((SECONDS - t0))s"
           fi
 
