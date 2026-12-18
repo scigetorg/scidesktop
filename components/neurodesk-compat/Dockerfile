@@ -3,7 +3,6 @@
 #   - FreeSurfer APPTAINERENV_SUBJECTS_DIR and NF_NEURO_MODULES_DIR defaults
 #   - Legacy /neurodesktop-storage/containers/modules discovery (55-neurodesk-local)
 #   - Pinned nf-neuro Nextflow modules at /opt/nf-neuro/modules (with local git metadata)
-#   - Getting Started notebook seeded into new homes
 
 ARG UBUNTU_IMAGE
 FROM ${UBUNTU_IMAGE} AS build
@@ -47,7 +46,6 @@ RUN bash -euo pipefail -c '. /etc/profile.d/neurodesk-compat.sh \
     && [ "${APPTAINERENV_SUBJECTS_DIR}" = "${HOME}/freesurfer-subjects-dir" ] \
     && test -d /opt/nf-neuro/modules/modules \
     && git -c safe.directory=/opt/nf-neuro/modules -C /opt/nf-neuro/modules rev-parse --is-inside-work-tree | grep -qx true \
-    && test -r /etc/scidesktop/home-defaults/getting-started.ipynb \
     && test -x /etc/scidesktop/modulepath.d/55-neurodesk-local \
     && tmp="$(mktemp -d)" \
     && mkdir -p "${tmp}/modules" \

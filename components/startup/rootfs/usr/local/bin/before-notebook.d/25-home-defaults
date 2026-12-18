@@ -28,6 +28,9 @@ while IFS= read -r -d "" f; do
                 continue
                 ;;
         esac
+    elif [ "${rel}" = "getting-started.ipynb" ] && [ -f "${dest}" ] && [ ! -L "${dest}" ] \
+            && [ "$(sha256sum "${dest}" 2>/dev/null | cut -d" " -f1)" = "ac15c8fb81b55cdf4bf346b471c1468ebbcc1b109544eb109a239908eebfa196" ]; then
+        rm -f "${dest}"
     elif [ -e "${dest}" ] || [ -L "${dest}" ]; then
         continue
     fi

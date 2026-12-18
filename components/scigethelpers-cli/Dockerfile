@@ -19,7 +19,7 @@ COPY rootfs/ /rootfs/
 # `scigethelpers --version` prints it.
 RUN chmod -R a+rX,go-w /rootfs \
     && install -d -m 0755 /rootfs/opt/scidesktop/manifest.d \
-    && hash="$(find /rootfs/opt/scigethelpers-cli /rootfs/etc/bash.bashrc.d/scigethelpers-cli.sh \
+    && hash="$(find /rootfs/opt/scigethelpers-cli /rootfs/etc/bash.bashrc.d/scigethelpers-cli.sh /rootfs/etc/scidesktop/home-defaults/getting-started.ipynb \
         -type f -print | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d ' ' -f 1)" \
     && printf '{"cli_sha256": "%s"}\n' "${hash}" \
         > /rootfs/opt/scidesktop/manifest.d/scigethelpers-cli.json

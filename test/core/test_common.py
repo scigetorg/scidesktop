@@ -4,6 +4,7 @@ The full and the flavour checks both run these, on the shared session: the
 server answers and loads its extensions and settings, the shared folders stay
 traversable, and the image keeps its security baseline.
 """
+import json
 import re
 
 from harness.probes import http, jupyter_pid_has_no_new_privs
@@ -167,6 +168,31 @@ else:
     assert om_links == [], f"unexpected OpenMetadata link in {flavour}: {links}"
 """, flavour)
     assert run.returncode == 0, f"openmetadata flavour gating ({flavour}): {run.stdout}{run.stderr}"
+
+
+def test_getting_started_notebook(session):
+    """Every image seeds the Sciget-branded ~/getting-started.ipynb with a
+    valid installed kernel, exposed to Sciget Helpers."""
+    run = session.exec("/opt/conda/bin/python", "-c", """
+import json, subprocess
+from pathlib import Path
+
+nb_path = Path.home() / "getting-started.ipynb"
+assert nb_path.is_file(), f"missing {nb_path}"
+nb = json.loads(nb_path.read_text(encoding="utf-8"))
+assert nb.get("nbformat") == 4 and nb.get("cells"), nb
+intro = "".join(nb["cells"][0].get("source", []))
+assert intro.startswith("# Getting Started with Sciget\\n"), intro[:120]
+assert "Getting Started with Neurodesktop" not in intro, intro
+kspec = (nb.get("metadata") or {}).get("kernelspec", {}).get("name")
+specs = json.loads(subprocess.check_output(["jupyter", "kernelspec", "list", "--json"], text=True))["kernelspecs"]
+assert kspec in specs, f"notebook kernel {kspec!r} not in installed kernels {sorted(specs)}"
+""")
+    assert run.returncode == 0, f"getting-started.ipynb: {run.stdout}{run.stderr}"
+    code, body = http(session, "/scigethelpers/api/overview")
+    assert code == "200", f"/scigethelpers/api/overview returned {code}"
+    overview = json.loads(body)
+    assert (overview.get("links") or {}).get("getting_started") == "getting-started.ipynb", overview
 
 
 def test_image_hygiene(session):
