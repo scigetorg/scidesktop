@@ -82,14 +82,6 @@ configuration under `providerInstances`. Because T3 writes
 bookkeeping, that exact legacy entry is treated as inert on upgrade; to disable
 OpenCode persistently, turn it off in T3 Code's **Settings → Providers** (which
 records `providerInstances.opencode.enabled: false` and is always preserved).
-When `antigravity-acp` is installed, the Antigravity provider (Google's Gemini
-models) is on by default. In **Settings → Providers → Antigravity**, sign
-in with Google or configure a Gemini API key and refresh models. Leave the
-binary path empty for automatic discovery of `agy`; retired image binary paths
-(such as `/opt/neurodesktop/t3-provider-bin/{codex,claude,opencode}` from
-earlier Neurodesktop homes or `/opt/antigravity-acp/agy_acp_server.par`) are
-migrated automatically on startup when absent on disk, preserving other
-provider settings.
 Sign in to an agent in a terminal first, or in T3 Code's provider settings,
 where each agent can also be turned on or off.
 
@@ -97,6 +89,25 @@ where each agent can also be turned on or off.
 app, through T3's relay) is the `t3-connect` component, also included in
 `scidesktop`. It is off until the user sets it up; see
 [t3-connect.md](t3-connect.md).
+
+### Signing in to Gemini
+
+When `antigravity-acp` is installed, Antigravity is on by default. In
+**Settings → Providers → Antigravity**, choose Google sign-in and select
+**Open browser**. Complete sign-in in the separate browser tab and follow
+the prompt back in SciGent. Keep sign-in links and codes private. You can
+also configure a Gemini API key. Refresh models after either method.
+
+If the browser blocks the popup, allow popups for your JupyterLab site
+or open SciGent directly in a new tab. In the JupyterLab URL, replace
+`/lab` and everything after it with `/t3-code/`.
+Cancel any pending sign-in and start a fresh one there.
+
+Leave the binary path empty for automatic discovery of `agy`. Retired image binary paths
+(such as `/opt/neurodesktop/t3-provider-bin/{codex,claude,opencode}` from
+earlier Neurodesktop homes or `/opt/antigravity-acp/agy_acp_server.par`) are
+migrated automatically on startup when absent on disk, preserving other
+provider settings.
 
 ## What runs
 
@@ -166,11 +177,16 @@ at `<session URL>/t3-code`, and adds a small script
 (`t3_code_adapter.js`) that sends the client's `fetch` and `WebSocket` calls
 to the same place. Nothing in `/opt/t3-code/app` is modified.
 
-The adapter rewrites three anchors in three script bundles. It is tied to the
-web client of the pinned release, and fails rather than guesses: a request for
-a bundle whose anchor moved answers 500. The component's test runs the adapter
-over every file of the installed client, so a T3 update that moves an anchor
-fails the build, not a session.
+JupyterLab's sandbox restrictions follow popups opened by the proxy iframe.
+When Antigravity opens Google's OAuth authorization page through T3's
+external link handler, the adapter asks the same-origin notebook window
+to open a blank tab. T3 clears the opener and follows a link in that tab
+without sending a referrer. Other destinations keep the iframe's normal
+popup restrictions.
+
+The adapter matches specific code in the pinned T3 release. The component
+test runs it over the installed client and fails the build if a required
+bundle or anchor changes.
 
 ## Configuration
 

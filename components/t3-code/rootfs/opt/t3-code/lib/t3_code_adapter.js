@@ -15,6 +15,23 @@
     return { url: url.href, local };
   }
   window.__t3CodeTarget = target;
+  // The proxy iframe's sandbox follows its popups and can block Google's
+  // consent page. Let the same-origin notebook open only the blank window.
+  // T3 clears the opener and follows a no-referrer link in the new tab.
+  window.__t3CodePopupHost = value => {
+    if (!window.frameElement?.sandbox?.contains('allow-popups')) return window;
+    let url;
+    try {
+      url = new URL(value);
+    } catch {
+      return window;
+    }
+    if (url.origin === 'https://accounts.google.com' && !url.username && !url.password &&
+        (url.pathname === '/o/oauth2/auth' || url.pathname === '/o/oauth2/v2/auth')) {
+      return window.parent;
+    }
+    return window;
+  };
   const originalFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const mapped = target(input instanceof Request ? input.url : input);
