@@ -34,6 +34,7 @@ scigent.ai tile starts it.</p>
   const titles = { link: 'Set up T3 Connect', retry: 'Retry', cancel: 'Cancel setup', disconnect: 'Disconnect' };
   const buttons = {};
   let pending = false;
+  let stopped = false;
   let timer;
   for (const [action, title] of Object.entries(titles)) {
     const button = document.createElement('button');
@@ -43,6 +44,11 @@ scigent.ai tile starts it.</p>
     buttons[action] = button;
     element('actions').append(button);
   }
+  const reloadButton = document.createElement('button');
+  reloadButton.textContent = 'Reload page';
+  reloadButton.hidden = true;
+  reloadButton.onclick = () => location.reload();
+  element('actions').append(reloadButton);
   function render(value) {
     // Server text is shown as text, never as markup or a link target.
     element('status').textContent = value.message;
@@ -57,13 +63,14 @@ scigent.ai tile starts it.</p>
     buttons.cancel.hidden = !busy || value.state === 'disconnecting';
     // Also after an error, an expired code or a cancelled setup: the approval may have arrived late.
     buttons.disconnect.hidden = busy || (!value.linked && value.state === 'idle');
+    reloadButton.hidden = true;
     // T3 Code opens the tunnel, and Jupyter starts T3 Code when it is asked for a page.
     if (value.needs_server && value.state !== 'ready') {
       fetch(base + 't3-code/api/auth/session', { credentials: 'same-origin' }).catch(() => {});
     }
   }
   async function request(action) {
-    if (pending) return;
+    if (pending || stopped) return;
     pending = true;
     clearTimeout(timer);
     for (const button of Object.values(buttons)) button.disabled = true;
@@ -72,17 +79,27 @@ scigent.ai tile starts it.</p>
         method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-XSRFToken': xsrf },
         body: JSON.stringify({ action })
-      } : { credentials: 'same-origin' });
+      } : {
+        credentials: 'same-origin',
+        headers: { 'X-XSRFToken': xsrf }
+      });
+      if (response.status === 401 || response.status === 403) {
+        stopped = true;
+        for (const button of Object.values(buttons)) button.hidden = true;
+        reloadButton.hidden = false;
+        element('status').textContent = 'Session expired or security token changed. Reload this page to continue.';
+        return;
+      }
       if (!response.ok) throw new Error(response.status === 409
         ? 'Another setup request is still running.' : 'Could not reach the session. Check your connection and retry.');
       render(await response.json());
     } catch (error) {
       element('status').textContent = error.message;
-      buttons.retry.hidden = false;
+      if (action) buttons.retry.hidden = false;
     } finally {
       pending = false;
       for (const button of Object.values(buttons)) button.disabled = false;
-      timer = setTimeout(() => request(), 2000);
+      if (!stopped) timer = setTimeout(() => request(), 2000);
     }
   }
   request();

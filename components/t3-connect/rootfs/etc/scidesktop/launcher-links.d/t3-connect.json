@@ -1,9 +1,0 @@
-{
-  "id": "t3-connect",
-  "title": "T3 Connect",
-  "caption": "Set up or disconnect remote access to this session’s T3 Code",
-  "path": "t3-connect/",
-  "category": "Scidesktop",
-  "icon": "app",
-  "rank": 21
-}

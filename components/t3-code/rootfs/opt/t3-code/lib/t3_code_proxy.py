@@ -250,6 +250,7 @@ def request_headers():
     return {
         "Authorization": f"Bearer {token}" if token else "",
         "Cookie": "",
+        "X-XSRFToken": "",
         # The rewrite needs the bodies as written.
         "Accept-Encoding": "identity",
     }

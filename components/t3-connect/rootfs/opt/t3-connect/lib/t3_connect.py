@@ -440,7 +440,7 @@ def _load_jupyter_server_extension(server_app):
     atexit.register(manager.terminate_active)
     base = server_app.web_app.settings["base_url"]
     server_app.web_app.add_handlers(".*$", [
-        (url_path_join(base, ROUTE, "api"), ConnectApiHandler, {"manager": manager}),
-        (url_path_join(base, ROUTE) + "/?", ConnectPageHandler),
+        (re.escape(url_path_join(base, ROUTE, "api")) + r"$", ConnectApiHandler, {"manager": manager}),
+        (re.escape(url_path_join(base, ROUTE)) + r"/?$", ConnectPageHandler),
     ])
     server_app.log.info("t3-connect: page at %s/ (off until the user sets it up)", url_path_join(base, ROUTE))
