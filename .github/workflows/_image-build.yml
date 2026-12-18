@@ -325,15 +325,113 @@ jobs:
           path: ${{ runner.temp }}/apt-cache
           key: ${{ steps.apt-key.outputs.key }}
 
-      # The registry's layers are already compressed and shared between images.
-      - name: Upload images for the smoke jobs
+      # A smoke job needs only its own image: split the registry so it downloads
+      # the blobs its image shares with others (common) plus its own. The scan
+      # job downloads them all. The registry's layers are already compressed.
+      # registry:2 writes as root, so the hard links are made as root.
+      - name: Split the registry by image
+        run: |
+          read -ra images <<<"${PUBLISH}"
+          sudo .github/scripts/split-registry "${RUNNER_TEMP}/registry" "${RUNNER_TEMP}/artifacts" "${images[@]}"
+
+      # One step per image; test/contract.py (S6) keeps them equal to the
+      # folders in images/. Re-running a failed build job uploads them again.
+      - name: Upload images (common)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: images-${{ matrix.arch }}
-          path: ${{ runner.temp }}/registry
+          name: images-${{ matrix.arch }}-common
+          path: ${{ runner.temp }}/artifacts/common
           compression-level: 0
           retention-days: 1
-          # Re-running a failed build job uploads it again.
+          overwrite: true
+          if-no-files-found: error
+      - name: Upload images (scidesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-scidesktop
+          path: ${{ runner.temp }}/artifacts/scidesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (microdesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-microdesktop
+          path: ${{ runner.temp }}/artifacts/microdesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (datadesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-datadesktop
+          path: ${{ runner.temp }}/artifacts/datadesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (dermdesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-dermdesktop
+          path: ${{ runner.temp }}/artifacts/dermdesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (preclinicaldesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-preclinicaldesktop
+          path: ${{ runner.temp }}/artifacts/preclinicaldesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (moleculardesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-moleculardesktop
+          path: ${{ runner.temp }}/artifacts/moleculardesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (genomicsdesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-genomicsdesktop
+          path: ${{ runner.temp }}/artifacts/genomicsdesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (neurodesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-neurodesktop
+          path: ${{ runner.temp }}/artifacts/neurodesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (mrseqdesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-mrseqdesktop
+          path: ${{ runner.temp }}/artifacts/mrseqdesktop
+          compression-level: 0
+          retention-days: 1
           overwrite: true
           if-no-files-found: error
 
@@ -574,10 +672,12 @@ jobs:
             /opt/hostedtoolcache/CodeQL
           df -h /
 
+      # The split artifacts share no file, so they extract into one registry.
       - name: Download images
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: images-${{ matrix.arch }}
+          pattern: images-${{ matrix.arch }}-*
+          merge-multiple: true
           path: ${{ runner.temp }}/registry
 
       # Trivy reads the images from the registry; pip-audit runs them in dockerd.
@@ -876,10 +976,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download images
+      # The blobs this image shares with others, then its own (no file in both).
+      - name: Download shared image layers
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: images-${{ matrix.arch }}
+          name: images-${{ matrix.arch }}-common
+          path: ${{ runner.temp }}/registry
+
+      - name: Download the image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images-${{ matrix.arch }}-${{ matrix.image }}
           path: ${{ runner.temp }}/registry
 
       - name: Pull the image

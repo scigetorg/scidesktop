@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Split a registry:2 storage folder into one artifact folder per image.
+
+    split-registry <registry-dir> <out-dir> <image>...
+
+<out-dir>/common gets every blob that two or more of the images use;
+<out-dir>/<image> gets that image's repository data and the blobs only it
+uses. The folders share no file, so any of them can be extracted into one
+registry folder in any order: a smoke job needs common plus its own image,
+the scan job all of them. Files are hard links, so <out-dir> must be on the
+same file system as <registry-dir>.
+"""
+import collections
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def digests(repo):
+    """Blob digests a repository links to: its layers, configs and manifests."""
+    found = set()
+    for kind in ("_layers", "_manifests/revisions"):
+        for link in (repo / kind / "sha256").glob("*/link"):
+            found.add(link.read_text().strip().removeprefix("sha256:"))
+    return found
+
+
+def blob(v2, digest):
+    return Path("blobs", "sha256", digest[:2], digest, "data"), v2 / "blobs" / "sha256" / digest[:2] / digest / "data"
+
+
+def link_tree(src, dst):
+    for root, _, files in os.walk(src):
+        target = dst / Path(root).relative_to(src)
+        target.mkdir(parents=True, exist_ok=True)
+        for name in files:
+            os.link(Path(root, name), target / name)
+
+
+def main(registry, out, images):
+    v2 = Path(registry, "docker", "registry", "v2")
+    used = {}
+    for image in images:
+        repo = v2 / "repositories" / image
+        if not repo.is_dir():
+            sys.exit(f"split-registry: {image} is not in {v2 / 'repositories'}")
+        used[image] = digests(repo)
+        # Every blob a manifest names must be linked from its repository.
+        for digest in list(used[image]):
+            data = blob(v2, digest)[1]
+            try:
+                manifest = json.loads(data.read_bytes())
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if not isinstance(manifest, dict):
+                continue
+            named = ([manifest.get("config") or {}] + list(manifest.get("layers") or [])
+                     + list(manifest.get("manifests") or []))
+            for item in named:
+                d = str(item.get("digest", "")).removeprefix("sha256:")
+                if d and d not in used[image]:
+                    sys.exit(f"split-registry: {image} manifest {digest[:12]} names {d[:12]}, which its repository does not link")
+    count = collections.Counter(d for ds in used.values() for d in ds)
+    for image in images:
+        link_tree(v2 / "repositories" / image, Path(out, image, "docker", "registry", "v2", "repositories", image))
+    for digest, n in count.items():
+        owner = "common" if n > 1 else next(i for i in images if digest in used[i])
+        rel, data = blob(v2, digest)
+        if not data.is_file():
+            sys.exit(f"split-registry: blob {digest[:12]} is linked but missing")
+        dst = Path(out, owner, "docker", "registry", "v2", rel)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        os.link(data, dst)
+    Path(out, "common", "docker", "registry", "v2").mkdir(parents=True, exist_ok=True)
+    for name in ["common", *images]:
+        size = sum(f.stat().st_size for f in Path(out, name).rglob("*") if f.is_file())
+        print(f"{name}: {size / 1e9:.2f} GB")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 4:
+        sys.exit(__doc__.split("\n\n")[1])
+    main(sys.argv[1], sys.argv[2], sys.argv[3:])

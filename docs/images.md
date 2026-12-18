@@ -312,9 +312,12 @@ that list equal to the folders.
   (`LOCAL_REGISTRY`, with `BUILDX_NO_DEFAULT_ATTESTATIONS=1`). This avoids
   retransferring shared `scidesktop` layers in Docker export tarballs on load
   into `dockerd` and lets Trivy scan via `--image-src remote` without full
-  `docker save` tarballs. The build job uploads that registry as the
-  `images-<arch>` artifact. One `smoke` job per image and architecture pulls
-  its image from it, and one `scan` job per architecture pulls them all.
+  `docker save` tarballs. The build job splits that registry
+  (`.github/scripts/split-registry`) into an `images-<arch>-common` artifact,
+  holding the blobs two or more images share, and one `images-<arch>-<image>`
+  artifact per image with the rest. One `smoke` job per image and architecture
+  downloads common plus its own image and pulls it; one `scan` job per
+  architecture downloads them all.
 - **Pull requests:** `.github/workflows/image.yml` invokes
   `.github/workflows/_image-build.yml` with `packages: read` (one build runner
   per architecture, no emulation). The build job runs the static contract
