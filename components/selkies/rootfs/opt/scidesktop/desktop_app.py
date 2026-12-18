@@ -1,69 +1,34 @@
-"""App mode: start one desktop application and show the desktop stream.
+"""Authenticated application discovery and launch on the shared Selkies display."""
 
-    desktop_app.py <port> <desktop_url> <desktop_file>
-
-Spawned by jupyter-server-proxy on the first click of the application's
-launcher tile (see jupyter_server_config.d/selkies.py). The tile opens <name>/launch;
-any other path answers 200 and does nothing, which is what the proxy's
-readiness check (GET /) sees. Each launch request:
-
-1. starts the desktop session if it is not running (start_desktop.sh) and
-   waits until a window manager manages the display;
-2. runs the application's Exec line from <desktop_file>, unless the copy it
-   started earlier is still running;
-3. maximises and activates the application's first window, through EWMH, so
-   it works under any compliant window manager;
-4. answers with a page that shows the desktop stream in a tab named
-   "scidesktop-desktop" (reused by later clicks) and closes itself.
-
-Runs on Selkies' interpreter, which carries python-xlib.
-"""
-import configparser
-import html
-import http.server
-import json
+import asyncio
 import os
-import shlex
+import re
 import socket
 import subprocess
-import sys
 import threading
 import time
 
-import selkies
+from jupyter_server.auth.decorator import authorized
+from jupyter_server.base.handlers import APIHandler
+from jupyter_server.utils import url_path_join
+from tornado import web
 
-sys.path.insert(0, os.path.dirname(selkies.__file__))
-from Xlib import X, display as xdisplay  # noqa: E402
-from Xlib.protocol import event as xevent  # noqa: E402
+from scidesktop_apps import applications, launch_command
+from Xlib import X, display as xdisplay
+from Xlib.protocol import event as xevent
 
-PORT = int(sys.argv[1])
-DESKTOP_URL = sys.argv[2]
-DESKTOP_FILE = sys.argv[3]
-DISPLAY = os.environ.setdefault("DISPLAY", ":20")
+DISPLAY = os.environ.get("DISPLAY", ":20")
 X_SOCKET = f"/tmp/.X11-unix/X{DISPLAY.split(':', 1)[1].split('.')[0]}"
-RUNTIME_DIR = os.environ.setdefault("XDG_RUNTIME_DIR", f"/tmp/runtime-{os.getuid()}")
+RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", f"/tmp/runtime-{os.getuid()}")
 # Written by start_desktop.sh: the session's D-Bus and PulseAudio addresses.
 SESSION_ENV = os.path.join(RUNTIME_DIR, "desktop.env")
-APP_ID = os.path.splitext(os.path.basename(DESKTOP_FILE))[0]
-LOG = f"/tmp/desktop-app-{APP_ID}.log"
-# A container image may need pulling or unpacking before its first window.
 WINDOW_WAIT_S = 120
-
-state = {"proc": None, "windows": []}
+running = {}
 lock = threading.Lock()
 
 
 def log(msg):
-    print(f"[desktop-app {APP_ID}] {msg}", flush=True)
-
-
-def exec_line():
-    """The Exec command with desktop-entry field codes (%f, %U, ...) removed."""
-    entry = configparser.ConfigParser(interpolation=None, strict=False)
-    entry.optionxform = str
-    entry.read(DESKTOP_FILE)
-    argv = shlex.split(entry["Desktop Entry"]["Exec"])
-    return [a.replace("%%", "%") for a in argv if not (len(a) == 2 and a[0] == "%")]
+    print(f"[desktop-app] {msg}", flush=True)
 
 
 def wait_for(test, timeout, step=0.05):
@@ -106,7 +71,7 @@ def ensure_session():
 
 
 def session_env():
-    env = dict(os.environ)
+    env = dict(os.environ, DISPLAY=DISPLAY, XDG_RUNTIME_DIR=RUNTIME_DIR)
     try:
         with open(SESSION_ENV) as f:
             env.update(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
@@ -166,13 +131,12 @@ def is_ours(d, wid, proc):
     return not pid or session_of(pid.value[0]) == proc.pid
 
 
-def watch_for_window(before):
+def watch_for_window(before, proc, windows):
     """Maximise and raise the first main window the launched process shows."""
     d = xdisplay.Display(DISPLAY)
     try:
         end = time.monotonic() + WINDOW_WAIT_S
         while time.monotonic() < end:
-            proc = state["proc"]
             new = [w for w in client_list(d) if w not in before]
             main = [w for w in new if is_main_window(d, w) and is_ours(d, w, proc)]
             if main:
@@ -180,96 +144,91 @@ def watch_for_window(before):
                 maximise(d, wid)
                 activate(d, wid)
                 d.flush()
-                state["windows"] = main
+                windows.extend(main)
                 log(f"window 0x{wid:x} maximised")
                 return
-            if proc is not None and proc.poll() is not None and not new:
-                log(f"exited with {proc.returncode} before showing a window; see {LOG}")
+            if proc.poll() is not None and not new:
+                log(f"exited with {proc.returncode} before showing a window")
                 return
             time.sleep(0.1)
         log(f"no window within {WINDOW_WAIT_S} s")
     finally:
         d.close()
+        # Reap exited applications even when the user never clicks again.
+        proc.wait()
 
 
-def launch_or_raise():
+def launch_or_raise(key, argv):
+    """Serialize cold starts, and track each action/version independently."""
     with lock:
         ensure_session()
-        proc = state["proc"]
-        if proc is not None and proc.poll() is None:
-            d = xdisplay.Display(DISPLAY)
-            try:
-                alive = [w for w in state["windows"] if w in client_list(d)]
-                if alive:
-                    activate(d, alive[0])
-                    d.flush()
-            finally:
-                d.close()
-            return "raised"
         d = xdisplay.Display(DISPLAY)
         try:
             before = set(client_list(d))
+            for old, (proc, _, _) in list(running.items()):
+                if proc.poll() is not None:
+                    del running[old]
+            if key in running:
+                proc, windows, started = running[key]
+                for wid in windows:
+                    if wid in before and is_ours(d, wid, proc):
+                        activate(d, wid)
+                        d.flush()
+                        return "raised"
+                if not windows and time.monotonic() - started < WINDOW_WAIT_S:
+                    return "starting"
         finally:
             d.close()
-        argv = exec_line()
-        log(f"running {argv}")
-        out = open(LOG, "ab")
-        state["proc"] = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                                         start_new_session=True, cwd=os.path.expanduser("~"),
-                                         env=session_env())
-        state["windows"] = []
-        threading.Thread(target=watch_for_window, args=(before,), daemon=True).start()
-        return "started"
+
+        path = os.path.join(RUNTIME_DIR, f"desktop-app-{key}.log")
+        with open(path, "ab") as out:
+            proc = subprocess.Popen(launch_command(argv), stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                    start_new_session=True, cwd=os.path.expanduser("~"), env=session_env())
+        windows = []
+        running[key] = (proc, windows, time.monotonic())
+        threading.Thread(target=watch_for_window, args=(before, proc, windows), daemon=True).start()
+    # Catch early failures such as a missing module without waiting for slow GUIs.
+    try:
+        if proc.wait(timeout=0.4):
+            raise RuntimeError(f"Application exited with code {proc.returncode}. See {path}")
+    except subprocess.TimeoutExpired:
+        pass
+    return "started"
 
 
-PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>{title}</title></head>
-<body style="font-family:sans-serif">
-<p>{message} <a id="go" href="{url}" target="scidesktop-desktop">Open the desktop</a></p>
-<script>
-// Show the stream in one named tab: a later click reuses it rather than
-// opening a second stream. Without that tab, and with pop-ups blocked (no
-// user gesture on this page), this tab becomes it.
-var url = {url_js};
-var w = null;
-try {{ w = window.open("", "scidesktop-desktop"); }} catch (e) {{}}
-if (w) {{
-  var current = "";
-  try {{ current = w.location.href; }} catch (e) {{}}
-  if (current.indexOf(url) === -1) w.location.replace(url);
-  w.focus();
-  window.close();
-}} else {{
-  window.name = "scidesktop-desktop";
-  location.replace(url);
-}}
-</script></body></html>
-"""
+class ApplicationsHandler(APIHandler):
+    @web.authenticated
+    @authorized(action="read", resource="terminals")
+    async def get(self):
+        data, _ = await asyncio.to_thread(applications, include_catalog=self.get_argument("shortcuts", "") != "1")
+        self.set_header("Cache-Control", "no-store")
+        self.finish(data)
 
-
-class Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path.split("?")[0].rstrip("/") != "/launch":
-            self.send_response(200)
-            self.end_headers()
-            return
+    @web.authenticated
+    @authorized(action="execute", resource="terminals")
+    async def post(self):
+        body = self.get_json_body()
+        key = body.get("id") if isinstance(body, dict) else None
+        if not isinstance(key, str) or not re.fullmatch(r"[cd][a-f0-9]{64}", key):
+            raise web.HTTPError(400, "Invalid application ID")
+        # Resolve against the current catalog. Never accept paths, commands
+        # or arguments from the browser, or run a different build after refresh.
+        _, commands = await asyncio.to_thread(applications, include_catalog=key.startswith("c"))
+        if key not in commands:
+            raise web.HTTPError(409, "This application changed or is unavailable. Refresh the list and try again.")
         try:
-            result = launch_or_raise()
-            message, status = f"{APP_ID}: {result}.", 200
-        except Exception as e:  # reported to the browser, which has no other channel
-            log(f"failed: {e}")
-            message, status = f"{APP_ID} failed to start: {e}.", 500
-        body = PAGE.format(title=html.escape(APP_ID), message=html.escape(message),
-                           url=html.escape(DESKTOP_URL), url_js=json.dumps(DESKTOP_URL).replace("</", "<\\/"))
-        self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body.encode())
-
-    def log_message(self, fmt, *args):
-        log(fmt % args)
+            status = await asyncio.to_thread(launch_or_raise, key, commands[key])
+        except Exception as exc:
+            self.log.exception("Application launch failed")
+            raise web.HTTPError(500, "Could not start application: %s", str(exc)) from exc
+        self.finish({"status": status})
 
 
-if __name__ == "__main__":
-    log(f"listening on 127.0.0.1:{PORT} for {DESKTOP_FILE}")
-    http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+def _jupyter_server_extension_points():
+    return [{"module": "desktop_app"}]
+
+
+def _load_jupyter_server_extension(server_app):
+    app = server_app.web_app
+    path = url_path_join(app.settings["base_url"], "scidesktop", "applications")
+    app.add_handlers(".*", [(re.escape(path) + "$", ApplicationsHandler)])

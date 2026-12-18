@@ -3,11 +3,11 @@
 The genomics kernel: Biopython FASTA parsing, AnnData (.h5ad) and MuData
 (.h5mu) roundtrips, Scanpy QC/PCA/Leiden clustering, Polars/PyArrow, and
 YAML/JSON-schema Viash config inspection. The default python3 kernel stays on
-/opt/conda; the domain's EESSI launcher tiles (app-eessi-r-bioconductor, and
-the merged app-eessi-fastqc) register; eessi-catalog merges, hides and keeps
+/opt/conda; Applications includes R + Bioconductor and FastQC. The
+eessi-catalog command merges, hides and keeps
 the domain notes as its fixtures expect.
 """
-from harness.envs import run_kernels, servers_info, terminal_launchers_without_disable_server
+from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
 
 # Runs as the notebook user; every cache and apps folder is under one temporary
 # folder, removed on exit.
@@ -166,11 +166,11 @@ def test_genomics_kernel(eessi_session):
 
 
 def test_eessi_launcher_registers(eessi_session):
-    assert '"app-eessi-r-bioconductor"' in servers_info(eessi_session)
+    assert "R + Bioconductor" in eessi_applications(eessi_session)
 
 
 def test_eessi_launcher_keeps_merged_fastqc(eessi_session):
-    assert '"app-eessi-fastqc"' in servers_info(eessi_session)
+    assert "FastQC" in eessi_applications(eessi_session)
 
 
 def test_eessi_catalog_fixtures(eessi_session):

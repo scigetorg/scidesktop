@@ -3,10 +3,9 @@
 The neuroimaging CLIs on PATH, the patched ipyniivue shared frontend bundle
 served behind Jupyter's login, and the neuroimaging kernel: the neuroimaging
 stack, ipyniivue and a local DataLad create/save/get roundtrip using the
-shared git-annex. The default python3 kernel stays on /opt/conda, and the
-domain's EESSI desktop launcher tile (app-eessi-r-bioconductor) registers.
+shared git-annex. The default python3 kernel stays on /opt/conda, and Applications includes R + Bioconductor.
 """
-from harness.envs import run_kernels, servers_info, terminal_launchers_without_disable_server
+from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
 from harness.session import TOKEN
 
 CLIS = """
@@ -91,7 +90,7 @@ def test_neuroimaging_kernel(eessi_session):
 
 
 def test_eessi_launcher_registers(eessi_session):
-    assert '"app-eessi-r-bioconductor"' in servers_info(eessi_session)
+    assert "R + Bioconductor" in eessi_applications(eessi_session)
 
 
 def test_eessi_terminal_launchers_disable_server(eessi_session):

@@ -6,6 +6,7 @@ tools. The catalog is downloaded from its publisher, as in every session.
     class TestScigetMicroscopy(CatalogChecks):
         catalog, offered, other = "microscopy", "nextpyp", None
 """
+import json
 import re
 import shutil
 import tempfile
@@ -71,7 +72,14 @@ class CatalogChecks:
 
     def test_offers_a_tool_of_the_catalog(self, session):
         assert downloaded(session, self.catalog), "see ~/.cache/sciget/refresh.log"
-        assert offered(session, self.offered, self.catalog), f"sciget offers no {self.offered} from {self.catalog}"
+        spec = offered(session, self.offered, self.catalog)
+        assert spec, f"sciget offers no {self.offered} from {self.catalog}"
+        code, body = http(session, "/scidesktop/applications")
+        assert code == "200", body[:400]
+        data = json.loads(body)
+        assert any(f"{app['name']}/{v['version']}".casefold() == spec.casefold() and v["actions"]
+                   for app in data["apps"] for v in app["variants"] if v["origin"] == self.catalog), \
+            (spec, data["warning"])
 
     def test_offers_nothing_outside_the_catalog(self, session):
         assert downloaded(session, self.catalog), "see ~/.cache/sciget/refresh.log"

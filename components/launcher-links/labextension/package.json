@@ -1,7 +1,7 @@
 {
   "name": "scidesktop-launcher-links",
   "version": "0.1.0",
-  "description": "JupyterLab launcher tiles for operator-configured external links such as WEBKNOSSOS",
+  "description": "JupyterLab application browser and configurable launcher links",
   "license": "MIT",
   "main": "lib/index.js",
   "style": "style/index.css",
@@ -13,10 +13,12 @@
   ],
   "dependencies": {
     "@jupyterlab/application": "^4.0.0",
+    "@jupyterlab/apputils": "^4.0.0",
     "@jupyterlab/coreutils": "^6.0.0",
     "@jupyterlab/launcher": "^4.0.0",
     "@jupyterlab/services": "^7.0.0",
-    "@jupyterlab/ui-components": "^4.0.0"
+    "@jupyterlab/ui-components": "^4.0.0",
+    "@lumino/widgets": "^2.0.0"
   },
   "devDependencies": {
     "@jupyterlab/builder": "4.5.11"

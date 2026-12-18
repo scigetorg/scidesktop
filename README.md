@@ -32,7 +32,8 @@ The two `--security-opt` flags let Apptainer run containers inside it; see
 sciget is built from a pinned commit; to build your own working copy instead,
 use `SCIGET_SRC=../sciget docker buildx bake --allow=fs.read=..`.
 
-Open <http://localhost:8888/lab?token=scidesktop> and choose **Desktop** from the launcher.
+Open <http://localhost:8888/lab?token=scidesktop> and choose **Applications** to
+start a tool or **Desktop** to open the desktop on its own.
 The desktop session starts on first use, so a session that only ever uses notebooks never
 pays for it.
 
@@ -41,12 +42,24 @@ pays for it.
 offered catalog to their own community (and users can add more with
 `sciget catalog add <name> <url>`).
 
-**Applications** start from launcher tiles: each desktop entry in `SCIDESKTOP_APP_DIRS`
-(default `/opt/sciget/applications`, where sciget writes its launchers) becomes a tile
-(grouped by its desktop category, or *Desktop applications* by default), which
-starts the application maximised on the desktop and opens the stream. The desktop's
-taskbar switches between open applications and has three buttons: sciget's text
-interface for browsing and launching containers, the Thunar file manager and a terminal.
+**Applications** in the JupyterLab launcher or Command Palette brings together
+sciget tools, desktop shortcuts and, when mounted, curated EESSI apps. Search by
+name or task, or filter for graphical tools or terminals. Press **Enter** to
+launch the first result. Use the version menu to choose a specific build and
+**•••** for other programs or a terminal. The first launch may ask to download
+a container. If the catalog is still loading at sign-in, choose **Refresh**.
+
+Apps share a desktop tab. Opening a running app again brings its window forward.
+The desktop taskbar's **Applications** button searches the same list. Type a
+name and press **Enter** to start it. The taskbar also opens Thunar and a terminal.
+
+In a terminal, `ml av` groups applications by their first catalog category.
+Use `ml -d av` for one default version per name or `ml av EESSI` to find
+curated EESSI builds, including command-line tools and libraries. When EESSI
+is mounted, `ml R-EESSI` loads the matching stack and R in the current shell.
+Run `R` to start it and `ml -R-EESSI` to unload it. The full upstream catalog
+is still available through `ml EESSI/2025.06`. Use `module --style system avail`
+to see the underlying directories or `module -t avail` for scripts.
 
 **Your own Python environments** live in your home and become notebook kernels the
 standard Jupyter way:
@@ -96,7 +109,7 @@ Any short-SHA tag (`<short sha>`) that has successfully mirrored can be pulled i
 | Desktop | IceWM on Xvfb with Thunar and xfce4-terminal, PipeWire for audio, VirtualGL (`vglrun`) and `mesa-utils` |
 | Streaming | Selkies from PyPI, in its own locked environment at `/opt/selkies` |
 | Containers | Apptainer built from source; sciget with all domain catalogs (`sciget-all`) by default |
-| Modules & CVMFS | Lmod built from the upstream release; Neurodesk (`neurodesk-cvmfs`, `neurodesk.ardc.edu.au`, filtered per domain catalog via `cvmfs-domain-modules`) and [EESSI](https://www.eessi.io/) (`eessi-cvmfs`, `software.eessi.io`) CVMFS repositories wired into Lmod (`module load EESSI/2025.06`), `eessi-catalog` (syncing live curated `<domain>/eessi.json` catalogs from `apps-catalog` with built-in offline fallback), `eessi-launch`, and dedicated **EESSI** JupyterLab desktop launcher tiles (base `ParaView`, `Octave`, `Julia`, `R` plus domain launchers such as `napari` on `microdesktop` and `dermdesktop`, `R + CRAN` on `datadesktop`, `R + Bioconductor` on `neurodesktop`) when mounted |
+| Modules & CVMFS | Lmod built from the upstream release; Neurodesk (`neurodesk-cvmfs`, `neurodesk.ardc.edu.au`, filtered per domain catalog via `cvmfs-domain-modules`) and [EESSI](https://www.eessi.io/) (`eessi-cvmfs`, `software.eessi.io`) CVMFS repositories wired into Lmod (`module load EESSI/2025.06`), `eessi-catalog` (syncing live curated `<domain>/eessi.json` catalogs from `apps-catalog` with built-in offline fallback), `eessi-launch`, and entries in **Applications** (base `ParaView`, `Octave`, `Julia`, `R` plus domain launchers such as `napari` on `microdesktop` and `dermdesktop`, `R + CRAN` on `datadesktop`, `R + Bioconductor` on `neurodesktop`) when mounted |
 | Viewers | [ASTRA Viewer](docs/viewers.md) (`astra-viewer`, for `astra.yaml` specs and `AstraView` notebook widgets) in all images; [Neuroglancer](docs/viewers.md) on `microdesktop` and `dermdesktop`; [NiiVue](docs/viewers.md) on `neurodesktop`, `preclinicaldesktop`, `moleculardesktop` and `mrseqdesktop`; [FreeBrowse](docs/viewers.md) on `neurodesktop` |
 | Coding agents | Codex, Claude Code and OpenCode for terminals: upstream release binaries, checksummed, at `/opt/coding-agents` |
 | AI chat | [Jupyter AI](docs/jupyter-ai.md) in JupyterLab with OpenCode, Codex and Claude personas (`acp-adapters`). No model, key or endpoint comes with it |
@@ -137,7 +150,7 @@ publisher provides one. Renovate proposes updates rather than builds drifting si
 |---|---|---|
 | `DISPLAY` | `:20` | X display for the desktop session |
 | `SCIDESKTOP_XVFB_SCREEN` | `8192x4096x24` | Virtual screen; oversized to allow client-driven resize |
-| `SCIDESKTOP_APP_DIRS` | `/opt/sciget/applications` | Colon-separated folders whose desktop entries become launcher tiles; read when Jupyter starts |
+| `SCIDESKTOP_APP_DIRS` | `/opt/sciget/applications` | Colon-separated folders of desktop shortcuts included in **Applications** on refresh |
 | `SELKIES_BASIC_AUTH_PASSWORD` | generated | Desktop credential; generated per container if unset |
 | `SCIDESKTOP_CVMFS_MODE` | `external` | `external`, `internal` or `disabled` (legacy `CVMFS_DISABLE=false` maps to `internal` when unset); see the runbook |
 | `SCIDESKTOP_APPTAINER_SETUID` | unused | Removed: Apptainer is built `--without-suid` and `starter-suid` is not shipped |

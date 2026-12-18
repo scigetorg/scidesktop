@@ -4,5 +4,5 @@ Name=FastQC (EESSI)
 Comment=Quality control for high-throughput sequencing data via EESSI
 Exec=/usr/local/bin/eessi-launch FastQC fastqc
 Terminal=false
-X-Scidesktop-Category=EESSI
+X-Scidesktop-Category=molecular biology;visualization
 Categories=Science;Biology;

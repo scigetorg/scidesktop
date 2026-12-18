@@ -3,7 +3,18 @@
 # when CVMFS is enabled and /cvmfs/software.eessi.io is mounted. Listing the
 # folder first triggers autofs where CVMFS is mounted on demand.
 [ "${SCIDESKTOP_CVMFS_MODE:-external}" = disabled ] && exit 0
-root=/cvmfs/software.eessi.io/init/modules
+root=${EESSI_MODULE_ROOT:-/cvmfs/software.eessi.io/init/modules}
 ls "${root}" >/dev/null 2>&1 || exit 0
+modules=${SCIDESKTOP_EESSI_MODULES:-}
+if [ -z "${modules}" ]; then
+    uid=$(id -u)
+    link="${EESSI_SESSION_APPS_ROOT:-${TMPDIR:-/tmp}}/.scidesktop-eessi-${uid}"
+    if [ -L "${link}" ] && [ "$(stat -c %u "${link}")" = "${uid}" ]; then
+        modules=$(readlink -f "${link}")
+    fi
+fi
+if [ -n "${modules}" ] && [ -d "${modules}" ]; then
+    printf '%s\n' "${modules}"
+fi
 echo "${root}"
 exit 0

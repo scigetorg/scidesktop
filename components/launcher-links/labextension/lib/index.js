@@ -1,3 +1,5 @@
+import { ICommandPalette } from "@jupyterlab/apputils";
+import { openDesktop, registerApplications } from "./applications";
 import { URLExt } from "@jupyterlab/coreutils";
 import { ILauncher } from "@jupyterlab/launcher";
 import { ServerConnection } from "@jupyterlab/services";
@@ -147,7 +149,13 @@ function installProxyIconShim(app, launcher) {
           ? app.commands.isEnabled(PROXY_SOURCE_CMD, args)
           : false,
       icon: (args) => proxyIcons.get(proxyIconKey(args)) || ICONS.app,
-      execute: (args) => app.commands.execute(PROXY_SOURCE_CMD, args),
+      execute: (args) => {
+        if (args.id === "server-proxy:desktop" && args.newBrowserTab) {
+          openDesktop();
+          return;
+        }
+        return app.commands.execute(PROXY_SOURCE_CMD, args);
+      },
     });
   }
 
@@ -177,7 +185,7 @@ function installProxyIconShim(app, launcher) {
   // JupyterLab 4.x renders `kernelIconUrl` only for Notebook and Console
   // launcher cards. jupyter-server-proxy 4.6.x passes every tile's icon via
   // `kernelIconUrl` on a shared `server-proxy:open` command without a command
-  // icon, leaving tiles in custom categories (Scidesktop, EESSI, AI Ready, ...)
+  // icon, leaving tiles in custom categories (Scidesktop, AI Ready, ...)
   // blank. Wrap `launcher.add` synchronously before server-proxy's async fetch
   // finishes so non-kernel proxy cards get a real LabIcon, Scidesktop stays
   // first, and Coding Agent stays last.
@@ -210,7 +218,7 @@ function installProxyIconShim(app, launcher) {
         `</svg>`;
       icon = new LabIcon({ name: iconName, svgstr });
     } else {
-      icon = category === "EESSI" ? ICONS.eessi : ICONS.app;
+      icon = ICONS.app;
     }
     if (key) {
       proxyIcons.set(key, icon);
@@ -349,10 +357,11 @@ async function registerLinks(app, launcher) {
 
 const plugin = {
   id: "scidesktop-launcher-links:plugin",
-  description: "Operator-configured external launcher tiles (e.g. WEBKNOSSOS) and proxy icon/category-order fixes",
+  description: "Application browser, operator links and launcher icons",
   autoStart: true,
-  optional: [ILauncher],
-  activate: (app, launcher) => {
+  optional: [ILauncher, ICommandPalette],
+  activate: (app, launcher, palette) => {
+    registerApplications(app, launcher, palette, ICONS.app);
     if (!launcher) {
       return;
     }

@@ -6,7 +6,7 @@ blank screen rather than a build failure.
 
 Checks that only read run on the shared session. The desktop runs in a
 container of its own (2 GB of shared memory), whose last tests restart it and
-kill its X server. CVMFS modes, JupyterHub spawn, app tiles and Apptainer
+kill its X server. CVMFS modes, JupyterHub spawn, application launches and Apptainer
 under relaxed security each start their own containers.
 
 SMOKE_APPTAINER=0 skips the Apptainer run, which pulls SMOKE_ALPINE
@@ -23,7 +23,7 @@ import uuid
 
 import pytest
 from harness.probes import external_ports, http
-from harness.session import NB_USER, TOKEN, Session, docker
+from harness.session import NB_USER, Session, docker
 
 ALPINE = os.environ.get("SMOKE_ALPINE") or "alpine:3.22"
 WARNING = "/tmp/.scidesktop-containers-unavailable"
@@ -687,11 +687,11 @@ def test_jupyterhub_spawn(hub_spawn):
 
 
 @pytest.fixture(scope="module")
-def tile(ref):
+def app_session(ref):
     """A desktop entry in sciget's applications folder, mounted read-only."""
     apps = tempfile.mkdtemp()
     with open(f"{apps}/smoke-terminal.desktop", "w") as f:
-        f.write("[Desktop Entry]\nType=Application\nName=Smoke terminal\nExec=xfce4-terminal --title=smoke-tile\n")
+        f.write("[Desktop Entry]\nType=Application\nName=Smoke terminal\nExec=xfce4-terminal --disable-server --title=smoke-app\n")
     os.chmod(apps, 0o755)
     os.chmod(f"{apps}/smoke-terminal.desktop", 0o644)
     s = Session(ref, volumes=[f"{apps}:/opt/sciget/applications:ro"])
@@ -702,8 +702,16 @@ def tile(ref):
         shutil.rmtree(apps, ignore_errors=True)
 
 
-def launch_tile(s):
-    return http(s, f"/app-smoke-terminal/launch?token={TOKEN}", token=None, timeout=120)[0]
+def smoke_app_id(s):
+    code, body = http(s, "/scidesktop/applications")
+    assert code == "200", body[:400]
+    app, = [a for a in json.loads(body)["apps"] if a["name"] == "Smoke terminal"]
+    action, = app["variants"][0]["actions"]
+    return action["id"]
+
+
+def launch_application(s):
+    return http(s, "/scidesktop/applications", "--json", json.dumps({"id": smoke_app_id(s)}), timeout=120)
 
 
 def maximised(s):
@@ -714,34 +722,40 @@ def desktop_app_log(s):
     return "\n".join([line for line in s.logs().splitlines() if re.search(r"desktop-app|\[desktop\]", line)][-5:])
 
 
-def test_app_tile_registered(tile):
-    """A desktop entry in sciget's applications folder becomes a JupyterLab
-    launcher tile."""
-    _, servers = http(tile, f"/server-proxy/servers-info?token={TOKEN}", token=None)
-    assert '"app-smoke-terminal"' in servers, servers[:400]
+def test_application_discovery_and_launch_require_authentication(app_session):
+    for args in [(), ("--json", "{}")]:
+        assert http(app_session, "/scidesktop/applications", *args, token=None)[0] in {"302", "401", "403"}
+    assert http(app_session, "/scidesktop/applications", "--json", '{"id":"bad"}')[0] == "400"
+    unknown = json.dumps({"id": "d" + "0" * 64})
+    assert http(app_session, "/scidesktop/applications", "--json", unknown)[0] == "409"
+    assert smoke_app_id(app_session)
+    _, servers = http(app_session, "/server-proxy/servers-info")
+    assert '"app-smoke-terminal"' not in servers
+    assert app_session.exec("pgrep", "-x", "Xvfb").returncode != 0
 
 
-def test_app_tile_starts_its_application_maximised(tile):
-    """The tile starts the application maximised on the desktop
-    (desktop_app.py), starting the desktop first."""
-    code = launch_tile(tile)
-    until(lambda: maximised(tile) >= 1, 60, 0.5)
-    assert code == "200" and maximised(tile) >= 1, f"HTTP {code}\n{desktop_app_log(tile)}"
+def test_application_starts_maximised_and_reopens(app_session):
+    code, body = launch_application(app_session)
+    assert code == "200", body
+    until(lambda: maximised(app_session) >= 1, 60, 0.5)
+    assert maximised(app_session) >= 1, desktop_app_log(app_session)
+    code, body = launch_application(app_session)
+    assert code == "200" and json.loads(body)["status"] == "raised", body
 
 
-def test_app_tile_after_a_container_restart(tile):
-    """After a restart the tile, not the desktop route, is the first to find
-    the stale session."""
-    if not maximised(tile):
-        launch_tile(tile)
-        until(lambda: maximised(tile) >= 1, 60, 0.5)
-    before = maximised(tile)
-    assert before >= 1, f"the tile did not start before the restart\n{desktop_app_log(tile)}"
-    docker("restart", tile.name)
-    tile.wait()
-    code = launch_tile(tile)
-    until(lambda: maximised(tile) > before, 60, 0.5)
-    assert code == "200" and maximised(tile) > before, f"HTTP {code}\n{desktop_app_log(tile)}"
+def test_application_after_a_container_restart(app_session):
+    """The application launch is the first to find the stale session."""
+    if not maximised(app_session):
+        launch_application(app_session)
+        until(lambda: maximised(app_session) >= 1, 60, 0.5)
+    before = maximised(app_session)
+    assert before >= 1, desktop_app_log(app_session)
+    docker("restart", app_session.name)
+    app_session.wait()
+    code, body = launch_application(app_session)
+    assert code == "200", body
+    until(lambda: maximised(app_session) > before, 60, 0.5)
+    assert maximised(app_session) > before, desktop_app_log(app_session)
 
 
 @needs_apptainer_pull

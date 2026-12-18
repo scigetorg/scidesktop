@@ -9,3 +9,148 @@
 .jp-Launcher-body .jp-Launcher-content .jp-Launcher-section:has(.jp-LauncherCard[data-category="Coding Agent"]) {
   order: 9999;
 }
+
+/* Keep the controls visible as the catalog scrolls. The available width is
+   the Lab panel's, which may be much narrower than the browser window. */
+.sd-apps {
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+  background: var(--jp-layout-color0);
+  color: var(--jp-ui-font-color1);
+  font: var(--jp-ui-font-size1) var(--jp-ui-font-family);
+  --apps-divider: 1px solid var(--jp-border-color2);
+}
+
+.sd-apps-top, .sd-apps-list {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 max(20px, (100% - 1060px) / 2);
+}
+
+.sd-apps-top {
+  border-bottom: var(--apps-divider);
+  padding-top: 20px;
+}
+
+.sd-apps-list {
+  overflow: auto;
+  flex: 1;
+}
+
+.sd-apps-header, .sd-apps-filters, .sd-apps-actions, .sd-apps-more:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sd-apps-header {
+  justify-content: space-between;
+}
+
+.sd-apps h2, .sd-apps h3 {
+  font-weight: 600;
+  margin: 0;
+}
+
+.sd-apps h2 { font-size: 1.65em; }
+.sd-apps h3 { font-size: 1.12em; }
+.sd-apps h3 small { font-size: 0.82em; margin-left: 8px; font-weight: 400; }
+.sd-apps-help { margin: 6px 0 16px; }
+.sd-apps-help, .sd-apps h3 small, .sd-apps-tags, .sd-apps-count {
+  color: var(--jp-ui-font-color2);
+}
+
+.sd-apps :is(button, input, select) {
+  font: inherit;
+  color: inherit;
+  background: var(--jp-layout-color0);
+  border: 1px solid var(--jp-border-color1);
+  border-radius: 4px;
+  padding: 6px 10px;
+  min-height: 32px;
+  min-width: 0;
+}
+
+.sd-apps button, .sd-apps select { cursor: pointer; }
+.sd-apps button:disabled { opacity: 0.55; cursor: wait; }
+.sd-apps button:hover { background: var(--jp-layout-color2); }
+.sd-apps :focus-visible { outline: 2px solid var(--jp-brand-color1); outline-offset: 1px; }
+.sd-apps input { flex: 1; min-height: 36px; }
+.sd-apps-filters select { max-width: 30%; min-height: 36px; }
+.sd-apps-count, .sd-apps-tags { font-size: 0.92em; }
+.sd-apps-count { padding: 12px 0; }
+.sd-apps-warning { color: var(--jp-warn-color0); }
+.sd-apps-warning:not(:empty), .sd-apps-feedback:not(:empty) {
+  padding-top: 10px;
+  overflow-wrap: anywhere;
+}
+.sd-apps-feedback a { color: var(--jp-brand-color1); text-decoration: underline; }
+.sd-apps-empty { padding: 28px 0; text-align: center; }
+.sd-apps-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 0;
+  border-bottom: var(--apps-divider);
+  content-visibility: auto;
+  contain-intrinsic-height: auto 74px;
+}
+.sd-apps-row:focus-within { background: var(--jp-layout-color1); }
+.sd-apps-icon {
+  display: grid;
+  place-items: center;
+  height: 38px;
+  border-radius: 8px;
+  background: #23537c;
+  color: #fff;
+  font-weight: 600;
+}
+.sd-apps-icon[data-color="1"] { background: #19675e; }
+.sd-apps-icon[data-color="2"] { background: #66549b; }
+.sd-apps-icon[data-color="3"] { background: #964b34; }
+.sd-apps-icon[data-color="4"] { background: #426087; }
+.sd-apps-icon img { width: 100%; border-radius: inherit; }
+.sd-apps-info { overflow-wrap: anywhere; }
+.sd-apps-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 4px 0;
+  line-height: 1.45;
+}
+.sd-apps-tags::first-letter { text-transform: uppercase; }
+.sd-apps-controls {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  max-width: 375px;
+}
+.sd-apps-controls select { max-width: 200px; }
+.sd-apps-actions, .sd-apps-more { gap: 4px; justify-content: flex-end; flex-wrap: wrap; }
+.sd-apps-more { flex-basis: 100%; }
+.sd-apps button.sd-apps-start {
+  color: white;
+  background: var(--jp-brand-color1);
+  border-color: transparent;
+  min-width: 82px;
+  overflow-wrap: anywhere;
+}
+.sd-apps button.sd-apps-start:hover { background: var(--jp-brand-color0); }
+
+@container (max-width: 760px) {
+  .sd-apps-row { grid-template-columns: 38px minmax(0, 1fr); gap: 10px; }
+  .sd-apps-icon { align-self: start; }
+  .sd-apps-controls { grid-column: 2; max-width: 100%; justify-content: start; }
+  .sd-apps-actions, .sd-apps-more { justify-content: start; }
+}
+@container (max-width: 540px) {
+  .sd-apps-filters { flex-wrap: wrap; }
+  .sd-apps-filters input { flex-basis: 100%; }
+  .sd-apps-filters select { flex: 1; max-width: 100%; }
+  .sd-apps-top, .sd-apps-list { padding-inline: 12px; }
+}

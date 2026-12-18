@@ -7,6 +7,7 @@ dedicated session to run_kernels() and servers_info().
 """
 import json
 
+from harness.probes import http
 from harness.session import TOKEN
 
 # Run in the container by the Jupyter environment's Python:
@@ -140,6 +141,14 @@ def servers_info(s):
     run = s.exec("curl", "-fsS", "-H", f"Authorization: token {TOKEN}",
                  "http://127.0.0.1:8888/server-proxy/servers-info", user=None)
     return run.stdout if run.returncode == 0 else ""
+
+
+def eessi_applications(s):
+    """Names with a launchable EESSI build in the shared application browser."""
+    code, body = http(s, "/scidesktop/applications")
+    assert code == "200", body[:400]
+    return {app["name"] for app in json.loads(body)["apps"] for variant in app["variants"]
+            if variant["origin"].startswith("EESSI") and variant["actions"]}
 
 
 def terminal_launchers_without_disable_server(s):

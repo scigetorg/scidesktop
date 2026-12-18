@@ -11,13 +11,16 @@ ARG NB_UID
 ARG NB_GID
 COPY --from=sciget-src . /src
 WORKDIR /src
+# Add a read-only JSON view of sciget's resolved apps for the desktop.
+COPY desktop_apps.go desktop_apps.patch ./
+RUN git apply --unidiff-zero desktop_apps.patch
 RUN --mount=type=cache,target=/root/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/sciget . \
     && /out/sciget --version \
     && install -d -m 0755 /out/manifest \
     && printf '{"sciget": "%s"}\n' "$(/out/sciget --version | awk '{print $NF}')" > /out/manifest/sciget.json \
-    # Launchers sciget writes for the desktop menu (XDG_DATA_DIRS).
+    # User or operator desktop shortcuts alongside the live catalog.
     && install -d -m 0755 -o "${NB_UID:?}" -g "${NB_GID:?}" /out/opt/sciget /out/opt/sciget/applications
 
 # Integration files from rootfs/ (hooks, symlinks, config) at their image paths,
@@ -53,3 +56,26 @@ RUN XDG_CACHE_HOME=/tmp/xdg-cache /usr/local/bin/before-notebook.d/30-sciget \
     && for _ in $(seq 100); do [ -e /tmp/xdg-cache/sciget/refresh.log ] && break; sleep 0.1; done \
     && test -e /tmp/xdg-cache/sciget/refresh.log \
     && test ! -e "$(getent passwd "${NB_USER}" | cut -d: -f6)/.cache/sciget"
+# The desktop JSON must use sciget's actual visibility and architecture rules.
+RUN bash -euo pipefail <<'EOF'
+export HOME="$(mktemp -d)"
+trap 'rm -rf "$HOME"' EXIT
+printf '%s\n' '{"schemaVersion":1,"appJsonUrl":"apps.json"}' > "$HOME/catalog.json"
+cat > "$HOME/apps.json" <<'JSON'
+{
+  "viewer": {"description":"Microscope image viewer","apps":{
+    "viewerGUI-viewer 1":{"version":"20260101","image":"viewer_1","exec":"viewer --gui"},
+    "hiddenGUI-viewer 1":{"version":"20260101","image":"viewer_1","exec":"private","show_in_applist":false},
+    "otherGUI-viewer 1":{"version":"20260101","image":"viewer_1","exec":"wrong-cpu","architecture":"other-cpu"}
+  }},
+  "ignored": {"apps":{"ignored 2":{"version":"20260101","show_in_applist":false}}}
+}
+JSON
+sciget catalog add fixture "$HOME/catalog.json"
+sciget refresh
+result=$(sciget app-list)
+echo "$result"
+[[ "$result" == *'"description":"Microscope image viewer"'* ]]
+[[ "$result" == *'"launchers":[{"label":"viewer","args":["viewer","--gui"]}]'* ]]
+[[ "$result" != *ignored* ]]
+EOF

@@ -108,7 +108,7 @@ urls="$(SCIGET_CATALOGS_FILE="${tmp}/catalogs.json" /usr/local/bin/eessi-catalog
 [ "${urls}" = "$(printf 'url:https://apps-catalog.scigetorg.workers.dev/neuroimaging/eessi.json\nurl:https://apps-catalog.scigetorg.workers.dev/molecular-imaging/eessi.json\nurl:https://apps-catalog.scigetorg.workers.dev/datascience/eessi.json')" ]
 
 # Sync from local eessi.json fixtures merges domains, deduplicates launchers,
-# preserves canonical tile slugs, validates exec argv, and isolates EESSI category.
+# preserves canonical slugs, validates exec argv and keeps task categories.
 cat >"${tmp}/neuro.eessi.json" <<'EOF'
 {
   "schemaVersion": 1,
@@ -167,6 +167,7 @@ cat >"${tmp}/neuro.eessi.json" <<'EOF'
           "module": "Biopython/1.86-gfbf-2025b",
           "exec": [],
           "gui": false,
+          "show_in_applist": true,
           "show_in_menu": false
         }
       }
@@ -231,7 +232,7 @@ test -f "${apps_dir}/eessi-r-bioconductor.desktop"
 [ ! -e "${apps_dir}/eessi-biopython.desktop" ]
 grep -q '^Exec=/usr/local/bin/eessi-launch --stack 2025\.06 -- ParaView/6\.0\.1-foss-2025b paraview$' "${apps_dir}/eessi-paraview.desktop"
 grep -q '^Icon=/etc/scidesktop/eessi-icons/paraview\.svg$' "${apps_dir}/eessi-paraview.desktop"
-grep -q '^X-Scidesktop-Category=EESSI$' "${apps_dir}/eessi-paraview.desktop"
+grep -q '^X-Scidesktop-Category=visualization$' "${apps_dir}/eessi-paraview.desktop"
 grep -q '^Icon=/etc/scidesktop/eessi-icons/r-cran\.svg$' "${apps_dir}/eessi-r-cran.desktop"
 grep -q '^Icon=/etc/scidesktop/eessi-icons/r-bioconductor\.svg$' "${apps_dir}/eessi-r-bioconductor.desktop"
 grep -q '^Exec=/usr/local/bin/eessi-launch --stack 2025\.06 -- R-bundle-CRAN/2025\.11-foss-2025b xfce4-terminal --disable-server --title="R + CRAN 2025\.11 (EESSI/2025\.06)" -x R$' "${apps_dir}/eessi-r-cran.desktop"
@@ -592,10 +593,44 @@ rm -rf "${live_stage}"
 chmod 0755 "${tmp}"
 chmod 0644 "${tmp}/neuro.eessi.json" "${tmp}/data.eessi.json"
 install -d -m 0755 -o jovyan "${tmp}/hook-cache" "${tmp}/session-apps"
+mkdir -p "${tmp}/modroot/EESSI"
+touch "${tmp}/modroot/EESSI/2025.06.lua"
 mounted_dirs="$(env -u SCIDESKTOP_APP_DIRS EESSI_MODULE_ROOT="${tmp}/modroot" \
     EESSI_CACHE_DIR="${tmp}/hook-cache" EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" \
     EESSI_CATALOG_FILES="${files}" \
-    bash -c ". ${app_hook}; echo \"\${SCIDESKTOP_APP_DIRS}\"")"
+    bash -c ". ${app_hook}; echo \"\${SCIDESKTOP_APP_DIRS}\"; echo \"\${SCIDESKTOP_EESSI_MODULES}\"")"
+modules="${mounted_dirs#*$'\n'}"
+mounted_dirs="${mounted_dirs%%$'\n'*}"
+[ "$(stat -c '%U:%a' "${modules}")" = "jovyan:700" ]
+grep -Fxq $'ParaView-EESSI\tvisualization' "${modules}/.scidesktop-categories"
+grep -Fxq 'depends_on("EESSI/2025.06")' "${modules}/ParaView-EESSI/"*.lua
+grep -Fxq 'depends_on("ParaView/6.0.1-foss-2025b")' "${modules}/ParaView-EESSI/"*.lua
+[ "$(find "${modules}/ParaView-EESSI" -name '*.lua' | wc -l)" -eq 1 ] # 2023.06 is absent
+test -d "${modules}/Biopython-EESSI" # Library with no desktop launcher.
+test -f "${modules}/R-EESSI/2025.06.lua" # Bundled fallback.
+provider=/etc/scidesktop/modulepath.d/65-eessi
+paths="$(runuser -u jovyan -- env EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" "${provider}")"
+[ "${paths}" = "$(printf '%s\n%s' "${modules}" "${tmp}/modroot")" ]
+[ -z "$(SCIDESKTOP_CVMFS_MODE=disabled SCIDESKTOP_EESSI_MODULES="${modules}" EESSI_MODULE_ROOT="${tmp}/modroot" "${provider}")" ]
+
+# Metadata outside the desktop menu still controls Lmod discovery. A GPU
+# build must not overwrite its CPU counterpart, and version strings are data.
+jq '.tools.biopython.apps |= ((first(.[]) + {software_version:"1.86"}) as $a | {
+    "Library": $a,
+    "GPU": ($a + {module:"Biopython/1.86-CUDA", gpu:true}),
+    "Hidden": ($a + {module:"Hidden/1", show_in_applist:false}),
+    "Other arch": ($a + {module:"WrongArch/1", arch:["other"]}),
+    "Bad version": ($a + {module:"Invalid/1", software_version:"../x"})
+})' "${tmp}/neuro.eessi.json" > "${tmp}/modules.json"
+(
+    export EESSI_CACHE_DIR="${tmp}/cache" EESSI_CATALOG_FILES="${tmp}/modules.json"
+    export EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" EESSI_MODULE_ROOT="${tmp}/modroot"
+    /usr/local/bin/eessi-catalog sync
+    dir="$(/usr/local/bin/eessi-catalog session-dirs | tail -n 1)"
+    test -f "${dir}/Biopython-EESSI/1.86-2025.06.lua"
+    test -f "${dir}/Biopython-EESSI-CUDA/1.86-2025.06.lua"
+    for name in Hidden WrongArch Invalid; do test ! -e "${dir}/${name}-EESSI"; done
+)
 hook_session_dir="${mounted_dirs#/opt/sciget/applications:}"
 [ "${mounted_dirs}" = "/opt/sciget/applications:${hook_session_dir}" ]
 case "${hook_session_dir}" in
@@ -772,9 +807,10 @@ all_hidden_list="$(EESSI_CACHE_DIR="${cache}" EESSI_STATIC_APPS_DIR="${tmp}/stat
     EESSI_CATALOG_FILES="${tmp}/all-hidden.eessi.json" /usr/local/bin/eessi-catalog list)"
 if grep -q 'FastQC (EESSI)' <<<"${all_hidden_list}"; then echo "FAIL: hidden fastqc reappeared in zero-visible catalog" >&2; exit 1; fi
 
-# Static fallback .desktop entries also belong to the explicit EESSI category and have valid SVG icons.
+# Static fallback entries have task categories and valid SVG icons.
 for f in /etc/scidesktop/eessi-apps.d/*.desktop; do
-    grep -q '^X-Scidesktop-Category=EESSI$' "${f}"
+    grep -q '^X-Scidesktop-Category=.' "${f}"
+    ! grep -q '^X-Scidesktop-Category=EESSI$' "${f}" || exit 1
     icon="$(sed -n 's/^Icon=//p' "${f}" | head -n 1)"
     test -n "${icon}"
     test -r "${icon}"

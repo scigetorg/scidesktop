@@ -65,7 +65,7 @@ RUN [ "$(sciget catalog list | cut -f 1-3)" = "$(printf 'neuroimaging\t1\tsystem
     && printf 'whatis("keytool")\n' > "${work}/cvmfs/containers/modules/keytool/2.0" \
     && printf '[{"name":"microscopy","url":"%s","domain":"microscopy","use":true,"dir":"%s/cvmfs/containers"},{"name":"disabledcat","url":"%s","domain":"disabled","use":false,"dir":"%s/cvmfs/containers"}]\n' "${url}" "${work}" "${url}" "${work}" > "${work}/catalogs.json" \
     && printf '[{"name":"neuroimaging","url":"%s","domain":"neuroimaging","use":true,"dir":"%s/cvmfs/containers"}]\n' "${url}" "${work}" > "${work}/neuro-catalogs.json" \
-    && printf '{"cellpose":{"apps":{"cellpose 4.2.1.1":{"image":"cellpose_4.2.1.1"}}},"armtool":{"apps":{"armtool 1.0":{"image":"armtool_1.0","architecture":"aarch64"},"armtoolGUI 1.0":{"image":"armtool_1.0"}}},"x86tool":{"apps":{"x86tool 1.0":{"image":"x86tool_1.0","architecture":"linux/amd64"}}},"keytool":{"apps":{"keytool 2.0":{"version":"20260101"}}}}\n' > "${work}/cache/sciget/catalogs/microscopy-${cat_hash}/apps.json" \
+    && printf '{"cellpose":{"categories":["image segmentation","visualization"],"apps":{"cellpose 4.2.1.1":{"image":"cellpose_4.2.1.1"}}},"armtool":{"apps":{"armtool 1.0":{"image":"armtool_1.0","architecture":"aarch64"},"armtoolGUI 1.0":{"image":"armtool_1.0"}}},"x86tool":{"apps":{"x86tool 1.0":{"image":"x86tool_1.0","architecture":"linux/amd64"}}},"keytool":{"apps":{"keytool 2.0":{"version":"20260101"}}}}\n' > "${work}/cache/sciget/catalogs/microscopy-${cat_hash}/apps.json" \
     && printf '{"afni":{"apps":{"afni 26.0":{"image":"afni_26.0"}}}}\n' > "${work}/cache/sciget/catalogs/neuroimaging-${neuro_hash}/apps.json" \
     && printf '{"afni":{"apps":{"afni 26.0":{"image":"afni_26.0"}}}}\n' > "${work}/cache/sciget/catalogs/microscopy-other-deadbeef1234/apps.json" \
     && mkdir -p "${work}/custom-cfg" "${work}/custom-cache/catalogs/microscopy-${cat_hash}" \
@@ -76,6 +76,8 @@ RUN [ "$(sciget catalog list | cut -f 1-3)" = "$(printf 'neuroimaging\t1\tsystem
     && [[ "${filtered}" == "${work}/cache/sciget/cvmfs-modules/"*"/microscopy-${cat_hash}" ]] \
     && ! test -e "${filtered}/afni" \
     && test -L "${filtered}/cellpose/4.2.1.1.lua" \
+    && grep -Fxq $'cellpose\timage segmentation' "${filtered}/.scidesktop-categories" \
+    && grep -Fxq $'keytool\tother' "${filtered}/.scidesktop-categories" \
     && test -L "${filtered}/keytool/2.0" \
     && case "${TARGETARCH}" in \
          arm64) test -L "${filtered}/armtool/1.0.lua" && ! test -e "${filtered}/x86tool" ;; \
@@ -97,6 +99,7 @@ RUN [ "$(sciget catalog list | cut -f 1-3)" = "$(printf 'neuroimaging\t1\tsystem
     && rm -f "${work}/cache/sciget/catalogs/microscopy-${cat_hash}/apps.json" \
     && SCIGET_SYSTEM_CATALOGS="${work}/catalogs.json" NEURODESK_CVMFS_ROOT="${work}/cvmfs" XDG_CACHE_HOME="${work}/cache" XDG_CONFIG_HOME="${work}/cfg" /opt/scidesktop/cvmfs-domain-modules --sync \
     && ! test -e "${filtered}/cellpose" \
+    && ! test -e "${filtered}/.scidesktop-categories" \
     # Empty domain field, zero-byte/corrupt apps.json preservation, valid `{}`
     # pruning, same-size same-mtime replacement (both modules pre-created), and
     # Lmod spider-cache invalidation on view changes.

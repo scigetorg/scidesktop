@@ -149,7 +149,7 @@ invalidate_lmod_cache() {
     local marker="${lmod_cache}/invalidated"
     if [ -d "${lmod_cache}" ] && [ ! -L "${lmod_cache}" ] && [ -w "${lmod_cache}" ] \
         && [ ! -L "${marker}" ] \
-        && find "${lmod_cache}" -maxdepth 1 -name 'spiderT.*.lua' -print -quit 2>/dev/null | grep -q .; then
+        && [ -n "$(find "${lmod_cache}" -maxdepth 1 -name 'spiderT.*.lua' -print -quit 2>/dev/null)" ]; then
         (umask 077 && : > "${marker}") 2>/dev/null || true
     fi
     # When invoked outside shell startup (e.g. mid-session --sync or jupyterlmod
@@ -167,6 +167,7 @@ invalidate_lmod_cache() {
 prune_all_links() {
     local dir="$1"
     local had_links=0
+    rm -f "${dir}/.scidesktop-categories"
     if [ -n "$(find "${dir}" -mindepth 2 -maxdepth 2 -type l -print -quit 2>/dev/null)" ]; then
         had_links=1
     fi
@@ -221,7 +222,7 @@ sync_catalog() {
     apps_hash="$(sha256sum "${apps_json}" 2>/dev/null | cut -d ' ' -f 1)"
     [ -n "${apps_hash}" ] || return 0
     want_stamp="${arch}|${cvmfs_modules}|${cvmfs_state}|${apps_json}|${apps_hash}"
-    if [ "${MODE}" != "sync" ] && [ -r "${stamp_file}" ] \
+    if [ "${MODE}" != "sync" ] && [ -r "${stamp_file}" ] && [ -f "${view_dir}/.scidesktop-categories" ] \
         && [ "$(cat "${stamp_file}" 2>/dev/null)" = "${want_stamp}" ]; then
         return 0
     fi
@@ -244,7 +245,7 @@ sync_catalog() {
         apps_hash="$(sha256sum "${snapshot}" 2>/dev/null | cut -d ' ' -f 1)"
         [ -n "${apps_hash}" ] || exit 0
         want_stamp="${arch}|${cvmfs_modules}|${cvmfs_state}|${apps_json}|${apps_hash}"
-        if [ "${MODE}" != "sync" ] && [ -r "${stamp_file}" ] \
+        if [ "${MODE}" != "sync" ] && [ -r "${stamp_file}" ] && [ -f "${view_dir}/.scidesktop-categories" ] \
             && [ "$(cat "${stamp_file}" 2>/dev/null)" = "${want_stamp}" ]; then
             exit 0
         fi
@@ -292,6 +293,9 @@ sync_catalog() {
             | [
                 to_entries[]
                 | .key as $tool
+                | (.value.categories | if type == "array" then .[0] else null end
+                    | if type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9 .+&()/_-]{0,63}\\z")
+                      then . else "other" end) as $category
                 | (.value.apps // {})
                 | to_entries[]
                 | .key as $app_key
@@ -306,6 +310,7 @@ sync_catalog() {
                 | select($ver != "")
                 | {
                     tool: $tool,
+                    category: $category,
                     img: $img,
                     ver: $ver,
                     arch: (if ($app.architecture // "") != "" then ($app.architecture | normalize_arch) else "" end)
@@ -323,7 +328,7 @@ sync_catalog() {
                  else infer_arch($tool; $ver)
                  end) as $eff_arch
                 | select($eff_arch == "" or $eff_arch == "any" or $eff_arch == $host_arch)
-                | "\($tool)\t\($img)"
+                | [$tool, $img, .[0].category] | @tsv
               end
         ' "${snapshot}" 2>/dev/null)"; then
             exit 0
@@ -337,8 +342,9 @@ sync_catalog() {
             [ -n "${cur_rel}" ] && existing_targets["${cur_rel}"]="${cur_tgt}"
         done < <(find "${view_dir}" -mindepth 2 -maxdepth 2 -type l -printf '%P\t%l\n' 2>/dev/null)
 
-        local tool img mod_dir mod_ver src ext rel tmp_link meta meta_src meta_rel
-        while IFS=$'\t' read -r tool img; do
+        declare -A categories=()
+        local tool img category mod_dir mod_ver src ext rel tmp_link meta meta_src meta_rel
+        while IFS=$'\t' read -r tool img category; do
             [ -n "${tool}" ] && [ -n "${img}" ] || continue
 
             # Resolve (mod_dir, mod_ver) from `image` ("<tool>_<ver>").
@@ -373,6 +379,7 @@ sync_catalog() {
                 continue
             fi
 
+            categories["${mod_dir}"]="${category}"
             rel="${mod_dir}/${mod_ver}${ext}"
             if [ "${existing_targets[${rel}]+set}" = "set" ]; then
                 if [ "${existing_targets[${rel}]}" != "${src}" ]; then
@@ -445,6 +452,15 @@ sync_catalog() {
             changed=1
         done
         find "${view_dir}" -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null || true
+
+        # Publish the task names alongside the view. Reuse the locked snapshot
+        # so that interactive Lmod never needs to parse or fetch a catalog.
+        for mod_dir in "${!categories[@]}"; do
+            printf '%s\t%s\n' "${mod_dir}" "${categories[${mod_dir}]}"
+        done | sort > "${snapshot}" || exit 0
+        if ! cmp -s "${snapshot}" "${view_dir}/.scidesktop-categories"; then
+            mv -fT "${snapshot}" "${view_dir}/.scidesktop-categories" || exit 0
+        fi
 
         if [ "${changed}" -eq 1 ]; then
             invalidate_lmod_cache

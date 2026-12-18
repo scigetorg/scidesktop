@@ -134,6 +134,7 @@ the launcher.
 | `CVMFS_PREFETCH_FILEBUNDLES`, `CVMFS_BUNDLE_POOL_SIZE` | `yes`, unset (client default `8`) | Enable CVMFS 2.14+ experimental startup file-bundle prefetching in `internal` mode (`yes` / `no`, optional pool size `1`–`64`). In `external` mode these settings belong on the host or CVMFS CSI client (requires CVMFS >= 2.14 and a fresh mount); setting them on the container logs a note. |
 | `CVMFS_LOW_SPEED_LIMIT`, `CVMFS_TIMEOUT`, `CVMFS_TIMEOUT_DIRECT`, `CVMFS_MAX_RETRIES`, `CVMFS_HOST_RESET_AFTER` | `10240`, `5`, `10`, `2`, `1800` | Runtime mirror-failover thresholds in `internal` mode (10 KB/s low-speed cutoff, 5 s proxy / 10 s direct timeout, 2 retries, 30 min primary reset). |
 | `CVMFS_NFILES` | `65536`, or the container's hard open-file limit when that is lower | The open-file limit the CVMFS client sets for itself in `internal` mode. The client refuses to mount when it may not raise the limit that far. |
+| `SCIDESKTOP_APP_DIRS` | `/opt/sciget/applications` | Colon-separated folders of `.desktop` shortcuts. **Applications** reads them alongside the cached sciget catalog. When EESSI is mounted, the startup hook adds the session’s curated shortcuts. |
 | `SCIDESKTOP_SCIGET_REFRESH` | `yes` | Download sciget's catalogs in the background at start. Narrowed domain images (such as `microdesktop`) derive their CVMFS Lmod module view from the cached catalog, so disabling refresh offline leaves CVMFS modules empty until `sciget refresh` has populated the cache. |
 | `SCIDESKTOP_LMOD_CACHE_WARMUP`, `SCIDESKTOP_LMOD_CACHE_WARMUP_TIMEOUT`, `SCIDESKTOP_LMOD_CACHE_WARMUP_JOBS` | `yes`, `900`, `16` | Pre-read CVMFS modulefiles in parallel (`JOBS` workers) and build a CVMFS-only user Lmod spider cache in the background after the catalog view syncs within a single overall `TIMEOUT`-second budget (keeping local `sciget install` and EESSI directories live via `LMOD_SHORT_TIME=86400` whenever a CVMFS module view is active). Set `SCIDESKTOP_LMOD_CACHE_WARMUP=no` to skip (for example on metered links; Lmod then keeps its default cache threshold). |
 | `SCIDESKTOP_SLURM` | `yes` | Start the session's Slurm queue, sized from `CPU_LIMIT` and `MEM_LIMIT`. It needs no privilege. `SCIDESKTOP_SLURM_PARTITION` and `SCIDESKTOP_SLURM_MEMORY_RESERVE_MB` are in [slurm.md](slurm.md). |
@@ -159,8 +160,9 @@ narrow that file to their community (`neuroimaging` in `neurodesktop`,
 1. Start a single-user server. In its log, read the `[apptainer]` line (`user
    namespaces=yes` expected) and the `[cvmfs]` line, and check there is no
    `[apptainer] WARNING`.
-2. Open JupyterLab, then **Desktop** from the launcher; the IceWM desktop
-   should render within a few seconds.
+2. Open **Applications** from the JupyterLab launcher. Check that a tool from
+   the configured domain appears. If EESSI is mounted, search for ParaView in
+   the same list. Launch a tool and check that the desktop opens.
 3. In a terminal: no yellow "Containers are unavailable" message; `sciget find`
    lists the catalog; `apptainer exec` of a container from `/cvmfs` runs.
 4. `cat /opt/scidesktop/manifest.d/*.json` shows the version of every part.
@@ -172,6 +174,7 @@ narrow that file to their community (`neuroimaging` in `neurodesktop`,
 | "Containers are unavailable" in terminals, or tools do nothing | User namespaces are blocked for the pod: see "Platform requirements". If `unshare -U true` fails in a terminal, that confirms it; if it succeeds, the host may still refuse Apptainer's user mapping. |
 | SIF files fail to mount; unpacked containers work | No `/dev/fuse` in the pod. |
 | Browser stuck at "waiting for stream" | Request `/desktop/` again and read the Selkies log; check `/opt/selkies/bin/python -c 'import pixelflux, pcmflux'` succeeds. |
+| Applications is missing tools | Check `sciget find` and `eessi-catalog`, then choose **Refresh**. The browser lists visible builds for this machine and shortcuts with an `Exec` command. Check `SCIDESKTOP_APP_DIRS` for custom shortcuts. |
 | sciget lists nothing | `sciget catalog list`; `~/.cache/sciget/refresh.log` for the download at start; `sciget doctor`; whether the catalog's `dir` exists under `/cvmfs`. |
 | `[cvmfs] /cvmfs is empty` | The pod's CVMFS volume and mount path; whether the node or CSI mount is populated before the pod starts. |
 | Internal CVMFS does not mount | The pod starts as root, has `/dev/fuse` and mount capability, an AppArmor profile that allows the mount (Docker's default profile denies it: run with `--security-opt apparmor=unconfined`), names repositories in `SCIDESKTOP_CVMFS_REPOSITORIES`, and has their config and keys under `/etc/cvmfs`. The `[cvmfs] the client said:` line in the container log has the client's own reason. |

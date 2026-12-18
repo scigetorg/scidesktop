@@ -29,6 +29,10 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && /opt/selkies/bin/python -c 'import hashlib, json, importlib.metadata as m; d = {p: m.version(p) for p in ("selkies", "pixelflux", "pcmflux")}; d["web_patch_sha256"] = hashlib.sha256(open("/tmp/patch-selkies-web.py", "rb").read()).hexdigest(); d["mac_clipboard_shim_sha256"] = hashlib.sha256(open("/tmp/mac-clipboard-shim.js", "rb").read()).hexdigest(); json.dump(d, open("/out/manifest/selkies.json", "w"))' \
     && test -x /opt/selkies/bin/selkies \
     && test -f "$(/opt/selkies/bin/python -c 'import selkies, os; print(os.path.dirname(selkies.__file__))')/selkies_web/index.html" \
+    # The Jupyter launch handler needs only Selkies' pure-Python Xlib.
+    && mkdir -p /out/lib \
+    && ln -s /opt/selkies/lib/python*/site-packages/selkies/Xlib /out/lib/Xlib \
+    && test -f /out/lib/Xlib/display.py \
     && trim-python-env /opt/selkies \
     # conda packages carry group-writable modes; nothing root-owned here should
     # be writable by a group (a user in group 0 could change the desktop).
@@ -46,6 +50,7 @@ RUN chmod -R a+rX,go-w /rootfs
 FROM scratch AS component
 COPY --from=rootfs /rootfs/ /
 COPY --from=build /opt/selkies /opt/selkies
+COPY --from=build /out/lib/ /opt/scidesktop/
 COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 
 FROM os AS test
@@ -54,28 +59,25 @@ RUN /opt/selkies/bin/python -c 'import pathlib, selkies, pixelflux, pcmflux; roo
     && /opt/selkies/bin/selkies --help >/dev/null \
     && ! (ldd /opt/selkies/lib/python3*/site-packages/pixelflux/*.so 2>/dev/null | grep -q 'not found')
 RUN /opt/selkies/bin/python - <<'PY'
-import os, shutil, tempfile, types
-tmp = tempfile.mkdtemp()
-try:
-    with open(os.path.join(tmp, "img.desktop"), "w") as f:
-        f.write("[Desktop Entry]\nType=Application\nName=ImgApp\nExec=true\nCategories=X-ImageAnalysis;\n")
-    with open(os.path.join(tmp, "data.desktop"), "w") as f:
-        f.write("[Desktop Entry]\nType=Application\nName=DataApp\nExec=true\nCategories=X-DataAccess;\n")
-    with open(os.path.join(tmp, "bio.desktop"), "w") as f:
-        f.write("[Desktop Entry]\nType=Application\nName=BioApp\nExec=true\nCategories=Unknown;Biology;\n")
-    with open(os.path.join(tmp, "custom.desktop"), "w") as f:
-        f.write("[Desktop Entry]\nType=Application\nName=CustomApp\nExec=true\nX-Scidesktop-Category=Microscopy\nCategories=Graphics;\n")
-    with open(os.path.join(tmp, "plain.desktop"), "w") as f:
-        f.write("[Desktop Entry]\nType=Application\nName=PlainApp\nExec=true\n")
+import os, sys, tempfile, types
+sys.path.insert(0, "/opt/scidesktop")
+from Xlib import display
+from scidesktop_apps import applications
+from pathlib import Path
+
+with tempfile.TemporaryDirectory() as tmp:
+    for file, name in [("img", "ImgApp"), ("eessi-plot", "Plot 1.2 (EESSI/2025.06)")]:
+        Path(tmp, file + ".desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName={name}\nExec=true\nCategories=X-ImageAnalysis;\n")
     os.environ["SCIDESKTOP_APP_DIRS"] = tmp
-    c = types.SimpleNamespace(ServerProxy=types.SimpleNamespace(servers={}))
+    c = types.SimpleNamespace(ServerProxy=types.SimpleNamespace(servers={}),
+                              ServerApp=types.SimpleNamespace(jpserver_extensions={}))
     exec(open("/etc/scidesktop/jupyter_server_config.d/selkies.py").read(), {"c": c})
-    assert c.ServerProxy.servers["app-img"]["launcher_entry"]["category"] == "Image Analysis"
-    assert c.ServerProxy.servers["app-data"]["launcher_entry"]["category"] == "Data Access"
-    assert c.ServerProxy.servers["app-bio"]["launcher_entry"]["category"] == "Science"
-    assert c.ServerProxy.servers["app-custom"]["launcher_entry"]["category"] == "Microscopy"
-    assert c.ServerProxy.servers["app-plain"]["launcher_entry"]["category"] == "Desktop applications"
-    assert c.ServerProxy.servers["app-plain"]["launcher_entry"]["icon_path"] == "/opt/scidesktop/app.svg"
-finally:
-    shutil.rmtree(tmp)
+    assert list(c.ServerProxy.servers) == ["desktop"]
+    assert c.ServerApp.jpserver_extensions["desktop_app"]
+    data, actions = applications(include_catalog=False)
+    assert [a["name"] for a in data["apps"]] == ["ImgApp", "Plot"]
+    assert data["apps"][0]["variants"][0]["categories"] == ["image analysis"]
+    assert data["apps"][1]["variants"][0]["version"] == "1.2"
+    assert len(actions) == 2
 PY

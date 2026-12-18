@@ -35,7 +35,8 @@ The neuroimaging tools are not installed in the image. Each is a container,
 and a module makes its commands available:
 
 ```sh
-module avail                 # every tool and version
+ml av                        # all versions grouped by task
+ml -d av                     # one default version per name
 module spider fsl            # the versions of one tool
 module load fsl/6.0.7.16     # put its commands on PATH
 bet input.nii.gz output.nii.gz
@@ -43,6 +44,11 @@ bet input.nii.gz output.nii.gz
 
 The commands run the tool in its container through Apptainer. The first run
 reads the container over the network and can take minutes.
+
+When EESSI is mounted, its curated packages appear under the same task
+headings. `ml av EESSI` finds them by name. For example, `ml R-EESSI` loads
+the stack and R, `R` starts the interpreter, and `ml -R-EESSI` unloads it.
+Use `module --style system avail` for a directory listing.
 
 Where the modules come from depends on the deployment:
 
@@ -56,12 +62,11 @@ Where the modules come from depends on the deployment:
   downloaded from CVMFS until a tool runs, and then only the files it reads.
 - **It is not mounted:** `sciget find fsl` searches the same catalog, and
   `sciget install fsl/6.0.7.16` downloads that container and writes its
-  module. A new terminal finds it. The sciget button on the desktop's taskbar
-  browses and launches the same containers.
+  module. A new terminal finds it. **Applications** in JupyterLab and on the
+  desktop taskbar browses and launches the same tools.
 
-On arm64, use the modules whose name ends in `_arm64` (for example
-`niimath_arm64`). A module without that ending holds an amd64 container. Only
-some Neurodesk tools have an arm64 container.
+On arm64, prefer Neurodesk containers whose name ends in `_arm64` (for example
+`niimath_arm64`). Only some Neurodesk tools have an arm64 container.
 
 A tool sees the home folder, `/tmp`, the working directory and the folders
 named in `APPTAINER_BINDPATH`. At startup, the image auto-populates
@@ -243,7 +248,7 @@ earlier review of what belongs in the base is in
 | Lmod, the module panel in JupyterLab (`jupyterlmod`) | `lmod`, `jupyter-env` |
 | `MODULEPATH` with Neurodesk CVMFS modules | `sciget-all`'s `/etc/scidesktop/modulepath.d/60-neurodesk-cvmfs` (exposes a per-catalog, architecture-filtered symlink view of `/cvmfs/neurodesk.ardc.edu.au/containers/modules`, so `neurodesktop` lists only `neuroimaging` tools in Lmod instead of every domain under `neurodesk-modules/*`) |
 | Offline modules in `/neurodesktop-storage/containers` when CVMFS is missing | `sciget install` into the home |
-| neurocommand: the application menu, launchers and `fetch_and_run.sh` | sciget with `sciget-neuroimaging`'s `neuroimaging` catalog (built from the same `apps.json`): `sciget ui` on the taskbar, and a launcher tile per installed graphical application |
+| neurocommand: the application menu, launchers and `fetch_and_run.sh` | sciget with `sciget-neuroimaging`'s `neuroimaging` catalog (built from the same `apps.json`): **Applications** in JupyterLab and on the desktop taskbar |
 | Home defaults restored at start | `startup`'s `/etc/scidesktop/home-defaults` |
 | CPU and memory limits read from cgroups | `startup`'s `05-resource-limits.sh` |
 | Slurm (a local single-node cluster), started as root with munge, MariaDB and `slurmdbd` | `slurm`: the same queue run as the notebook user, with none of those ([slurm.md](slurm.md)); added after the first port |

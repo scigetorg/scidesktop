@@ -2,10 +2,9 @@
 
 The molecular-imaging kernel: NIfTI (nibabel), SimpleITK smoothing, a DICOM
 PET roundtrip (pydicom and highdicom) and ipyniivue widget creation. The
-default python3 kernel stays on /opt/conda, and the domain's EESSI desktop
-launcher tile (app-eessi-napari) registers.
+default python3 kernel stays on /opt/conda, and Applications includes napari.
 """
-from harness.envs import run_kernels, servers_info, terminal_launchers_without_disable_server
+from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
 
 KERNEL_CODE = """
 import pathlib, site, sys, tempfile
@@ -71,7 +70,7 @@ def test_molecular_imaging_kernel(eessi_session):
 
 
 def test_eessi_launcher_registers(eessi_session):
-    assert '"app-eessi-napari"' in servers_info(eessi_session)
+    assert "napari" in eessi_applications(eessi_session)
 
 
 def test_eessi_terminal_launchers_disable_server(eessi_session):

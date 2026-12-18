@@ -5,5 +5,5 @@ Comment=3D scientific visualization via EESSI
 Exec=/usr/local/bin/eessi-launch ParaView paraview
 Icon=/etc/scidesktop/eessi-icons/paraview.svg
 Terminal=false
-X-Scidesktop-Category=EESSI
+X-Scidesktop-Category=visualization
 Categories=Science;Graphics;

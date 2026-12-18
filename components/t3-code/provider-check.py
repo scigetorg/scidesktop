@@ -63,9 +63,10 @@ def call(ws, method, *, timeout=60, **payload):
             return msg["exit"].get("value")
 
 
-def provider(ws, name):
+def provider(ws, name, **options):
     # A fresh profile checks for updates even on sites with no Internet access.
-    result = call(ws, "server.refreshProviders", timeout=30, instanceId=name, refreshModels=name == "codex")
+    result = call(ws, "server.refreshProviders", timeout=30, instanceId=name,
+                  refreshModels=name == "codex", **options)
     return next(p for p in result["providers"] if p["instanceId"] == name)
 
 
@@ -165,6 +166,12 @@ def probe(home, endpoint, profile):
             if profile != "legacy":
                 for name in ("claudeAgent", "opencode", "antigravity"):
                     agent = provider(ws, name)
+                    # T3 caches a missing version when either agy probe exceeds
+                    # five seconds. A fresh workspace scan clears that cache.
+                    if (name == "antigravity" and agent["enabled"] and agent["installed"]
+                            and agent["status"] == "warning" and agent["version"] is None):
+                        print("Retrying Antigravity version discovery with a fresh workspace scan", flush=True)
+                        agent = provider(ws, name, cwd=str(home), fresh=True)
                     assert agent["enabled"] and agent["installed"] and agent["version"], (name, agent)
                     if name == "claudeAgent":
                         assert agent["setup"]["canAuthenticate"], name
