@@ -11,9 +11,6 @@ ARG NB_UID
 ARG NB_GID
 COPY --from=sciget-src . /src
 WORKDIR /src
-# Add a read-only JSON view of sciget's resolved apps for the desktop.
-COPY desktop_apps.go desktop_apps.patch ./
-RUN git apply --unidiff-zero desktop_apps.patch
 RUN --mount=type=cache,target=/root/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/sciget . \
@@ -73,8 +70,9 @@ cat > "$HOME/apps.json" <<'JSON'
 JSON
 sciget catalog add fixture "$HOME/catalog.json"
 sciget refresh
-result=$(sciget app-list)
+result=$(sciget find --json)
 echo "$result"
+[[ "$result" == *'"name":"viewer/1","tool":"viewer","version":"1"'* ]]
 [[ "$result" == *'"description":"Microscope image viewer"'* ]]
 [[ "$result" == *'"launchers":[{"label":"viewer","args":["viewer","--gui"]}]'* ]]
 [[ "$result" != *ignored* ]]
