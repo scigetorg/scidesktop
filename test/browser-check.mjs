@@ -1005,6 +1005,18 @@ async function main() {
     })()`, 45000);
     if (t3Ok) {
       pass(`T3 Code SPA rendered through base-path proxy (${t3Ok.len} chars)`);
+      // A fresh T3 Code profile lands on /welcome until onboarding is dismissed
+      // via "Start" (once an agent such as OpenCode is ready) or "Start without an agent".
+      await t3.waitFor(`(() => {
+        if (document.querySelector('[data-slot="sidebar-footer"]')) return true;
+        const start = [...document.querySelectorAll('button:not([disabled])')]
+          .find(b => {
+            const label = b.textContent.trim();
+            return label === 'Start' || label === 'Start without an agent';
+          });
+        if (start) { start.click(); return false; }
+        return false;
+      })()`, 20000);
       const sidebarConnect = await t3.waitFor(`(() => {
         const btn = document.querySelector('[data-slot="sidebar-footer"] button[data-session-connect="true"]');
         if (!btn) return null;
