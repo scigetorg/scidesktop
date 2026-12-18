@@ -339,7 +339,7 @@ for target in cvmfs gpu slurm t3; do
 done
 
 # Getting-started notebook default is valid JSON, Sciget-branded, and uses python3.
-"${python}" - <<'PY'
+/opt/conda/bin/python3 - <<'PY'
 import json
 from pathlib import Path
 nb = json.loads(Path("/etc/scidesktop/home-defaults/getting-started.ipynb").read_text(encoding="utf-8"))
