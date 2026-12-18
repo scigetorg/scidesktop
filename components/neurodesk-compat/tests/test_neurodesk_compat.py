@@ -28,7 +28,9 @@ LOGIN = """
     test -d /opt/nf-neuro/modules/modules && echo "nf_neuro_dir=ok"
     [ "$(git -c safe.directory=/opt/nf-neuro/modules -C /opt/nf-neuro/modules rev-parse --is-inside-work-tree)" = "true" ] \\
         && echo "nf_neuro_git=ok"
-    test -f "${HOME}/getting-started.ipynb" && echo "getting_started=ok"
+    test -f "${HOME}/getting-started.ipynb" \\
+        && grep -q "Getting Started with Sciget" "${HOME}/getting-started.ipynb" \\
+        && echo "getting_started=ok"
     mkdir -p "${HOME}/.cache/sciget/catalogs/${TEST_CAT_DIR}"
     printf '{"duptool":{"apps":{"duptool 1.0":{"image":"duptool_1.0"}}}}\\n' \\
         > "${HOME}/.cache/sciget/catalogs/${TEST_CAT_DIR}/apps.json"

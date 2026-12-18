@@ -18,7 +18,7 @@
 #   jupyterlab-freebrowse FreeBrowse JupyterLab viewer (.nvd and NIfTI via Open With)
 #   neurodesk-agents      Neurodesk's instructions and model provider for the agents
 #   neuroimaging-env      neuroimaging Python analysis kernel (nibabel, nipype, niwrap, pydra, nipoppy, ipyniivue, datalad, xnat, nf-core)
-#   neurodesk-compat      FreeSurfer/nf-neuro defaults, local module discovery, getting-started notebook
+#   neurodesk-compat      FreeSurfer/nf-neuro defaults, bundled nf-neuro modules, local module discovery
 #
 # Slurm (+ jupyterlab-slurm), neurodesk-cvmfs, eessi-cvmfs, VS Code (+ core and
 # coding-agent extensions), DataLad, workflow engines (Nextflow, nf-test,

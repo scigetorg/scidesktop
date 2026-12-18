@@ -1522,8 +1522,8 @@ target "neuroimaging-env-test" {
 }
 
 # Optional: Neurodesk neuroimaging compatibility layer (FreeSurfer env
-# defaults, nf-neuro modules, local container module discovery, getting-started
-# notebook). Copied by neurodesktop.
+# defaults, nf-neuro modules, local container module discovery). Copied by
+# neurodesktop.
 target "neurodesk-compat" {
   inherits = ["_component"]
   context  = "components/neurodesk-compat"

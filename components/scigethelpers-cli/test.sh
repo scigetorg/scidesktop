@@ -338,8 +338,19 @@ for target in cvmfs gpu slurm t3; do
     grep -qx "${target}" <<<"${check_comp}"
 done
 
+# Getting-started notebook default is valid JSON, Sciget-branded, and uses python3.
+/opt/conda/bin/python3 - <<'PY'
+import json
+from pathlib import Path
+nb = json.loads(Path("/etc/scidesktop/home-defaults/getting-started.ipynb").read_text(encoding="utf-8"))
+intro = "".join(nb["cells"][0]["source"])
+assert intro.startswith("# Getting Started with Sciget\n"), intro[:80]
+assert "Getting Started with Neurodesktop" not in intro, intro
+assert nb["metadata"]["kernelspec"]["name"] == "python3", nb["metadata"]
+PY
+
 # Nothing root-owned is writable by group or others, and the user can read it all.
-if find /opt/scigethelpers-cli /usr/local/bin/before-notebook.d/46-scigethelpers-cli.sh /etc/profile.d/scigethelpers-cli.sh /etc/bash.bashrc.d/scigethelpers-cli.sh \
+if find /opt/scigethelpers-cli /usr/local/bin/before-notebook.d/46-scigethelpers-cli.sh /etc/profile.d/scigethelpers-cli.sh /etc/bash.bashrc.d/scigethelpers-cli.sh /etc/scidesktop/home-defaults/getting-started.ipynb \
         ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then
     echo "bad permissions on the files above" >&2
     exit 1
