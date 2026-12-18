@@ -2,10 +2,9 @@
 
 The datascience kernel: Polars, PyArrow, DuckDB (with SQLAlchemy and duckdb-
 engine), scikit-learn, XGBoost, LightGBM, statsmodels, SHAP, Optuna, Plotly,
-Altair and JupySQL. The default python3 kernel stays on /opt/conda, and the
-domain's EESSI desktop launcher tile (app-eessi-r-cran) registers.
+Altair and JupySQL. The default python3 kernel stays on /opt/conda, and Applications includes R + CRAN.
 """
-from harness.envs import run_kernels, servers_info, terminal_launchers_without_disable_server
+from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
 
 KERNEL_CODE = """
 import pathlib, site, sys, tempfile
@@ -49,7 +48,7 @@ def test_datascience_kernel(eessi_session):
 
 
 def test_eessi_launcher_registers(eessi_session):
-    assert '"app-eessi-r-cran"' in servers_info(eessi_session)
+    assert "R + CRAN" in eessi_applications(eessi_session)
 
 
 def test_eessi_terminal_launchers_disable_server(eessi_session):

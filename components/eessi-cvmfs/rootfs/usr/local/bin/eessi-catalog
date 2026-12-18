@@ -545,7 +545,7 @@ Comment=${safe_comment}
 Exec=${exec_line}
 ${icon_path:+Icon=${icon_path}
 }Terminal=false
-X-Scidesktop-Category=EESSI
+X-Scidesktop-Category=${cats//,/;}
 Categories=${desktop_cats}
 EOF
         chmod 0644 "${stage}/applications/${fname}"

@@ -1,8 +1,6 @@
-# IceWM settings: applications start maximised from JupyterLab's launcher
-# tiles, the taskbar switches between them. No start menu, workspaces,
-# desktop icons or system monitors; three taskbar buttons open sciget, the
-# file manager and a terminal. A user's ~/.icewm/preferences overrides this
-# file.
+# IceWM settings. The taskbar switches between windows and opens Applications,
+# the file manager and a terminal. No start menu, workspaces, desktop icons
+# or system monitors. A user's ~/.icewm/preferences overrides this file.
 
 # Taskbar at the bottom: launcher buttons (toolbar), window buttons, tray.
 ShowTaskBar=1

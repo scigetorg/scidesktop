@@ -349,7 +349,7 @@ async function main() {
     // 1. JupyterLab boot, WebGL2 availability, and launcher tiles
     const lab = await openTab(cdp);
     await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
-    const expectedCards = ["Desktop", "Desktop (voxl)", "scigent.ai", "T3 Connect", "Sciget Helpers", "Chat", "Slurm Dashboard", "Claude Code", "Codex", "opencode"];
+    const expectedCards = ["Applications", "Desktop", "Desktop (voxl)", "scigent.ai", "T3 Connect", "Sciget Helpers", "Chat", "Slurm Dashboard", "Claude Code", "Codex", "opencode"];
     if (HAS_WEBKNOSSOS) expectedCards.push("WEBKNOSSOS");
     if (HAS_OPENMETADATA) expectedCards.push("OpenMetadata");
     if (HAS_VSCODE) expectedCards.push("VS Code");
@@ -506,6 +506,12 @@ async function main() {
       const allCards = (launcherLayout?.sections || []).flatMap((s) =>
         s.cards.map((c) => ({ ...c, section: s.title }))
       );
+      if (allCards.filter(c => c.label === "Applications" && c.section === "Scidesktop").length === 1 &&
+          !allCards.some(c => c.section === "EESSI" || /EESSI|ParaView|GNU Octave/i.test(c.label))) {
+        pass("one Applications tile and no EESSI package tiles");
+      } else {
+        fail("unified Applications tile", JSON.stringify(launcher.cards));
+      }
       const missingIcons = allCards.filter((c) => !c.hasVisual);
       if (missingIcons.length === 0) {
         pass(`all ${allCards.length} launcher cards render visible icons`);
@@ -766,6 +772,29 @@ async function main() {
     if (lab.server5xx.length === 0) pass("JupyterLab + viewers + Chat had zero HTTP 5xx responses");
     else fail("JupyterLab + viewers + Chat had zero HTTP 5xx responses", lab.server5xx.join("\n"));
     await lab.close();
+
+    // The smoke container exposes offline EESSI shortcuts even without a mount.
+    const apps = await openTab(cdp);
+    await apps.goto(`${BASE_URL}/lab/workspaces/apps?reset&token=${encodeURIComponent(TOKEN)}`);
+    const opened = await apps.waitFor(`(() => {
+      const label = [...document.querySelectorAll('.jp-LauncherCard-label')]
+        .find(n => n.textContent.trim() === 'Applications');
+      if (!label) return false;
+      label.click();
+      return true;
+    })()`, 30000);
+    const application = opened && await apps.waitFor(`(() => {
+      const search = document.querySelector('.sd-apps input[type=search]');
+      if (!search || !document.querySelector('.sd-apps-row')) return null;
+      search.value = 'paraview';
+      search.dispatchEvent(new Event('input'));
+      const first = document.querySelector('.sd-apps-row');
+      return first?.querySelector('h3')?.textContent.startsWith('ParaView') &&
+        first.querySelector('.sd-apps-start')?.textContent === 'Open';
+    })()`, 15000);
+    if (application) pass("Applications searches and offers a direct ParaView launch");
+    else fail("Applications searches the desktop catalog");
+    await apps.close();
 
     // 3b. Open scigent.ai inside JupyterLab's iframe from a clean Launcher
     // workspace while T3 is still cold so Chromium exercises both the 503

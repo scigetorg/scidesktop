@@ -42,7 +42,7 @@ images/
 | Component | scidesktop | microdesktop | datadesktop | dermdesktop | preclinicaldesktop | moleculardesktop | genomicsdesktop | neurodesktop | mrseqdesktop |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | core base (`startup`, `lmod`, `apptainer`, `selkies`, `voxl`, `jupyter-env`, `sciget`, `slurm`, `jupyterlab-myst`, `jupyterlab-slurm`) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| `neurodesk-cvmfs`, `eessi-cvmfs` (`neurodesk.ardc.edu.au` and EESSI `software.eessi.io` CVMFS configs, Lmod hooks, `eessi-launch`, `eessi-catalog` syncing `<domain>/eessi.json`, explicit **EESSI** desktop launchers) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| `neurodesk-cvmfs`, `eessi-cvmfs` (`neurodesk.ardc.edu.au` and EESSI `software.eessi.io` CVMFS configs, Lmod hooks, `eessi-launch`, `eessi-catalog` syncing `<domain>/eessi.json`, curated shortcuts in **Applications**) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `virtualgl`, `datalad`, `sciget-jobs`, `workflow-engines`, `lightcone`, `astra-viewer`, `scigethelpers-cli`, `jupyterlab-scigethelpers` | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `rclone`, `gh`, `aria2`, `tcsh` (data transfer, GitHub CLI and C shell) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `code-server`, `vscode-core`, `vscode-coding-agents` ([neurodesktop.md](neurodesktop.md#vs-code)) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
@@ -230,7 +230,7 @@ A component it copies must be copied whole and be a bake context of the image.
      components touch startup hooks, shell profiles, home defaults, modulepath,
      CVMFS, or desktop menus (`python3 test/contract.py surfaces <image>`
      returns `full`): the desktop and its restarts, shells and prompts,
-     Apptainer, CVMFS modes, JupyterHub spawn and app tiles.
+     Apptainer, CVMFS modes, JupyterHub spawn and application launches.
      `SMOKE_APPTAINER=0` skips the Apptainer run, which pulls `SMOKE_ALPINE`
      (default `alpine:3.22`); `SMOKE_BUILD=1` also builds a container in a
      privileged one.
@@ -267,8 +267,8 @@ The tests in one worker share one running session (the `session` fixture in
 a test that stops, restarts or starts the image differently gets a container
 of its own (`new_session`). The domain environment tests
 (`components/<domain>-env/tests/`) share a second session, `eessi_session`,
-started with a stub EESSI module tree mounted so the domain's EESSI launchers
-register. The JupyterLab viewer tests share `viewer_session` (a nested URL
+started with a stub EESSI module tree mounted so the domain's EESSI tools
+appear in **Applications**. The JupyterLab viewer tests share `viewer_session` (a nested URL
 with JupyterHub's Content-Security-Policy) and the VS Code extension tests
 share `vscode_session` (a nested URL and no network). A check that starts
 an agent, which writes its state to the home, runs in a container of its own

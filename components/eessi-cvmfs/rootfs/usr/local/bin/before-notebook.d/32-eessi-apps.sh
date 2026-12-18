@@ -2,7 +2,7 @@
 # Sourced by start.sh after 20-cvmfs and before Jupyter starts:
 # refreshes curated EESSI catalog launchers (fail-soft) and exposes EESSI
 # desktop launchers (live-synced cache or built-in /etc/scidesktop/eessi-apps.d
-# fallback) to JupyterLab's launcher whenever /cvmfs/software.eessi.io is
+# fallback) to Applications whenever /cvmfs/software.eessi.io is
 # mounted and CVMFS is not disabled.
 #
 # SCIDESKTOP_EESSI_CATALOG_REFRESH: yes (default) | no

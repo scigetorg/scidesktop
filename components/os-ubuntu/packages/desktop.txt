@@ -1,9 +1,10 @@
 # IceWM session (settings in rootfs/etc/X11/icewm): a taskbar, applications
 # maximised. A file manager and a terminal on the taskbar; xfce4-terminal also
-# runs sciget's text interface.
+# runs the searchable application picker.
 icewm
 thunar
 xfce4-terminal
+fzf
 # Fonts for the desktop and terminal (GTK/Thunar pulls adwaita-icon-theme)
 fonts-liberation
 # XSETTINGS for GTK applications: Selkies hands it the browser's DPI

@@ -4,18 +4,18 @@ On the shared session (default mode): software.eessi.io is configured,
 nothing is mounted when /cvmfs is empty, and eessi-catalog lists the image's
 launchers. In a session that mounts software.eessi.io itself (internal mode):
 Lmod finds EESSI/2025.06, eessi-launch runs a real EESSI binary as the
-notebook user, also from an xfce4-terminal launcher, and JupyterLab registers
-the base EESSI launcher tiles (each domain environment's tests check its own).
+notebook user, also from an xfce4-terminal launcher, and Applications includes
+the base tools without registering per-package launcher tiles.
 """
 import json
 import re
 
 import pytest
 from harness.cvmfs import default_mode, internal_session, mounted
-from harness.envs import TERMINAL_WITHOUT_DISABLE_SERVER, servers_info
+from harness.envs import TERMINAL_WITHOUT_DISABLE_SERVER, eessi_applications, servers_info
 
 REPOSITORY = "software.eessi.io"
-TILES = ("app-eessi-paraview", "app-eessi-octave", "app-eessi-julia", "app-eessi-r")
+BASE_APPS = {"ParaView", "GNU Octave", "Julia", "R"}
 
 
 def test_repository_is_configured_and_not_mounted(session):
@@ -39,7 +39,7 @@ def test_terminal_launchers_disable_server(session):
 @pytest.fixture(scope="module")
 def eessi(ref):
     yield from internal_session(ref, REPOSITORY,
-                                f"MOUNTING {REPOSITORY.upper()}, LOADING EESSI/2025.06 AND EESSI LAUNCHER TILES",
+                                f"MOUNTING {REPOSITORY.upper()}, LOADING EESSI/2025.06 AND CHECKING APPLICATIONS",
                                 env={"SCIDESKTOP_CVMFS_REPOSITORIES": REPOSITORY})
 
 
@@ -113,14 +113,12 @@ def test_terminal_launcher_keeps_eessi_r(eessi):
     assert re.search(r"^R version ", out, re.M), out[-1000:]
 
 
-@pytest.mark.parametrize("tile", TILES)
-def test_launcher_registers_the_tile(eessi, tile):
-    assert f'"{tile}"' in servers_info(eessi), f"{tile} not registered"
+def test_eessi_applications_require_mount(session):
+    assert not eessi_applications(session)
 
 
-def test_eessi_tiles_are_in_their_category(eessi):
-    info = servers_info(eessi)
-    servers = json.loads(info)["server_processes"] if info else []
-    tiles = [s for s in servers if s["name"].startswith("app-eessi-")]
-    assert len(tiles) >= 4 and all(s.get("launcher_entry", {}).get("category") == "EESSI" for s in tiles), \
-        [(s["name"], s.get("launcher_entry", {}).get("category")) for s in tiles]
+def test_eessi_apps_available_without_package_tiles(eessi):
+    assert BASE_APPS <= eessi_applications(eessi)
+    servers = json.loads(servers_info(eessi))["server_processes"]
+    assert all(not s["name"].startswith("app-eessi-") for s in servers)
+    assert all(s.get("launcher_entry", {}).get("category") != "EESSI" for s in servers)

@@ -13,7 +13,7 @@ if [ ! -O "${XDG_RUNTIME_DIR}" ] || ! chmod 700 "${XDG_RUNTIME_DIR}"; then
     exit 1
 fi
 
-# One session per container. Selkies and the app tiles both start it on
+# One session per container. Selkies and Applications both start it on
 # demand; a second caller exits while this script holds the lock, after
 # waiting briefly for an ending session's script to let go. The session's
 # processes start without it (9>&-), so the lock goes with the script, which

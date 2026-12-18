@@ -1,3 +1,4 @@
 # Components this one needs in the same image at runtime
 # (test/contract.py S9).
 jupyter-env  # JupyterLab and notebook server
+selkies  # application catalog, authenticated launch handler and desktop

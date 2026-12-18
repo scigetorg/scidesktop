@@ -108,7 +108,7 @@ urls="$(SCIGET_CATALOGS_FILE="${tmp}/catalogs.json" /usr/local/bin/eessi-catalog
 [ "${urls}" = "$(printf 'url:https://apps-catalog.scigetorg.workers.dev/neuroimaging/eessi.json\nurl:https://apps-catalog.scigetorg.workers.dev/molecular-imaging/eessi.json\nurl:https://apps-catalog.scigetorg.workers.dev/datascience/eessi.json')" ]
 
 # Sync from local eessi.json fixtures merges domains, deduplicates launchers,
-# preserves canonical tile slugs, validates exec argv, and isolates EESSI category.
+# preserves canonical slugs, validates exec argv and keeps task categories.
 cat >"${tmp}/neuro.eessi.json" <<'EOF'
 {
   "schemaVersion": 1,
@@ -231,7 +231,7 @@ test -f "${apps_dir}/eessi-r-bioconductor.desktop"
 [ ! -e "${apps_dir}/eessi-biopython.desktop" ]
 grep -q '^Exec=/usr/local/bin/eessi-launch --stack 2025\.06 -- ParaView/6\.0\.1-foss-2025b paraview$' "${apps_dir}/eessi-paraview.desktop"
 grep -q '^Icon=/etc/scidesktop/eessi-icons/paraview\.svg$' "${apps_dir}/eessi-paraview.desktop"
-grep -q '^X-Scidesktop-Category=EESSI$' "${apps_dir}/eessi-paraview.desktop"
+grep -q '^X-Scidesktop-Category=visualization$' "${apps_dir}/eessi-paraview.desktop"
 grep -q '^Icon=/etc/scidesktop/eessi-icons/r-cran\.svg$' "${apps_dir}/eessi-r-cran.desktop"
 grep -q '^Icon=/etc/scidesktop/eessi-icons/r-bioconductor\.svg$' "${apps_dir}/eessi-r-bioconductor.desktop"
 grep -q '^Exec=/usr/local/bin/eessi-launch --stack 2025\.06 -- R-bundle-CRAN/2025\.11-foss-2025b xfce4-terminal --disable-server --title="R + CRAN 2025\.11 (EESSI/2025\.06)" -x R$' "${apps_dir}/eessi-r-cran.desktop"
@@ -772,9 +772,10 @@ all_hidden_list="$(EESSI_CACHE_DIR="${cache}" EESSI_STATIC_APPS_DIR="${tmp}/stat
     EESSI_CATALOG_FILES="${tmp}/all-hidden.eessi.json" /usr/local/bin/eessi-catalog list)"
 if grep -q 'FastQC (EESSI)' <<<"${all_hidden_list}"; then echo "FAIL: hidden fastqc reappeared in zero-visible catalog" >&2; exit 1; fi
 
-# Static fallback .desktop entries also belong to the explicit EESSI category and have valid SVG icons.
+# Static fallback entries have task categories and valid SVG icons.
 for f in /etc/scidesktop/eessi-apps.d/*.desktop; do
-    grep -q '^X-Scidesktop-Category=EESSI$' "${f}"
+    grep -q '^X-Scidesktop-Category=.' "${f}"
+    ! grep -q '^X-Scidesktop-Category=EESSI$' "${f}" || exit 1
     icon="$(sed -n 's/^Icon=//p' "${f}" | head -n 1)"
     test -n "${icon}"
     test -r "${icon}"
