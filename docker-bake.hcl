@@ -113,9 +113,9 @@ variable "ANTIGRAVITY_ACP_SHA256_ARM64" { default = "7e03cd5ba796e4ee2c961e3085a
 # The relay client T3 Connect uses (components/t3-connect): cloudflared's
 # release executable. T3 Code checks the version it is given.
 # renovate: datasource=github-releases depName=cloudflare/cloudflared
-variable "T3_CLOUDFLARED_VERSION" { default = "2026.11.1" }
-variable "T3_CLOUDFLARED_SHA256_AMD64" { default = "97bb3b02d23a5980fc9c15a1a270e692da1923f103f920d5b16d4931d5ab55e7" }
-variable "T3_CLOUDFLARED_SHA256_ARM64" { default = "b155cec3e48e489cfb8e5c602769fb8c771083018d8881d68b4d18a791567c5a" }
+variable "T3_CLOUDFLARED_VERSION" { default = "2026.12.2" }
+variable "T3_CLOUDFLARED_SHA256_AMD64" { default = "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2" }
+variable "T3_CLOUDFLARED_SHA256_ARM64" { default = "4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947" }
 
 # code-server (components/code-server): the upstream release, unmodified.
 # renovate: datasource=github-releases depName=coder/code-server extractVersion=^v(?<version>.*)$
