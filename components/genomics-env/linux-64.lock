@@ -137,7 +137,6 @@ https://conda.anaconda.org/conda-forge/linux-64/rpds-py-2026.9.1-py313ha296275_0
 https://conda.anaconda.org/conda-forge/linux-64/msgspec-0.22.0-py313h995f894_1.conda#4328bd3bccf3bbbc2813641fe573f5e9
 https://conda.anaconda.org/conda-forge/linux-64/google-crc32c-1.9.0-py313he6837cf_1.conda#66cfb916086939429785f8f6e6e0c167
 https://conda.anaconda.org/conda-forge/linux-64/wrapt-2.5.2-py313hd42f317_0.conda#febd5077b5aa3becd55a1f7b27902841
-https://conda.anaconda.org/conda-forge/linux-64/orjson-3.13.0-py313hc6c575f_0.conda#40c69b1602d7a842a203ad16e459b6de
 https://conda.anaconda.org/conda-forge/linux-64/pyyaml-6.0.3-py313h2af15c8_4.conda#4e259239fcdf16586df0a951c443800a
 https://conda.anaconda.org/conda-forge/linux-64/libgrpc-1.85.4-hcdf7605_0.conda#adb59b036fcf13a84a55009a7b42cec3
 https://conda.anaconda.org/conda-forge/linux-64/pillow-13.0.0-py313h3b26573_1.conda#e353a4a8f20a4fae4ecda474541b6b19
@@ -273,7 +272,6 @@ https://conda.anaconda.org/conda-forge/noarch/anndata-0.13.4-pyhd8ed1ab_0.conda#
 https://conda.anaconda.org/conda-forge/noarch/ipykernel-6.31.0-pyha191276_0.conda#d29c9fbbd0c41a7d4fbc5629314f3b00
 https://conda.anaconda.org/conda-forge/noarch/ipywidgets-8.1.9-pyhd8ed1ab_0.conda#1efaf89bb5d9a6ff2ce5f84d25678f53
 https://conda.anaconda.org/conda-forge/noarch/mudata-0.4.1-pyhd8ed1ab_0.conda#b5cffe579ad4848a2a2d51d479026ee9
-https://conda.anaconda.org/conda-forge/noarch/ipycanvas-0.14.3-pyhcf101f3_1.conda#b32af828519e2edf3692a896b81a5823
 https://conda.anaconda.org/conda-forge/noarch/anywidget-0.11.0-pyhd8ed1ab_0.conda#8037500885406e369aa2e7a28f74a3c2
 https://conda.anaconda.org/conda-forge/linux-64/umap-learn-0.6.0-py313h78bf25f_0.conda#07bc141510bc7917fea49e93c599d4b3
 https://conda.anaconda.org/conda-forge/linux-64/statsmodels-0.15.0-np2py313hfeff522_2.conda#28f1b1caac922209f3b32974111990ce

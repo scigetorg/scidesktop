@@ -195,6 +195,10 @@ idna==3.20 \
     --hash=sha256:a7db850025b95ded1eae8a46181a1a6c56c92c96f0e2b005d9ff8dc0210cab44 \
     --hash=sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c
     # via requests
+ipycanvas==0.14.3 \
+    --hash=sha256:8a2f48e1e079355d3e7d5683e5c6e7684a87c15c3750c8d8cd2289c95383ee3e \
+    --hash=sha256:c6a53a22eebf4d611b168b8f4434145883f27a7575509bd99a4bfc48c5385a39
+    # via -r requirements.in
 ipyniivue==2.4.4 \
     --hash=sha256:34ce751a9aa342081fe1ab9e1aadcf2d5594729b45b1670bfc225eeb3888c1d9 \
     --hash=sha256:5e42b192a607b398c900a1e66d18aab1b41da4653a7e1641c18959bf1873cadc

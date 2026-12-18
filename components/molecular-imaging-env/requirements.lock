@@ -193,6 +193,10 @@ importlib-metadata==10.2.0 \
     --hash=sha256:9413a2029fd9ca5669d27f1386071bbfe3c7ebca0545692ec975088241fe1d79 \
     --hash=sha256:c7a4bf1c7479601f6b8e437cfc14f4f77028ba62a8f34ae95cd93d9774dfba51
     # via watermark
+ipycanvas==0.14.3 \
+    --hash=sha256:8a2f48e1e079355d3e7d5683e5c6e7684a87c15c3750c8d8cd2289c95383ee3e \
+    --hash=sha256:c6a53a22eebf4d611b168b8f4434145883f27a7575509bd99a4bfc48c5385a39
+    # via -r requirements.in
 ipyniivue==2.4.4 \
     --hash=sha256:34ce751a9aa342081fe1ab9e1aadcf2d5594729b45b1670bfc225eeb3888c1d9 \
     --hash=sha256:5e42b192a607b398c900a1e66d18aab1b41da4653a7e1641c18959bf1873cadc

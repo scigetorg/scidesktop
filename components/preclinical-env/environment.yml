@@ -27,5 +27,7 @@ dependencies:
   - ipykernel==6.31.0
   - ipywidgets==8.1.9
   - anywidget==0.11.0
-  - ipycanvas==0.14.3
+  # ipycanvas comes from PyPI (requirements.in), installed without its
+  # dependencies; conda-forge's build of it also requires orjson.
+  - pillow==13.0.0
   - python-dateutil==2.9.0.post0
