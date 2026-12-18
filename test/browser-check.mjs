@@ -6,7 +6,9 @@
 //   node test/browser-check.mjs <base-url> <token> [--has-vscode]
 
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -191,9 +193,10 @@ async function openTab(cdp) {
     async goto(url) {
       await cdp.send("Page.navigate", { url }, sessionId);
     },
-    async eval(expression) {
+    async eval(expression, { userGesture = false } = {}) {
       const res = await cdp.send("Runtime.evaluate", {
         expression,
+        userGesture,
         awaitPromise: true,
         returnByValue: true,
       }, sessionId);
@@ -254,6 +257,58 @@ async function openTab(cdp) {
       try { await cdp.send("Target.closeTarget", { targetId }); } catch { /* ignore */ }
     },
   };
+}
+
+// A popup that inherits the proxy frame's sandbox cannot load this response.
+// Require script execution in the destination, not just an HTTP request.
+async function checkGooglePopup(tab) {
+  const loaded = Promise.withResolvers();
+  const server = createServer((req, res) => {
+    if (req.url === "/consent") {
+      res.writeHead(200, {
+        "Content-Type": "text/html",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "X-Frame-Options": "DENY",
+      });
+      res.end('<script>fetch(opener === null ? "/ok" : "/unsafe").then(() => window.close())</script>');
+    } else {
+      res.writeHead(204).end();
+      if (req.url === "/ok" || req.url === "/unsafe") loaded.resolve(req.url === "/ok");
+    }
+  });
+  let timer;
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const url = `http://127.0.0.1:${server.address().port}/consent`;
+    // Sw is the local API getter in the pinned T3 bundle. Import in the
+    // iframe's JS context so its sandbox applies. Only host selection sees
+    // the Google URL. The real openExternal handler navigates to loopback.
+    await tab.eval(`(async () => {
+      const app = document.querySelector('iframe[src*="t3-code"]').contentWindow;
+      const prefix = app.__t3CodeTarget('/assets/diffRendering-').url;
+      const asset = app.performance.getEntriesByType('resource')
+        .find(entry => entry.name.startsWith(prefix) && entry.name.endsWith('.js'));
+      if (!asset) throw Error('T3 external link bundle missing');
+      const client = await app.Function('url', 'return import(url)')(asset.name);
+      const host = app.__t3CodePopupHost;
+      const fixture = ${JSON.stringify(url)};
+      app.__t3CodePopupHost = value => host(value === fixture ? 'https://accounts.google.com/o/oauth2/auth' : value);
+      try {
+        await client.Sw().shell.openExternal(fixture);
+      } finally {
+        app.__t3CodePopupHost = host;
+      }
+    })()`, { userGesture: true });
+    timer = setTimeout(() => loaded.resolve(false), 10000);
+    if (await loaded.promise) pass("SciGent opened an isolated consent page with no opener");
+    else fail("SciGent consent popup was blocked or kept an opener");
+  } catch (err) {
+    fail("SciGent consent popup", err.message);
+  } finally {
+    clearTimeout(timer);
+    server.close();
+  }
 }
 
 // Decode a standard 8-bit RGB/RGBA PNG buffer and count distinct quantized colors.
@@ -852,8 +907,10 @@ async function main() {
              auth.replace('.com/', '.com:8443/'), auth.replace('accounts', 'user@accounts'),
              auth + '/other', '/user/test/', 'about:blank'].every(url => host(url) === app);
         })()`);
-        if (googlePopup) pass("only Google authorization uses the JupyterLab window for its popup");
-        else fail("Google authorization popup routing in the SciGent iframe");
+        if (googlePopup) {
+          pass("only Google authorization uses the JupyterLab window for its popup");
+          await checkGooglePopup(scigentLab);
+        } else fail("Google authorization popup routing in the SciGent iframe");
       } else {
         const diag = await scigentLab.eval(`(() => {
           const frame = [...document.querySelectorAll('iframe')]

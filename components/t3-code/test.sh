@@ -33,7 +33,7 @@ for file in sorted(client.rglob("*")):
         if proxy.rewrite_client(body, content_type, path, prefix) != body:
             adapted[path] = True
 names = " ".join(adapted)
-for bundle in ("main", "preload-helper", "diffRendering", "AddProviderInstanceDialog"):
+for bundle in ("main", "preload-helper", "diffRendering"):
     assert re.search(rf"/assets/{bundle}-[\w-]+\.js", names), f"{bundle} bundle was not adapted: {names}"
 shell = proxy.rewrite_client((client / "index.html").read_bytes(), "text/html; charset=utf-8", "/", prefix).decode()
 local = re.findall(r'(?:src|href)="(/(?!/)[^"]*)"', shell)

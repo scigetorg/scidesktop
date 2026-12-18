@@ -178,9 +178,11 @@ at `<session URL>/t3-code`, and adds a small script
 to the same place. Nothing in `/opt/t3-code/app` is modified.
 
 JupyterLab's sandbox restrictions follow popups opened by the proxy iframe.
-For Google's OAuth authorization endpoints the adapter asks the same-origin
-notebook window to open a blank tab. T3 clears the opener and navigates
-that tab. Other links retain the iframe's normal popup restrictions.
+When Antigravity opens Google's OAuth authorization page through T3's
+external link handler, the adapter asks the same-origin notebook window
+to open a blank tab. T3 clears the opener and follows a link in that tab
+without sending a referrer. Other destinations keep the iframe's normal
+popup restrictions.
 
 The adapter matches specific code in the pinned T3 release. The component
 test runs it over the installed client and fails the build if a required

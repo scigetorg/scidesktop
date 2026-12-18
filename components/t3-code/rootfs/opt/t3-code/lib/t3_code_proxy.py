@@ -52,8 +52,11 @@ STARTING_PAGE = b"""<!doctype html>
 ROUTER_ANCHOR = "context:{},defaultPreload:`intent`"
 PRELOAD_ANCHOR = "return`/`+e"
 FILE_URL_ANCHOR = "try{return new URL(t,e).toString()}catch{return null}"
-EXTERNAL_POPUP = 'let t=window.open(``,`_blank`);if(!t)throw'
-CONSENT_POPUP = 't=e&&!window.desktopBridge?window.open(``,`_blank`):null'
+# Match through the link destination so a renamed URL argument fails the build.
+EXTERNAL_POPUP = (
+    "let t=window.open(``,`_blank`);if(!t)throw Error(aP(O(`Unable to open link.`)));"
+    "t.opener=null;let n=t.document.createElement(`a`);n.href=e,n.rel=`noreferrer`,t.document.body.append(n),n.click()"
+)
 
 
 def base_dir(environ=os.environ):
@@ -89,11 +92,6 @@ def rewrite_client(body, content_type, path, prefix):
             text = _replace_once(
                 text, EXTERNAL_POPUP, EXTERNAL_POPUP.replace("window.open", "window.__t3CodePopupHost(e).open"),
                 "external link popup")
-        if re.fullmatch(r"/assets/AddProviderInstanceDialog-[\w-]+\.js", path):
-            # Some providers pre-open the tab before awaiting consent for fe.
-            text = _replace_once(
-                text, CONSENT_POPUP, CONSENT_POPUP.replace("window.open", "window.__t3CodePopupHost(fe).open"),
-                "provider consent popup")
         # Worker and WASM files are named by absolute URL even where script
         # imports are relative.
         text = re.sub(r'(["\'`])/assets/', lambda m: m[1] + prefix + "assets/", text)

@@ -17,7 +17,7 @@
   window.__t3CodeTarget = target;
   // The proxy iframe's sandbox follows its popups and can block Google's
   // consent page. Let the same-origin notebook open only the blank window.
-  // T3 still clears its opener and handles consent, navigation and cancellation.
+  // T3 clears the opener and follows a no-referrer link in the new tab.
   window.__t3CodePopupHost = value => {
     if (!window.frameElement?.sandbox?.contains('allow-popups')) return window;
     let url;
