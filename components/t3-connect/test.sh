@@ -126,7 +126,11 @@ environ = {**os.environ, "T3CODE_HOME": str(work / "t3home"), "T3CODE_CLOUDFLARE
 
 def start_tunnel():
     """The stand-in relay client, running until it is killed."""
-    return subprocess.Popen([str(work / "cloudflared"), "-c", "read -t 600"], stdin=subprocess.PIPE)
+    tunnel = subprocess.Popen([str(work / "cloudflared"), "-c", "echo ready; read -t 600"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    # Popen can return before /proc/<pid>/exe names the client; its output cannot.
+    assert tunnel.stdout.readline() == b"ready\n"
+    return tunnel
 
 
 def scenario(name):
