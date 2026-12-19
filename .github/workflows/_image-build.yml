@@ -836,7 +836,7 @@ jobs:
                       if docker run --rm --entrypoint "${py}" "${img}" -c \
                           'import importlib.metadata as im; seen = set(); [print(n + "==" + d.version) for d in im.distributions() if (n := d.metadata.get("Name")) and (n.lower(), d.version) not in seen and not seen.add((n.lower(), d.version))]' \
                           > "${freeze}"; then
-                          /tmp/pip-audit-venv/bin/pip-audit -r "${freeze}" --cache-dir "${audit_dir}/cache" --no-deps --disable-pip "${pip_audit_ignore_args[@]}"
+                          /tmp/pip-audit-venv/bin/pip-audit -r "${freeze}" --cache-dir "${audit_dir}/cache" --no-deps --disable-pip -s osv --strict "${pip_audit_ignore_args[@]}"
                       else
                           exit 1
                       fi
@@ -946,7 +946,7 @@ jobs:
               if docker run --rm --entrypoint /opt/conda/bin/python "${img}" -c \
                   'import importlib.metadata as im, sys; seen = set(); [print(n + "==" + d.version) for d in im.distributions(path=[sys.argv[1]]) if (n := d.metadata.get("Name")) and (n.lower(), d.version) not in seen and not seen.add((n.lower(), d.version))]' "${dir}" \
                   > "${audit_dir}/freeze-target.txt"; then
-                  /tmp/pip-audit-venv/bin/pip-audit -r "${audit_dir}/freeze-target.txt" --cache-dir "${audit_dir}/cache" --no-deps --disable-pip "${pip_audit_ignore_args[@]}" || failed=1
+                  /tmp/pip-audit-venv/bin/pip-audit -r "${audit_dir}/freeze-target.txt" --cache-dir "${audit_dir}/cache" --no-deps --disable-pip -s osv --strict "${pip_audit_ignore_args[@]}" || failed=1
               else
                   failed=1
               fi
