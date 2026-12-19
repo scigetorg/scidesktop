@@ -135,7 +135,6 @@ https://conda.anaconda.org/conda-forge/linux-aarch64/rpds-py-2026.9.1-py313h568d
 https://conda.anaconda.org/conda-forge/linux-aarch64/msgspec-0.22.0-py313hc935821_1.conda#847127b978b6dd700dc56061ec24cd90
 https://conda.anaconda.org/conda-forge/linux-aarch64/google-crc32c-1.9.0-py313he6d20be_1.conda#874fb51c80696c48ec7325ff1c7e3ce7
 https://conda.anaconda.org/conda-forge/linux-aarch64/wrapt-2.5.2-py313he745173_0.conda#0f49cdbecc52b9378074accde35ebf37
-https://conda.anaconda.org/conda-forge/linux-aarch64/orjson-3.13.0-py313h222da89_0.conda#d3ac44b3aa49367839b1eaa9f0ebc74a
 https://conda.anaconda.org/conda-forge/linux-aarch64/pyyaml-6.0.3-py313hd50f550_4.conda#fb0e429818a3f14d509b413cfe03aaeb
 https://conda.anaconda.org/conda-forge/linux-aarch64/libxml2-devel-2.15.4-h92b9305_1.conda#bb8610688828e92487ddd3a5c41ced20
 https://conda.anaconda.org/conda-forge/linux-aarch64/libhwloc-2.15.0-default_h6575321_1001.conda#2c777d82a69c45bfee48f4d1dc571079
@@ -273,7 +272,6 @@ https://conda.anaconda.org/conda-forge/noarch/anndata-0.13.4-pyhd8ed1ab_0.conda#
 https://conda.anaconda.org/conda-forge/noarch/ipykernel-6.31.0-pyha191276_0.conda#d29c9fbbd0c41a7d4fbc5629314f3b00
 https://conda.anaconda.org/conda-forge/noarch/ipywidgets-8.1.9-pyhd8ed1ab_0.conda#1efaf89bb5d9a6ff2ce5f84d25678f53
 https://conda.anaconda.org/conda-forge/noarch/mudata-0.4.1-pyhd8ed1ab_0.conda#b5cffe579ad4848a2a2d51d479026ee9
-https://conda.anaconda.org/conda-forge/noarch/ipycanvas-0.14.3-pyhcf101f3_1.conda#b32af828519e2edf3692a896b81a5823
 https://conda.anaconda.org/conda-forge/noarch/anywidget-0.11.0-pyhd8ed1ab_0.conda#8037500885406e369aa2e7a28f74a3c2
 https://conda.anaconda.org/conda-forge/linux-aarch64/umap-learn-0.6.0-py313h1258fbd_0.conda#bf296b6bbe80acf91a7b13fcdd2d8029
 https://conda.anaconda.org/conda-forge/linux-aarch64/statsmodels-0.15.0-np2py313h8ca85bb_2.conda#68b04b2dadf2c21f09801ef0e989eba1

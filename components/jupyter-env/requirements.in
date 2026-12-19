@@ -10,3 +10,5 @@ filetype==1.2.0
 # jupyter-server-mcp 0.3.0 requires fastmcp<4,>=3.4.4.
 fastmcp==3.4.11
 fastmcp-slim==3.4.11
+# conda-forge's build of ipycanvas also requires orjson; PyPI's does not.
+ipycanvas==0.14.3

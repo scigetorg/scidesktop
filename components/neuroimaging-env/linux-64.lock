@@ -81,7 +81,6 @@ https://conda.anaconda.org/conda-forge/linux-64/debugpy-1.8.22-py313h901f96d_1.c
 https://conda.anaconda.org/conda-forge/linux-64/tornado-6.6.1-py313hd42f317_0.conda#1898eae8044cba0b11bb208ff49b8444
 https://conda.anaconda.org/conda-forge/linux-64/psutil-7.2.2-py313hd42f317_4.conda#38718f679474ac0f8951a1cf604cb2bf
 https://conda.anaconda.org/conda-forge/linux-64/wrapt-2.5.2-py313hd42f317_0.conda#febd5077b5aa3becd55a1f7b27902841
-https://conda.anaconda.org/conda-forge/linux-64/orjson-3.13.0-py313hc6c575f_0.conda#40c69b1602d7a842a203ad16e459b6de
 https://conda.anaconda.org/conda-forge/linux-64/pillow-13.0.0-py313h3b26573_1.conda#e353a4a8f20a4fae4ecda474541b6b19
 https://conda.anaconda.org/conda-forge/linux-64/numpy-2.5.5-py313hb5f73ae_1.conda#16e9cd268f3d6f6316c883ae25335897
 https://conda.anaconda.org/conda-forge/linux-64/libharfbuzz-15.2.0-h3ca84f1_0.conda#73aea23850378376c9336beba0612b42
@@ -129,5 +128,4 @@ https://conda.anaconda.org/conda-forge/noarch/prompt-toolkit-3.0.52-pyha770c72_0
 https://conda.anaconda.org/conda-forge/noarch/ipython-9.18.1-pyh53cf698_0.conda#3845796a84dabc6b64617925540f6058
 https://conda.anaconda.org/conda-forge/noarch/ipykernel-6.31.0-pyha191276_0.conda#d29c9fbbd0c41a7d4fbc5629314f3b00
 https://conda.anaconda.org/conda-forge/noarch/ipywidgets-8.1.9-pyhd8ed1ab_0.conda#1efaf89bb5d9a6ff2ce5f84d25678f53
-https://conda.anaconda.org/conda-forge/noarch/ipycanvas-0.14.3-pyhcf101f3_1.conda#b32af828519e2edf3692a896b81a5823
 https://conda.anaconda.org/conda-forge/noarch/anywidget-0.11.0-pyhd8ed1ab_0.conda#8037500885406e369aa2e7a28f74a3c2

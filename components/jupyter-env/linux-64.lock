@@ -96,7 +96,6 @@ https://conda.anaconda.org/conda-forge/linux-64/pyyaml-6.0.3-py313h2af15c8_4.con
 https://conda.anaconda.org/conda-forge/linux-64/psutil-7.2.2-py313hd42f317_4.conda#38718f679474ac0f8951a1cf604cb2bf
 https://conda.anaconda.org/conda-forge/linux-64/tornado-6.6.1-py313hd42f317_1.conda#5a736f58035a9d212c9536d463971b66
 https://conda.anaconda.org/conda-forge/linux-64/wrapt-2.5.2-py313hd42f317_0.conda#febd5077b5aa3becd55a1f7b27902841
-https://conda.anaconda.org/conda-forge/linux-64/orjson-3.13.0-py313hc6c575f_0.conda#40c69b1602d7a842a203ad16e459b6de
 https://conda.anaconda.org/conda-forge/linux-64/libarchive-3.8.11-gpl_h0bafa77_101.conda#8a568107a6fbb796b186859456d6163a
 https://conda.anaconda.org/conda-forge/linux-64/pillow-13.0.0-py313h3b26573_1.conda#e353a4a8f20a4fae4ecda474541b6b19
 https://conda.anaconda.org/conda-forge/linux-64/numpy-2.5.5-py313hb5f73ae_1.conda#16e9cd268f3d6f6316c883ae25335897
@@ -294,7 +293,6 @@ https://conda.anaconda.org/conda-forge/noarch/ipywidgets-8.1.9-pyhd8ed1ab_0.cond
 https://conda.anaconda.org/conda-forge/noarch/fastmcp-3.4.7-pyhcf101f3_0.conda#e8f59a8fbde020496de25427622c3fb6
 https://conda.anaconda.org/conda-forge/noarch/nbconvert-pandoc-7.17.2-hb164111_0.conda#168e689e7850c03639b2255bbd42e787
 https://conda.anaconda.org/conda-forge/noarch/jupyter_server-2.21.1-pyh5ded981_0.conda#421d2fbcc3a265fe9d843d382efeb4e0
-https://conda.anaconda.org/conda-forge/noarch/ipycanvas-0.14.3-pyhcf101f3_1.conda#b32af828519e2edf3692a896b81a5823
 https://conda.anaconda.org/conda-forge/noarch/anywidget-0.11.0-pyhd8ed1ab_0.conda#8037500885406e369aa2e7a28f74a3c2
 https://conda.anaconda.org/conda-forge/noarch/nbconvert-7.17.2-h2cff187_0.conda#0dc72ed94b4b6e38078d7c40786f46e8
 https://conda.anaconda.org/conda-forge/noarch/notebook-shim-0.2.4-pyhd8ed1ab_1.conda#e7f89ea5f7ea9401642758ff50a2d9c1

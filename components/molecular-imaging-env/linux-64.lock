@@ -106,7 +106,6 @@ https://conda.anaconda.org/conda-forge/linux-64/debugpy-1.8.22-py313h901f96d_1.c
 https://conda.anaconda.org/conda-forge/linux-64/tornado-6.6.1-py313hd42f317_1.conda#5a736f58035a9d212c9536d463971b66
 https://conda.anaconda.org/conda-forge/linux-64/psutil-7.2.2-py313hd42f317_4.conda#38718f679474ac0f8951a1cf604cb2bf
 https://conda.anaconda.org/conda-forge/linux-64/wrapt-2.5.2-py313hd42f317_0.conda#febd5077b5aa3becd55a1f7b27902841
-https://conda.anaconda.org/conda-forge/linux-64/orjson-3.13.0-py313hc6c575f_0.conda#40c69b1602d7a842a203ad16e459b6de
 https://conda.anaconda.org/conda-forge/linux-64/pillow-13.0.0-py313h3b26573_1.conda#e353a4a8f20a4fae4ecda474541b6b19
 https://conda.anaconda.org/conda-forge/linux-64/numpy-2.5.5-py313hb5f73ae_1.conda#16e9cd268f3d6f6316c883ae25335897
 https://conda.anaconda.org/conda-forge/linux-64/aws-c-s3-1.5.2-hc414f84_1.conda#1ca8f0375eb395b587d491eea33462e5
@@ -177,7 +176,6 @@ https://conda.anaconda.org/conda-forge/noarch/seaborn-base-0.13.2-pyhd8ed1ab_3.c
 https://conda.anaconda.org/conda-forge/noarch/ipython-9.19.1-pyh53cf698_0.conda#241c5b1baacb450572e47c369905acc0
 https://conda.anaconda.org/conda-forge/noarch/ipykernel-6.31.0-pyha191276_0.conda#d29c9fbbd0c41a7d4fbc5629314f3b00
 https://conda.anaconda.org/conda-forge/noarch/ipywidgets-8.1.9-pyhd8ed1ab_0.conda#1efaf89bb5d9a6ff2ce5f84d25678f53
-https://conda.anaconda.org/conda-forge/noarch/ipycanvas-0.14.3-pyhcf101f3_1.conda#b32af828519e2edf3692a896b81a5823
 https://conda.anaconda.org/conda-forge/noarch/anywidget-0.11.0-pyhd8ed1ab_0.conda#8037500885406e369aa2e7a28f74a3c2
 https://conda.anaconda.org/conda-forge/linux-64/statsmodels-0.15.0-np2py313hfeff522_2.conda#28f1b1caac922209f3b32974111990ce
 https://conda.anaconda.org/conda-forge/noarch/seaborn-0.13.2-hd8ed1ab_3.conda#62afb877ca2c2b4b6f9ecb37320085b6

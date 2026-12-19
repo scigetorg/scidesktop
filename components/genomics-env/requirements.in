@@ -2,3 +2,5 @@
 # Run ./lock after changing a pin.
 nf-core==4.2.2
 watermark==2.6.0
+# conda-forge's build of ipycanvas also requires orjson; PyPI's does not.
+ipycanvas==0.14.3

@@ -670,6 +670,10 @@ interface-meta==2.0.1 \
     --hash=sha256:902bd9a95a12f195f15753a1080075d4eca7a2cb934fac7ac03c9e362b50796a \
     --hash=sha256:f38016bef9a4429b6d0792d809be7b65e9781820c674bf7f463999086b6e6323
     # via formulaic
+ipycanvas==0.14.3 \
+    --hash=sha256:8a2f48e1e079355d3e7d5683e5c6e7684a87c15c3750c8d8cd2289c95383ee3e \
+    --hash=sha256:c6a53a22eebf4d611b168b8f4434145883f27a7575509bd99a4bfc48c5385a39
+    # via -r requirements.in
 ipyniivue==2.4.4 \
     --hash=sha256:34ce751a9aa342081fe1ab9e1aadcf2d5594729b45b1670bfc225eeb3888c1d9 \
     --hash=sha256:5e42b192a607b398c900a1e66d18aab1b41da4653a7e1641c18959bf1873cadc

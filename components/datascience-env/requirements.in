@@ -5,3 +5,5 @@ duckdb-engine==0.17.0
 optuna==5.1.0
 shap==0.54.1
 watermark==2.6.0
+# conda-forge's build of ipycanvas also requires orjson; PyPI's does not.
+ipycanvas==0.14.3

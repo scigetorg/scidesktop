@@ -227,7 +227,6 @@ https://conda.anaconda.org/conda-forge/linux-aarch64/markupsafe-3.0.4-py312he7c6
 https://conda.anaconda.org/conda-forge/linux-aarch64/tensorboard-data-server-0.7.0-py312hf3624cf_4.conda#f268dfdb4f2931be52b7e9688a53df32
 https://conda.anaconda.org/conda-forge/linux-aarch64/protobuf-7.35.1-py312h18e9c3b_3.conda#227cc9f1db37edb35fdb629e55ae8dd9
 https://conda.anaconda.org/conda-forge/linux-aarch64/wrapt-2.5.2-py312h898233f_0.conda#f48d45bbb6bbd34ec3c5bbe2beb04556
-https://conda.anaconda.org/conda-forge/linux-aarch64/orjson-3.13.0-py312h1109eb8_0.conda#cbb61a3bc86384a5e904750a51559441
 https://conda.anaconda.org/conda-forge/linux-aarch64/pillow-13.0.0-py312h7f6b78e_1.conda#93b2e0887182302f030dc13fcbd89117
 https://conda.anaconda.org/conda-forge/linux-aarch64/runstats-2.0.0-py312hcd1a082_4.conda#6d26dc1cfd9ff2dbf4976a7576c1eb52
 https://conda.anaconda.org/conda-forge/linux-aarch64/pyyaml-6.0.3-py312he7c6268_4.conda#95ca6a1f3b4789ca2885264a05036368
@@ -395,7 +394,6 @@ https://conda.anaconda.org/conda-forge/noarch/trx-python-0.5.0-pyhe730653_0.cond
 https://conda.anaconda.org/conda-forge/noarch/ipykernel-6.31.0-pyha191276_0.conda#d29c9fbbd0c41a7d4fbc5629314f3b00
 https://conda.anaconda.org/conda-forge/noarch/ipywidgets-8.1.9-pyhd8ed1ab_0.conda#1efaf89bb5d9a6ff2ce5f84d25678f53
 https://conda.anaconda.org/conda-forge/noarch/ipympl-0.10.0-pyhcf101f3_0.conda#abb099ef4a8ab45d4b713f2d4277f727
-https://conda.anaconda.org/conda-forge/noarch/ipycanvas-0.14.3-pyhcf101f3_1.conda#b32af828519e2edf3692a896b81a5823
 https://conda.anaconda.org/conda-forge/noarch/anywidget-0.11.0-pyhd8ed1ab_0.conda#8037500885406e369aa2e7a28f74a3c2
 https://conda.anaconda.org/conda-forge/linux-aarch64/statsmodels-0.15.0-np2py312h255da3c_2.conda#e56705590d02ef8b6c806350fa4f7a71
 https://conda.anaconda.org/conda-forge/linux-aarch64/dipy-1.12.1-np2py312ha060505_2.conda#9f155c7e2a5ec55eb295944e4ab8132f

@@ -15,6 +15,10 @@ filetype==1.2.0 \
     --hash=sha256:66b56cd6474bf41d8c54660347d37afcc3f7d1970648de365c102ef77548aadb \
     --hash=sha256:7ce71b6880181241cf7ac8697a2f1eb6a8bd9b429f7ad6d27b8db9ba5f1c2d25
     # via -r requirements.in
+ipycanvas==0.14.3 \
+    --hash=sha256:8a2f48e1e079355d3e7d5683e5c6e7684a87c15c3750c8d8cd2289c95383ee3e \
+    --hash=sha256:c6a53a22eebf4d611b168b8f4434145883f27a7575509bd99a4bfc48c5385a39
+    # via -r requirements.in
 jupyterlmod==5.3.2 \
     --hash=sha256:5a940c733235e734a2c5267a43aece65b10e5c047cd9a5f0e55c00b433a00381 \
     --hash=sha256:9a6ce58e137ef3482e38cd069631b891b89ff849180582cd428a7c8ba406a1e4
