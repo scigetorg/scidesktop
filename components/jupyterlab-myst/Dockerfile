@@ -30,9 +30,14 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && /opt/conda/bin/python -c 'import importlib.metadata as m, json, pathlib, re; rise = m.version("jupyterlab_rise"); assert rise == "'"${JUPYTERLAB_RISE_VERSION}"'", rise; jlab_ydoc = (json.loads(pathlib.Path("/opt/conda/share/jupyter/lab/static/package.json").read_text()).get("resolutions") or {}).get("@jupyter/ydoc", ""); mm = re.search(r"(\d+)\.", jlab_ydoc); assert mm and "'"${MYST_YDOC_VERSION}"'".split(".")[0] == mm.group(1), (jlab_ydoc, "'"${MYST_YDOC_VERSION}"'"); src_pkg = json.loads(pathlib.Path("/src/package.json").read_text()); lock_pkg = json.loads(pathlib.Path("/tmp/myst-lock/package.json").read_text()); assert src_pkg["version"] == "'"${JUPYTERLAB_MYST_VERSION}"'", src_pkg["version"]; assert lock_pkg["version"] == "'"${JUPYTERLAB_MYST_VERSION}"'", lock_pkg["version"]; assert (lock_pkg.get("dependencies") or {}).get("@jupyter/ydoc") == "'"${MYST_YDOC_VERSION}"'"' \
     && cp /tmp/myst-lock/package.json /tmp/myst-lock/pnpm-lock.yaml /src/ \
     && /opt/conda/bin/python /tmp/patch_jupyterlab_myst.py /src \
-    && npm install --no-audit --no-fund -g "pnpm@${MYST_PNPM_VERSION}" \
+    # npm and pnpm install exactly their pins and run no install script; the
+    # build has no network.
+    && npm install --ignore-scripts --no-audit --no-fund -g "pnpm@${MYST_PNPM_VERSION}" \
     && cd /src \
-    && CI=true pnpm install --frozen-lockfile --store-dir /root/.local/share/pnpm/store \
+    && CI=true pnpm install --frozen-lockfile --ignore-scripts --store-dir /root/.local/share/pnpm/store
+RUN --network=none --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
+    export PATH="${PATH}:/opt/conda/bin" \
+    && cd /src \
     && installed_ydoc="$(/opt/conda/bin/python -c 'import json, pathlib; print(json.loads(pathlib.Path("/src/node_modules/@jupyter/ydoc/package.json").read_text())["version"])')" \
     && test "${installed_ydoc}" = "${MYST_YDOC_VERSION}" \
     && CI=true pnpm run build:css \

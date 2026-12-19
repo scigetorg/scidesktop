@@ -21,16 +21,23 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY --from=freebrowse-src . /src
 COPY yarn.lock /src/jupyter/yarn.lock
 COPY patch_freebrowse_csp.py /tmp/patch_freebrowse_csp.py
+# npm installs exactly the viewer's lock, and jlpm the extension's checked-in
+# yarn.lock; neither runs an install script. The build has no network.
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=cache,target=/root/.npm \
     --mount=type=cache,target=/root/.yarn/berry/cache \
+    export PATH="${PATH}:/opt/conda/bin" \
+    && cd /src/frontend \
+    && npm ci --ignore-scripts --no-audit --no-fund \
+    && cd /src/jupyter \
+    && YARN_ENABLE_SCRIPTS=0 jlpm install --immutable
+RUN --network=none --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     : "${FREEBROWSE_COMMIT:?}" \
     && export PATH="${PATH}:/opt/conda/bin" \
     && /opt/conda/bin/python /tmp/patch_freebrowse_csp.py /src/jupyter/jupyterlab_freebrowse/handlers.py \
     # The viewer itself, built to run without a backend, into the Python
-    # package's static folder. npm installs exactly its lock file.
+    # package's static folder.
     && cd /src/frontend \
-    && npm ci --no-audit --no-fund \
     && npm run build:jupyter \
     && test -f /src/jupyter/jupyterlab_freebrowse/static/freebrowse/index.html \
     # FreeBrowse registers itself as the default viewer of NIfTI files. It
@@ -39,9 +46,8 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     # default. The registration must be there exactly once, or the build stops.
     && [ "$(grep -c 'defaultFor: \["nifti", "nifti-gz", "nvd"\],' /src/jupyter/src/index.ts)" = 1 ] \
     && sed -i 's/defaultFor: \["nifti", "nifti-gz", "nvd"\],/defaultFor: ["nvd"],/' /src/jupyter/src/index.ts \
-    # The JupyterLab extension, pinned by our checked-in yarn.lock.
+    # The JupyterLab extension.
     && cd /src/jupyter \
-    && jlpm install --immutable \
     && jlpm build:lib \
     && jupyter-builder build --core-package-file=/opt/conda/share/jupyter/lab/static/package.json . \
     # The Python package is two modules and the files they serve. It is laid

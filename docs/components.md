@@ -17,7 +17,7 @@ python3 test/contract.py layers                # the rules below, after building
 
 CI runs all of these on every pull request, once on amd64 and once on arm64,
 except a pull request that changes only docs/ or the top-level README.md.
-A pull request that breaks a rule fails with the rule's code (S1-S10, L1-L5, I1)
+A pull request that breaks a rule fails with the rule's code (S1-S11, L1-L5, I1)
 and what to change.
 
 ## The rules
@@ -95,6 +95,10 @@ components/<component>/
   `NAME_SHA256_ARM64` (S5); update both. Components download and verify
   artefacts through the shared `components/fetch` helper (`fetch <url>
   <sha256> <dest>`), mounted from context `components`.
+- **JavaScript packages (S11)** install from the component's lock with
+  install scripts off (`--ignore-scripts` for npm and pnpm,
+  `YARN_ENABLE_SCRIPTS=0` for Yarn and jlpm), in a `RUN` of their own; the
+  compile that follows runs as `RUN --network=none`.
 
 ### Architectures
 
