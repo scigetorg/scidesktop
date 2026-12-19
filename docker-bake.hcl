@@ -42,8 +42,8 @@ variable "EESSI_CVMFS_CONFIG_SHA256" { default = "a226bc24d984e611e5118a65e35ff2
 
 # renovate: datasource=github-releases depName=mamba-org/micromamba-releases
 variable "MICROMAMBA_VERSION" { default = "2.10.0-0" }
-variable "MICROMAMBA_SHA256_AMD64" { default = "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd" }
-variable "MICROMAMBA_SHA256_ARM64" { default = "3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c" }
+variable "MICROMAMBA_SHA256_AMD64" { default = "443d1d661dae658b6759b11202ab3f914678e4a0fff571d27c0d574182d1b520" }
+variable "MICROMAMBA_SHA256_ARM64" { default = "5a4b89f59e08f077d2110b791b803ee0984478e2768fe3274d9300ee6bff603d" }
 
 # renovate: datasource=github-releases depName=apptainer/apptainer extractVersion=^v(?<version>.*)$
 variable "APPTAINER_VERSION" { default = "1.5.5" }
