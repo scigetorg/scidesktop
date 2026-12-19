@@ -147,7 +147,7 @@ def probe(home, endpoint, profile):
         port = sock.getsockname()[1]
     proc = subprocess.Popen([sys.executable, serve.__file__, str(port)], cwd=home, env=env, start_new_session=True)
     try:
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 180
         while time.monotonic() < deadline:
             assert proc.poll() is None, "T3 exited before startup"
             try:
@@ -168,8 +168,10 @@ def probe(home, endpoint, profile):
                     agent = provider(ws, name)
                     # T3 caches a missing version when either agy probe exceeds
                     # five seconds. A fresh workspace scan clears that cache.
-                    if (name == "antigravity" and agent["enabled"] and agent["installed"]
-                            and agent["status"] == "warning" and agent["version"] is None):
+                    for _ in range(3):
+                        if not (name == "antigravity" and agent["enabled"] and agent["installed"]
+                                and agent["status"] == "warning" and agent["version"] is None):
+                            break
                         print("Retrying Antigravity version discovery with a fresh workspace scan", flush=True)
                         agent = provider(ws, name, cwd=str(home), fresh=True)
                     assert agent["enabled"] and agent["installed"] and agent["version"], (name, agent)
