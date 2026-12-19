@@ -53,13 +53,15 @@ variable "APPTAINER_GO_VERSION" { default = "1.27.5-bookworm" }
 # renovate: datasource=go depName=google.golang.org/grpc
 variable "APPTAINER_GRPC_VERSION" { default = "1.85.0" }
 # renovate: datasource=go depName=golang.org/x/crypto
-variable "APPTAINER_CRYPTO_VERSION" { default = "0.59.0" }
+variable "APPTAINER_CRYPTO_VERSION" { default = "0.60.0" }
 # renovate: datasource=go depName=github.com/go-jose/go-jose/v4
 variable "APPTAINER_JOSE_VERSION" { default = "4.1.6" }
 # renovate: datasource=go depName=github.com/klauspost/compress
-variable "APPTAINER_COMPRESS_VERSION" { default = "1.18.7" }
+variable "APPTAINER_COMPRESS_VERSION" { default = "1.20.2" }
 # renovate: datasource=go depName=github.com/moby/go-archive
 variable "APPTAINER_GO_ARCHIVE_VERSION" { default = "0.3.0" }
+# renovate: datasource=go depName=golang.org/x/net
+variable "APPTAINER_NET_VERSION" { default = "0.64.0" }
 
 # renovate: datasource=github-releases depName=TACC/Lmod
 variable "LMOD_VERSION" { default = "9.4.5" }
@@ -516,6 +518,7 @@ target "apptainer" {
     APPTAINER_JOSE_VERSION       = APPTAINER_JOSE_VERSION
     APPTAINER_COMPRESS_VERSION   = APPTAINER_COMPRESS_VERSION
     APPTAINER_GO_ARCHIVE_VERSION = APPTAINER_GO_ARCHIVE_VERSION
+    APPTAINER_NET_VERSION        = APPTAINER_NET_VERSION
   }
 }
 
