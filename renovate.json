@@ -365,7 +365,8 @@
         "golang.org/x/crypto",
         "github.com/go-jose/go-jose/v4",
         "github.com/klauspost/compress",
-        "github.com/moby/go-archive"
+        "github.com/moby/go-archive",
+        "golang.org/x/net"
       ],
       "groupName": "component apptainer",
       "addLabels": [

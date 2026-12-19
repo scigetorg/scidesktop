@@ -21,6 +21,7 @@ ARG APPTAINER_CRYPTO_VERSION
 ARG APPTAINER_JOSE_VERSION
 ARG APPTAINER_COMPRESS_VERSION
 ARG APPTAINER_GO_ARCHIVE_VERSION
+ARG APPTAINER_NET_VERSION
 ARG TARGETARCH
 ARG APT_CACHE_ID
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -39,6 +40,7 @@ RUN --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     : "${APPTAINER_VERSION:?}" "${APPTAINER_SHA256:?}" "${APPTAINER_GRPC_VERSION:?}" \
       "${APPTAINER_CRYPTO_VERSION:?}" "${APPTAINER_JOSE_VERSION:?}" \
       "${APPTAINER_COMPRESS_VERSION:?}" "${APPTAINER_GO_ARCHIVE_VERSION:?}" \
+      "${APPTAINER_NET_VERSION:?}" \
     && fetch \
         "https://github.com/apptainer/apptainer/releases/download/v${APPTAINER_VERSION}/apptainer-${APPTAINER_VERSION}.tar.gz" \
         "${APPTAINER_SHA256}" /tmp/apptainer.tar.gz \
@@ -51,12 +53,14 @@ RUN --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
         "github.com/go-jose/go-jose/v4@v${APPTAINER_JOSE_VERSION}" \
         "github.com/klauspost/compress@v${APPTAINER_COMPRESS_VERSION}" \
         "github.com/moby/go-archive@v${APPTAINER_GO_ARCHIVE_VERSION}" \
+        "golang.org/x/net@v${APPTAINER_NET_VERSION}" \
     && go mod tidy && go mod vendor \
     && test "$(go list -m -f '{{.Version}}' google.golang.org/grpc)" = "v${APPTAINER_GRPC_VERSION}" \
     && test "$(go list -m -f '{{.Version}}' golang.org/x/crypto)" = "v${APPTAINER_CRYPTO_VERSION}" \
     && test "$(go list -m -f '{{.Version}}' github.com/go-jose/go-jose/v4)" = "v${APPTAINER_JOSE_VERSION}" \
     && test "$(go list -m -f '{{.Version}}' github.com/klauspost/compress)" = "v${APPTAINER_COMPRESS_VERSION}" \
     && test "$(go list -m -f '{{.Version}}' github.com/moby/go-archive)" = "v${APPTAINER_GO_ARCHIVE_VERSION}" \
+    && test "$(go list -m -f '{{.Version}}' golang.org/x/net)" = "v${APPTAINER_NET_VERSION}" \
     && ./scripts/download-dependencies \
     && archive="$(echo gocryptfs_v*_src-deps.tar.gz)" && test -f "${archive}" \
     && tar -xf "${archive}" \
