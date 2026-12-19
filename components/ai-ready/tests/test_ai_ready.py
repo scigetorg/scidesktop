@@ -4,9 +4,11 @@ as JupyterHub serves it. The checks of the session through the notebook
 server are in test/ai-ready-check.py; they run before and after a restart,
 and what the first run created must survive it.
 
-The checks are steps of one test, in order, on a container of its own: each
-stop, kill and restart is the state the next step checks. It runs about
-11 to 12 minutes; test/image-smoke.sh runs it beside the image's other tests.
+Each test is a chain of steps, in order, on a container of its own: each
+stop, kill and restart is the state the next step checks. Both chains start
+with the first session, whose experiment and DAG run the later steps check.
+The two tests run in parallel, one per pytest-xdist worker (test/image-smoke.sh
+runs them with -n 2); each takes about 6 to 7 minutes.
 """
 import socket
 import subprocess
@@ -145,7 +147,7 @@ def kill(s, url):
     assert run.returncode == 0, f"services do not return after the container was killed:\n{run.stdout}{run.stderr}"
 
 
-def service_dies(s):
+def service_dies(s, _url):
     """A service that dies takes the session with it, so the failure is seen
     and a restart brings everything back."""
     docker("exec", s.name, "pkill", "-f", "/opt/ai-ready/env/bin/mlflow server", check=False)
@@ -158,20 +160,27 @@ def service_dies(s):
         raise AssertionError("the session does not end when a service dies\n" + "\n".join([state, *said]))
 
 
-def test_ai_ready_session(ai_ready):
-    """In order: the first session, a restart on the same home, the notebook
-    server's own shutdown, a kill, and a service that dies. A failure shows
-    the end of the Airflow task logs and of the container's log."""
+def steps(ai_ready, *chain):
+    """Each step of `chain` in order on the one session. A failure shows the
+    end of the Airflow task logs and of the container's log."""
     s, url = ai_ready
     try:
-        first_session(s, url)
-        restart(s, url)
-        server_shutdown(s, url)
-        kill(s, url)
-        service_dies(s)
+        for step in chain:
+            step(s, url)
     except (AssertionError, subprocess.TimeoutExpired) as failure:
         tasks = s.sh(TASK_LOGS, user=None, login=False).stdout.splitlines()[-60:]
         container = subprocess.run(["docker", "logs", "--tail", "40", s.name], stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True).stdout.splitlines()
         raise AssertionError("\n".join([str(failure), "Airflow task logs:", *tasks,
                                          f"Container log ({s.name}):", *container])) from None
+
+
+def test_ai_ready_restart(ai_ready):
+    """The first session, then a restart on the same home."""
+    steps(ai_ready, first_session, restart)
+
+
+def test_ai_ready_stops(ai_ready):
+    """The first session, then the notebook server's own shutdown, a kill,
+    and a service that dies."""
+    steps(ai_ready, first_session, server_shutdown, kill, service_dies)

@@ -954,9 +954,11 @@ jobs:
           fi
 
   # One runner per image and architecture. Each pulls its image from the
-  # registry the build job uploaded, so nothing is rebuilt.
+  # registry the build job uploaded, so nothing is rebuilt. datadesktop's
+  # checks take two runners per architecture: the ai-ready tests on one
+  # (SMOKE_PART in test/image-smoke.sh) and every other check on the other.
   smoke:
-    name: Smoke ${{ matrix.image }} (${{ matrix.arch }})
+    name: Smoke ${{ matrix.image }}${{ matrix.part != 'all' && format(' {0}', matrix.part) || '' }} (${{ matrix.arch }})
     needs: build
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -966,13 +968,23 @@ jobs:
         # test/contract.py (S6) keeps this list equal to the folders in images/.
         image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, neurodesktop, mrseqdesktop]
         arch: [amd64, arm64]
+        part: [all]
+        exclude:
+          - image: datadesktop
         include:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
+          # test/contract.py (S6) checks each image and architecture here has
+          # both parts.
+          - {image: datadesktop, arch: amd64, part: common, runner: ubuntu-24.04}
+          - {image: datadesktop, arch: amd64, part: ai-ready, runner: ubuntu-24.04}
+          - {image: datadesktop, arch: arm64, part: common, runner: ubuntu-24.04-arm}
+          - {image: datadesktop, arch: arm64, part: ai-ready, runner: ubuntu-24.04-arm}
     env:
       IMAGE: ${{ matrix.image }}
+      SMOKE_PART: ${{ matrix.part }}
 
     steps:
       - name: Checkout
@@ -1038,5 +1050,5 @@ jobs:
       # FreeBrowse, RISE slides, Jupyter AI Chat personas, T3 Code, VS Code,
       # and (on neurodesktop) ipyniivue widgets.
       - name: Browser & WebGL2 smoke
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && matrix.part != 'ai-ready'
         run: ./test/browser-smoke.sh "${IMAGE}:ci"
