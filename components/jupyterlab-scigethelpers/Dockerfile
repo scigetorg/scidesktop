@@ -15,11 +15,13 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY labextension /src/labextension
 COPY jupyterlab_scigethelpers /src/jupyterlab_scigethelpers
 COPY rootfs /src/rootfs
-RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
-    --mount=type=cache,target=/root/.npm \
+# npm installs exactly the lock and runs no install script; the build has no network.
+RUN --mount=type=cache,target=/root/.npm \
+    cd /src/labextension \
+    && npm ci --ignore-scripts --no-audit --no-fund
+RUN --network=none --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     export PATH="${PATH}:/opt/conda/bin" \
     && cd /src/labextension \
-    && npm ci --no-audit --no-fund \
     && jupyter-builder build --core-package-file=/opt/conda/share/jupyter/lab/static/package.json . \
     && labextension=/out/opt/jupyterlab-scigethelpers/lib/share/jupyter/labextensions/jupyterlab-scigethelpers \
     && install -d -m 0755 /out/opt/jupyterlab-scigethelpers/lib "$(dirname "${labextension}")" \
