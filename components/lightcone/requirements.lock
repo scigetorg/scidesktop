@@ -7,19 +7,16 @@ anyio==4.16.0 \
     --hash=sha256:59bb03251907983d1603d27c3087ddb1e93299ea2163adcdba37899a4fb12ffb \
     --hash=sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026
     # via httpx
-arcp==0.2.1 \
-    --hash=sha256:4e09b2d8a9fc3fda7ec112b553498ff032ea7de354e27dbeb1acc53667122444 \
-    --hash=sha256:5c17ac7972c9ef82979cc2caf2b3a87c1aefd3fefe9adb8a5dd728ada57715dd
-    # via rocrate
-astra-spec==0.0.14 \
-    --hash=sha256:0a6aa99d460ec0ad782f835f4bba3a4913babde05cdc2713979f93499af3c1d7 \
-    --hash=sha256:c7f8e1c224a4ccd6ba8c2fd054821b61e08d5097f29fd5d6bd89a59712053d41
+astra-spec==0.1.0 \
+    --hash=sha256:42937c27ee84ec81011c1a0d0685e3be158d47e8d7c923351ca6330ad5350514 \
+    --hash=sha256:47ca2b9f3821c1c05c794bff2b0183283dc28f379dc29fbe5c954082dbde1067
     # via
     #   -r requirements.in
     #   astra-tools
-astra-tools==0.2.18 \
-    --hash=sha256:59f2dbf2d20b24769eb45be7e9122de5d50ae9509b27c4847b3ddc0e3d46d5ab \
-    --hash=sha256:7b37a526fbed309ce1c3370c4f5a88c7f648386a988b5e0f4d72e50b41ce5e19
+    #   lightcone-cli
+astra-tools==0.3.0 \
+    --hash=sha256:1efc342b5932b820d2c3d506fd7857320fa9587f8ae530578047398037e0ef87 \
+    --hash=sha256:24ddb683b124f28dc5584df7786bd58771a208893f4a842c05c9462910e0c702
     # via
     #   -r requirements.in
     #   lightcone-cli
@@ -323,7 +320,6 @@ click==8.5.1 \
     #   lightcone-cli
     #   linkml-runtime
     #   prefixcommons
-    #   rocrate
 cloudpickle==3.1.3 \
     --hash=sha256:1654f4f18e416447210a63c5c25a135d65a292156aa5fa519dfa4baf7726dddb \
     --hash=sha256:cbe9fde14429a5db009ea05ce94e5182cf998c97b96918d50c10f73f9c2f4f33
@@ -456,9 +452,7 @@ iniconfig==2.3.1 \
 jinja2==3.1.6 \
     --hash=sha256:0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d \
     --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
-    # via
-    #   distributed
-    #   rocrate
+    # via distributed
 json-flattener==0.1.9 \
     --hash=sha256:6b027746f08bf37a75270f30c6690c7149d5f704d8af1740c346a3a1236bc941 \
     --hash=sha256:84cf8523045ffb124301a602602201665fcb003a171ece87e6f46ed02f7f0c15
@@ -470,14 +464,16 @@ jsonasobj2==1.0.4 \
 jsonschema==4.26.0 \
     --hash=sha256:0c26707e2efad8aa1bfc5b7ce170f3fccc2e4918ff85989ba9ffa9facb2be326 \
     --hash=sha256:d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce
-    # via linkml-runtime
+    # via
+    #   astra-tools
+    #   linkml-runtime
 jsonschema-specifications==2025.9.1 \
     --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe \
     --hash=sha256:b540987f239e745613c7a9176f3edb72b832a4ac465cf02712288397832b5e8d
     # via jsonschema
-lightcone-cli==0.5.0 \
-    --hash=sha256:beeddf055e67b6c66753b03c28595e6e8bdced7511b97a8293c7e2773040da1a \
-    --hash=sha256:ebac3ebd1cf5e5466c38af54286590fedbe5c6ba3dede3bd204e53bb7d6c3bfd
+lightcone-cli==0.6.0 \
+    --hash=sha256:52e70c3e16c7e7cc9602e05ca185b11bbd9afd699bc058c55a538636f26dbad7 \
+    --hash=sha256:ecbd8c3f6ab0d743b8e2f8ad319082859194034bc80f1a89bc9128bbbcf81954
     # via -r requirements.in
 linkml-runtime==1.12.1 \
     --hash=sha256:6d3af40d94a795cc1026d7710880a3bac09b108e8f04da2b31c949b40f472e37 \
@@ -801,7 +797,6 @@ pydantic==2.14.4 \
     --hash=sha256:653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc \
     --hash=sha256:7c19f1d46f8accf55a4617a6116e1ade64840870f397b846a2c53fb9019414ba
     # via
-    #   astra-tools
     #   curies
     #   lightcone-cli
     #   linkml-runtime
@@ -1003,10 +998,6 @@ pytest==9.2.0 \
 pytest-logging==2015.11.4 \
     --hash=sha256:cec5c85ecf18aab7b2ead5498a31b9f758680ef5a902b9054ab3f2bdbb77c896
     # via prefixcommons
-python-dateutil==4.0.0 \
-    --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c \
-    --hash=sha256:d7295ff14fdc0f92f662100bfb6c551d160ca090f2939f1ec5b9794265c03f06
-    # via rocrate
 pyyaml==6.0.4 \
     --hash=sha256:070c22b6f490d6cc30912be9fb9ab1af9c752769b39b53616f6510c3f038ee6a \
     --hash=sha256:0a3a351f04dc124f9357512bdb80ac37cd1750cf1371da33e7cbb96d80ac865f \
@@ -1084,7 +1075,6 @@ pyyaml==6.0.4 \
     --hash=sha256:f5c410f9e2ffc9286279a46f2e8c107edaf3b1123510af59c828a9c15b23c9db \
     --hash=sha256:f617e4e5c619fef5284335b24e3af3a77ce08dc5c389ff4b25033bb2749032b7
     # via
-    #   astra-tools
     #   dask
     #   distributed
     #   json-flattener
@@ -1213,17 +1203,12 @@ requests==2.34.2 \
     # via
     #   linkml-runtime
     #   prefixcommons
-    #   rocrate
 rich==15.0.0 \
     --hash=sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb \
     --hash=sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36
     # via
     #   astra-tools
     #   lightcone-cli
-rocrate==0.16.0 \
-    --hash=sha256:1f5b4563833a166640f9e09596f8f88c9a5d8ea733bc96345e73466beae85eea \
-    --hash=sha256:eafd31adf0f6c0603eb68ff6e0f1f9f82028f7ffd345a7fe485eecee8240d485
-    # via lightcone-cli
 rpds-py==2026.9.1 \
     --hash=sha256:00ba2d8c7dd4ee537978ddf4b3fbd712bef2d8751603f7f3146b3f4287768e25 \
     --hash=sha256:01445c8d194aa032a08e944f16567672da1c62dbdbefd8b6d0693032e290cf68 \
@@ -1356,6 +1341,10 @@ rpds-py==2026.9.1 \
     # via
     #   jsonschema
     #   referencing
+ruamel-yaml==0.19.1 \
+    --hash=sha256:27592957fedf6e0b62f281e96effd28043345e0e66001f97683aa9a40c667c93 \
+    --hash=sha256:53eb66cd27849eff968ebf8f0bf61f46cdac2da1d1f3576dd4ccee9b25c31993
+    # via astra-tools
 sortedcontainers==2.4.0 \
     --hash=sha256:25caa5a06cc30b6b83d11423433f65d1f9d76c4c6a0c90e3379eaa43b9bfdb88 \
     --hash=sha256:a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0
@@ -1429,10 +1418,6 @@ typing-inspection==0.4.5 \
     --hash=sha256:7f16c411e7930dc79596d42ab44672a3fe5f60eb34b781a1647e7872363120c7 \
     --hash=sha256:bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39
     # via pydantic
-tzdata==2026.6 \
-    --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec \
-    --hash=sha256:85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d
-    # via python-dateutil
 urllib3==2.8.0 \
     --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 \
     --hash=sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63

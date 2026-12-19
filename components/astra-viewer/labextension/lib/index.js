@@ -126,10 +126,10 @@ function loadViewerModule(settings) {
   return viewerModulePromise;
 }
 
-async function fetchGraph(settings, spec, universe, run) {
+async function fetchGraph(settings, spec, universeId, run) {
   const query = { spec };
-  if (universe) {
-    query.universe = universe;
+  if (universeId !== null) {
+    query.universe_id = universeId;
   }
   if (run) {
     query.run = run;
@@ -158,6 +158,7 @@ class AstraDocumentContent extends Widget {
     this._model = null;
     this._cleanup = null;
     this._reloadSequence = 0;
+    this._selectedUniverse = null;
     this.addClass("nd-astra-document");
 
     const bar = document.createElement("div");
@@ -166,6 +167,7 @@ class AstraDocumentContent extends Widget {
     label.textContent = "Universe";
     this._universeSelect = document.createElement("select");
     this._universeSelect.addEventListener("change", () => {
+      this._selectedUniverse = this._universeSelect.value;
       void this._reload();
     });
     label.appendChild(this._universeSelect);
@@ -194,7 +196,6 @@ class AstraDocumentContent extends Widget {
         if (this.isDisposed) {
           return;
         }
-        await this._populateUniverses();
         await this._reload();
         if (!this.isDisposed) {
           context.fileChanged.connect(this._onFileChanged, this);
@@ -223,7 +224,6 @@ class AstraDocumentContent extends Widget {
   }
 
   async _refresh() {
-    await this._populateUniverses();
     await this._reload();
   }
 
@@ -251,52 +251,58 @@ class AstraDocumentContent extends Widget {
     return PathExt.join(directory, present[0]);
   }
 
-  async _populateUniverses() {
-    const previous =
-      this._universeSelect.options.length > 0
-        ? this._universeSelect.value
-        : null;
-    const directory = PathExt.join(
-      PathExt.dirname(this._context.path),
-      "universes"
-    );
-    let names = [];
-    try {
-      const listing = await this._contents.get(directory, { content: true });
-      names = (listing.content || [])
-        .filter(
-          (entry) =>
-            entry.type === "file" &&
-            (entry.name.endsWith(".yaml") || entry.name.endsWith(".yml"))
-        )
-        .map((entry) => entry.name)
-        .sort();
-    } catch {
-      // No universes directory; the spec renders on its own.
-    }
-    if (this.isDisposed) {
+  /**
+   * Populate the universe picker from `graph.meta.universes` (in-file ASTRA 0.1
+   * universes returned by the server on the first request, avoiding a second
+   * round trip). Preserves the user's selection across refreshes and invalid saves.
+   */
+  _syncUniverses(graph) {
+    const meta =
+      graph.meta && typeof graph.meta === "object" ? graph.meta : {};
+    if (meta.valid === false || !Array.isArray(meta.universes)) {
       return;
     }
+    const universes = [];
+    for (const entry of meta.universes) {
+      if (entry && typeof entry === "object" && typeof entry.id === "string" && entry.id) {
+        universes.push({
+          id: entry.id,
+          label:
+            typeof entry.label === "string" && entry.label
+              ? entry.label
+              : entry.id,
+        });
+      }
+    }
+    const previous = this._selectedUniverse;
     this._universeSelect.replaceChildren();
     const specOnly = document.createElement("option");
     specOnly.value = "";
     specOnly.textContent = "(spec only)";
     this._universeSelect.appendChild(specOnly);
-    for (const name of names) {
+    for (const item of universes) {
       const option = document.createElement("option");
-      option.value = PathExt.join(directory, name);
-      option.textContent = name;
+      option.value = item.id;
+      option.textContent = item.label;
       this._universeSelect.appendChild(option);
     }
-    const restored =
-      previous !== null &&
+    const hasOption = (value) =>
       Array.from(this._universeSelect.options).some(
-        (option) => option.value === previous
+        (option) => option.value === value
       );
-    if (restored) {
+    if (previous !== null && hasOption(previous)) {
       this._universeSelect.value = previous;
-    } else if (names.length > 0) {
-      this._universeSelect.selectedIndex = 1;
+    } else if (
+      typeof meta.universe_id === "string" &&
+      hasOption(meta.universe_id)
+    ) {
+      this._universeSelect.value = meta.universe_id;
+      this._selectedUniverse = meta.universe_id;
+    } else {
+      this._universeSelect.value = "";
+      if (previous !== null) {
+        this._selectedUniverse = "";
+      }
     }
   }
 
@@ -315,13 +321,14 @@ class AstraDocumentContent extends Widget {
         fetchGraph(
           settings,
           this._context.path,
-          this._universeSelect.value || null,
+          this._selectedUniverse,
           run
         ),
       ]);
       if (this.isDisposed || sequence !== this._reloadSequence) {
         return;
       }
+      this._syncUniverses(graph);
       this._disposeRender();
       this._host.replaceChildren();
       this._model = new RenderModel({

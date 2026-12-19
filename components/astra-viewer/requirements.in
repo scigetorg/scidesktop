@@ -2,5 +2,5 @@
 # Packages already provided by jupyter-env (anywidget, PyYAML, jupyter-server,
 # etc.) are excluded by ./lock so this component only ships the delta.
 # Run ./lock after changing a pin.
-astra-spec==0.0.14
-astra-tools==0.2.18
+astra-spec==0.1.0
+astra-tools==0.3.0
