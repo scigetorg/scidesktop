@@ -49,7 +49,7 @@ if [ -z "${xauth_bin}" ] || [ ! -x "${xauth_bin}" ]; then
 fi
 
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/runtime-$(id -u)}"
-mkdir -m 0700 -p "${XDG_RUNTIME_DIR}"
+(umask 077 && mkdir -p "${XDG_RUNTIME_DIR}")
 if [ -L "${XDG_RUNTIME_DIR}" ] || [ ! -d "${XDG_RUNTIME_DIR}" ] \
     || [ "$(stat -c %u "${XDG_RUNTIME_DIR}")" != "$(id -u)" ] \
     || [ ! -O "${XDG_RUNTIME_DIR}" ] || ! chmod 700 "${XDG_RUNTIME_DIR}"; then
