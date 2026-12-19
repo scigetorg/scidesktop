@@ -11,6 +11,7 @@ CHECK_SCRIPT = textwrap.dedent("""\
     import importlib.util
     import json
     import re
+    import subprocess
     import sys
     from pathlib import Path
     from urllib.error import HTTPError
@@ -27,27 +28,25 @@ CHECK_SCRIPT = textwrap.dedent("""\
     base, token = sys.argv[1:3]
     home = Path.home()
     demo = home / "astra-smoke-demo"
-    (demo / "universes").mkdir(parents=True, exist_ok=True)
+    demo.mkdir(parents=True, exist_ok=True)
     (demo / "input.txt").write_text("hello\\n", encoding="utf-8")
     (demo / "astra.yaml").write_text(
-        'version: "0.0.14"\\n'
-        'name: "scidesktop-astra-smoke"\\n'
+        'spec_version: "0.1.0"\\n'
+        'label: "scidesktop-astra-smoke"\\n'
         'description: "Smoke test ASTRA spec"\\n'
         'inputs:\\n'
-        '  - id: raw_data\\n'
+        '  raw_data:\\n'
         '    label: "Raw input"\\n'
-        '    type: data\\n'
-        '    source: input.txt\\n'
+        '    path: input.txt\\n'
         'decisions:\\n'
         '  threshold:\\n'
         '    label: "Threshold choice"\\n'
         '    rationale: "Controls output summary."\\n'
-        '    default: low\\n'
         '    options:\\n'
         '      low:\\n'
         '        label: "Low"\\n'
         'outputs:\\n'
-        '  - id: summary\\n'
+        '  summary:\\n'
         '    label: "Summary"\\n'
         '    type: data\\n'
         '    format: txt\\n'
@@ -55,13 +54,19 @@ CHECK_SCRIPT = textwrap.dedent("""\
         '    decisions: [threshold]\\n'
         '    recipe:\\n'
         '      command: "echo ok > {output}"\\n'
-        '      resources: {cpus: 1, memory: "1Gi"}\\n',
+        '      resources: {cpus: 1, memory: "1Gi"}\\n'
+        'universes:\\n'
+        '  low:\\n'
+        '    label: "Low threshold universe"\\n'
+        '    decisions:\\n'
+        '      threshold: low\\n',
         encoding="utf-8",
     )
-    (demo / "universes" / "low.yaml").write_text(
-        'id: low\\ndescription: "Low threshold universe."\\ndecisions:\\n  threshold: low\\n',
-        encoding="utf-8",
-    )
+    subprocess.run(["git", "init", "-q"], cwd=demo, check=True)
+    subprocess.run(["git", "config", "user.name", "scidesktop test"], cwd=demo, check=True)
+    subprocess.run(["git", "config", "user.email", "test@scidesktop.invalid"], cwd=demo, check=True)
+    subprocess.run(["git", "add", "astra.yaml", "input.txt"], cwd=demo, check=True)
+    subprocess.run(["git", "commit", "-qm", "init"], cwd=demo, check=True)
     (demo / "results").mkdir(parents=True, exist_ok=True)
     (demo / "results" / "summary.txt").write_text("ok\\n", encoding="utf-8")
     (demo / "run-manifest.json").write_text(json.dumps({
@@ -74,9 +79,9 @@ CHECK_SCRIPT = textwrap.dedent("""\
         }],
     }), encoding="utf-8")
 
-    widget = AstraView(demo / "astra.yaml", universe=demo / "universes" / "low.yaml")
+    widget = AstraView(demo / "astra.yaml", universe="low")
     assert widget.graph["errors"] == [], widget.graph["errors"]
-    assert build_graph(demo / "astra.yaml", demo / "universes" / "low.yaml")["trust"]["level"] == "spec-only"
+    assert build_graph(demo / "astra.yaml", "low")["trust"]["level"] == "spec-only"
 
     class NoRedirect(HTTPRedirectHandler):
         def redirect_request(self, *_):
@@ -119,7 +124,7 @@ CHECK_SCRIPT = textwrap.dedent("""\
 
     st, _, raw = fetch(
         "neurodesk-astra-view/graph?spec=astra-smoke-demo/astra.yaml"
-        "&universe=astra-smoke-demo/universes/low.yaml"
+        "&universe_id=low"
         "&run=astra-smoke-demo/run-manifest.json"
     )
     assert st == 200, st

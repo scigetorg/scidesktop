@@ -65,7 +65,7 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
         /out/usr/local/share/jupyter/labextensions/scidesktop-astra-viewer \
     && chmod -R a+rX,go-w /out/opt/astra-viewer /out/opt/scidesktop /out/usr \
     # Make `from neurodesk_astra_view import AstraView` importable from the base
-    # /opt/conda Python kernel while keeping the 17 delta deps off global sys.path
+    # /opt/conda Python kernel while keeping the delta deps off global sys.path
     # until `neurodesk_astra_view` is actually imported, and match jupyter-env's
     # exact directory metadata.
     && site="$(/opt/conda/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \

@@ -34,9 +34,13 @@ component installs outside it:
 Kernels and terminals do not get that import path. Nothing listens on a
 port: the server extensions are handlers of the notebook server.
 
-- **ASTRA Viewer** (`astra-viewer`) serves `/neurodesk-astra-view/graph` and
+- **ASTRA Viewer** (`astra-viewer`) validates ASTRA 0.1.0 (`spec_version: "0.1.0"`)
+  projects in git repositories with in-file `universes:` and reads native
+  `.astra/records/` execution evidence (falling back to legacy run manifests
+  when supplied). It serves `/neurodesk-astra-view/graph` and
   `/neurodesk-astra-view/asset/(esm|css)` behind the notebook server's login,
-  confining all `spec`, `universe`, and `run` paths to the Jupyter server root.
+  confining all `spec`, `universe`, and `run` paths to the Jupyter server root
+  and validating `universe_id` parameters.
   Its `.pth` file also exposes `neurodesk_astra_view` to the base `/opt/conda`
   Python kernel so `from neurodesk_astra_view import AstraView` works in notebooks.
 - **NiiVue** serves its own JavaScript at

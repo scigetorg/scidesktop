@@ -123,7 +123,7 @@ module adapter and `neurodesk-lc-materialize` are not ported.
 ```sh
 lc compute resources                   # the shapes lc can ask the queue for
 lc compute launch --cpus 1+ --memory 1+  # the standard allocation; prints its ID
-lc materialize <id> baseline/answer    # builds an output on it
+lc materialize <id> answer             # builds an output on it
 lc compute down <id>
 ```
 

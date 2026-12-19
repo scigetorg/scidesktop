@@ -26,29 +26,27 @@ cfg="$("${python}" -m jupyter server --show-config 2>/dev/null)"
 grep -q "'neurodesk_astra_view.serverext': True" <<<"${cfg}" \
     || { echo "neurodesk_astra_view.serverext not enabled in jupyter server config" >&2; printf '%s\n' "${cfg}" >&2; exit 1; }
 
-# 2. Seed a valid ASTRA 0.0.14 spec + universe + sibling outside escape symlink.
-mkdir -p "${HOME}/demo/universes" "${work}/outside"
+# 2. Seed a valid ASTRA 0.1.0 git repo + in-file universe + sibling outside escape symlink.
+mkdir -p "${HOME}/demo" "${work}/outside"
 cat > "${HOME}/demo/astra.yaml" <<'YAML'
-version: "0.0.14"
-name: "scidesktop-astra-test"
+spec_version: "0.1.0"
+label: "scidesktop-astra-test"
 description: "Synthetic ASTRA analysis for component verification."
 inputs:
-  - id: raw_data
+  raw_data:
     label: "Raw input"
-    type: data
-    source: input.txt
+    path: input.txt
 decisions:
   threshold:
     label: "Threshold choice"
     rationale: "Controls output summary."
-    default: low
     options:
       low:
         label: "Low threshold"
       high:
         label: "High threshold"
 outputs:
-  - id: summary
+  summary:
     label: "Summary output"
     type: data
     format: txt
@@ -57,7 +55,7 @@ outputs:
     recipe:
       command: "echo ok > {output}"
       resources: {cpus: 1, memory: "1Gi"}
-  - id: score
+  score:
     label: "Metric score"
     type: metric
     format: json
@@ -66,14 +64,18 @@ outputs:
     recipe:
       command: "echo NaN > {output}"
       resources: {cpus: 1, memory: "1Gi"}
+universes:
+  low:
+    label: "Low threshold universe"
+    decisions:
+      threshold: low
 YAML
 printf 'hello\n' > "${HOME}/demo/input.txt"
-cat > "${HOME}/demo/universes/low.yaml" <<'YAML'
-id: low
-description: "Low threshold universe."
-decisions:
-  threshold: low
-YAML
+git -C "${HOME}/demo" init -q
+git -C "${HOME}/demo" config user.name "scidesktop test"
+git -C "${HOME}/demo" config user.email "test@scidesktop.invalid"
+git -C "${HOME}/demo" add astra.yaml input.txt
+git -C "${HOME}/demo" commit -qm "Initial ASTRA 0.1.0 spec"
 cp -r "${HOME}/demo/." "${work}/outside/"
 ln -s "${work}/outside" "${HOME}/escape"
 # Confined run directory holding a symlink to an outside manifest (must be rejected).
@@ -124,18 +126,78 @@ except manifest.RunManifestError as err:
 else:
     raise AssertionError("load_run accepted escaping run-manifest.json symlink")
 
-# Spec-only build_graph and AstraView modes.
+# Spec-only build_graph and AstraView modes (in-file universe id).
 spec = demo / "astra.yaml"
-universe = demo / "universes" / "low.yaml"
+universe = "low"
 graph = build_graph(spec, universe)
 assert graph["errors"] == [], graph["errors"]
 assert graph["trust"]["level"] == "spec-only", graph["trust"]
+assert [u["id"] for u in graph["meta"]["universes"]] == ["low"], graph["meta"]
 for mode in ("flow", "decisions", "evidence"):
     w = AstraView(spec, universe=universe, mode=mode)
     assert w.mode == mode
     assert w.graph["errors"] == []
 
-# Adding run evidence (including a non-finite NaN metric) upgrades trust and stays strict JSON.
+# Native ASTRA 0.1.0 provenance records (`.astra/records/`) load automatically,
+# locally edited bytes surface as stale without failing the graph, and saved
+# `lc status --json` snapshots are rejected as standalone run evidence.
+import hashlib
+from astra import api as astra_api
+
+native_dir = demo.parent / "native-demo"
+native_dir.mkdir(parents=True, exist_ok=True)
+(native_dir / "input.txt").write_text("hello\n", encoding="utf-8")
+(native_dir / "astra.yaml").write_text((demo / "astra.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+import subprocess
+subprocess.run(["git", "init", "-q"], cwd=native_dir, check=True)
+subprocess.run(["git", "config", "user.name", "scidesktop test"], cwd=native_dir, check=True)
+subprocess.run(["git", "config", "user.email", "test@scidesktop.invalid"], cwd=native_dir, check=True)
+subprocess.run(["git", "add", "astra.yaml", "input.txt"], cwd=native_dir, check=True)
+subprocess.run(["git", "commit", "-qm", "init"], cwd=native_dir, check=True)
+resolved = astra_api.resolve(native_dir, offline=True)
+res = next(r for r in resolved.results if r.id == "summary#low")
+out_file = native_dir / res.places[0].file_path
+out_file.parent.mkdir(parents=True, exist_ok=True)
+payload = b"ok\n"
+out_file.write_bytes(payload)
+in_bytes = (native_dir / "input.txt").read_bytes()
+astra_api.write_records(
+    native_dir,
+    res,
+    "sha256:" + hashlib.sha256(payload).hexdigest(),
+    len(payload),
+    astra_api.Generation(
+        commit=resolved.head,
+        environment=astra_api.Environment(iri="urn:test:env"),
+        runner=astra_api.Runner(id="lightcone-cli", version="0.6.0"),
+        inputs=(astra_api.RecordedInput("raw_data", "sha256:" + hashlib.sha256(in_bytes).hexdigest(), len(in_bytes)),),
+        started="2026-12-19T00:00:00.000Z",
+        finished="2026-12-19T00:00:01.000Z",
+    ),
+)
+native_graph = build_graph(native_dir / "astra.yaml", "low")
+assert native_graph["errors"] == [], native_graph["errors"]
+assert native_graph["meta"]["run_source"] == "astra-0.1", native_graph["meta"]
+assert native_graph["trust"]["level"] == "executed-unverified", native_graph["trust"]
+assert any(n["id"] == "output:root/summary" and n["status"] == "ok" for n in native_graph["nodes"])
+
+# Editing recorded bytes marks the node stale without crashing the graph.
+out_file.write_bytes(b"modified\n")
+edited_graph = build_graph(native_dir / "astra.yaml", "low")
+assert edited_graph["errors"] == [], edited_graph["errors"]
+assert any(n["id"] == "output:root/summary" and n["status"] == "stale" for n in edited_graph["nodes"])
+
+# Saved lc 0.6 status snapshots are refused as standalone evidence.
+lc_status = native_dir / "status.json"
+lc_status.write_text(json.dumps({"environment": "e", "results": [{"id": "summary#low", "state": "ok", "astra": {}}]}), encoding="utf-8")
+try:
+    manifest.load_run(lc_status, project_root=native_dir, universe_id="low")
+except manifest.RunManifestError as err:
+    assert "not standalone execution evidence" in str(err), err
+else:
+    raise AssertionError("load_run accepted raw lc status --json snapshot")
+
+# Adding legacy run evidence (including a non-finite NaN metric) upgrades trust and stays strict JSON.
 artifact = demo / "results" / "summary.txt"
 artifact.parent.mkdir(parents=True, exist_ok=True)
 artifact.write_text("ok\n", encoding="utf-8")
@@ -287,24 +349,26 @@ assert css.decode("utf-8") == widget_module.AstraView._css
 def reject_nonfinite(token_str):
     raise ValueError(f"nonstandard JSON constant: {token_str}")
 
-st, _, raw = fetch("neurodesk-astra-view/graph?spec=demo/astra.yaml&universe=demo/universes/low.yaml&run=demo/run-manifest.json")
+st, _, raw = fetch("neurodesk-astra-view/graph?spec=demo/astra.yaml&universe_id=low&run=demo/run-manifest.json")
 assert st == 200, st
 graph = json.loads(raw, parse_constant=reject_nonfinite)
 assert graph["errors"] == [], graph["errors"]
 assert graph["trust"]["level"] == "executed-unverified", graph["trust"]
+assert [u["id"] for u in graph["meta"]["universes"]] == ["low"], graph["meta"]
 score_nodes = [
     n for n in graph["nodes"]
     if n.get("kind") == "artifact" and ((n.get("artifact") or {}).get("preview") or {}).get("kind") == "metric"
 ]
 assert score_nodes and score_nodes[0]["artifact"]["preview"]["value"] == "NaN", graph["nodes"]
 
-# Confinement: traversal, absolute paths, symlink escapes, and confined run
-# directories containing out-of-root evidence symlinks all return 404.
+# Confinement: traversal, absolute paths, symlink escapes, invalid universe_id,
+# and confined run directories containing out-of-root evidence symlinks all return 404.
 for bad in (
     "neurodesk-astra-view/graph?spec=../outside/astra.yaml",
     "neurodesk-astra-view/graph?spec=/etc/passwd",
     "neurodesk-astra-view/graph?spec=escape/astra.yaml",
     "neurodesk-astra-view/graph?spec=demo/astra.yaml&universe=escape/universes/low.yaml",
+    "neurodesk-astra-view/graph?spec=demo/astra.yaml&universe_id=../outside",
     "neurodesk-astra-view/graph?spec=demo/astra.yaml&run=../outside/run-manifest.json",
     "neurodesk-astra-view/graph?spec=demo/astra.yaml&run=escaped-run",
 ):

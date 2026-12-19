@@ -23,13 +23,13 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # The manifest names the versions that answer.
 manifest=/opt/scidesktop/manifest.d/lightcone.json
 version() { sed -n "s/.*\"$1\": \"\([^\"]*\)\".*/\1/p" "${manifest}"; }
-[ "$(version lightcone-cli)" = 0.5.0 ] && [ "$(version astra-tools)" = 0.2.18 ] \
-    && [ "$(version astra-spec)" = 0.0.14 ] || fail "manifest: $(cat "${manifest}")"
+[ "$(version lightcone-cli)" = 0.6.0 ] && [ "$(version astra-tools)" = 0.3.0 ] \
+    && [ "$(version astra-spec)" = 0.1.0 ] || fail "manifest: $(cat "${manifest}")"
 [ "$(command -v lc)" = /usr/local/bin/lc ] || fail "lc is $(command -v lc)"
-[ "$(lc --version)" = "lc, version 0.5.0" ] || fail "lc --version: $(lc --version)"
+[ "$(lc --version)" = "lc, version 0.6.0" ] || fail "lc --version: $(lc --version)"
 /opt/lightcone/bin/python -c '
 import importlib.metadata as m
-assert m.version("astra-tools") == "0.2.18" and m.version("astra-spec") == "0.0.14"
+assert m.version("astra-tools") == "0.3.0" and m.version("astra-spec") == "0.1.0"
 import dask, distributed, lightcone'
 
 # queue <partition> <cpus> <MB>: the session's queue as sinfo reports it,
@@ -131,7 +131,7 @@ session_conf
 # A home this user cannot enter still runs lc.
 locked="$(mktemp -d)"
 chmod 0 "${locked}"
-[ "$(HOME="${locked}" lc --version 2>/dev/null)" = "lc, version 0.5.0" ] || fail "unenterable home stopped lc"
+[ "$(HOME="${locked}" lc --version 2>/dev/null)" = "lc, version 0.6.0" ] || fail "unenterable home stopped lc"
 chmod 0700 "${locked}"
 rmdir "${locked}"
 rm -rf "${catalog}"
@@ -156,11 +156,11 @@ rm -rf "${shared}" "${tmp_catalog}"
 # A catalog lc cannot write, or sinfo output that is not UTF-8, still runs lc.
 mkdir -p "${catalog}/compute.yaml"
 chmod 0700 "${catalog}"
-[ "$(lc --version 2>/dev/null)" = "lc, version 0.5.0" ] || fail "unwritable catalog stopped lc"
+[ "$(lc --version 2>/dev/null)" = "lc, version 0.6.0" ] || fail "unwritable catalog stopped lc"
 [ -z "$(find "${catalog}" -name '.compute-*')" ] || fail "temporary catalog left behind"
 rm -rf "${catalog}"
 printf '#!/bin/sh\nprintf "scidesktop* 2 \\377\\n"\n' > "${stubs}/sinfo"
-[ "$(lc --version 2>/dev/null)" = "lc, version 0.5.0" ] || fail "non-UTF-8 sinfo stopped lc"
+[ "$(lc --version 2>/dev/null)" = "lc, version 0.6.0" ] || fail "non-UTF-8 sinfo stopped lc"
 
 # Nothing root-owned is writable by group or others, and the user can read it all.
 if find /opt/lightcone /usr/local/bin/lc ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then

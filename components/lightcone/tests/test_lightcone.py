@@ -8,11 +8,11 @@ rebuild after a spec change and release the allocation.
 import json
 
 SPEC = """\
-version: "0.0.14"
-name: "scidesktop test"
-inputs: []
+spec_version: "0.1.0"
+label: "scidesktop test"
 outputs:
-  - id: answer
+  answer:
+    label: "Answer"
     type: data
     format: txt
     recipe:
@@ -46,7 +46,6 @@ def test_lc_runs_an_analysis_on_the_session_queue(session):
         cd {root}
         git init -q && git config user.name "scidesktop test" && git config user.email test@scidesktop.invalid
         lc init . --json >/dev/null
-        sed -i 's/^\\[project\\]$/[project]\\nlicense = "MIT"/' pyproject.toml
         cat > astra.yaml <<'SPEC'
 {SPEC}SPEC
         git add -A && git commit -qm "Define the answer"
@@ -57,21 +56,21 @@ def test_lc_runs_an_analysis_on_the_session_queue(session):
         session.out(f"cd {root} && lc compute status {cluster} --wait --json")
         assert session.out(f"""cd {root} && lc run {cluster} -- python -c "print('ready')" """) == "ready"
 
-        session.out(f"cd {root} && lc materialize {cluster} baseline/answer")
-        assert session.out(f"cat {root}/results/baseline/answer.txt") == "42"
+        session.out(f"cd {root} && lc materialize {cluster} answer")
+        assert session.out(f"cat {root}/results/answer.txt") == "42"
 
         # An unchanged output is not rebuilt.
-        manifest = f"{root}/results/baseline/.answer.manifest.json"
-        before = session.out(f"sha256sum {manifest}")
-        session.out(f"cd {root} && lc materialize {cluster} baseline/answer")
-        assert session.out(f"sha256sum {manifest}") == before
-        session.out(f"cd {root} && lc materialize --check baseline/answer")
+        record = f"{root}/.astra/records/answer.txt.json"
+        before = session.out(f"sha256sum {record}")
+        session.out(f"cd {root} && lc materialize {cluster} answer")
+        assert session.out(f"sha256sum {record}") == before
+        session.out(f"cd {root} && lc materialize --check answer")
 
         # A spec change makes the output stale, and lc materialize rebuilds it.
         session.out(f"cd {root} && sed -i 's/42/43/' astra.yaml && git commit -qam 'Change the answer'")
-        assert lc_json(session, "status", root)["outputs"][0]["status"] == "stale"
-        session.out(f"cd {root} && lc materialize {cluster} baseline/answer")
-        assert session.out(f"cat {root}/results/baseline/answer.txt") == "43"
+        assert lc_json(session, "status", root)["results"][0]["state"] == "stale"
+        session.out(f"cd {root} && lc materialize {cluster} answer")
+        assert session.out(f"cat {root}/results/answer.txt") == "43"
 
         # The session's queue keeps no accounting, so lc cannot look up an ended
         # allocation by ID (sacct fails); it leaves the list of current ones instead.
