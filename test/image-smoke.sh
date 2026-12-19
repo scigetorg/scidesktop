@@ -52,7 +52,7 @@ case "${part}" in
     all|common|ai-ready) ;;
     *) echo "  FAIL  SMOKE_PART=${part}: expected all, common or ai-ready"; exit 1 ;;
 esac
-# The ai-ready tests run ~6-7 min each, in containers of their own at
+# The two ai-ready tests run in about 6 min, in containers of their own at
 # --cpus=2 --memory=4g, so two workers take four CPUs.
 ai_ready=(python3 -m pytest "${here}/../components" --ref "${ref}" --component ai-ready -n 2 --dist load)
 

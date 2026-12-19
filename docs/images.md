@@ -248,7 +248,7 @@ A component it copies must be copied whole and be a bake context of the image.
 4. `images/<image>/smoke.sh`, when the image has checks of its own.
 
 The pytest tests of steps 2 and 3 run in one `python3 -m pytest`, except
-`components/ai-ready/tests/`: its two tests take about 6 to 7 minutes each,
+`components/ai-ready/tests/`: its two tests take about 6 minutes together,
 so they run in a second `python3 -m pytest` beside the first, one per
 pytest-xdist worker (`SMOKE_PARALLEL_AI_READY=0` runs them in the first).
 `SMOKE_PART=ai-ready` runs only these, and `SMOKE_PART=common` every other

@@ -8,7 +8,7 @@ Each test is a chain of steps, in order, on a container of its own: each
 stop, kill and restart is the state the next step checks. Both chains start
 with the first session, whose experiment and DAG run the later steps check.
 The two tests run in parallel, one per pytest-xdist worker (test/image-smoke.sh
-runs them with -n 2); each takes about 6 to 7 minutes.
+runs them with -n 2); together they take about 6 minutes.
 """
 import socket
 import subprocess
