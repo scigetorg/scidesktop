@@ -1,14 +1,23 @@
-#!/bin/bash
+#!/bin/bash -p
 # Copyright (c) Jupyter Development Team.
 # Distributed under the terms of the Modified BSD License.
 
 set -e
 
-# Preserve the container's runtime PATH for the unprivileged payload, but use a
-# strictly root-owned PATH while running privileged setup as UID 0 so writable
-# user directories (e.g. /opt/conda/bin) can never hijack root commands.
+# Preserve the container's runtime PATH and loader variables for the
+# unprivileged payload, but use a strictly root-owned PATH and scrub dynamic
+# linker overrides while running privileged setup as UID 0 so writable user
+# directories (e.g. /opt/conda/bin) can never hijack root commands.
 _SCIDESKTOP_USER_PATH="${PATH}"
+_SCIDESKTOP_RESTORE_ENV=()
 if [ "$(/usr/bin/id -u)" -eq 0 ]; then
+    for _var in BASH_ENV ENV CDPATH LD_PRELOAD LD_LIBRARY_PATH; do
+        if [ "${!_var+set}" = set ]; then
+            _SCIDESKTOP_RESTORE_ENV+=("${_var}=${!_var}")
+            unset "${_var}"
+        fi
+    done
+    unset _var
     PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     export PATH
 fi
@@ -48,12 +57,24 @@ if [ "$(/usr/bin/id -u)" -ne 0 ] && ! {
 fi
 
 # Backwards compatibility: `start.sh` is executed by default in ENTRYPOINT
-# so it should no longer be specified in CMD
-if [ "${_START_SH_EXECUTED}" = "1" ]; then
-    _log_warn "start.sh is the default ENTRYPOINT, do not include it in CMD"
-    _log_info "Executing the command:" "${cmd[@]}"
-    exec "${cmd[@]}"
+# so it should no longer be specified in CMD. Never bypass privilege dropping
+# when started as UID 0; instead strip a redundant leading start.sh from cmd.
+if [ "$(/usr/bin/id -u)" -ne 0 ]; then
+    if [ "${_START_SH_EXECUTED}" = "1" ]; then
+        _log_warn "start.sh is the default ENTRYPOINT, do not include it in CMD"
+        _log_info "Executing the command:" "${cmd[@]}"
+        exec "${cmd[@]}"
+    else
+        export _START_SH_EXECUTED=1
+    fi
 else
+    while [ "${#cmd[@]}" -gt 0 ] && { [ "${cmd[0]}" = "start.sh" ] || [ "${cmd[0]}" = "/usr/local/bin/start.sh" ]; }; do
+        _log_warn "start.sh is the default ENTRYPOINT, do not include it in CMD"
+        cmd=("${cmd[@]:1}")
+    done
+    if [ "${#cmd[@]}" -eq 0 ]; then
+        cmd=("bash")
+    fi
     export _START_SH_EXECUTED=1
 fi
 
@@ -76,6 +97,39 @@ if [ "$(id -u)" == 0 ]; then
     # - CHOWN_HOME: a boolean ("1" or "yes") to chown the user's home folder
     # - CHOWN_EXTRA: a comma-separated list of paths to chown
     # - CHOWN_HOME_OPTS / CHOWN_EXTRA_OPTS: arguments to the chown commands
+
+    # Validate privileged account configuration before modifying /etc/passwd or ownership.
+    if [[ ! "${NB_USER}" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]]; then
+        _log_fatal "Invalid NB_USER='${NB_USER}'"
+    fi
+    if [[ ! "${NB_UID}" =~ ^[0-9]+$ ]]; then
+        _log_fatal "Invalid NB_UID='${NB_UID}'"
+    fi
+    if [[ ! "${NB_GID}" =~ ^[0-9]+$ ]]; then
+        _log_fatal "Invalid NB_GID='${NB_GID}'"
+    fi
+    if [ -n "${NB_GROUP:-}" ] && [[ ! "${NB_GROUP}" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]]; then
+        _log_fatal "Invalid NB_GROUP='${NB_GROUP}'"
+    fi
+
+    _parse_chown_opts() {
+        local raw="$1"
+        _CHOWN_OPTS=()
+        [ -n "${raw}" ] || return 0
+        local opt
+        read -r -a _CHOWN_OPTS <<<"${raw}"
+        for opt in "${_CHOWN_OPTS[@]}"; do
+            case "${opt}" in
+                --recursive|--no-dereference|--preserve-root|--changes|--silent|--quiet|--verbose)
+                    ;;
+                *)
+                    if [[ ! "${opt}" =~ ^-[RhPvcf]+$ ]]; then
+                        _log_fatal "Unsupported chown option '${opt}' in CHOWN_*_OPTS"
+                    fi
+                    ;;
+            esac
+        done
+    }
 
     # Refit the jovyan user to the desired user (NB_USER)
     if id jovyan &>/dev/null; then
@@ -143,15 +197,19 @@ if [ "$(id -u)" == 0 ]; then
     # Optionally ensure the desired user gets filesystem ownership of its home
     # folder and/or additional folders
     if [[ "${CHOWN_HOME}" == "1" || "${CHOWN_HOME}" == "yes" ]]; then
+        _parse_chown_opts "${CHOWN_HOME_OPTS:-}"
         _log_info "Ensuring /home/${NB_USER} is owned by ${NB_UID}:${NB_GID} ${CHOWN_HOME_OPTS:+(chown options: ${CHOWN_HOME_OPTS})}"
-        # shellcheck disable=SC2086
-        chown ${CHOWN_HOME_OPTS} "${NB_UID}:${NB_GID}" "/home/${NB_USER}"
+        chown "${_CHOWN_OPTS[@]}" "${NB_UID}:${NB_GID}" -- "/home/${NB_USER}"
     fi
     if [ -n "${CHOWN_EXTRA}" ]; then
-        for extra_dir in $(echo "${CHOWN_EXTRA}" | tr ',' ' '); do
+        _parse_chown_opts "${CHOWN_EXTRA_OPTS:-}"
+        IFS=',' read -r -a _chown_extra_dirs <<<"${CHOWN_EXTRA}"
+        for extra_dir in "${_chown_extra_dirs[@]}"; do
+            extra_dir="${extra_dir#"${extra_dir%%[![:space:]]*}"}"
+            extra_dir="${extra_dir%"${extra_dir##*[![:space:]]}"}"
+            [ -n "${extra_dir}" ] || continue
             _log_info "Ensuring ${extra_dir} is owned by ${NB_UID}:${NB_GID} ${CHOWN_EXTRA_OPTS:+(chown options: ${CHOWN_EXTRA_OPTS})}"
-            # shellcheck disable=SC2086
-            chown ${CHOWN_EXTRA_OPTS} "${NB_UID}:${NB_GID}" "${extra_dir}"
+            chown "${_CHOWN_OPTS[@]}" "${NB_UID}:${NB_GID}" -- "${extra_dir}"
         done
     fi
 
@@ -167,7 +225,7 @@ if [ "$(id -u)" == 0 ]; then
 
     _log_info "Running as ${NB_USER}:" "${cmd[@]}"
     if [ "${NB_USER}" = "root" ] && [ "${NB_UID}" = "$(/usr/bin/id -u "${NB_USER}")" ] && [ "${NB_GID}" = "$(/usr/bin/id -g "${NB_USER}")" ]; then
-        HOME="/home/root" PATH="${_SCIDESKTOP_USER_PATH}" exec "${cmd[@]}"
+        exec /usr/bin/env "HOME=/home/root" "PATH=${_SCIDESKTOP_USER_PATH}" "${_SCIDESKTOP_RESTORE_ENV[@]}" "${cmd[@]}"
     else
         # Drop privileges via absolute root-owned setpriv (never resolving via
         # notebook-writable PATH entries like /opt/conda/bin), locking
@@ -187,7 +245,7 @@ if [ "$(id -u)" == 0 ]; then
             _log_warn "Could not clear capability bounding set (missing CAP_SETPCAP); continuing with NoNewPrivs=1"
         fi
         exec /usr/bin/env "HOME=${nb_home}" "USER=${NB_USER}" "LOGNAME=${NB_USER}" \
-            "PATH=${_SCIDESKTOP_USER_PATH}" \
+            "PATH=${_SCIDESKTOP_USER_PATH}" "${_SCIDESKTOP_RESTORE_ENV[@]}" \
             /usr/bin/setpriv "${setpriv_args[@]}" -- "${cmd[@]}"
     fi
 

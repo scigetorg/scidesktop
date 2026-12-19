@@ -110,6 +110,25 @@ def first_session(s, url):
     assert external == "8888", f"only 8888 listens externally (got: {external or 'none'})"
     assert s.sh('[ "$(stat -c %a ~/.ai-ready/credentials.json)" = 600 ]', user=None, login=False).returncode == 0, \
         "generated credentials are not private to the user"
+    assert s.sh('[ "$(stat -c %a ~/.ai-ready)" = 700 ] && [ "$(stat -c %a ~/.ai-ready/pgpass)" = 600 ]',
+                user=None, login=False).returncode == 0, \
+        "AI Ready state directory or pgpass file permissions are too broad"
+    no_pw_in_argv = s.exec(
+        "/opt/conda/bin/python", "-c",
+        r"""
+import glob, json, os
+creds = json.load(open(os.path.expanduser("~/.ai-ready/credentials.json")))
+secret = creds["postgres"].encode()
+for path in glob.glob("/proc/[0-9]*/cmdline"):
+    try:
+        data = open(path, "rb").read()
+    except OSError:
+        continue
+    assert secret not in data, f"PostgreSQL password appeared in {path}"
+""",
+        user=None,
+    )
+    assert no_pw_in_argv.returncode == 0, f"PostgreSQL password leaked in process cmdline: {no_pw_in_argv.stderr}"
 
 
 def restart(s, url):

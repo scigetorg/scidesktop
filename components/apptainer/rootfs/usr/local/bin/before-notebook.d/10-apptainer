@@ -39,7 +39,11 @@ exit ${ok}'
 # Tested as the user who will run containers: root can always map users, so
 # testing as root would answer the wrong question.
 if [ "$(id -u)" -eq 0 ] && [ -n "${NB_USER:-}" ]; then
-    runuser -u "${NB_USER}" -- bash -c "${PROBE}" && userns=yes || userns=no
+    if [ -x /opt/scidesktop/run-as-user ]; then
+        /opt/scidesktop/run-as-user bash -c "${PROBE}" && userns=yes || userns=no
+    else
+        runuser -u "${NB_USER}" -- bash -c "${PROBE}" && userns=yes || userns=no
+    fi
 else
     bash -c "${PROBE}" && userns=yes || userns=no
 fi
@@ -51,13 +55,15 @@ echo "[apptainer] allow setuid = no (user namespaces=${userns})"
 
 rm -f "${STATUS}"
 if [ "${userns}" = no ]; then
+    tmp_status="$(mktemp /tmp/.scidesktop-containers-unavailable.XXXXXX)"
     printf '%s\n' \
         "Containers are unavailable here: this platform blocks unprivileged user" \
         "namespaces, so Apptainer cannot run tools. JupyterLab and the desktop still" \
         "work. Operators: see the scidesktop operator runbook, Platform requirements." \
         "With docker run, add: --cap-drop ALL --security-opt no-new-privileges:true --security-opt seccomp=unconfined --security-opt apparmor=unconfined" \
-        > "${STATUS}"
-    chmod 0644 "${STATUS}"
+        > "${tmp_status}"
+    chmod 0644 "${tmp_status}"
+    mv -f "${tmp_status}" "${STATUS}"
     echo "[apptainer] WARNING: user namespaces unavailable and setuid is not shipped; containerised tools will not run"
 fi
 exit 0

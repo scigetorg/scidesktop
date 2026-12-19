@@ -5,8 +5,12 @@
 export LMOD_AVAIL_EXTENSIONS="${LMOD_AVAIL_EXTENSIONS:-no}"
 if [ -x /opt/scidesktop/module-dirs ]; then
     if [ "$(id -u)" -eq 0 ]; then
-        _modulepath_home="$(getent passwd "${NB_USER:-jovyan}" | cut -d: -f6)"
-        _modulepath_dirs=$(runuser -u "${NB_USER:-jovyan}" -- env HOME="${_modulepath_home}" /opt/scidesktop/module-dirs)
+        if [ -x /opt/scidesktop/run-as-user ]; then
+            _modulepath_dirs=$(/opt/scidesktop/run-as-user /opt/scidesktop/module-dirs)
+        else
+            _modulepath_home="$(getent passwd "${NB_USER:-jovyan}" | cut -d: -f6)"
+            _modulepath_dirs=$(runuser -u "${NB_USER:-jovyan}" -- env HOME="${_modulepath_home}" /opt/scidesktop/module-dirs)
+        fi
     else
         _modulepath_dirs=$(/opt/scidesktop/module-dirs)
     fi

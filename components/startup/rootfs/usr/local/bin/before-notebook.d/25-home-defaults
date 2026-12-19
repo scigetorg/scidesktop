@@ -41,7 +41,7 @@ done < <(find . \( -type f -o -type l \) -print0)
 if [ "$(id -u)" -eq 0 ]; then
     user="${NB_USER:-jovyan}"
     home="$(getent passwd "${user}" | cut -d: -f6)"
-    runuser -u "${user}" -- bash -c "${copy}" _ "${SRC}" "${home}"
+    /opt/scidesktop/run-as-user bash -c "${copy}" _ "${SRC}" "${home}"
 else
     bash -c "${copy}" _ "${SRC}" "${HOME}"
 fi

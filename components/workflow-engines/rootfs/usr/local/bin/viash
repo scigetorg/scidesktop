@@ -8,7 +8,6 @@ elif [ -n "${JAVA_HOME:-}" ] && [ -x "${JAVA_HOME}/bin/java" ]; then
 fi
 java_args=()
 if [ -n "${VIASH_JAVA_ARGS:-}" ]; then
-    # shellcheck disable=SC2206
-    java_args=(${VIASH_JAVA_ARGS})
+    read -r -a java_args <<<"${VIASH_JAVA_ARGS}"
 fi
 exec "${java_bin}" "${java_args[@]}" -jar /opt/workflow-engines/viash/viash "$@"

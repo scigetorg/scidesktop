@@ -49,9 +49,11 @@ if [ -z "${xauth_bin}" ] || [ ! -x "${xauth_bin}" ]; then
 fi
 
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/runtime-$(id -u)}"
-mkdir -p "${XDG_RUNTIME_DIR}"
-if [ ! -O "${XDG_RUNTIME_DIR}" ] || ! chmod 700 "${XDG_RUNTIME_DIR}"; then
-    echo "[ERROR] ${XDG_RUNTIME_DIR} is not owned by uid $(id -u)" >&2
+(umask 077 && mkdir -p "${XDG_RUNTIME_DIR}")
+if [ -L "${XDG_RUNTIME_DIR}" ] || [ ! -d "${XDG_RUNTIME_DIR}" ] \
+    || [ "$(stat -c %u "${XDG_RUNTIME_DIR}")" != "$(id -u)" ] \
+    || [ ! -O "${XDG_RUNTIME_DIR}" ] || ! chmod 700 "${XDG_RUNTIME_DIR}"; then
+    echo "[ERROR] ${XDG_RUNTIME_DIR} is not a directory owned by uid $(id -u)" >&2
     exit 1
 fi
 # Isolate per-launch state and Xauthority so overlapping voxl launches never
@@ -107,8 +109,9 @@ start_xvfb() {
     local candidate="$1"
     local ready_file="${state_dir}/xvfb.displayfd"
     : >"${ready_file}" || return 1
-    "${xauth_bin}" add ":${candidate}" . "$(mcookie)" || return 1
-    "${xvfb_bin}" ":${candidate}" -displayfd 3 -shmem -screen 0 "${screen_size}x24" \
+    # Feed the cookie on stdin under umask 077 so it never appears in /proc/<pid>/cmdline.
+    (umask 077 && printf 'add :%s . %s\n' "${candidate}" "$(mcookie)" | "${xauth_bin}" -q source -) || return 1
+    env -u VOXL_PASSWORD "${xvfb_bin}" ":${candidate}" -displayfd 3 -shmem -screen 0 "${screen_size}x24" \
         +extension COMPOSITE +extension DAMAGE +extension GLX \
         +extension RANDR +extension RENDER +extension MIT-SHM \
         +extension XFIXES +extension XTEST \
@@ -140,6 +143,9 @@ for candidate in $(seq 60 99); do
     if [ -e "/tmp/.X11-unix/X${candidate}" ] || [ -e "/tmp/.X${candidate}-lock" ]; then
         continue
     fi
+    if [ -r /proc/net/unix ] && grep -q "/tmp/\\.X11-unix/X${candidate}\$" /proc/net/unix 2>/dev/null; then
+        continue
+    fi
     if start_xvfb "${candidate}"; then
         break
     fi
@@ -168,10 +174,10 @@ printf 'Xft/DPI %d\n' $((96 * 1024)) >"${xsettings_cfg}"
 
 start_session_cmd="${SCIDESKTOP_VOXL_SESSION_CMD:-}"
 if [ -n "${start_session_cmd}" ]; then
-    setsid "${start_session_cmd}" >"${state_dir}/session.log" 2>&1 &
+    setsid env -u VOXL_PASSWORD "${start_session_cmd}" >"${state_dir}/session.log" 2>&1 &
     session_pid=$!
 else
-    setsid bash -c '
+    setsid env -u VOXL_PASSWORD bash -c '
         eval "$(/usr/bin/dbus-launch --sh-syntax --exit-with-x11)"
         export DBUS_SESSION_BUS_ADDRESS
         xsettingsd -c "$1" >/dev/null 2>&1 &

@@ -1,7 +1,10 @@
 """Desktop-side DataLad: execution snapshots, result datasets and archives."""
 
 from pathlib import Path
+import re
 import shutil
+
+COMMIT_RE = re.compile(r"^[0-9a-f]{40,64}$")
 
 from .core import JobError, atomic, checksum, git, inventory, run, verify
 
@@ -125,11 +128,14 @@ def archive_payload(dataset, target):
 
 
 def restore_payload(source, destination, record):
+    commit = record.get("commit")
+    if not isinstance(commit, str) or not COMMIT_RE.fullmatch(commit):
+        raise JobError(f"Invalid archive commit digest: {commit!r}")
     if checksum(source / "history.bundle") != record["bundle_sha256"]:
         raise JobError("Archive Git bundle checksum mismatch")
     verify(source / "files", record["files"])
     run(["git", "clone", source / "history.bundle", destination])
-    git(destination, "checkout", "--detach", record["commit"])
+    git(destination, "checkout", "--detach", commit)
     git(destination, "annex", "init", "--no-autoenable")
     git(destination, "annex", "untrust", "here")
     if identity(destination) != record["id"]:

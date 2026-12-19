@@ -99,6 +99,22 @@ with TemporaryDirectory() as directory:
     assert run.returncode == 0, f"Docker health check: {run.stdout}{run.stderr}"
 
 
+def test_docker_healthcheck_drops_privileges_from_root(session):
+    """The configured HEALTHCHECK command drops to NB_USER via run-as-user even
+    when invoked as root (e.g. --user root containers), and docker_healthcheck.py
+    itself refuses UID 0 when NB_USER != root."""
+    hc = session.exec(
+        "/opt/scidesktop/run-as-user", "/opt/conda/bin/python3", "-I", "/etc/jupyter/docker_healthcheck.py",
+        user="0",
+    )
+    assert hc.returncode == 0, f"HEALTHCHECK via run-as-user from root failed: {hc.stdout}{hc.stderr}"
+    direct_root = session.exec("/opt/conda/bin/python3", "-I", "/etc/jupyter/docker_healthcheck.py", user="0")
+    assert direct_root.returncode != 0 and "refuses to run as root" in (direct_root.stdout + direct_root.stderr), (
+        f"docker_healthcheck.py should refuse UID 0 when NB_USER != root: rc={direct_root.returncode} "
+        f"out={direct_root.stdout} err={direct_root.stderr}"
+    )
+
+
 def test_jupyter_ai_extensions_load(session):
     """Jupyter AI's chat is part of the page JupyterLab loads, in every image.
     A persona appears in it for each coding agent an image has."""

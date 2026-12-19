@@ -12,6 +12,12 @@ import requests
 # Several operations below deliberately don't check for possible errors
 # As this is a health check, it should succeed or raise an exception on error
 
+# Never execute user-writable /opt/conda or ~/.local code as root when the
+# container's notebook user is non-root (HEALTHCHECK runs via run-as-user).
+nb_user = os.environ.get("NB_USER", "jovyan")
+if os.geteuid() == 0 and nb_user != "root":
+    sys.exit("docker_healthcheck.py refuses to run as root when NB_USER != root")
+
 # Docker runs health checks using an exec
 # It uses the default user configured when running the image: root for the case of a custom NB_USER or jovyan for the case of the default image user.
 # We manually change HOME to make `jupyter --runtime-dir` report a correct path
@@ -21,7 +27,7 @@ result = subprocess.run(
     check=True,
     capture_output=True,
     text=True,
-    env=dict(os.environ) | {"HOME": "/home/" + os.environ["NB_USER"]},
+    env=dict(os.environ) | {"HOME": "/home/" + nb_user, "PYTHONNOUSERSITE": "1"},
 )
 runtime_dir = Path(result.stdout.rstrip())
 

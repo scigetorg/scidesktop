@@ -45,6 +45,21 @@ RUN printf '#!/bin/bash\necho hook-ran\n' > /usr/local/bin/before-notebook.d/10-
     && echo "${out}" | tail -1 | grep -qx "${NB_USER}" \
     && runuser -u "${NB_USER}" -- start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
     && runuser -u "${NB_USER}" -- env _START_SH_EXECUTED=1 start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
+    # Root + _START_SH_EXECUTED=1 must never bypass privilege drop, NoNewPrivs, or cap clearing.
+    && [ "$(env _START_SH_EXECUTED=1 start.sh id -un 2>/dev/null | tail -1)" = "${NB_USER}" ] \
+    && env _START_SH_EXECUTED=1 start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
+    && env _START_SH_EXECUTED=1 start.sh grep -qx 'CapBnd:[[:space:]]*0000000000000000' /proc/self/status \
+    # BASH_ENV must never execute as root before privilege drop in start.sh or run-as-user.
+    && printf 'if [ "$(id -u)" -eq 0 ]; then touch /tmp/bashenv-ran-as-root; fi\n' > /tmp/probe-bashenv.sh \
+    && env BASH_ENV=/tmp/probe-bashenv.sh start.sh true >/dev/null 2>&1 \
+    && test ! -e /tmp/bashenv-ran-as-root \
+    && env BASH_ENV=/tmp/probe-bashenv.sh /opt/scidesktop/run-as-user true >/dev/null 2>&1 \
+    && test ! -e /tmp/bashenv-ran-as-root \
+    && rm -f /tmp/probe-bashenv.sh \
+    # Invalid NB_USER, NB_UID, or unsafe CHOWN_HOME_OPTS are rejected cleanly as root.
+    && ! env NB_USER='../bad' start.sh true >/dev/null 2>&1 \
+    && ! env NB_UID='abc' start.sh true >/dev/null 2>&1 \
+    && ! env CHOWN_HOME=yes CHOWN_HOME_OPTS='-L' start.sh true >/dev/null 2>&1 \
     && bash -n /usr/local/bin/run-hooks.sh \
     # Resource limits from a cgroup: whole CPUs, memory, thread counts.
     && mkdir -p /tmp/cg && echo "150000 100000" > /tmp/cg/cpu.max && echo 2147483648 > /tmp/cg/memory.max \
@@ -133,7 +148,11 @@ RUN set -e \
     && [ "$(grep -cx appended <<<"${out}")" = 3 ] \
     && ! grep -qE 'command not found|syntax error' <<<"${out}"
 # Started as root with another NB_UID, the notebook user can write the cache
-# and work folders the OS layer creates in its home.
-RUN out=$(NB_UID=2000 CHOWN_HOME=yes start.sh bash -c 'touch ~/.cache/probe ~/work/probe && id -u' 2>&1) \
+# and work folders the OS layer creates in its home, and safe CHOWN_HOME_OPTS /
+# CHOWN_EXTRA work without glob expansion.
+RUN mkdir -p /tmp/chown-extra-probe \
+    && out=$(NB_UID=2000 CHOWN_HOME=yes CHOWN_HOME_OPTS='-R -h' CHOWN_EXTRA='/tmp/chown-extra-probe' start.sh bash -c 'touch ~/.cache/probe ~/work/probe && id -u' 2>&1) \
     && echo "${out}" \
-    && [ "$(tail -1 <<<"${out}")" = 2000 ]
+    && [ "$(tail -1 <<<"${out}")" = 2000 ] \
+    && [ "$(stat -c %u /tmp/chown-extra-probe)" = 2000 ] \
+    && rm -rf /tmp/chown-extra-probe

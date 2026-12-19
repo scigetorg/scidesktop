@@ -19,7 +19,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker run --detach --name "${name}" --publish 127.0.0.1::5000 registry:2 >/dev/null
+docker run --detach --name "${name}" --publish 127.0.0.1::5000 \
+    registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
 registry="$(docker port "${name}" 5000/tcp | head -n 1)"
 registry="localhost:${registry##*:}"
 for _ in $(seq 30); do

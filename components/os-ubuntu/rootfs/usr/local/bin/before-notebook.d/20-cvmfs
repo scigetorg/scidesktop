@@ -57,10 +57,22 @@ parse_quota() {
     fi
 }
 
+parse_single_line() {
+    local name="$1" raw="$2" default="$3"
+    if [[ "${raw}" == *$'\n'* || "${raw}" == *$'\r'* ]]; then
+        echo "[cvmfs] ignoring multiline ${name}; using ${default}" >&2
+        printf '%s' "${default}"
+    else
+        printf '%s' "${raw}"
+    fi
+}
+
 render_config_body() {
     local repos="${SCIDESKTOP_CVMFS_REPOSITORIES:-}"
-    local proxy="${CVMFS_HTTP_PROXY:-DIRECT}"
-    local cache_base="${CVMFS_CACHE_BASE:-/var/lib/cvmfs}"
+    local proxy cache_base
+    proxy="$(parse_single_line CVMFS_HTTP_PROXY "${CVMFS_HTTP_PROXY:-DIRECT}" DIRECT)"
+    cache_base="$(parse_single_line CVMFS_CACHE_BASE "${CVMFS_CACHE_BASE:-/var/lib/cvmfs}" /var/lib/cvmfs)"
+    repos="$(parse_single_line SCIDESKTOP_CVMFS_REPOSITORIES "${repos}" "")"
     local quota prefetch pool_size low_speed timeout_val timeout_direct max_retries reset_after
     local nfiles hard
 
@@ -176,7 +188,7 @@ internal)
     IFS=, read -ra _repos <<< "${REPOS}"
     for repo in "${_repos[@]}"; do
         [ -n "${repo}" ] || continue
-        if [[ ! "${repo}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        if [[ ! "${repo}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
             echo "[cvmfs] ignoring invalid repository name: ${repo}"
             continue
         fi
