@@ -13,8 +13,19 @@ same file system as <registry-dir>.
 import collections
 import json
 import os
+import re
 import sys
 from pathlib import Path
+
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+
+
+def validate_digest(raw, where):
+    digest = raw.strip().removeprefix("sha256:")
+    if not SHA256_RE.fullmatch(digest):
+        sys.exit(f"split-registry: invalid sha256 digest {raw!r} in {where}")
+    return digest
 
 
 def digests(repo):
@@ -22,33 +33,47 @@ def digests(repo):
     found = set()
     for kind in ("_layers", "_manifests/revisions"):
         for link in (repo / kind / "sha256").glob("*/link"):
-            found.add(link.read_text().strip().removeprefix("sha256:"))
+            if link.is_symlink() or not link.is_file():
+                sys.exit(f"split-registry: refusing non-regular link file {link}")
+            found.add(validate_digest(link.read_text(), link))
     return found
 
 
 def blob(v2, digest):
+    validate_digest(digest, "blob")
     return Path("blobs", "sha256", digest[:2], digest, "data"), v2 / "blobs" / "sha256" / digest[:2] / digest / "data"
 
 
 def link_tree(src, dst):
-    for root, _, files in os.walk(src):
+    for root, dirs, files in os.walk(src, followlinks=False):
+        for d in dirs:
+            p = Path(root, d)
+            if p.is_symlink():
+                sys.exit(f"split-registry: refusing symlink directory {p}")
         target = dst / Path(root).relative_to(src)
         target.mkdir(parents=True, exist_ok=True)
         for name in files:
-            os.link(Path(root, name), target / name)
+            p = Path(root, name)
+            if p.is_symlink() or not p.is_file():
+                sys.exit(f"split-registry: refusing non-regular file {p}")
+            os.link(p, target / name)
 
 
 def main(registry, out, images):
     v2 = Path(registry, "docker", "registry", "v2")
     used = {}
     for image in images:
+        if not IMAGE_RE.fullmatch(image):
+            sys.exit(f"split-registry: invalid image name {image!r}")
         repo = v2 / "repositories" / image
-        if not repo.is_dir():
+        if repo.is_symlink() or not repo.is_dir():
             sys.exit(f"split-registry: {image} is not in {v2 / 'repositories'}")
         used[image] = digests(repo)
         # Every blob a manifest names must be linked from its repository.
         for digest in list(used[image]):
             data = blob(v2, digest)[1]
+            if data.is_symlink() or not data.is_file():
+                sys.exit(f"split-registry: blob {digest[:12]} is missing or not a regular file")
             try:
                 manifest = json.loads(data.read_bytes())
             except (ValueError, UnicodeDecodeError):
@@ -58,8 +83,11 @@ def main(registry, out, images):
             named = ([manifest.get("config") or {}] + list(manifest.get("layers") or [])
                      + list(manifest.get("manifests") or []))
             for item in named:
-                d = str(item.get("digest", "")).removeprefix("sha256:")
-                if d and d not in used[image]:
+                raw_d = str(item.get("digest", ""))
+                if not raw_d:
+                    continue
+                d = validate_digest(raw_d, f"{image} manifest {digest[:12]}")
+                if d not in used[image]:
                     sys.exit(f"split-registry: {image} manifest {digest[:12]} names {d[:12]}, which its repository does not link")
     count = collections.Counter(d for ds in used.values() for d in ds)
     for image in images:
@@ -67,8 +95,8 @@ def main(registry, out, images):
     for digest, n in count.items():
         owner = "common" if n > 1 else next(i for i in images if digest in used[i])
         rel, data = blob(v2, digest)
-        if not data.is_file():
-            sys.exit(f"split-registry: blob {digest[:12]} is linked but missing")
+        if data.is_symlink() or not data.is_file():
+            sys.exit(f"split-registry: blob {digest[:12]} is linked but missing or not a regular file")
         dst = Path(out, owner, "docker", "registry", "v2", rel)
         dst.parent.mkdir(parents=True, exist_ok=True)
         os.link(data, dst)

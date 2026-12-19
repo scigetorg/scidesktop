@@ -28,7 +28,7 @@ start_session() {
     local desktop_pid=
     if ! x_alive; then
         echo "[selkies] starting desktop session"
-        setsid /opt/scidesktop/start_desktop.sh </dev/null >>"${DESKTOP_LOG}" 2>&1 &
+        setsid env -u SELKIES_BASIC_AUTH_PASSWORD /opt/scidesktop/start_desktop.sh </dev/null >>"${DESKTOP_LOG}" 2>&1 &
         desktop_pid=$!
     fi
     # Up to 60 s, checked often: jupyter-server-proxy re-checks readiness at
@@ -74,11 +74,15 @@ while true; do
     echo "[selkies] starting on 127.0.0.1:${PORT} under '${SUBFOLDER:-/}' for ${DISPLAY}"
     # Selkies refuses to start without a password; the Jupyter config
     # generates one per container and the proxy sends the matching header.
-    selkies \
-        --addr=127.0.0.1 \
-        --port="${PORT}" \
-        ${SUBFOLDER:+--subfolder="${SUBFOLDER}"} \
-        --basic-auth-user="${SELKIES_BASIC_AUTH_USER:-${NB_USER:-jovyan}}" &
+    selkies_args=(
+        --addr=127.0.0.1
+        --port="${PORT}"
+        --basic-auth-user="${SELKIES_BASIC_AUTH_USER:-${NB_USER:-jovyan}}"
+    )
+    if [ -n "${SUBFOLDER}" ]; then
+        selkies_args+=(--subfolder="${SUBFOLDER}")
+    fi
+    selkies "${selkies_args[@]}" &
     selkies_pid=$!
     selkies_display="${DISPLAY}"
     while kill -0 "${selkies_pid}" 2>/dev/null && x_alive && [ "${DISPLAY}" = "${selkies_display}" ]; do

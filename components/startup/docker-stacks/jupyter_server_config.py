@@ -36,21 +36,26 @@ if "GEN_CERT" in os.environ:
     if not cnf_file.exists():
         cnf_file.write_text(OPENSSL_CONFIG)
 
-    # Generate a certificate if one doesn't exist on a disk
-    subprocess.check_call(
-        [
-            "openssl",
-            "req",
-            "-new",
-            "-newkey=rsa:2048",
-            "-days=365",
-            "-nodes",
-            "-x509",
-            "-subj=/C=XX/ST=XX/L=XX/O=generated/CN=generated",
-            f"-keyout={pem_file}",
-            f"-out={pem_file}",
-        ]
-    )
+    # Generate a certificate if one doesn't exist on a disk, under a restrictive
+    # umask so the private key is never briefly world-readable.
+    old_umask = os.umask(0o077)
+    try:
+        subprocess.check_call(
+            [
+                "openssl",
+                "req",
+                "-new",
+                "-newkey=rsa:2048",
+                "-days=365",
+                "-nodes",
+                "-x509",
+                "-subj=/C=XX/ST=XX/L=XX/O=generated/CN=generated",
+                f"-keyout={pem_file}",
+                f"-out={pem_file}",
+            ]
+        )
+    finally:
+        os.umask(old_umask)
     # Restrict access to the file
     pem_file.chmod(stat.S_IRUSR | stat.S_IWUSR)
     c.ServerApp.certfile = str(pem_file)

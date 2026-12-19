@@ -17,11 +17,12 @@ concurrency:
 jobs:
   update:
     name: Open snapshot update PR
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
 
@@ -31,7 +32,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          if gh pr list --state open --search 'Bump APT snapshot in:title' \
+          if gh pr list --state open --author app/github-actions \
+              --search 'Bump APT snapshot in:title' \
               --json number --jq 'length' | grep -vq '^0$'; then
             echo 'An APT snapshot update PR is already open; leaving it for review.'
             exit 0

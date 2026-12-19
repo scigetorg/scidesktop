@@ -546,6 +546,21 @@ def static():
     if pr_with.get("write-cache") is not False or pr_with.get("push-candidates") is not False:
         fail("S6", f"{rel(CI)}: jobs.build-pr must pass `write-cache: false` and `push-candidates: false`")
 
+    # Reusable workflow jobs must follow least-privilege token scoping:
+    # `build` omits permissions so it inherits the caller ceiling (read on PR,
+    # write on main), while downstream jobs narrow their own scope.
+    if "permissions" in build_job:
+        fail("S6", f"{rel(CI_BUILD)}: jobs.build must omit `permissions` so caller controls PR vs main package scope")
+    expected_job_perms = {
+        "layers": {"contents": "read", "packages": "read"},
+        "scan": {"contents": "read"},
+        "smoke": {"contents": "read"},
+    }
+    for jname, expected_perms in expected_job_perms.items():
+        actual_perms = (build_jobs.get(jname) or {}).get("permissions")
+        if actual_perms != expected_perms:
+            fail("S6", f"{rel(CI_BUILD)}: jobs.{jname}.permissions must be {expected_perms!r} (got {actual_perms!r})")
+
     strip_shell_comments_and_heredocs = _strip_shell_comments_and_heredocs
 
     publish_raw = (ci_doc.get("env") or {}).get("PUBLISH")
@@ -898,8 +913,22 @@ def _terminate_active_procs():
 BAKE_ARGS = os.environ.get("CONTRACT_BAKE_ARGS", "").split()
 
 
+def _bake_allow_args():
+    """Only grant parent-directory read access when a local SCIGET_SRC points outside ROOT."""
+    sciget_src = os.environ.get("SCIGET_SRC", "")
+    if sciget_src and "://" not in sciget_src:
+        try:
+            resolved = (ROOT / sciget_src).resolve()
+            if not resolved.is_relative_to(ROOT.resolve()):
+                return ["--allow=fs.read=.."]
+        except OSError:
+            return ["--allow=fs.read=.."]
+    return []
+
+
 def component_tar(target):
     """Stream a target's filesystem and return {path: (type, mode, uid, gid)}."""
+    allow_args = _bake_allow_args()
     # Retry once on BuildKit's transient graph-state race when concurrent bakes
     # solve shared component vertices (os-ubuntu, micromamba).
     for attempt in (1, 2):
@@ -907,7 +936,7 @@ def component_tar(target):
         # fill and deadlock both processes.
         with tempfile.TemporaryFile() as errlog:
             proc = subprocess.Popen(
-                ["docker", "buildx", "bake", "--allow=fs.read=..", "--progress=quiet", *BAKE_ARGS, target,
+                ["docker", "buildx", "bake", *allow_args, "--progress=quiet", *BAKE_ARGS, target,
                  "--set", f"{target}.output=type=tar,dest=-"],
                 cwd=ROOT, stdout=subprocess.PIPE, stderr=errlog)
             with _ACTIVE_PROCS_LOCK:

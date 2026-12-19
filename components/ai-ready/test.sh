@@ -15,10 +15,42 @@ AIRFLOW_HOME="${work}/airflow" "${airflow}/airflow" version
 "${env}/python" -m pip check
 "${env}/python" -m pip --python "${airflow}/python" check
 
-# PostgreSQL creates a cluster and serves it as the notebook user.
-"${env}/initdb" -D "${work}/pg" -U aiready --encoding=UTF8 --locale=C >/dev/null
+# PostgreSQL creates a cluster with scram-sha-256 host auth and authenticates a
+# passwordless SQLAlchemy/psycopg2 URI via a mode-0600 PGPASSFILE (so MLflow
+# never puts the PostgreSQL password on its command line).
+printf '%s' 'test-pg-secret-1234' > "${work}/pw"
+chmod 0600 "${work}/pw"
+"${env}/initdb" -D "${work}/pg" -U aiready --encoding=UTF8 --locale=C \
+    --auth-local=trust --auth-host=scram-sha-256 "--pwfile=${work}/pw" >/dev/null
 "${env}/pg_ctl" -D "${work}/pg" -w -o "-h 127.0.0.1 -p 55432 -k ${work}" start >/dev/null
 "${env}/psql" -h "${work}" -p 55432 -U aiready -d postgres -Atc 'select version()'
+"${env}/python" - "${work}" <<'PYTHON'
+import os, pathlib, sys
+sys.path.insert(0, "/opt/ai-ready/lib")
+import ai_ready_services as svc
+import sqlalchemy
+
+work = pathlib.Path(sys.argv[1])
+state = work / "state"
+state.mkdir(mode=0o755)
+creds = svc.load_credentials(state)
+assert (state / "credentials.json").stat().st_mode & 0o777 == 0o600
+pgpass = svc.write_pgpass(state, {"postgres": "test-pg-secret-1234"})
+assert pgpass.stat().st_mode & 0o777 == 0o600
+# Match the test port 55432 while verifying libpq PGPASSFILE auth over scram-sha-256.
+pgpass_test = work / "pgpass-55432"
+pgpass_test.write_text("127.0.0.1:55432:*:aiready:test-pg-secret-1234\n")
+pgpass_test.chmod(0o600)
+os.environ["PGPASSFILE"] = str(pgpass_test)
+engine = sqlalchemy.create_engine("postgresql+psycopg2://aiready@127.0.0.1:55432/postgres")
+with engine.connect() as conn:
+    assert conn.execute(sqlalchemy.text("SELECT 1")).scalar() == 1
+engine.dispose()
+session = svc.Session.from_environ()
+for service in svc.services(session, creds, str(work)):
+    for arg in service.argv:
+        assert creds["postgres"] not in arg, f"password leaked in {service.name} argv"
+PYTHON
 "${env}/pg_ctl" -D "${work}/pg" -w -m fast stop >/dev/null
 
 # The kernelspec is valid and its interpreter exists; every seeded notebook

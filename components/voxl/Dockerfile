@@ -169,4 +169,19 @@ if /opt/voxl/voxl.sh 45123 >/dev/null 2>&1; then exit 1; fi
 if VOXL_PASSWORD=tok SCIDESKTOP_VOXL_RESIZE_SCALE=0 /opt/voxl/voxl.sh 45123 >/dev/null 2>&1; then exit 1; fi
 if VOXL_PASSWORD=tok SCIDESKTOP_VOXL_RESIZE_SCALE='1 --read-only' /opt/voxl/voxl.sh 45123 >/dev/null 2>&1; then exit 1; fi
 if VOXL_PASSWORD=tok SCIDESKTOP_VOXL_SCREEN_SIZE='bad' /opt/voxl/voxl.sh 45123 >/dev/null 2>&1; then exit 1; fi
+# Reject symlink XDG_RUNTIME_DIR even when target is owned by current user.
+tmp_target="$(mktemp -d)"
+tmp_link="${tmp_target}-link"
+ln -s "${tmp_target}" "${tmp_link}"
+if VOXL_PASSWORD=tok XDG_RUNTIME_DIR="${tmp_link}" /opt/voxl/voxl.sh 45123 >/dev/null 2>&1; then
+    rm -rf "${tmp_target}" "${tmp_link}"
+    exit 1
+fi
+rm -rf "${tmp_target}" "${tmp_link}"
+# X11 cookie must be fed on stdin via `xauth -q source -`, never as an argv argument.
+grep -q 'xauth_bin.*-q source -' /opt/voxl/voxl.sh
+! grep -q 'xauth_bin.*add ' /opt/voxl/voxl.sh
+# VOXL_PASSWORD must be stripped from Xvfb and desktop session children.
+grep -q 'env -u VOXL_PASSWORD.*xvfb_bin' /opt/voxl/voxl.sh
+grep -q 'setsid env -u VOXL_PASSWORD' /opt/voxl/voxl.sh
 EOF

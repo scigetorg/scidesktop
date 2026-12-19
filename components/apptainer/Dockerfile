@@ -133,3 +133,15 @@ RUN mock="$(mktemp -d)" && chmod 755 "${mock}" && mkdir -p "${mock}/dev" "${mock
     && [ "$(ul SCIDESKTOP_KERNEL_RELEASE=6.8.0-49-generic)" = unset ] \
     && [ "$(ul SCIDESKTOP_KERNEL_RELEASE=7.0.14-linuxkit)" = 1 ] \
     && rm -rf "${mock}"
+# apptainer.sh prints a static warning only for regular root/self-owned markers
+# (never cat'ing arbitrary contents or following symlinks in shared /tmp).
+RUN set -e \
+    && printf 'INJECTED_ESCAPE_MARKER\n' > /tmp/.scidesktop-containers-unavailable \
+    && out=$(runuser -u "${NB_USER}" -- bash -ec '. /etc/bash.bashrc.d/apptainer.sh' 2>&1) \
+    && echo "${out}" | grep -q 'Containers are unavailable here:' \
+    && ! echo "${out}" | grep -q 'INJECTED_ESCAPE_MARKER' \
+    && rm -f /tmp/.scidesktop-containers-unavailable \
+    && ln -s /etc/hostname /tmp/.scidesktop-containers-unavailable \
+    && out=$(runuser -u "${NB_USER}" -- bash -ec '. /etc/bash.bashrc.d/apptainer.sh' 2>&1) \
+    && [ -z "${out}" ] \
+    && rm -f /tmp/.scidesktop-containers-unavailable

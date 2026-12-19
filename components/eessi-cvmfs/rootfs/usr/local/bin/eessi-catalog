@@ -445,7 +445,7 @@ sync_catalogs() {
             fi
             # A domain's catalog that cannot be fetched or read is left out;
             # the other domains still get their launchers.
-            if ! curl -fsSL --proto '=https' --tlsv1.2 \
+            if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
                 --connect-timeout "${CONNECT_TIMEOUT}" \
                 --max-time "${MAX_TIME}" \
                 --max-filesize "${MAX_BYTES}" \

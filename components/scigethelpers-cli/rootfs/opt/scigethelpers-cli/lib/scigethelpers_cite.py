@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -293,28 +294,39 @@ def configured_catalogue_sources() -> list[CatalogueSource]:
 def write_atomically(path: Path, text: str, *, no_clobber: bool = False) -> None:
     """Replace *path* in one step, or create it atomically without overwriting."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    if no_clobber:
-        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        temporary.write_text(text, encoding="utf-8")
-        try:
-            os.link(temporary, path)
-            return
-        except FileExistsError:
-            raise
-        except OSError:
-            # Filesystems without hardlinks fall back to atomic O_CREAT|O_EXCL.
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(text)
-            return
-        finally:
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        if no_clobber:
             try:
-                temporary.unlink()
-            except FileNotFoundError:
-                pass
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
+                os.link(temporary, path)
+                return
+            except FileExistsError:
+                raise
+            except OSError:
+                # Filesystems without hardlinks fall back to atomic O_CREAT|O_EXCL.
+                excl_fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+                with os.fdopen(excl_fd, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                return
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+MAX_FETCH_BYTES = 10 * 1024 * 1024
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _allowed_target_url(req.full_url, newurl):
+            raise urllib.error.URLError(f"Refusing unsafe redirect from {req.full_url} to {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_SAFE_URL_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
 
 
 def fetch_json_document(
@@ -325,8 +337,11 @@ def fetch_json_document(
         return memo[url]
     try:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
-            raw = response.read().decode("utf-8")
+        with _SAFE_URL_OPENER.open(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
+            raw_bytes = response.read(MAX_FETCH_BYTES + 1)
+            if len(raw_bytes) > MAX_FETCH_BYTES:
+                raise ValueError(f"response exceeded {MAX_FETCH_BYTES} bytes")
+            raw = raw_bytes.decode("utf-8")
         document = json.loads(raw)
     except (OSError, ValueError) as error:
         try:

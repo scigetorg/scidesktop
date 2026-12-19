@@ -121,7 +121,8 @@ jobs:
           # Stored on the runner so the smoke jobs get it as an artifact.
           mkdir -p "${RUNNER_TEMP}/registry"
           cid="$(docker run -d --publish 127.0.0.1::5000 \
-              --volume "${RUNNER_TEMP}/registry:/var/lib/registry" registry:2)"
+              --volume "${RUNNER_TEMP}/registry:/var/lib/registry" \
+              registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
           echo "LOCAL_REGISTRY_CID=${cid}" >> "${GITHUB_ENV}"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           port="${addr##*:}"
@@ -310,9 +311,10 @@ jobs:
           df -h /
 
       # Also after a failed build, so a rerun keeps what it had downloaded.
+      # Only save when write-cache is true (main), so PR runs cannot evict main's cache quota.
       - name: Collect apt downloads
         id: apt-collect
-        if: always() && steps.apt-key.outputs.key != '' && steps.apt-restore.outputs.cache-hit != 'true'
+        if: always() && inputs.write-cache && steps.apt-key.outputs.key != '' && steps.apt-restore.outputs.cache-hit != 'true'
         run: |
           .github/scripts/apt-cache save "${{ matrix.arch }}" "${RUNNER_TEMP}/apt-cache"
           first_deb="$(find "${RUNNER_TEMP}/apt-cache" -maxdepth 1 -type f -name '*.deb' -print -quit)"
@@ -323,7 +325,7 @@ jobs:
           fi
 
       - name: Save apt downloads
-        if: always() && steps.apt-key.outputs.key != '' && steps.apt-restore.outputs.cache-hit != 'true' && steps.apt-collect.outputs.has-files == 'true'
+        if: always() && inputs.write-cache && steps.apt-key.outputs.key != '' && steps.apt-restore.outputs.cache-hit != 'true' && steps.apt-collect.outputs.has-files == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/apt-cache
@@ -574,6 +576,9 @@ jobs:
     name: Contract layers (${{ matrix.arch }})
     needs: build
     if: ${{ inputs.write-cache }}
+    permissions:
+      contents: read
+      packages: read
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -649,6 +654,8 @@ jobs:
   scan:
     name: Scan (${{ matrix.arch }})
     needs: build
+    permissions:
+      contents: read
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -689,7 +696,8 @@ jobs:
         run: |
           set -euo pipefail
           cid="$(docker run -d --publish 127.0.0.1::5000 \
-              --volume "${RUNNER_TEMP}/registry:/var/lib/registry" registry:2)"
+              --volume "${RUNNER_TEMP}/registry:/var/lib/registry" \
+              registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
           echo "LOCAL_REGISTRY_CID=${cid}" >> "${GITHUB_ENV}"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           registry="127.0.0.1:${addr##*:}"
@@ -960,6 +968,8 @@ jobs:
   smoke:
     name: Smoke ${{ matrix.image }}${{ matrix.part != 'all' && format(' {0}', matrix.part) || '' }} (${{ matrix.arch }})
     needs: build
+    permissions:
+      contents: read
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -1009,7 +1019,8 @@ jobs:
         run: |
           set -euo pipefail
           cid="$(docker run -d --publish 127.0.0.1::5000 \
-              --volume "${RUNNER_TEMP}/registry:/var/lib/registry" registry:2)"
+              --volume "${RUNNER_TEMP}/registry:/var/lib/registry" \
+              registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           registry="127.0.0.1:${addr##*:}"
           for _ in $(seq 1 30); do

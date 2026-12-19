@@ -10,7 +10,8 @@ permissions:
 jobs:
   dependency-review:
     name: New dependencies with known advisories
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
 
     steps:
       # Compares the pull request's dependency graph with its base and fails

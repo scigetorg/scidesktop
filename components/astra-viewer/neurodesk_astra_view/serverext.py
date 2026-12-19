@@ -24,8 +24,8 @@ import asyncio
 import json
 import math
 import os
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any
 
 from jupyter_server.base.handlers import APIHandler, JupyterHandler
@@ -141,11 +141,12 @@ class AstraGraphHandler(APIHandler):
                 resolve_confined(root, universe_path_raw)
                 universe = universe_path_raw
         except ValueError as error:
-            raise web.HTTPError(404, reason=str(error)) from error
+            raise web.HTTPError(404, reason="invalid path") from error
         loop = asyncio.get_running_loop()
         graph = await loop.run_in_executor(
             None, build_graph, spec_path, universe, run_path
         )
+        self.set_header("Cache-Control", "no-store")
         self.finish(json.dumps(_json_safe(graph), allow_nan=False))
 
 
@@ -166,7 +167,7 @@ def _jupyter_server_extension_points() -> list[dict[str, str]]:
 
 def _load_jupyter_server_extension(server_app) -> None:
     web_app = server_app.web_app
-    base_url = web_app.settings["base_url"]
+    base_url = re.escape(web_app.settings["base_url"])
     web_app.add_handlers(
         ".*$",
         [

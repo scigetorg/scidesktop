@@ -95,6 +95,9 @@ with open("/proc/sysvipc/shm") as f:
             assert (perms & 0o777) == 0o600, f"expected shm mode 0600, got {oct(perms)}"
             assert 1 <= nattch <= 2, f"unexpected shm nattch={nattch}"
 assert found_shm, f"no SysV shm segment found for Xvfb PIDs {xvfb_pids}"
+# Verify VOXL_PASSWORD is stripped from Xvfb's environment.
+xvfb_env = open(f"/proc/{xvfb_pids[0]}/environ", "rb").read().decode("utf-8", "replace").split("\x00")
+assert not any(item.startswith("VOXL_PASSWORD=") for item in xvfb_env), "VOXL_PASSWORD leaked into Xvfb environ"
 print(f"OK voxl={voxl_pids} xvfb={xvfb_pids} port={port}")
 """,
         user=None,

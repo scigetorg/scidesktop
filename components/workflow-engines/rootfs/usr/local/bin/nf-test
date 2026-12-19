@@ -9,7 +9,6 @@ elif [ -n "${JAVA_HOME:-}" ] && [ -x "${JAVA_HOME}/bin/java" ]; then
 fi
 java_args=()
 if [ -n "${NFT_JAVA_ARGS:-}" ]; then
-    # shellcheck disable=SC2206
-    java_args=(${NFT_JAVA_ARGS})
+    read -r -a java_args <<<"${NFT_JAVA_ARGS}"
 fi
 exec "${java_bin}" "${java_args[@]}" -jar /opt/workflow-engines/nf-test/nf-test.jar "$@"

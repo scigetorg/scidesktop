@@ -57,6 +57,10 @@ jobs:
           mapfile -t args < <(.github/scripts/bake-args amd64 privileged-smoke)
           docker buildx bake "${args[@]}" scidesktop
 
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io || true
+
       - name: Install the test packages
         run: |
           set -euo pipefail

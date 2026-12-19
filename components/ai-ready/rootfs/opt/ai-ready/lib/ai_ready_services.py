@@ -101,8 +101,32 @@ def database_url(credentials, database):
             f"@127.0.0.1:{POSTGRES_PORT}/{database}")
 
 
-def service_env(session, credentials):
-    return {
+def passwordless_database_url(database):
+    """PostgreSQL URI without an embedded password (authenticated via PGPASSFILE)."""
+    return f"postgresql+psycopg2://{POSTGRES_USER}@127.0.0.1:{POSTGRES_PORT}/{database}"
+
+
+def write_pgpass(state, credentials):
+    """Write a mode-0600 libpq pgpass file so CLI arguments never carry passwords."""
+    pgpass = state / "pgpass"
+    escaped = credentials["postgres"].replace("\\", "\\\\").replace(":", "\\:")
+    line = f"127.0.0.1:{POSTGRES_PORT}:*:{POSTGRES_USER}:{escaped}\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".pgpass.", dir=state)
+    tmp = Path(tmp_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(line)
+        os.replace(tmp, pgpass)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    os.chmod(pgpass, 0o600)
+    return pgpass
+
+
+def service_env(session, credentials, pgpass=None):
+    env = {
         **os.environ,
         **notebook_env(session),
         "PATH": f"{AIRFLOW_BIN}:{ENV_BIN}:{os.environ.get('PATH', '')}",
@@ -130,6 +154,9 @@ def service_env(session, credentials):
         "AIRFLOW__API_AUTH__JWT_SECRET": credentials["jwt"],
         "AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES": "1",
     }
+    if pgpass is not None:
+        env["PGPASSFILE"] = str(pgpass)
+    return env
 
 
 def services(session, credentials, socket_dir):
@@ -155,7 +182,7 @@ def services(session, credentials, socket_dir):
             # this list, separately from the hosts above. Loopback origins
             # are always allowed.
             "--cors-allowed-origins", session.origin,
-            "--backend-store-uri", database_url(credentials, "mlflow"),
+            "--backend-store-uri", passwordless_database_url("mlflow"),
             "--artifacts-destination", str(session.state / "mlflow-artifacts"),
         ], signal.SIGTERM),
         Service("Airflow API", [
@@ -174,15 +201,34 @@ def load_credentials(state):
     """Secrets generated on the first start and kept with the data they protect."""
     file = state / "credentials.json"
     if not file.exists():
-        new = file.with_suffix(".new")
-        new.write_text(json.dumps({
+        payload = json.dumps({
             "postgres": secrets.token_hex(32),
             "jwt": secrets.token_hex(32),
             "api": secrets.token_hex(32),
             # A Fernet key: 32 random bytes, URL-safe base64.
             "fernet": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
-        }))
-        new.replace(file)
+        })
+        fd, tmp_name = tempfile.mkstemp(prefix=".credentials.", dir=state)
+        tmp = Path(tmp_name)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+            try:
+                os.link(tmp, file)
+            except FileExistsError:
+                pass
+            except OSError:
+                try:
+                    excl_fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                except FileExistsError:
+                    pass
+                else:
+                    with os.fdopen(excl_fd, "w", encoding="utf-8") as handle:
+                        handle.write(payload)
+        finally:
+            tmp.unlink(missing_ok=True)
+    os.chmod(file, 0o600)
     return json.loads(file.read_text())
 
 
@@ -277,12 +323,14 @@ def prepare_airflow(session, env):
 
 
 def serve(session, running):
-    session.state.mkdir(exist_ok=True)
+    session.state.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(session.state, 0o700)
     credentials = load_credentials(session.state)
+    pgpass = write_pgpass(session.state, credentials)
     pgdata = session.state / "postgres"
     create_cluster(pgdata, credentials)
     remove_stale_lock(pgdata)
-    env = service_env(session, credentials)
+    env = service_env(session, credentials, pgpass=pgpass)
     with tempfile.TemporaryDirectory(prefix="ai-ready-postgres-") as socket_dir:
         database, *dependents = services(session, credentials, socket_dir)
         try:

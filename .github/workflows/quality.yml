@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Contract (static)
         run: python3 test/contract.py static
@@ -91,5 +93,6 @@ jobs:
           # jupyterlab-myst 2.7.0 carry unpatched moderate/high advisories, so gate
           # on critical until upstream updates those dependencies.
           pnpm_ver=$(sed -n 's/^variable "MYST_PNPM_VERSION" { default = "\(.*\)" }$/\1/p' docker-bake.hcl)
+          [[ "${pnpm_ver}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid MYST_PNPM_VERSION: ${pnpm_ver}" >&2; exit 1; }
           echo "=== pnpm audit components/jupyterlab-myst (pnpm@${pnpm_ver}) ==="
           npx --yes "pnpm@${pnpm_ver}" --dir components/jupyterlab-myst audit --prod --audit-level=critical

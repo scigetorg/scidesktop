@@ -1,13 +1,22 @@
-#!/bin/bash
+#!/bin/bash -p
 # Runs a command as the notebook user, replacing itself via setpriv/exec so
 # signals (SIGTERM/SIGINT) reach the child directly, with NoNewPrivs locked
-# and capabilities dropped. Uses absolute root-owned binaries so writable
-# user PATH entries (e.g. /opt/conda/bin) cannot hijack a root invocation.
+# and capabilities dropped. Uses `bash -p` (suppressing BASH_ENV/ENV) and
+# absolute root-owned binaries so writable user PATH entries (e.g.
+# /opt/conda/bin) or loader variables cannot hijack a root invocation.
 #
 #   /opt/scidesktop/run-as-user <command> [args...]
 set -euo pipefail
 if [ "$(/usr/bin/id -u)" -eq 0 ]; then
     orig_path="${PATH:-/usr/local/bin:/usr/bin:/bin}"
+    env_restore=()
+    for _var in BASH_ENV ENV CDPATH LD_PRELOAD LD_LIBRARY_PATH; do
+        if [ "${!_var+set}" = set ]; then
+            env_restore+=("${_var}=${!_var}")
+            unset "${_var}"
+        fi
+    done
+    unset _var
     PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     export PATH
     user="${NB_USER:-jovyan}"
@@ -26,7 +35,7 @@ if [ "$(/usr/bin/id -u)" -eq 0 ]; then
         echo "[run-as-user] WARNING: could not clear capability bounding set; continuing with NoNewPrivs=1" >&2
     fi
     exec /usr/bin/env "HOME=${home}" "USER=${user}" "LOGNAME=${user}" \
-        "PATH=${orig_path}" \
+        "PATH=${orig_path}" "${env_restore[@]}" \
         /usr/bin/setpriv "${setpriv_args[@]}" -- "$@"
 fi
 exec /usr/bin/setpriv --no-new-privs --inh-caps -all --ambient-caps -all -- "$@"
