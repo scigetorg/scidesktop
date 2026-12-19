@@ -558,7 +558,7 @@
       ]
     },
     {
-      "description": "Shared Node.js build version (acp-adapters, astra-viewer, jupyterlab-freebrowse, jupyterlab-myst, jupyterlab-slurm, jupyterlab-neuroglancer, jupyterlab-scigethelpers, jupyterlab-clowder).",
+      "description": "Shared Node.js build version (acp-adapters, astra-viewer, jupyterlab-freebrowse, jupyterlab-myst, jupyterlab-neuroglancer, jupyterlab-scigethelpers, jupyterlab-clowder).",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
@@ -571,7 +571,6 @@
         "component:astra-viewer",
         "component:jupyterlab-freebrowse",
         "component:jupyterlab-myst",
-        "component:jupyterlab-slurm",
         "component:jupyterlab-scigethelpers",
         "component:jupyterlab-clowder"
       ]
@@ -681,7 +680,7 @@
       ]
     },
     {
-      "description": "Component jupyterlab-slurm: its versions in docker-bake.hcl join the component's group.",
+      "description": "Component jupyterlab-slurm: a bump needs JUPYTERLAB_SLURM_SHA256 updated, and the build stops if the patched identity lookup moved.",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
@@ -1085,20 +1084,6 @@
       "packageNameTemplate": "https://github.com/jupyter-book/jupyterlab-myst",
       "datasourceTemplate": "git-tags",
       "extractVersionTemplate": "^v(?<version>.*)$"
-    },
-    {
-      "description": "NERSC jupyterlab-slurm commit; a bump needs components/jupyterlab-slurm/lock run if dependencies changed, and the build stops if the patched identity lookup moved.",
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^docker-bake\\.hcl$/"
-      ],
-      "matchStrings": [
-        "variable \"JUPYTERLAB_SLURM_COMMIT\" \\{ default = \"(?<currentDigest>[0-9a-f]{40})\" \\}"
-      ],
-      "depNameTemplate": "jupyterlab-slurm",
-      "packageNameTemplate": "https://github.com/NERSC/jupyterlab-slurm",
-      "datasourceTemplate": "git-refs",
-      "currentValueTemplate": "main"
     },
     {
       "description": "nf-neuro Nextflow modules commit bundled in neurodesk-compat.",
