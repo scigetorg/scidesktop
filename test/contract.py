@@ -572,6 +572,17 @@ def static():
         image_dirs = sorted(p.parent.name for p in (ROOT / "images").glob("*/Dockerfile"))
         if not isinstance(smoke_imgs, list) or sorted(map(str, smoke_imgs)) != image_dirs:
             fail("S6", f"{rel(CI_BUILD)}: jobs.smoke.strategy.matrix.image ({smoke_imgs}) does not match the folders in images/ ({', '.join(image_dirs)})")
+        # An image excluded from the smoke matrix runs as two parts on each
+        # architecture (SMOKE_PART in test/image-smoke.sh), so no check is left out.
+        smoke_matrix = ((build_jobs.get("smoke") or {}).get("strategy") or {}).get("matrix") or {}
+        split = {str(e.get("image")) for e in smoke_matrix.get("exclude") or [] if isinstance(e, dict)}
+        parts = {(str(e.get("image")), str(e.get("arch")), str(e.get("part")))
+                 for e in smoke_matrix.get("include") or [] if isinstance(e, dict) and "part" in e}
+        expected_parts = {(img, str(arch), part) for img in split for arch in smoke_matrix.get("arch") or []
+                          for part in ("ai-ready", "common")}
+        if smoke_matrix.get("part") != ["all"] or parts != expected_parts:
+            fail("S6", f"{rel(CI_BUILD)}: jobs.smoke must have part [all], and parts ai-ready and common on every "
+                       f"architecture for each excluded image (have {sorted(parts)}, expected {sorted(expected_parts)})")
         # The build job uploads each image's own blobs, and the blobs they
         # share, as separate artifacts for the smoke jobs.
         uploads = sorted(str((st.get("with") or {}).get("name")) for st in build_job.get("steps") or []

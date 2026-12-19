@@ -32,8 +32,12 @@
 #      session) when ai-ready runs beside, which takes the CPUs.
 #      When ai-ready is in the list, its tests run in a second python3 -m
 #      pytest beside the first by default (set SMOKE_PARALLEL_AI_READY=0 to
-#      run them in the first).
+#      run them in the first), over two workers, one per test.
 #   4. The image's own checks, images/<image>/smoke.sh, when it has them.
+#
+# SMOKE_PART splits these between runners: all (the default) runs every
+# check; ai-ready runs only the ai-ready tests, and fails if the image does
+# not add ai-ready; common runs every other check.
 #
 # A domain image lists nothing here: copying a component brings its checks.
 
@@ -43,6 +47,14 @@ image="${1:?usage: image-smoke.sh <image> [ref]}"
 ref="${2:-${image}}"
 here="$(dirname "$0")"
 failed=0
+part="${SMOKE_PART:-all}"
+case "${part}" in
+    all|common|ai-ready) ;;
+    *) echo "  FAIL  SMOKE_PART=${part}: expected all, common or ai-ready"; exit 1 ;;
+esac
+# The two ai-ready tests run in about 6 min, in containers of their own at
+# --cpus=2 --memory=4g, so two workers take four CPUs.
+ai_ready=(python3 -m pytest "${here}/../components" --ref "${ref}" --component ai-ready -n 2 --dist load)
 
 # Each check runs as a job of this script and is waited for, so a signal to
 # the script stops it at once: INT and TERM end the script (130, 143), and the
@@ -79,7 +91,9 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-run python3 "${here}/contract.py" image "${image}" "${ref}"
+if [ "${part}" != ai-ready ]; then
+    run python3 "${here}/contract.py" image "${image}" "${ref}"
+fi
 surface="$(python3 "${here}/contract.py" surfaces "${image}")" \
     || { echo "  FAIL  cannot determine test surface of ${image}"; exit 1; }
 if [ "${SMOKE_ALL_COMPONENTS:-0}" = 1 ]; then
@@ -90,10 +104,27 @@ else
         || { echo "  FAIL  cannot list the components ${image} adds"; exit 1; }
 fi
 
-# The ai-ready tests run ~11-12 min (in a container of their own, at --cpus=2
-# --memory=4g). Overlap them with the rest of this image's checks so they do
+if [ "${part}" = ai-ready ]; then
+    if grep -qx 'ai-ready' <<<"${components}"; then
+        run "${ai_ready[@]}"
+    else
+        echo "  FAIL  SMOKE_PART=ai-ready: ${image} does not add ai-ready"
+        failed=1
+    fi
+    echo
+    if [ "${failed}" -eq 0 ]; then
+        echo "image smoke (ai-ready): ${ref} passed"
+    else
+        echo "image smoke (ai-ready): ${ref} FAILED"
+    fi
+    exit "${failed}"
+fi
+if [ "${part}" = common ]; then
+    components="$(grep -vx 'ai-ready' <<<"${components}")"
+fi
+
+# Overlap the ai-ready tests with the rest of this image's checks so they do
 # not sit on top of them on the critical path.
-ai_ready=(python3 -m pytest "${here}/../components" --ref "${ref}" --component ai-ready)
 if [ "${SMOKE_PARALLEL_AI_READY:-1}" = 1 ] && grep -qx 'ai-ready' <<<"${components}"; then
     ai_ready_log="$(mktemp)"
     "${ai_ready[@]}" >"${ai_ready_log}" 2>&1 &
