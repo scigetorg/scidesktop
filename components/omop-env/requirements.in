@@ -1,0 +1,10 @@
+# Interactive SQL, PostgreSQL, OMOP CDM, and notebook utilities for
+# /opt/omop-env. Run ./lock after changing a pin.
+jupysql==0.11.1
+duckdb-engine==0.17.0
+psycopg[binary]==3.3.10
+pyomop==6.5.1
+sqlglot==30.0.2
+watermark==2.6.0
+# conda-forge's build of ipycanvas also requires orjson; PyPI's does not.
+ipycanvas==0.14.3

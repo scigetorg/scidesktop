@@ -1,0 +1,6 @@
+# Components this one needs in the same image at runtime
+# (test/contract.py S9).
+startup         # /opt/scidesktop/run-as-user and before-notebook.d hook runner
+apptainer       # 21-apptainer-bindpath.sh and APPTAINER_BINDPATH / APPTAINERENV_*
+launcher-links  # reads /etc/scidesktop/launcher-links.d/omop-services.json
+jupyter-env     # /opt/conda/bin/python3 used by omop-env-check and URL validation

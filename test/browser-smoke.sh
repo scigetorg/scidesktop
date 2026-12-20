@@ -45,6 +45,11 @@ docker run -d --name "${NAME}" -p "127.0.0.1:${PORT}:8888" --shm-size=2g \
     -e JUPYTER_TOKEN="${TOKEN}" \
     -e SCIDESKTOP_WEBKNOSSOS_URL="https://webknossos.example.org/jh-auth/login" \
     -e SCIDESKTOP_OPENMETADATA_URL="https://openmetadata.example.org" \
+    -e SCIDESKTOP_ATLAS_URL="https://atlas.example.org/atlas" \
+    -e SCIDESKTOP_ARES_URL="https://ares.example.org" \
+    -e SCIDESKTOP_DATA2EVIDENCE_URL="https://d2e.example.org" \
+    -e SCIDESKTOP_HECATE_URL="https://hecate.example.org" \
+    -e SCIDESKTOP_SHINY_URL="https://shiny.example.org" \
     -e SCIDESKTOP_APP_DIRS="/opt/sciget/applications:/etc/scidesktop/eessi-apps.d" \
     "${IMAGE}" start-notebook.py \
     '--ServerApp.tornado_settings={"headers":{"Content-Security-Policy":"frame-ancestors '\''none'\''; report-uri /hub/security/csp-report"}}' >/dev/null \
@@ -133,6 +138,9 @@ if [ "${flavour}" = "microdesktop" ]; then
 fi
 if [ "${flavour}" = "datadesktop" ]; then
     args+=("--has-openmetadata")
+fi
+if [ "${flavour}" = "omopdesktop" ]; then
+    args+=("--has-omop-services")
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/code-server.json 2>/dev/null; then
     args+=("--has-vscode")

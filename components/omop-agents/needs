@@ -1,0 +1,5 @@
+# Components this one needs in the same image at runtime
+# (test/contract.py S9).
+coding-agents  # the CLI agents whose home-defaults and OPENCODE_CONFIG extension points this uses
+startup        # 25-home-defaults hook and /opt/scidesktop/run-as-user
+jupyter-env    # /opt/conda/bin/python3 used by omop-agents-configure and omop-mcp-status

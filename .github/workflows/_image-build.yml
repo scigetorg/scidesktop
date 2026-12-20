@@ -15,7 +15,7 @@ on:
 
 env:
   # Must match env.PUBLISH in .github/workflows/image.yml (enforced by test/contract.py S6).
-  PUBLISH: scidesktop microdesktop datadesktop dermdesktop preclinicaldesktop moleculardesktop genomicsdesktop neurodesktop mrseqdesktop
+  PUBLISH: scidesktop microdesktop datadesktop dermdesktop preclinicaldesktop moleculardesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop
   # Shared BuildKit registry cache package (lowercased in .github/scripts/bake-args).
   CACHE_REPO: ghcr.io/${{ github.repository_owner }}/scidesktop-cache
   # This run's images before they are published: <candidate>-<arch>.
@@ -421,6 +421,16 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
+      - name: Upload images (omopdesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-omopdesktop
+          path: ${{ runner.temp }}/artifacts/omopdesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
       - name: Upload images (neurodesktop)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -728,6 +738,7 @@ jobs:
             preclinicaldesktop:ci:/opt/preclinical-env/bin/python
             moleculardesktop:ci:/opt/molecular-imaging-env/bin/python
             genomicsdesktop:ci:/opt/genomics-env/bin/python
+            omopdesktop:ci:/opt/omop-env/bin/python
             datadesktop:ci:/opt/ai-ready/env/bin/python
             datadesktop:ci:/opt/ai-ready/airflow/bin/python
             neurodesktop:ci:/opt/neuroimaging-env/bin/python
@@ -976,7 +987,7 @@ jobs:
       fail-fast: false
       matrix:
         # test/contract.py (S6) keeps this list equal to the folders in images/.
-        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, neurodesktop, mrseqdesktop]
+        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop]
         arch: [amd64, arm64]
         part: [all]
         exclude:

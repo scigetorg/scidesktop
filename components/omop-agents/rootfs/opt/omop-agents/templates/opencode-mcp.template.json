@@ -1,0 +1,21 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "groundworkers": {
+        "type": "remote",
+        "url": "https://groundworkers.example.org/mcp",
+        "headers": {
+          "Authorization": "Bearer {env:OMOP_GROUNDWORKERS_API_KEY}"
+        }
+      },
+      "ohdsi-study-agent": {
+        "type": "remote",
+        "url": "https://study-agent.example.org/mcp",
+        "headers": {
+          "Authorization": "Bearer {env:OMOP_STUDY_AGENT_API_KEY}"
+        }
+      }
+    }
+  }
+}

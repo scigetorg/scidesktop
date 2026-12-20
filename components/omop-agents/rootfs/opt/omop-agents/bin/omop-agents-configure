@@ -1,0 +1,361 @@
+#!/opt/conda/bin/python3 -I
+"""Governance-gated, opt-in MCP configuration helper for omopdesktop.
+
+Disabled by default (fail-closed): requires OMOP_AGENTS_ENABLE=1|true|yes AND
+at least one valid HTTPS endpoint URL (HTTP allowed only for loopback
+development endpoints) in OMOP_GROUNDWORKERS_MCP_URL or
+OMOP_STUDY_AGENT_MCP_URL.
+
+Never hardcodes LLM models or writes literal API keys to disk: generated
+configs reference per-session environment variables via OpenCode `{env:...}`
+and Claude `${...}` placeholders only. Rejects placeholder characters (`{`,
+`}`, `$`) in endpoint URLs so config interpolation cannot exfiltrate local
+files or environment variables. Cleans up stale generated configs across all
+candidate state directories whenever opt-in is disabled or endpoints change.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+from urllib.parse import urlparse
+
+ENABLE_ENV = "OMOP_AGENTS_ENABLE"
+TRUTHY = {"1", "true", "yes", "on"}
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+FORBIDDEN_URL_CHARS = frozenset("{}$")
+
+SERVERS = (
+    (
+        "groundworkers",
+        "OMOP_GROUNDWORKERS_MCP_URL",
+        "OMOP_GROUNDWORKERS_API_KEY",
+        "ACDN Groundworkers (read-only OMOP vocabulary & mapping MCP)",
+    ),
+    (
+        "ohdsi-study-agent",
+        "OMOP_STUDY_AGENT_MCP_URL",
+        "OMOP_STUDY_AGENT_API_KEY",
+        "OHDSI Study Agent (governed OHDSI study-design MCP)",
+    ),
+)
+
+
+def is_enabled(env: dict[str, str] | os._Environ[str]) -> bool:
+    return env.get(ENABLE_ENV, "").strip().lower() in TRUTHY
+
+
+def validate_mcp_url(raw: str | None) -> tuple[str | None, str | None, str | None]:
+    """Return (valid_url, sanitized_origin, error_reason)."""
+    if raw is None or not raw:
+        return None, None, None
+    if raw != raw.strip():
+        return None, None, "must not contain leading or trailing whitespace"
+    url = raw
+    if len(url) > 2048 or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in url):
+        return None, None, "contains control/whitespace characters or exceeds length limit"
+    if any(c in FORBIDDEN_URL_CHARS for c in url):
+        return None, None, "config placeholder characters ({, }, $) are forbidden in MCP URLs"
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError:
+        return None, None, "malformed URL or port"
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return None, None, "must be an http(s) URL with a valid host"
+    if parsed.username is not None or parsed.password is not None:
+        return None, None, "embedded credentials in URL are forbidden"
+    if parsed.query or parsed.fragment:
+        return None, None, "query strings and fragments are forbidden in MCP endpoint URLs"
+    host_lc = parsed.hostname.lower()
+    if parsed.scheme == "http" and host_lc not in LOOPBACK_HOSTS:
+        return None, None, "remote MCP endpoints must use https (http allowed only on loopback)"
+    host_fmt = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    origin = f"{parsed.scheme}://{host_fmt}:{port}" if port is not None else f"{parsed.scheme}://{host_fmt}"
+    return url, origin, None
+
+
+def _is_safe_private_base(path: Path, uid: int) -> bool:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode):
+        return False
+    # Reject foreign owners and world-writable directories (e.g. /tmp); allow
+    # group-writable ~/.cache (0775 under docker-stacks' umask 002) because the
+    # omop-agents subdirectory itself is strictly verified/fchmod'd to 0700 via
+    # O_NOFOLLOW | O_DIRECTORY.
+    if st.st_uid != uid or (st.st_mode & 0o002) != 0:
+        return False
+    return True
+
+
+def _open_verified_dir(target: Path, uid: int, create: bool) -> bool:
+    """Verify target is a real user-owned non-symlink directory (O_NOFOLLOW) and tighten mode to 0700."""
+    if create:
+        try:
+            target.mkdir(mode=0o700, exist_ok=True)
+        except OSError:
+            return False
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(str(target), flags)
+    except OSError:
+        return False
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+            return False
+        if create:
+            os.fchmod(fd, 0o700)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def candidate_bases(env: dict[str, str] | os._Environ[str]) -> list[Path]:
+    raw_bases: list[Path] = []
+    xdg_runtime = env.get("XDG_RUNTIME_DIR", "").strip()
+    if xdg_runtime:
+        raw_bases.append(Path(xdg_runtime))
+    xdg_cache = env.get("XDG_CACHE_HOME", "").strip()
+    if xdg_cache:
+        raw_bases.append(Path(xdg_cache))
+    home = env.get("HOME", "").strip()
+    if home:
+        raw_bases.append(Path(home) / ".cache")
+
+    deduped: list[Path] = []
+    seen: set[str] = set()
+    for base in raw_bases:
+        if not base.is_absolute():
+            continue
+        key = str(base)
+        if key not in seen:
+            seen.add(key)
+            deduped.append(base)
+    return deduped
+
+
+def existing_state_dirs(env: dict[str, str] | os._Environ[str]) -> list[Path]:
+    """Return all safe existing candidate omop-agents state directories."""
+    uid = os.getuid()
+    found: list[Path] = []
+    seen_real: set[str] = set()
+    for base in candidate_bases(env):
+        if not _is_safe_private_base(base, uid):
+            continue
+        target = base / "omop-agents"
+        if _open_verified_dir(target, uid, create=False):
+            key = os.path.realpath(target)
+            if key not in seen_real:
+                seen_real.add(key)
+                found.append(target)
+    return found
+
+
+def primary_state_dir(env: dict[str, str] | os._Environ[str]) -> Path | None:
+    """Resolve and create the primary user-owned private directory for managed configs."""
+    uid = os.getuid()
+    for base in candidate_bases(env):
+        if not base.exists() and _is_safe_private_base(base.parent, uid):
+            try:
+                base.mkdir(mode=0o700, exist_ok=True)
+            except OSError:
+                continue
+        if not _is_safe_private_base(base, uid):
+            continue
+        target = base / "omop-agents"
+        if _open_verified_dir(target, uid, create=True):
+            return target
+    return None
+
+
+def _cleanup_managed_files(state_dirs: list[Path], keep: Path | None = None) -> None:
+    keep_real = os.path.realpath(keep) if keep is not None else None
+    for state_dir in state_dirs:
+        if keep_real is not None and os.path.realpath(state_dir) == keep_real:
+            continue
+        for name in ("opencode.json", "claude-mcp.json"):
+            p = state_dir / name
+            if p.exists() or p.is_symlink():
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+
+
+def _atomic_write_json(target: Path, payload: dict) -> None:
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        os.chmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2)
+            fh.write("\n")
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def collect_servers(env: dict[str, str] | os._Environ[str]) -> tuple[dict, list[dict]]:
+    valid: dict[str, dict] = {}
+    status_list: list[dict] = []
+    for name, url_env, key_env, desc in SERVERS:
+        raw_url = env.get(url_env)
+        url, origin, err = validate_mcp_url(raw_url)
+        has_key = bool(env.get(key_env, "").strip())
+        entry = {
+            "name": name,
+            "description": desc,
+            "url_env": url_env,
+            "key_env": key_env,
+            "configured": bool(url),
+            "origin": origin,
+            "auth_env_set": has_key,
+            "error": err,
+        }
+        status_list.append(entry)
+        if url:
+            valid[name] = {
+                "url": url,
+                "key_env": key_env,
+                "has_key": has_key,
+            }
+    return valid, status_list
+
+
+def cmd_apply(env: dict[str, str] | os._Environ[str]) -> int:
+    if os.geteuid() == 0:
+        sys.stderr.write("[omop-agents] refusing to write user MCP config as root\n")
+        return 1
+    enabled = is_enabled(env)
+    valid, status_list = collect_servers(env)
+
+    if not enabled:
+        _cleanup_managed_files(existing_state_dirs(env))
+        return 0
+
+    for item in status_list:
+        if item["error"]:
+            sys.stderr.write(
+                f"[omop-agents] WARNING: ignoring invalid {item['url_env']} ({item['error']})\n"
+            )
+
+    if not valid:
+        _cleanup_managed_files(existing_state_dirs(env))
+        return 0
+
+    state_dir = primary_state_dir(env)
+    if state_dir is None:
+        sys.stderr.write("[omop-agents] WARNING: no safe private state directory available\n")
+        _cleanup_managed_files(existing_state_dirs(env))
+        return 0
+
+    # Clean up stale files in any non-primary candidate directories.
+    _cleanup_managed_files(existing_state_dirs(env), keep=state_dir)
+
+    opencode_servers = {}
+    claude_mcp = {}
+    for name, spec in valid.items():
+        oc_entry: dict = {
+            "type": "remote",
+            "url": spec["url"],
+        }
+        cl_entry: dict = {
+            "type": "http",
+            "url": spec["url"],
+        }
+        if spec["has_key"]:
+            oc_entry["headers"] = {"Authorization": f"Bearer {{env:{spec['key_env']}}}"}
+            cl_entry["headers"] = {"Authorization": f"Bearer ${{{spec['key_env']}}}"}
+        opencode_servers[name] = oc_entry
+        claude_mcp[name] = cl_entry
+
+    opencode_doc = {
+        "$schema": "https://opencode.ai/config.json",
+        "mcp": {
+            "servers": opencode_servers,
+        },
+    }
+    claude_doc = {
+        "mcpServers": claude_mcp,
+    }
+    opencode_path = state_dir / "opencode.json"
+    claude_path = state_dir / "claude-mcp.json"
+    _atomic_write_json(opencode_path, opencode_doc)
+    _atomic_write_json(claude_path, claude_doc)
+    sys.stdout.write(f"{opencode_path}\n")
+    return 0
+
+
+def cmd_status(env: dict[str, str] | os._Environ[str], as_json: bool) -> int:
+    enabled = is_enabled(env)
+    _, status_list = collect_servers(env)
+    dirs = existing_state_dirs(env)
+    opencode_files = [str(d / "opencode.json") for d in dirs if (d / "opencode.json").is_file()]
+    claude_files = [str(d / "claude-mcp.json") for d in dirs if (d / "claude-mcp.json").is_file()]
+    report = {
+        "enabled": enabled,
+        "enable_env": ENABLE_ENV,
+        "governance_note": (
+            "Opt-in automatic agent MCP wiring only; enforce LLM governance via "
+            "network egress controls and endpoint authentication."
+        ),
+        "opencode_config_env": env.get("OPENCODE_CONFIG") or None,
+        "managed_opencode_config": opencode_files[0] if opencode_files else None,
+        "managed_claude_mcp_config": claude_files[0] if claude_files else None,
+        "managed_opencode_configs": opencode_files,
+        "managed_claude_mcp_configs": claude_files,
+        "templates_dir": "/opt/omop-agents/templates",
+        "servers": status_list,
+    }
+    if as_json:
+        json.dump(report, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 0
+
+    print(f"OMOP agentic MCP wiring: {'ENABLED (opt-in)' if enabled else 'DISABLED (default; set OMOP_AGENTS_ENABLE=1 to opt in)'}")
+    for item in status_list:
+        if item["error"]:
+            print(f"  {item['name']}: INVALID ({item['error']})")
+        elif item["configured"]:
+            auth = "api-key env set" if item["auth_env_set"] else "no api-key env"
+            print(f"  {item['name']}: {item['origin']} ({auth})")
+        else:
+            print(f"  {item['name']}: not configured ({item['url_env']} unset)")
+    for path in opencode_files:
+        print(f"OpenCode overlay: {path}")
+    for path in claude_files:
+        print(f"Claude MCP config: claude --mcp-config {path}")
+    print(f"Reference templates: {report['templates_dir']}")
+    return 0
+
+
+def main() -> int:
+    invoked_as = Path(sys.argv[0]).name
+    parser = argparse.ArgumentParser(description="Opt-in OMOP MCP configuration helper.")
+    parser.add_argument("--apply", action="store_true", help="Generate or clean up managed MCP configs.")
+    parser.add_argument("--status", action="store_true", help="Show governance opt-in and endpoint status.")
+    parser.add_argument("--json", action="store_true", help="Output status as JSON.")
+    args = parser.parse_args()
+
+    if args.apply:
+        return cmd_apply(os.environ)
+    if args.status or invoked_as == "omop-mcp-status":
+        return cmd_status(os.environ, as_json=args.json)
+    return cmd_status(os.environ, as_json=args.json)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

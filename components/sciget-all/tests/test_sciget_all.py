@@ -16,8 +16,13 @@ TOOLS = {"neuroimaging": "niimath", "microscopy": "nextpyp", "datascience": "pos
 @pytest.fixture(scope="module", autouse=True)
 def not_narrowed(ref):
     """Read from the image, before any session starts."""
-    manifests = docker("run", "--rm", "--entrypoint", "ls", ref, "/opt/scidesktop/manifest.d", check=False).stdout.split()
-    narrowing = [m for m in manifests if m in {f"sciget-{c}.json" for c in CATALOGS}]
+    script = (
+        'import glob, json, os; '
+        'print(" ".join(os.path.basename(p) for p in sorted(glob.glob("/opt/scidesktop/manifest.d/sciget-*.json")) '
+        'if os.path.basename(p) != "sciget-all.json" and "catalog" in json.load(open(p))))'
+    )
+    run = docker("run", "--rm", "--entrypoint", "/opt/conda/bin/python3", ref, "-c", script, check=True)
+    narrowing = run.stdout.split()
     if narrowing:
         pytest.skip(f"narrowed by a domain catalog ({narrowing[0]}); checked by its own tests")
 

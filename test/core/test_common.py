@@ -186,6 +186,32 @@ else:
     assert run.returncode == 0, f"openmetadata flavour gating ({flavour}): {run.stdout}{run.stderr}"
 
 
+def test_omop_launcher_links_only_in_omopdesktop(session):
+    """SCIDESKTOP_{ATLAS,ARES,DATA2EVIDENCE,HECATE,SHINY}_URL register OHDSI tiles only in omopdesktop."""
+    flavour = session.exec("printenv", "SCIDESKTOP_FLAVOUR").stdout.strip()
+    run = session.exec("/opt/conda/bin/python", "-c", """
+import sys
+sys.path.append("/opt/launcher-links/lib")
+from scidesktop_launcher_links.handlers import collect_links
+
+flavour = sys.argv[1]
+env = {
+    "SCIDESKTOP_ATLAS_URL": "https://atlas.example.org/atlas",
+    "SCIDESKTOP_ARES_URL": "https://ares.example.org",
+    "SCIDESKTOP_DATA2EVIDENCE_URL": "https://d2e.example.org",
+    "SCIDESKTOP_HECATE_URL": "https://hecate.example.org",
+    "SCIDESKTOP_SHINY_URL": "https://shiny.example.org",
+}
+expected_ids = ["atlas", "ares", "data2evidence", "hecate", "ohdsi-shiny"]
+links = [l for l in collect_links(environ=env) if l["id"] in expected_ids]
+if flavour == "omopdesktop":
+    assert [l["id"] for l in links] == expected_ids, links
+else:
+    assert links == [], f"unexpected OMOP launcher links in {flavour}: {links}"
+""", flavour)
+    assert run.returncode == 0, f"omop launcher flavour gating ({flavour}): {run.stdout}{run.stderr}"
+
+
 def test_getting_started_notebook(session):
     """Every image seeds the Sciget-branded ~/getting-started.ipynb with a
     valid installed kernel, exposed to Sciget Helpers."""

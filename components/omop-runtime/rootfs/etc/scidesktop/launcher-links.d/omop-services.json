@@ -1,0 +1,47 @@
+[
+  {
+    "env": "SCIDESKTOP_ATLAS_URL",
+    "id": "atlas",
+    "title": "ATLAS 3",
+    "caption": "Open OHDSI ATLAS 3 cohort design and characterisation platform",
+    "category": "Scidesktop",
+    "icon": "external",
+    "rank": 20
+  },
+  {
+    "env": "SCIDESKTOP_ARES_URL",
+    "id": "ares",
+    "title": "Ares",
+    "caption": "Open OHDSI Ares data quality and network characterisation viewer",
+    "category": "Scidesktop",
+    "icon": "external",
+    "rank": 21
+  },
+  {
+    "env": "SCIDESKTOP_DATA2EVIDENCE_URL",
+    "id": "data2evidence",
+    "title": "Data2Evidence",
+    "caption": "Open Data2Evidence low-code OMOP analytics platform",
+    "category": "Scidesktop",
+    "icon": "external",
+    "rank": 22
+  },
+  {
+    "env": "SCIDESKTOP_HECATE_URL",
+    "id": "hecate",
+    "title": "Hecate",
+    "caption": "Open Hecate OHDSI vocabulary search",
+    "category": "Scidesktop",
+    "icon": "external",
+    "rank": 23
+  },
+  {
+    "env": "SCIDESKTOP_SHINY_URL",
+    "id": "ohdsi-shiny",
+    "title": "OHDSI Shiny",
+    "caption": "Open shared OHDSI Shiny Server for HADES and Strategus results",
+    "category": "Scidesktop",
+    "icon": "external",
+    "rank": 24
+  }
+]
