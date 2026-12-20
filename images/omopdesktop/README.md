@@ -11,7 +11,7 @@ container as a client alongside NeuroContainers OMOP tools and a locked Python
 
 | Component | What it adds |
 | --- | --- |
-| `sciget-omop` | Pre-registers the `omop` domain catalog (disabled until published to `apps-catalog/domains.json`) alongside the active `datascience` companion catalog (`postgresanalytics`, `rstudio`, and `datascience/eessi.json`). |
+| `sciget-omop` | Configures the `omop` domain catalog (priority 1, `omop/apps.json` and `omop/eessi.json`) alongside the `datascience` companion catalog (priority 2, `postgresanalytics`, `rstudio`, and `datascience/eessi.json`). |
 | `omop-env` | Locked Python 3.13 **OMOP** Jupyter kernel (`/opt/omop-env`) with `duckdb`, `duckdb-engine`, `sqlalchemy`, `jupysql`, `psycopg[binary]`, `pyomop`, `sqlglot`, `pandas`, `polars`, `pyarrow`, `scipy`, `statsmodels`, `scikit-learn`, `matplotlib`, `seaborn`, `plotly`, `altair`, `httpx`, `requests`, `openpyxl`, `tabulate`, `pyyaml`, and `watermark`, plus EESSI `R + CRAN` metadata. |
 | `omop-runtime` | External OHDSI launcher tiles (`/etc/scidesktop/launcher-links.d/omop-services.json`), startup hook (`39-omop-runtime.sh`) validating read-only shared mounts and Apptainer bind/env propagation, session-scoped `USAGI_WORK_DIR`, PostgreSQL/WebAPI validation, and `omop-env-check`. |
 | `omop-agents` | Domain `AGENTS.md` instructions (synthetic/open-data-only governance, vocabulary licensing, human-in-the-loop Usagi/HADES review) and opt-in, default-off MCP/ACP scaffolding (`OMOP_AGENTS_ENABLE=1`, `omop-mcp-status`, `/opt/omop-agents/templates/`) for Groundworkers and OHDSI Study Agent. |
@@ -54,17 +54,12 @@ binds each approved directory `:ro` into Apptainer):
 Run `omop-env-check` (or `omop-env-check --json`) inside a session to inspect
 all detected mounts, sanitized service origins, and Apptainer bind paths.
 
-## Catalog activation
+## Catalog configuration
 
-While the `omop` domain is being published to `apps-catalog/domains.json`,
-`sciget-omop` keeps `omop` pre-registered with `"use": false` and uses
-`datascience` as the active companion catalog. Do not run `sciget catalog use
-omop` before `omop` is published to `domains.json` (that writes a persistent
-user override that causes `sciget find` to fail until `sciget catalog unuse
-omop` is run). Once published, flip `"use": true` in
-`components/sciget-omop/rootfs/etc/sciget/catalogs.json` (or mount an updated
-system `/etc/sciget/catalogs.json`) so both `sciget` and `eessi-catalog`
-activate the `omop` domain system-wide.
+`sciget-omop` enables both the `omop` domain catalog (priority 1) and the
+`datascience` companion catalog (priority 2) system-wide in
+`/etc/sciget/catalogs.json`, so both `sciget` and `eessi-catalog` automatically
+sync `omop` (`omop/apps.json` and `omop/eessi.json`) alongside `datascience`.
 
 ## Agentic OMOP workflows (opt-in)
 

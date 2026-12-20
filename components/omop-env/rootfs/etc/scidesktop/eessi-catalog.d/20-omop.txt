@@ -1,4 +1,4 @@
   [omop (EESSI/2025.06, amd64 + arm64)]
     R & epidemiology:     R, R-bundle-CRAN, RStudio-Server, arrow-R
     Tabular & SQL:        Arrow, dask, xarray, scikit-learn, statsmodels, Seaborn, plotly.py
-    Note:                 OHDSI HADES / CDM v5.5 / WhiteRabbit / Usagi / Synthea / dbt are packaged as NeuroContainers (available via the omop sciget catalog once published to apps-catalog/domains.json)
+    Note:                 OHDSI HADES / CDM v5.5 / WhiteRabbit / Usagi / Synthea / dbt are packaged as NeuroContainers (available via the omop sciget catalog)

@@ -3,7 +3,7 @@
     "name": "omop",
     "url": "https://apps-catalog.scigetorg.workers.dev/domains.json",
     "domain": "omop",
-    "use": false,
+    "use": true,
     "dir": "/cvmfs/neurodesk.ardc.edu.au/containers"
   },
   {

@@ -168,7 +168,7 @@ over `/etc/sciget/catalogs.json`:
 | `sciget-preclinical` | `preclinical` | |
 | `sciget-molecular-imaging` | `molecular-imaging` | |
 | `sciget-genomics` | `genomics` | |
-| `sciget-omop` | `omop` (pre-registered, disabled until published) + `datascience` (active companion) | |
+| `sciget-omop` | `omop` (priority 1) + `datascience` (priority 2) | |
 
 `scidesktop` therefore offers neuroimaging, microscopy, datascience, dermatology, preclinical, molecular-imaging and genomics tools out
 of the box (`components/sciget-all/tests/`). An image with `sciget-microscopy`

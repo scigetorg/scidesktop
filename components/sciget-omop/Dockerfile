@@ -1,16 +1,9 @@
 # syntax=docker/dockerfile:1
 # The OMOP tools for sciget: narrows /etc/sciget/catalogs.json (overriding the
-# base's sciget-all) to the OMOP domain catalog plus the active datascience
-# companion catalog.
-#
-# While the `omop` domain is being published to apps-catalog/domains.json, the
-# `omop` entry is pre-registered with `"use": false` so `sciget refresh`,
-# `sciget find`, `eessi-catalog`, and `cvmfs-domain-modules` operate cleanly
-# against `datascience` (which provides `postgresanalytics`, `rstudio`, and
-# `datascience/eessi.json`). Once `omop` is published to domains.json, flip
-# `"use": true` here so both `sciget` and `eessi-catalog` activate it
-# system-wide. Configuration only; sciget itself and the CVMFS modulepath hook
-# are in the base.
+# base's sciget-all) to the OMOP domain catalog (priority 1) plus the
+# datascience companion catalog (priority 2, providing postgresanalytics,
+# rstudio, and datascience/eessi.json). Configuration only; sciget itself and
+# the CVMFS modulepath hook are in the base.
 
 ARG UBUNTU_IMAGE
 
@@ -36,5 +29,5 @@ FROM os AS test
 COPY --from=sciget / /
 COPY --from=component / /
 USER ${NB_UID}
-RUN [ "$(sciget catalog list | cut -f 1-3)" = "$(printf 'omop\t-\tsystem\ndatascience\t1\tsystem')" ] \
+RUN [ "$(sciget catalog list | cut -f 1-3)" = "$(printf 'omop\t1\tsystem\ndatascience\t2\tsystem')" ] \
     && [ "$(stat -c '%a %u' /etc/sciget /etc/sciget/catalogs.json)" = "$(printf '755 0\n644 0')" ]
