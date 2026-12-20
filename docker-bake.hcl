@@ -231,6 +231,7 @@ variable "DERMDESKTOP_IMAGE" { default = "dermdesktop:latest" }
 variable "PRECLINICALDESKTOP_IMAGE" { default = "preclinicaldesktop:latest" }
 variable "MOLECULARDESKTOP_IMAGE" { default = "moleculardesktop:latest" }
 variable "GENOMICSDESKTOP_IMAGE" { default = "genomicsdesktop:latest" }
+variable "OMOPDESKTOP_IMAGE" { default = "omopdesktop:latest" }
 variable "NEURODESKTOP_IMAGE" { default = "neurodesktop:latest" }
 variable "MRSEQDESKTOP_IMAGE" { default = "mrseqdesktop:latest" }
 # sciget is built from source at this commit until it publishes an image
@@ -297,7 +298,7 @@ variable "MRTOGETHERTHON_SRC" { default = "https://github.com/MatrixWoo/mritoget
 
 # Every image in images/; building one builds the images it is FROM.
 group "default" {
-  targets = ["scidesktop", "microdesktop", "datadesktop", "dermdesktop", "preclinicaldesktop", "moleculardesktop", "genomicsdesktop", "neurodesktop", "mrseqdesktop"]
+  targets = ["scidesktop", "microdesktop", "datadesktop", "dermdesktop", "preclinicaldesktop", "moleculardesktop", "genomicsdesktop", "omopdesktop", "neurodesktop", "mrseqdesktop"]
 }
 
 group "test" {
@@ -319,6 +320,7 @@ group "test" {
     "sciget-preclinical-test",
     "sciget-molecular-imaging-test",
     "sciget-genomics-test",
+    "sciget-omop-test",
     "eessi-cvmfs-test",
     "jupyterlab-niivue-test",
     "jupyterlab-freebrowse-test",
@@ -358,6 +360,9 @@ group "test" {
     "molecular-imaging-env-test",
     "genomics-env-test",
     "genomics-agents-test",
+    "omop-env-test",
+    "omop-runtime-test",
+    "omop-agents-test",
     "neuroimaging-env-test",
     "neurodesk-compat-test",
     "bart-test",
@@ -688,6 +693,19 @@ target "sciget-genomics" {
 
 target "sciget-genomics-test" {
   inherits = ["sciget-genomics"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+target "sciget-omop" {
+  inherits = ["_component"]
+  context  = "components/sciget-omop"
+  target   = "component"
+  contexts = { sciget = "target:sciget" }
+}
+
+target "sciget-omop-test" {
+  inherits = ["sciget-omop"]
   target   = "test"
   output   = ["type=cacheonly"]
 }
@@ -1507,6 +1525,63 @@ target "genomics-agents-test" {
   output   = ["type=cacheonly"]
 }
 
+# Optional: OMOP / SQL Python analysis kernel (duckdb, duckdb-engine,
+# sqlalchemy, jupysql, psycopg, pyomop, sqlglot, pandas, polars, pyarrow,
+# statsmodels, scikit-learn, plotly, altair, httpx, requests) + EESSI metadata.
+# Copied by omopdesktop.
+target "omop-env" {
+  inherits = ["_component"]
+  context  = "components/omop-env"
+  target   = "component"
+}
+
+target "omop-env-test" {
+  inherits = ["omop-env"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+# Optional: shared OMOP VRE runtime wiring (OHDSI external service launcher
+# tiles, read-only mount validation & Apptainer binding, session-scoped
+# USAGI_WORK_DIR, PostgreSQL/WebAPI client validation, omop-env-check).
+# Copied by omopdesktop.
+target "omop-runtime" {
+  inherits = ["_component"]
+  context  = "components/omop-runtime"
+  target   = "component"
+  contexts = {
+    startup        = "target:startup"
+    apptainer      = "target:apptainer"
+    jupyter-env    = "target:jupyter-env"
+    launcher-links = "target:launcher-links"
+  }
+}
+
+target "omop-runtime-test" {
+  inherits = ["omop-runtime"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+# Optional: coding-agent instructions and governance-gated, opt-in MCP/ACP
+# scaffolding for Groundworkers and OHDSI Study Agent. Copied by omopdesktop.
+target "omop-agents" {
+  inherits = ["_component"]
+  context  = "components/omop-agents"
+  target   = "component"
+  contexts = {
+    coding-agents = "target:coding-agents"
+    startup       = "target:startup"
+    jupyter-env   = "target:jupyter-env"
+  }
+}
+
+target "omop-agents-test" {
+  inherits = ["omop-agents"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 # Optional: neuroimaging Python analysis kernel (nibabel, nipype, niwrap,
 # pydra, nipoppy, ipyniivue, datalad, xnat, nf-core). Copied by neurodesktop.
 target "neuroimaging-env" {
@@ -1744,6 +1819,20 @@ target "genomicsdesktop" {
     genomics-agents = "target:genomics-agents"
   }
   tags   = [GENOMICSDESKTOP_IMAGE]
+  output = ["type=docker"]
+}
+
+target "omopdesktop" {
+  inherits = ["_common"]
+  context  = "images/omopdesktop"
+  contexts = {
+    scidesktop-base = "target:scidesktop"
+    sciget-omop     = "target:sciget-omop"
+    omop-env        = "target:omop-env"
+    omop-runtime    = "target:omop-runtime"
+    omop-agents     = "target:omop-agents"
+  }
+  tags   = [OMOPDESKTOP_IMAGE]
   output = ["type=docker"]
 }
 

@@ -130,6 +130,8 @@ assert collect_links(environ={"SCIDESKTOP_OPENMETADATA_URL": "https://openmetada
 items = [
     {"title": "BadIPv6", "url": "https://[::1"},
     {"title": "BadPort", "url": "https://example.org:notaport"},
+    {"title": "BadCreds", "url": "https://user:pass@example.org"},
+    {"title": "BadUser", "url": "https://token@example.org"},
     {"title": "EnvPathBlocked", "path": "ai-ready/"},
     {"title": "EnvRefBlocked", "env": "SCIDESKTOP_WEBKNOSSOS_URL"},
     {"title": "OpenMetadataEnvRefBlocked", "env": "SCIDESKTOP_OPENMETADATA_URL"},

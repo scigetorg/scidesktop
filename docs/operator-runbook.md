@@ -143,6 +143,10 @@ the launcher.
 | `SELKIES_VIDEO_STREAMING_MODE` | `false` | Selkies' Turbo mode: encode every frame at the full frame rate, which keeps a CPU core busy while the desktop is still. Users can turn it on in the sidebar. |
 | `SCIDESKTOP_WEBKNOSSOS_URL` | unset | Optional URL for a **WEBKNOSSOS** tile on the `microdesktop` JupyterLab launcher (`components/microscopy-env` drop-in for `components/launcher-links`; ignored on other flavours), opened in a new browser tab (e.g. a cluster's JupyterHub OAuth2 bridge `https://webknossos.<domain>/jh-auth/login`). |
 | `SCIDESKTOP_OPENMETADATA_URL` | unset | Optional URL for an **OpenMetadata** tile on the `datadesktop` JupyterLab launcher (`components/datascience-env` drop-in for `components/launcher-links`; ignored on other flavours), opened in a new browser tab pointing at a shared OpenMetadata deployment (e.g. `https://openmetadata.<domain>`). |
+| `SCIDESKTOP_ATLAS_URL`, `SCIDESKTOP_ARES_URL`, `SCIDESKTOP_DATA2EVIDENCE_URL`, `SCIDESKTOP_HECATE_URL`, `SCIDESKTOP_SHINY_URL` | unset | Optional external OHDSI web service tiles (**ATLAS 3**, **Ares**, **Data2Evidence**, **Hecate**, **OHDSI Shiny**) on the `omopdesktop` JupyterLab launcher (`components/omop-runtime` drop-in; ignored on other flavours; credential-bearing URLs rejected). |
+| `OMOP_VOCAB_DIR`, `USAGI_INDEX_DIR`, `OMOP_ETL_DATA_DIR`, `WHITERABBIT_EXTRA_JDBC_DIR` | `/omop/{vocabularies,usagi-index,etl-data,jdbc-drivers}` when mounted | `omopdesktop` shared read-only OMOP mounts. Mount these volumes `:ro` at the container boundary; `39-omop-runtime.sh` verifies read-only status fail-closed (`OMOP_REQUIRE_RO_MOUNTS=1` default; `WHITERABBIT_EXTRA_JDBC_DIR` is always refused if writable or inside `$HOME`/`/tmp`) and binds each directory `:ro` into Apptainer. |
+| `USAGI_WORK_DIR`, `DBT_PROFILES_DIR`, `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGSSLMODE`, `PGPASSFILE`, `WEBAPI_URL`, `OMOP_CDM_VERSION` | per-session cache dir / `5.5` | `omopdesktop` session-scoped Usagi work directory (so read-only `USAGI_INDEX_DIR` symlinks safely without cross-session collisions) and client env vars propagated to `APPTAINERENV_*`. Invalid PostgreSQL vars disable managed PG config as a unit (`OMOP_PG_CONFIG_ERROR`); use `~/.pgpass` (`0600`) or `PGPASSFILE` rather than `PGPASSWORD`. |
+| `OMOP_AGENTS_ENABLE`, `OMOP_GROUNDWORKERS_MCP_URL`, `OMOP_STUDY_AGENT_MCP_URL`, `OMOP_GROUNDWORKERS_API_KEY`, `OMOP_STUDY_AGENT_API_KEY` | disabled (`OMOP_AGENTS_ENABLE` unset) | `omopdesktop` governance-gated, opt-in MCP overlay wiring for Groundworkers and OHDSI Study Agent (HTTPS required for remote endpoints; `{env:...}` placeholders only, never written as literal secrets). Controls automatic wiring only; enforce real LLM governance via network egress policies and endpoint auth. |
 | `SCIDESKTOP_LAUNCHER_LINKS` | unset | Optional JSON array of `{"title","url","category"?,"caption"?,"icon"?}` entries rendered as external JupyterLab launcher tiles (`http`/`https` only). |
 | `CPU_LIMIT`, `MEM_LIMIT` | from the pod's cgroup | Set by KubeSpawner, or derived at start from the cgroup when it does not. `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `NUMEXPR_NUM_THREADS` follow `CPU_LIMIT` unless set, so numerical libraries use the pod's CPUs. |
 
@@ -152,7 +156,8 @@ settings win and their catalogs come first, and `sciget doctor` names a user
 file that hides a system one. `scidesktop` ships all published catalogs
 (`neuroimaging`, `microscopy`, `datascience`, `dermatology`, `preclinical` and `molecular-imaging` via `sciget-all`); domain images
 narrow that file to their community (`neuroimaging` in `neurodesktop`,
-`microscopy` in `microdesktop`, `datascience` in `datadesktop` and `genomicsdesktop`,
+`microscopy` in `microdesktop`, `datascience` in `datadesktop`,
+`genomics` in `genomicsdesktop`, `omop` + `datascience` in `omopdesktop`,
 `dermatology` in `dermdesktop`, `preclinical` in `preclinicaldesktop`,
 `molecular-imaging` in `moleculardesktop`;
 [images.md](images.md#tool-catalogs)).

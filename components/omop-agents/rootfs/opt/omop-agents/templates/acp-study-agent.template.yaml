@@ -1,0 +1,18 @@
+# Opt-in reference configuration for OHDSI Study Agent / ACP runtime integration.
+# Populate only after LLM governance review; never commit credentials or patient data.
+#
+# Governance invariants (from OHDSI Study Agent & OMOP VRE briefing):
+#   - Synthetic and open datasets only (no patient-level PHI sent to language models)
+#   - Deterministic validation (HADES / Circe) before any write action
+#   - Explicit researcher confirmation before persisting cohorts or study specs
+#
+# study_agent:
+#   mcp_url: "https://study-agent.example.org/mcp"
+#   webapi_url: "${WEBAPI_URL}"
+#   cdm_version: "${OMOP_CDM_VERSION}"
+#   api_key_env: "OMOP_STUDY_AGENT_API_KEY"
+#
+# groundworkers:
+#   mcp_url: "https://groundworkers.example.org/mcp"
+#   read_only: true
+#   api_key_env: "OMOP_GROUNDWORKERS_API_KEY"

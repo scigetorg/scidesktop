@@ -25,9 +25,10 @@ const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
 const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
 const HAS_OPENMETADATA = process.argv.includes("--has-openmetadata");
+const HAS_OMOP_SERVICES = process.argv.includes("--has-omop-services");
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ai-ready] [--has-webknossos] [--has-openmetadata]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -586,6 +587,22 @@ async function main() {
           pass('launcher omits "OpenMetadata" tile outside datadesktop');
         } else {
           fail('launcher omits "OpenMetadata" tile outside datadesktop', JSON.stringify({ apiLinkIds, cards: launcher.cards }));
+        }
+      }
+      const omopIds = ["atlas", "ares", "data2evidence", "hecate", "ohdsi-shiny"];
+      if (HAS_OMOP_SERVICES) {
+        const missingOmop = omopIds.filter((id) => !apiLinkIds.includes(id));
+        if (linksResp?.ok && missingOmop.length === 0) {
+          pass("launcher-links API serves OHDSI service tiles in omopdesktop");
+        } else {
+          fail("launcher-links API serves OHDSI service tiles in omopdesktop", JSON.stringify({ missingOmop, linksResp }));
+        }
+      } else {
+        const leakedOmop = omopIds.filter((id) => apiLinkIds.includes(id));
+        if (linksResp?.ok && leakedOmop.length === 0) {
+          pass("launcher omits OHDSI service tiles outside omopdesktop");
+        } else {
+          fail("launcher omits OHDSI service tiles outside omopdesktop", JSON.stringify({ leakedOmop, apiLinkIds }));
         }
       }
 

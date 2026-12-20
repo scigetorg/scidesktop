@@ -1,0 +1,11 @@
+# Opt-in Codex MCP server reference for OMOP VRE (copy into ~/.codex/config.toml
+# only after LLM governance approval and with your deployment's HTTPS endpoints).
+# No credentials or model choices are hardcoded here.
+
+# [mcp_servers.groundworkers]
+# url = "https://groundworkers.example.org/mcp"
+# bearer_token_env_var = "OMOP_GROUNDWORKERS_API_KEY"
+
+# [mcp_servers.ohdsi-study-agent]
+# url = "https://study-agent.example.org/mcp"
+# bearer_token_env_var = "OMOP_STUDY_AGENT_API_KEY"

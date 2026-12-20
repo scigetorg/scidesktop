@@ -1,0 +1,171 @@
+#!/opt/conda/bin/python3 -I
+"""Read-only diagnostic check for OMOP VRE runtime wiring.
+
+Reports shared read-only mount status, session-scoped Usagi work directory,
+PostgreSQL/WebAPI client configuration (sanitized origins only; never prints
+passwords, tokens, or secret-bearing query strings), configured OHDSI launcher
+tiles, and Apptainer bind paths.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+from urllib.parse import urlparse
+
+RO_MOUNTS = (
+    ("OMOP_VOCAB_DIR", "/omop/vocabularies", "Athena vocabularies"),
+    ("USAGI_INDEX_DIR", "/omop/usagi-index", "Usagi vocabulary index"),
+    ("OMOP_ETL_DATA_DIR", "/omop/etl-data", "ETL training data"),
+    ("WHITERABBIT_EXTRA_JDBC_DIR", "/omop/jdbc-drivers", "WhiteRabbit extra JDBC drivers"),
+)
+
+LAUNCHER_ENVS = (
+    ("SCIDESKTOP_ATLAS_URL", "ATLAS 3"),
+    ("SCIDESKTOP_ARES_URL", "Ares"),
+    ("SCIDESKTOP_DATA2EVIDENCE_URL", "Data2Evidence"),
+    ("SCIDESKTOP_HECATE_URL", "Hecate"),
+    ("SCIDESKTOP_SHINY_URL", "OHDSI Shiny"),
+)
+
+
+def sanitize_origin(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    text = raw.strip()
+    if not text or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in text):
+        return None
+    try:
+        parsed = urlparse(text)
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    return f"{parsed.scheme}://{host}:{port}" if port is not None else f"{parsed.scheme}://{host}"
+
+
+def inspect_dir(path_str: str | None) -> dict:
+    if not path_str:
+        return {
+            "configured": False,
+            "path": None,
+            "exists": False,
+            "readable": False,
+            "mount_read_only": None,
+            "read_only": None,
+        }
+    p = Path(path_str)
+    exists = p.is_dir()
+    readable = bool(exists and os.access(p, os.R_OK | os.X_OK))
+    mount_ro = None
+    if exists:
+        try:
+            mount_ro = bool(os.statvfs(p).f_flag & getattr(os, "ST_RDONLY", 1))
+        except OSError:
+            mount_ro = False
+    read_only = bool(mount_ro) if exists else None
+    return {
+        "configured": True,
+        "path": str(p),
+        "exists": exists,
+        "readable": readable,
+        "mount_read_only": mount_ro,
+        "read_only": read_only,
+    }
+
+
+def collect_report() -> dict:
+    mounts = {}
+    for var, default_path, label in RO_MOUNTS:
+        val = os.environ.get(var)
+        info = inspect_dir(val)
+        info["label"] = label
+        info["default_path"] = default_path
+        mounts[var] = info
+
+    pg_error = os.environ.get("OMOP_PG_CONFIG_ERROR") or None
+    pg = {
+        "configured": bool(not pg_error and any(os.environ.get(k) for k in ("PGHOST", "PGDATABASE", "PGUSER"))),
+        "error": pg_error,
+        "host": os.environ.get("PGHOST") or None,
+        "port": os.environ.get("PGPORT") or None,
+        "database": os.environ.get("PGDATABASE") or None,
+        "user": os.environ.get("PGUSER") or None,
+        "sslmode": os.environ.get("PGSSLMODE") or None,
+        "pgpassfile_configured": bool(os.environ.get("PGPASSFILE")),
+        "pgpassword_env_set": bool(os.environ.get("PGPASSWORD")),
+    }
+
+    webapi_raw = os.environ.get("WEBAPI_URL")
+    webapi = {
+        "configured": bool(webapi_raw),
+        "origin": sanitize_origin(webapi_raw),
+    }
+
+    services = {}
+    for env_var, title in LAUNCHER_ENVS:
+        raw = os.environ.get(env_var)
+        origin = sanitize_origin(raw)
+        services[env_var] = {
+            "title": title,
+            "configured": bool(origin),
+            "origin": origin,
+        }
+
+    bindpath = [b for b in os.environ.get("APPTAINER_BINDPATH", "").split(",") if b]
+
+    return {
+        "flavour": os.environ.get("SCIDESKTOP_FLAVOUR") or None,
+        "cdm_version": os.environ.get("OMOP_CDM_VERSION") or "5.5",
+        "mounts": mounts,
+        "usagi_work_dir": inspect_dir(os.environ.get("USAGI_WORK_DIR")),
+        "dbt_profiles_dir": inspect_dir(os.environ.get("DBT_PROFILES_DIR")),
+        "postgres": pg,
+        "webapi": webapi,
+        "services": services,
+        "apptainer_bindpath": bindpath,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Inspect OMOP VRE runtime wiring (read-only).")
+    parser.add_argument("--json", action="store_true", help="Output machine-readable JSON.")
+    args = parser.parse_args()
+    report = collect_report()
+    if args.json:
+        json.dump(report, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 0
+
+    print(f"OMOP VRE runtime check (flavour={report['flavour'] or 'unset'}, CDM={report['cdm_version']})")
+    print("Shared mounts:")
+    for var, info in report["mounts"].items():
+        if not info["configured"]:
+            print(f"  {var}: not configured (default {info['default_path']})")
+        else:
+            ro = "ro" if info["read_only"] else "WRITABLE"
+            state = "ok" if info["readable"] else "unreadable"
+            print(f"  {var}: {info['path']} [{state}, {ro}]")
+    print(f"Usagi work dir: {report['usagi_work_dir']['path'] or 'unset'}")
+    print(f"dbt profiles dir: {report['dbt_profiles_dir']['path'] or 'default (~/.dbt)'}")
+    pg = report["postgres"]
+    if pg["error"]:
+        print(f"PostgreSQL: DISABLED ({pg['error']})")
+    elif pg["configured"]:
+        print(f"PostgreSQL: host={pg['host'] or 'default'} port={pg['port'] or 'default'} "
+              f"db={pg['database'] or 'default'} sslmode={pg['sslmode'] or 'default'}")
+    else:
+        print("PostgreSQL: not configured")
+    print(f"WebAPI: {report['webapi']['origin'] or 'not configured'}")
+    configured_svcs = [f"{v['title']} ({v['origin']})" for v in report["services"].values() if v["configured"]]
+    print(f"OHDSI launcher services: {', '.join(configured_svcs) if configured_svcs else 'none configured'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

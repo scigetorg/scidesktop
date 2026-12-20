@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "groundworkers": {
+      "type": "http",
+      "url": "https://groundworkers.example.org/mcp",
+      "headers": {
+        "Authorization": "Bearer ${OMOP_GROUNDWORKERS_API_KEY}"
+      }
+    },
+    "ohdsi-study-agent": {
+      "type": "http",
+      "url": "https://study-agent.example.org/mcp",
+      "headers": {
+        "Authorization": "Bearer ${OMOP_STUDY_AGENT_API_KEY}"
+      }
+    }
+  }
+}

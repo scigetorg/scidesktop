@@ -43,6 +43,7 @@
       "/^components/preclinical-env/requirements\\.in$/",
       "/^components/molecular-imaging-env/requirements\\.in$/",
       "/^components/genomics-env/requirements\\.in$/",
+      "/^components/omop-env/requirements\\.in$/",
       "/^components/neuroimaging-env/requirements\\.in$/",
       "/^components/mrseq-env/requirements\\.in$/",
       "/^components/mrseq-env/merlinpy-requirements\\.in$/",
@@ -807,6 +808,46 @@
       "groupName": "component genomics-agents",
       "addLabels": [
         "component:genomics-agents"
+      ]
+    },
+    {
+      "description": "Component sciget-omop: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/sciget-omop/**"
+      ],
+      "groupName": "component sciget-omop",
+      "addLabels": [
+        "component:sciget-omop"
+      ]
+    },
+    {
+      "description": "Component omop-env: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/omop-env/**"
+      ],
+      "groupName": "component omop-env",
+      "addLabels": [
+        "component:omop-env"
+      ]
+    },
+    {
+      "description": "Component omop-runtime: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/omop-runtime/**"
+      ],
+      "groupName": "component omop-runtime",
+      "addLabels": [
+        "component:omop-runtime"
+      ]
+    },
+    {
+      "description": "Component omop-agents: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/omop-agents/**"
+      ],
+      "groupName": "component omop-agents",
+      "addLabels": [
+        "component:omop-agents"
       ]
     },
     {
