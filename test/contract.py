@@ -78,8 +78,6 @@ NOT_RENOVATED = {
     "FREEBROWSE_SRC": "built from FREEBROWSE_COMMIT",
     "NEUROGLANCER_COMMIT": "tracked by its own Renovate rule (git-refs on master)",
     "NEUROGLANCER_SRC": "built from NEUROGLANCER_COMMIT",
-    "JUPYTERLAB_SLURM_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
-    "JUPYTERLAB_SLURM_SRC": "built from JUPYTERLAB_SLURM_COMMIT",
     "JUPYTERLAB_MYST_VERSION": "tracked by its own Renovate rule (git-tags with JUPYTERLAB_MYST_COMMIT)",
     "JUPYTERLAB_MYST_COMMIT": "tracked by its own Renovate rule (git-tags with JUPYTERLAB_MYST_VERSION)",
     "JUPYTERLAB_MYST_SRC": "built from JUPYTERLAB_MYST_COMMIT",

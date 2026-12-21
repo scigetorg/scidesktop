@@ -93,9 +93,9 @@ variable "OPENCODE_SHA256_AMD64" { default = "92690eee07a680d3cb760ca02ba43878de
 variable "OPENCODE_SHA256_ARM64" { default = "f8c5a82075fede9b5b044ed6c8a6d13ad807a7e62caea1cd0a878adef49eb053" }
 
 # Node.js for build stages (acp-adapters, astra-viewer, jupyterlab-freebrowse,
-# jupyterlab-myst, jupyterlab-slurm, jupyterlab-neuroglancer,
-# jupyterlab-scigethelpers, jupyterlab-clowder). At runtime acp-adapters shares
-# code-server's Node binary (/opt/code-server/lib/node).
+# jupyterlab-myst, jupyterlab-neuroglancer, jupyterlab-scigethelpers,
+# jupyterlab-clowder). At runtime acp-adapters shares code-server's Node binary
+# (/opt/code-server/lib/node).
 # renovate: datasource=node-version depName=node
 variable "NODE_VERSION" { default = "24.22.3" }
 
@@ -256,9 +256,10 @@ variable "NEUROGLANCER_COMMIT" { default = "e13f1f4c62918f2ea07b12f2116bdcb6767b
 variable "NEUROGLANCER_SRC" { default = "https://github.com/google/neuroglancer.git#${NEUROGLANCER_COMMIT}" }
 
 # Slurm Queue Manager extension for JupyterLab (NERSC/jupyterlab-slurm,
-# BSD-3-Clause), built from a pinned commit (Renovate tracks its main branch).
-variable "JUPYTERLAB_SLURM_COMMIT" { default = "8dccb39808f8a1b77712a9a5773a7d2601a56683" }
-variable "JUPYTERLAB_SLURM_SRC" { default = "https://github.com/NERSC/jupyterlab-slurm.git#${JUPYTERLAB_SLURM_COMMIT}" }
+# BSD-3-Clause): the wheel on PyPI, one file for every architecture.
+# renovate: datasource=pypi depName=jupyterlab-slurm
+variable "JUPYTERLAB_SLURM_VERSION" { default = "4.1.0" }
+variable "JUPYTERLAB_SLURM_SHA256" { default = "c7e36947cd4d1a1bff6739247fd3ddbe27016199efb5620e586c732440d45fce" }
 
 # MyST Markdown extension for JupyterLab and standalone RISE
 # (jupyter-book/jupyterlab-myst, BSD-3-Clause), rebuilt from source against
@@ -1303,13 +1304,10 @@ target "jupyterlab-slurm" {
   inherits = ["_component"]
   context  = "components/jupyterlab-slurm"
   target   = "component"
-  contexts = {
-    jupyter-env          = "target:jupyter-env"
-    jupyterlab-slurm-src = JUPYTERLAB_SLURM_SRC
-  }
+  contexts = { jupyter-env = "target:jupyter-env" }
   args = {
-    NODE_VERSION            = NODE_VERSION
-    JUPYTERLAB_SLURM_COMMIT = JUPYTERLAB_SLURM_COMMIT
+    JUPYTERLAB_SLURM_VERSION = JUPYTERLAB_SLURM_VERSION
+    JUPYTERLAB_SLURM_SHA256  = JUPYTERLAB_SLURM_SHA256
   }
 }
 
