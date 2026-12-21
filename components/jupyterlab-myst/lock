@@ -27,7 +27,7 @@ git -C "${tmp}/myst" checkout -q "${myst_commit}"
 
 docker run --rm --entrypoint bash \
     -v "${tmp}/myst:/work" \
-    "docker.io/library/node:${node_version}-bookworm-slim" -c '
+    "docker.io/library/node:${node_version}" -c '
     set -euo pipefail
     npm install --no-audit --no-fund -g "pnpm@'"${pnpm_version}"'"
     cd /work

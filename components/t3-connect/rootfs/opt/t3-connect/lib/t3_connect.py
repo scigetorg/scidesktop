@@ -31,6 +31,7 @@ import signal
 import sqlite3
 import time
 
+from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import APIHandler, JupyterHandler
 from jupyter_server.utils import url_path_join
 from tornado import web
@@ -402,12 +403,14 @@ class ConnectApiHandler(APIHandler):
         self.manager = manager
 
     @web.authenticated
+    @authorized(action="read", resource="terminals")
     async def get(self):
         self.set_header("Cache-Control", "no-store")
         await self.manager.refresh()
         self.finish(self.manager.snapshot())
 
     @web.authenticated
+    @authorized(action="execute", resource="terminals")
     async def post(self):
         self.set_header("Cache-Control", "no-store")
         body = self.get_json_body() or {}
@@ -418,6 +421,7 @@ class ConnectApiHandler(APIHandler):
 
 class ConnectPageHandler(JupyterHandler):
     @web.authenticated
+    @authorized(action="read", resource="terminals")
     def get(self):
         self.set_header("Cache-Control", "no-store")
         self.set_header("Content-Type", "text/html; charset=utf-8")

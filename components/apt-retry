@@ -59,12 +59,20 @@ verify_cached_archives() {
     done <<< "${uris}"
 }
 
+is_update=0
+is_download_only=0
 for arg in "$@"; do
-    if [ "${arg}" = "--download-only" ] || [ "${arg}" = "-d" ]; then
-        verify_cached_archives "$@"
-        break
-    fi
+    case "${arg}" in
+        update) is_update=1 ;;
+        --download-only|-d) is_download_only=1 ;;
+    esac
 done
+if [ "${is_download_only}" -eq 1 ]; then
+    verify_cached_archives "$@"
+elif [ "${is_update}" -ne 1 ]; then
+    echo "apt-retry: refusing mutating apt-get invocation without update or --download-only: $*" >&2
+    exit 2
+fi
 
 while true; do
     remaining=$((deadline - SECONDS))

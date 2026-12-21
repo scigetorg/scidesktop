@@ -12,7 +12,7 @@
 ARG NODE_VERSION
 ARG UBUNTU_IMAGE
 
-FROM docker.io/library/node:${NODE_VERSION}-bookworm-slim AS build
+FROM docker.io/library/node:${NODE_VERSION} AS build
 ARG CODEX_VERSION
 ARG CODEX_ACP_RANGE_EXCEPTION
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]

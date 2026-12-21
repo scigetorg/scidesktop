@@ -13,7 +13,7 @@ ARG NODE_VERSION
 ARG UBUNTU_IMAGE
 
 # Federated JupyterLab file-browser extension built against jupyter-env's JupyterLab.
-FROM docker.io/library/node:${NODE_VERSION}-bookworm-slim AS build-lab
+FROM docker.io/library/node:${NODE_VERSION} AS build-lab
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY labextension /src/labextension
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \

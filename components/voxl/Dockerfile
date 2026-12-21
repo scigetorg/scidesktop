@@ -20,7 +20,7 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
     --mount=type=bind,from=components,source=apt-retry,target=/usr/local/bin/apt-retry \
     apt-retry update \
-    && apt-retry install --no-install-recommends -y \
+    && voxl_build_pkgs=( \
         cargo \
         rustc \
         esbuild \
@@ -38,7 +38,10 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
         ca-certificates \
         curl \
         patch \
-        dpkg-dev
+        dpkg-dev \
+    ) \
+    && apt-retry install --download-only --no-install-recommends -y "${voxl_build_pkgs[@]}" \
+    && apt-get install --no-install-recommends -y "${voxl_build_pkgs[@]}"
 
 COPY src/voxl-mac-clipboard.patch /tmp/voxl-mac-clipboard.patch
 RUN --mount=type=cache,id=cargo-registry-${TARGETARCH},target=/tmp/cargo/registry,sharing=locked \
@@ -70,7 +73,8 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
     sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources \
     && apt-retry update \
     && xorg_version="$(apt-cache policy xvfb | awk '/Candidate:/ { print $2 }')" \
-    && apt-retry build-dep -y --no-install-recommends "xorg-server=${xorg_version}" \
+    && apt-retry build-dep --download-only -y --no-install-recommends "xorg-server=${xorg_version}" \
+    && apt-get build-dep -y --no-install-recommends "xorg-server=${xorg_version}" \
     && mkdir -p /tmp/xorg && cd /tmp/xorg \
     && apt-get -o Acquire::Retries=5 source "xorg-server=${xorg_version}" \
     && cd xorg-server-*/ \
@@ -131,6 +135,7 @@ COPY --from=rootfs /rootfs/ /
 COPY --from=build /out/ /
 
 FROM os AS test
+COPY --from=startup / /
 COPY --from=component / /
 RUN missing=$(find /opt/voxl -type f \( -perm -u+x -o -name '*.so*' \) -exec sh -c \
         '[ "$(head -c 4 "$1" | tail -c 3)" = ELF ] && ldd "$1" 2>/dev/null | grep "not found" | sed "s|^|$1: |"' _ {} \;) \
@@ -149,12 +154,37 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && test -r /opt/scidesktop/manifest.d/voxl.json \
     && /opt/conda/bin/python - <<'PY'
 import os, types
+from jupyter_server.base.call_context import CallContext
+from tornado.httputil import HTTPHeaders
+from tornado.web import HTTPError
+
 c = types.SimpleNamespace(ServerProxy=types.SimpleNamespace(servers={}))
 exec(open("/etc/scidesktop/jupyter_server_config.d/voxl.py").read(), {"c": c})
 srv = c.ServerProxy.servers["desktop-voxl"]
 tok = srv["environment"]["VOXL_PASSWORD"]
 assert len(tok) >= 32
-assert srv["request_headers_override"]["Authorization"] == f"Bearer {tok}"
+req_hdrs_fn = srv["request_headers_override"]
+assert callable(req_hdrs_fn)
+# GET passes without Origin and strips Jupyter cookies while adding Bearer auth.
+CallContext.set(CallContext.JUPYTER_HANDLER, types.SimpleNamespace(
+    request=types.SimpleNamespace(method="GET", headers=HTTPHeaders()),
+    token_authenticated=False,
+    check_origin=lambda: False,
+))
+hdrs = req_hdrs_fn()
+assert hdrs["Authorization"] == f"Bearer {tok}"
+assert hdrs["Cookie"] == "" and hdrs["X-XSRFToken"] == ""
+# Cross-origin cookie-authenticated POST is refused with 403.
+CallContext.set(CallContext.JUPYTER_HANDLER, types.SimpleNamespace(
+    request=types.SimpleNamespace(method="POST", headers=HTTPHeaders({"Origin": "https://evil.example"})),
+    token_authenticated=False,
+    check_origin=lambda: False,
+))
+try:
+    req_hdrs_fn()
+    raise AssertionError("expected 403 on cross-origin POST")
+except HTTPError as err:
+    assert err.status_code == 403
 assert srv["command"] == ["/opt/voxl/voxl.sh", "{port}"]
 le = srv["launcher_entry"]
 assert le["enabled"] is True

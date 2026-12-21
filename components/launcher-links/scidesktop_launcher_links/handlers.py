@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 from urllib.parse import unquote, urlparse, urlsplit
 
+from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import APIHandler
 from jupyter_server.utils import url_path_join
 from tornado.web import authenticated
@@ -195,6 +196,7 @@ class LauncherLinksHandler(APIHandler):
     """Return the validated external launcher links configured for this session."""
 
     @authenticated
+    @authorized(action="read", resource="status")
     def get(self):
         self.set_header("Cache-Control", "no-store")
         self.finish(json.dumps({"links": collect_links(log=self.log)}))

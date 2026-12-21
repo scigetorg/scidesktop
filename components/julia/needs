@@ -1,2 +1,3 @@
 # Julia kernel and KomaUI proxy tile register with JupyterLab.
 jupyter-env
+startup  # uses proxy_hardening.py

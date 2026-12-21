@@ -3,10 +3,21 @@
 # forwards <base_url>komaui/ behind the notebook server's login. Nothing runs
 # at session start until the user opens the tile, and port 9384 stays free for
 # notebook-driven KomaUI sessions (such as day2/simulation/setup.jl).
+import sys
+
+if "/opt/scidesktop" not in sys.path:
+    sys.path.append("/opt/scidesktop")
+from proxy_hardening import make_request_headers, make_rewrite_response  # noqa: E402
+
 c.ServerProxy.servers.update({  # noqa: F821
     "komaui": {
         "command": ["/opt/julia/bin/komaui-server", "{port}", "{base_url}komaui"],
         "timeout": 120,
+        "request_headers_override": make_request_headers(
+            strip_cookies=True,
+            label="KomaUI",
+        ),
+        "rewrite_response": make_rewrite_response(strip_set_cookie=True),
         "new_browser_tab": True,
         "launcher_entry": {
             "enabled": True,

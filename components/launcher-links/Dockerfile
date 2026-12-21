@@ -11,7 +11,7 @@
 ARG NODE_VERSION
 ARG UBUNTU_IMAGE
 
-FROM docker.io/library/node:${NODE_VERSION}-bookworm-slim AS build
+FROM docker.io/library/node:${NODE_VERSION} AS build
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY labextension /src/labextension
 COPY scidesktop_launcher_links /src/scidesktop_launcher_links
