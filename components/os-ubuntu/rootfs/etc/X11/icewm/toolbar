@@ -1,7 +1,8 @@
-# Taskbar buttons. The picker shares JupyterLab's application list.
+# Taskbar buttons. These open sciget's Go TUI launcher, the file manager and a
+# terminal.
 # Use explicit SVG paths: bare icon names like utilities-terminal and
 # system-file-manager are symbolic-only in Ubuntu 26.04's Adwaita theme and
 # render blank in IceWM.
-prog "Applications" /usr/share/icons/hicolor/scalable/apps/sciget.svg xfce4-terminal --disable-server --title=Applications -x /opt/selkies/bin/python /opt/scidesktop/scidesktop_apps.py
+prog "Apps (sciget)" /usr/share/icons/hicolor/scalable/apps/sciget.svg xfce4-terminal --disable-server --title=Apps -x /usr/local/bin/sciget
 prog "Files" /usr/share/icons/Adwaita/scalable/places/folder.svg thunar
 prog "Terminal" /usr/share/icons/hicolor/scalable/apps/org.xfce.terminal.svg xfce4-terminal

@@ -71,18 +71,23 @@ check "desktop: IceWM toolbar launchers" bash -c '
     tb=/etc/X11/icewm/toolbar
     test -f "${tb}"
     check_launcher() {
-        local label="$1" cmd="$2" found=0 icon=""
+        local label="$1" cmd="$2" require_icon="${3:-1}" tail_re="${4:-}" found=0 icon="" rest=""
         while IFS= read -r line; do
-            if [[ "${line}" =~ ^[[:space:]]*prog[[:space:]]+\"([^\"]+)\"[[:space:]]+([^[:space:]]+)[[:space:]]+([^[:space:]]+)([[:space:]]|$) ]]; then
+            if [[ "${line}" =~ ^[[:space:]]*prog[[:space:]]+\"([^\"]+)\"[[:space:]]+([^[:space:]]+)[[:space:]]+([^[:space:]]+)([[:space:]]+(.*))?$ ]]; then
                 if [ "${BASH_REMATCH[1]}" = "${label}" ] && [ "${BASH_REMATCH[3]}" = "${cmd}" ]; then
                     icon="${BASH_REMATCH[2]}"
+                    rest="${BASH_REMATCH[5]:-}"
                     found=1
                     break
                 fi
             fi
         done < "${tb}"
-        [ "${found}" -eq 1 ] && [[ "${icon}" = /* ]] && test -s "${icon}"
+        [ "${found}" -eq 1 ] && [[ "${icon}" = /* ]] || return 1
+        [ "${require_icon}" -eq 0 ] || test -s "${icon}" || return 1
+        [ -z "${tail_re}" ] || [[ "${rest}" =~ ${tail_re} ]]
     }
+    # sciget.svg is installed later by components/sciget (checked by test_smoke.py).
+    check_launcher "Apps (sciget)" "xfce4-terminal" 0 "(^|[[:space:]])-x[[:space:]]+/usr/local/bin/sciget($|[[:space:]])"
     check_launcher "Terminal" "xfce4-terminal"
     check_launcher "Files" "thunar"'
 

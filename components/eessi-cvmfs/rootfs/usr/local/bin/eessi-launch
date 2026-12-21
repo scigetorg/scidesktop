@@ -99,8 +99,15 @@ case ":${MODULEPATH:-}:" in
 *) export MODULEPATH="${eessi_modroot}${MODULEPATH:+:${MODULEPATH}}" ;;
 esac
 
+_eessi_progress() {
+    if [ -t 2 ] || [ "${EESSI_LAUNCH_VERBOSE:-0}" = "1" ]; then
+        printf '[eessi] %s\n' "$1" >&2
+    fi
+}
+
 export EESSI_MODULE_QUIET_LOAD=1
 if [ "${stack_set}" -eq 1 ]; then
+    _eessi_progress "Loading EESSI/${stack_override}..."
     module load "EESSI/${stack_override}" >/dev/null
 else
     default_stack="${EESSI_DEFAULT_VERSION:-2025.06}"
@@ -109,12 +116,14 @@ else
         exit 2
     fi
     stack="EESSI/${default_stack}"
+    _eessi_progress "Loading ${stack}..."
     if ! module load "${stack}" >/dev/null 2>&1; then
         echo "eessi-launch: warning: failed to load ${stack}; falling back to default EESSI module" >&2
         module load EESSI >/dev/null
     fi
 fi
 
+_eessi_progress "Loading module ${mod} (first use from CVMFS may take a minute)..."
 if ! module load "${mod}" >/dev/null 2>&1; then
     if [[ "${mod}" == */* ]]; then
         pkg="${mod%%/*}"
@@ -125,4 +134,6 @@ if ! module load "${mod}" >/dev/null 2>&1; then
     fi
 fi
 
+_eessi_progress "Starting $1..."
+unset EESSI_LAUNCH_VERBOSE
 exec "$@"

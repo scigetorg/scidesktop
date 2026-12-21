@@ -50,8 +50,8 @@ launch the first result. Use the version menu to choose a specific build and
 a container. If the catalog is still loading at sign-in, choose **Refresh**.
 
 Apps share a desktop tab. Opening a running app again brings its window forward.
-The desktop taskbar's **Applications** button searches the same list. Type a
-name and press **Enter** to start it. The taskbar also opens Thunar and a terminal.
+The desktop taskbar's **Apps (sciget)** button opens sciget's interactive TUI
+launcher. The taskbar also opens Thunar and a terminal.
 
 In a terminal, `ml av` groups applications by their first catalog category.
 Use `ml -d av` for one default version per name or `ml av EESSI` to find
