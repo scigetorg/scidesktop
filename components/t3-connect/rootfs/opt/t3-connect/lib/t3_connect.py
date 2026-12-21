@@ -159,12 +159,14 @@ class ConnectManager:
         return value
 
     def authorization_line(self, line):
-        match = re.fullmatch(r"Confirm this code when asked: ([A-Z0-9]{4}-[A-Z0-9]{4})\s*", line)
+        # T3 0.1.16 emits `Code: XXXX-XXXX` and `Waiting for approval. Expires in N min. ...`;
+        # keep matching the older T3 0.1.5 phrasing too.
+        match = re.fullmatch(r"(?:Confirm this code when asked|Code): ([A-Z0-9]{4}-[A-Z0-9]{4})\s*", line)
         if match:
             self.set_state("authorizing", "Approve this code with the account of your T3 app.")
             self.code = match[1]
             self.expires_at = time.time() + 600
-        expiry = re.search(r"Waiting for approval \(expires in (\d+) min\)", line)
+        expiry = re.search(r"Waiting for approval(?:\. Expires| \(expires) in (\d+) min", line)
         if expiry and self.code:
             self.expires_at = time.time() + min(int(expiry[1]) * 60, AUTH_TIMEOUT)
 

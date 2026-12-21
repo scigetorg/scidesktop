@@ -26,9 +26,9 @@ grep -q '"relayClient": {"status": "available"' <<<"${status}" || { echo "${stat
 # Off by default: nothing is desired, authenticated or linked.
 grep -q '"desired": false, "authenticated": false, "linked": false' <<<"${status}"
 
-# The device authorization, with a stand-in `t3`: the code reaches the state
-# the signed-in user is shown, nothing else of the output does, and Cancel
-# ends the command.
+# The device authorization, with a stand-in `t3` matching T3 0.1.16's output:
+# the code reaches the state the signed-in user is shown, nothing else of the
+# output does, and Cancel ends the command.
 cat > "${work}/t3" <<'STUB'
 #!/bin/bash
 if [ "$1 $2" = "connect status" ]; then
@@ -37,15 +37,31 @@ if [ "$1 $2" = "connect status" ]; then
 fi
 echo $$ > "$(dirname "$0")/t3.pid"
 echo "secret-refresh-token-0123456789"
-echo "Confirm this code when asked: ABCD-2345"
-echo "Waiting for approval (expires in 9 min)"
+echo "T3 Connect"
+echo ""
+echo "✓ Relay client ready · cloudflared 2026.11.1"
+echo "Sign in to T3 Connect. Open on any device:"
+echo "  https://accounts.t3.codes/device?user_code=ABCD-2345"
+echo "Code: ABCD-2345"
+echo "Waiting for approval. Expires in 9 min. Ctrl+C cancels."
 exec sleep 600
 STUB
 chmod +x "${work}/t3"
 PYTHONPATH=/opt/t3-code/lib:/opt/t3-connect/lib "${python}" - "${work}" <<'PYTHON'
-import asyncio, json, os, pathlib, sys, t3_connect
+import asyncio, json, os, pathlib, re, sys, t3_connect
 
 work = pathlib.Path(sys.argv[1])
+
+# Guard against T3 CLI output drift: the installed `t3` binary must still emit
+# the prompt and disconnect lines that `t3_connect.py` parses.
+binary = pathlib.Path(t3_connect.T3).read_bytes()
+for pattern in (
+    rb"Code: \$\{[^}]+\}",
+    rb"Waiting for approval\. Expires in \$\{[^}]+\} min\.",
+    rb"T3 Connect is disabled locally\.",
+    rb"Revoked the relay-side environment record\.",
+):
+    assert re.search(pattern, binary), f"installed t3 CLI output changed: missing {pattern!r}"
 
 async def main():
     manager = t3_connect.ConnectManager(t3=str(work / "t3"))
@@ -65,6 +81,12 @@ async def main():
     assert state["state"] == "idle" and state["code"] is None, state
     await asyncio.sleep(0.3)
     assert not os.path.exists(f"/proc/{pid}"), "Cancel left the authorization command running"
+    # Legacy T3 0.1.5 phrasing remains accepted.
+    legacy = t3_connect.ConnectManager(t3=str(work / "t3"))
+    legacy.authorization_line("Confirm this code when asked: WXYZ-6789\n")
+    legacy.authorization_line("Waiting for approval (expires in 7 min)\n")
+    assert legacy.snapshot()["state"] == "authorizing" and legacy.snapshot()["code"] == "WXYZ-6789", legacy.snapshot()
+    assert 380 < legacy.snapshot()["expires_at"] - __import__("time").time() <= 420, legacy.snapshot()
     try:
         await manager.action("format-disk")
         raise AssertionError("an unknown action was accepted")
