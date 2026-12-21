@@ -527,6 +527,13 @@ def static():
             fail("S11", f"{u}: runs install scripts; add --ignore-scripts (npm, pnpm) "
                         f"or YARN_ENABLE_SCRIPTS=0 (yarn, jlpm): {command[:70]}")
 
+    # S11: a committed JavaScript lock has its package.json beside it, so the
+    # lock is solved from, and checked against, a manifest in this repository.
+    for name in ("package-lock.json", "pnpm-lock.yaml", "yarn.lock"):
+        for lock in sorted(COMPONENTS.rglob(name)):
+            if "node_modules" not in lock.parts and not (lock.parent / "package.json").is_file():
+                fail("S11", f"{rel(lock)}: no package.json beside it; run the component's ./lock")
+
     # S7: the architecture comes from buildx. Nothing asks the machine, and a
     # conda environment has a lock for every architecture.
     arches = target_arch("list")

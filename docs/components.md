@@ -95,8 +95,8 @@ components/<component>/
   `NAME_SHA256_ARM64` (S5); update both. Components download and verify
   artefacts through the shared `components/fetch` helper (`fetch <url>
   <sha256> <dest>`), mounted from context `components`.
-- **JavaScript packages (S11)** install from the component's lock with
-  install scripts off (`--ignore-scripts` for npm and pnpm,
+- **JavaScript packages (S11)** install from a lock committed with its
+  `package.json` beside it, with install scripts off (`--ignore-scripts` for npm and pnpm,
   `YARN_ENABLE_SCRIPTS=0` for Yarn and jlpm), in a `RUN` of their own; the
   compile that follows runs as `RUN --network=none`.
 

@@ -290,6 +290,21 @@
       ]
     },
     {
+      "description": "Component jupyterlab-freebrowse: package.json is upstream's at FREEBROWSE_COMMIT, written by ./lock, and the build checks it, so its ranges are not updated here.",
+      "matchFileNames": [
+        "components/jupyterlab-freebrowse/package.json"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Component jupyterlab-freebrowse: its updates arrive together and run its own test.",
       "matchFileNames": [
         "components/jupyterlab-freebrowse/**"
