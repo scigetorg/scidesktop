@@ -616,6 +616,13 @@ def static():
         if actual_perms != expected_perms:
             fail("S6", f"{rel(CI_BUILD)}: jobs.{jname}.permissions must be {expected_perms!r} (got {actual_perms!r})")
 
+    # Scan and smoke wait only for the images: the layers contract is a job of
+    # its own on every run, never a step of the build job.
+    if any("contract.py layers" in str(step.get("run", "")) for step in build_job.get("steps") or []):
+        fail("S6", f"{rel(CI_BUILD)}: jobs.build runs `contract.py layers`; it belongs in jobs.layers")
+    if "if" in (build_jobs.get("layers") or {}):
+        fail("S6", f"{rel(CI_BUILD)}: jobs.layers must run on every run (no `if`)")
+
     # Every external base/toolchain container image in docker-bake.hcl must carry an immutable @sha256: digest.
     bake_raw = BAKE.read_text()
     for var_name in ("UBUNTU", "APPTAINER_GO_VERSION", "SCIGET_GO_VERSION", "NODE_VERSION"):

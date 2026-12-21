@@ -328,13 +328,12 @@ that list equal to the folders.
   `.github/workflows/_image-build.yml` with `packages: read` (one build runner
   per architecture, no emulation). The build job runs the static contract
   checks, builds every component, test and image (reading from the registry
-  cache without writing), uploads the images, and runs `contract.py layers`
-  against its warm BuildKit daemon so changed components are not rebuilt twice.
-  Once the images are uploaded, the smoke jobs run `test/image-smoke.sh` and
-  browser smoke, and the scan jobs run Trivy and `pip-audit`. Nothing is pushed
-  and PR jobs never hold package write credentials.
-- **Pushes to `main`:** the same jobs, plus a dedicated `layers` job that runs
-  after `build` alongside `scan` and `smoke` using the GHCR cache tags `build`
+  cache without writing) and uploads the images. Then the smoke jobs run
+  `test/image-smoke.sh` and browser smoke, the scan jobs run Trivy and
+  `pip-audit`, and a `layers` job per architecture runs `contract.py layers`
+  from the registry cache, building again any component the PR changed.
+  Nothing is pushed and PR jobs never hold package write credentials.
+- **Pushes to `main`:** the same jobs; `layers` reads the cache tags `build`
   just exported. Each build job also pushes the images
   named in `PUBLISH` to `ghcr.io/<owner>/<image>` under a candidate tag,
   `run-<run id>-<arch>`, before the smoke jobs run. When both architectures
