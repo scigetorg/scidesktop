@@ -3,7 +3,8 @@
   "extends": [
     "config:recommended",
     ":dependencyDashboard",
-    ":semanticCommitsDisabled"
+    ":semanticCommitsDisabled",
+    "security:minimumReleaseAgeNpm"
   ],
   "timezone": "Australia/Brisbane",
   "schedule": [
@@ -1238,6 +1239,14 @@
       "versioningTemplate": "regex:^slurm-(?<major>\\d+)-(?<minor>\\d+)-(?<patch>\\d+)-(?<build>\\d+)$"
     }
   ],
+  "npm": {
+    "lockFileMaintenance": {
+      "enabled": true,
+      "schedule": [
+        "before 6am on the first day of the month"
+      ]
+    }
+  },
   "vulnerabilityAlerts": {
     "enabled": true,
     "schedule": [

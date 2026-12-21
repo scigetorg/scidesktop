@@ -98,7 +98,9 @@ components/<component>/
 - **JavaScript packages (S11)** install from a lock committed with its
   `package.json` beside it, with install scripts off (`--ignore-scripts` for npm and pnpm,
   `YARN_ENABLE_SCRIPTS=0` for Yarn and jlpm), in a `RUN` of their own; the
-  compile that follows runs as `RUN --network=none`.
+  compile that follows runs as `RUN --network=none`. Renovate refreshes
+  each lock monthly (lock file maintenance) and raises npm updates once a
+  release is three days old.
 
 ### Architectures
 
