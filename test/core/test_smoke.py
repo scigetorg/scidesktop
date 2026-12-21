@@ -25,7 +25,8 @@ import pytest
 from harness.probes import external_ports, http
 from harness.session import NB_USER, Session, docker
 
-ALPINE = os.environ.get("SMOKE_ALPINE") or "alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
+# Pinned alpine:3.22 multi-arch digest (Apptainer rejects tag+digest together).
+ALPINE = os.environ.get("SMOKE_ALPINE") or "alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
 WARNING = "/tmp/.scidesktop-containers-unavailable"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
