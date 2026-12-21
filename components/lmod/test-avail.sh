@@ -31,9 +31,12 @@ grep -Eq 'viewer/1 +\(L(,D)?\)' <<<"${listing}"
 section="$(sed -n '/-- Visualization --/,/^$/p' <<<"${listing}")"
 grep -q 'viewer/1' <<<"${section}"
 grep -q 'viewer-EESSI/2' <<<"${section}"
-grep -q 'EESSI software stacks' <<<"${listing}"
+[[ "${listing}" != *"EESSI software stacks"* && "${listing}" != *"EESSI/2025.06"* ]]
+filtered="$(ml av EESSI 2>&1)"
+[[ "${filtered}" == *"viewer-EESSI/2"* && "${filtered}" != *"EESSI/2025.06"* ]]
 grep -Fxq "${view}:" <<<"$(ml -t av 2>&1)"
-grep -Fq "${view}" <<<"$(module --style system avail 2>&1)"
+raw="$(module --style system avail 2>&1)"
+[[ "${raw}" == *"${view}"* && "${raw}" == *"EESSI/2025.06"* ]]
 ml -viewer
 ml viewer-EESSI
 [ "${VIEWER}" = native ]

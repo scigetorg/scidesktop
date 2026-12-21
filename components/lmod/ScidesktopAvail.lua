@@ -15,8 +15,10 @@ end
 
 return function(blocks)
    local categories, managed, groups, labels, seen = {}, {}, {}, {}, {}
-   local result, stacks = {}, nil
-   local root = os.getenv("EESSI_MODULE_ROOT") or "/cvmfs/software.eessi.io/init/modules"
+   local result = {}
+   -- Keep the EESSI stack selectors on MODULEPATH for loads, but omit
+   -- their directory from the application listing.
+   local stackRoot = os.getenv("EESSI_MODULE_ROOT") or "/cvmfs/software.eessi.io/init/modules"
    for _, block in ipairs(blocks) do
       local path = block.mpath
       if path:match("/scidesktop%-eessi%-modules%.%w+$") or path:find("/cvmfs%-modules/")
@@ -25,11 +27,9 @@ return function(blocks)
          managed[path] = "Other"
       elseif path:find("/sciget/modules/", 1, true) then
          managed[path] = "Local applications"
-      elseif path == root then
-         stacks = {mpath = "EESSI software stacks", A = block.A}
       elseif path:match("/lmod/modulefiles/Core$") then
          result[#result+1] = {mpath = "Lmod", A = block.A}
-      else
+      elseif path ~= stackRoot then
          result[#result+1] = block
       end
    end
@@ -56,6 +56,5 @@ return function(blocks)
    for _, label in ipairs(labels) do
       result[#result+1] = {mpath = label, A = groups[label]}
    end
-   if stacks then result[#result+1] = stacks end
    return result
 end
