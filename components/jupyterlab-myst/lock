@@ -1,6 +1,8 @@
 #!/bin/bash
-# Regenerates package.json and pnpm-lock.yaml for jupyterlab-myst from the
-# pinned JUPYTERLAB_MYST_COMMIT and MYST_YDOC_VERSION in docker-bake.hcl.
+# Regenerates package.json, pnpm-workspace.yaml and pnpm-lock.yaml for
+# jupyterlab-myst from the pinned JUPYTERLAB_MYST_COMMIT and MYST_YDOC_VERSION
+# in docker-bake.hcl. The workspace file is upstream's with OVERRIDES added
+# and a three-day release-age hold; the lock is solved afresh.
 #
 #   ./lock
 set -euo pipefail
@@ -24,14 +26,36 @@ tmp=$(mktemp -d)
 trap 'rm -rf "${tmp}"' EXIT
 git clone -q https://github.com/jupyter-book/jupyterlab-myst.git "${tmp}/myst"
 git -C "${tmp}/myst" checkout -q "${myst_commit}"
+rm -f "${tmp}/myst/pnpm-lock.yaml"
+
+# Versions the shipped renderer or the build tools would otherwise take with
+# known advisories, where the packages that need them allow no newer release.
+python3 - "${tmp}/myst/pnpm-workspace.yaml" <<'PY'
+import sys
+import yaml
+
+OVERRIDES = {
+    "katex": "^0.16.22",
+    "linkify-it@^4": "^5.0.2",
+    "minimatch@^9": "^9.0.7",
+    "nanoid@^4": "^5.1.16",
+    "prismjs": "^1.30.0",
+}
+path = sys.argv[1]
+workspace = yaml.safe_load(open(path))
+workspace["overrides"] = {**workspace.get("overrides", {}), **OVERRIDES}
+workspace["minimumReleaseAge"] = 4320
+with open(path, "w") as f:
+    yaml.safe_dump(workspace, f, sort_keys=False)
+PY
 
 docker run --rm --entrypoint bash \
     -v "${tmp}/myst:/work" \
     "docker.io/library/node:${node_version}" -c '
     set -euo pipefail
-    npm install --no-audit --no-fund -g "pnpm@'"${pnpm_version}"'"
+    npm install --ignore-scripts --no-audit --no-fund -g "pnpm@'"${pnpm_version}"'"
     cd /work
-    CI=true pnpm add --save-exact --lockfile-only --store-dir /tmp/pnpm-store "@jupyter/ydoc@'"${ydoc_version}"'"
+    CI=true pnpm add --save-exact --lockfile-only --ignore-scripts --store-dir /tmp/pnpm-store "@jupyter/ydoc@'"${ydoc_version}"'"
 '
 
 pkg_version=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "${tmp}/myst/package.json")
@@ -41,5 +65,6 @@ if [ "${pkg_version}" != "${myst_version}" ]; then
 fi
 
 install -m 0644 "${tmp}/myst/package.json" package.json
+install -m 0644 "${tmp}/myst/pnpm-workspace.yaml" pnpm-workspace.yaml
 install -m 0644 "${tmp}/myst/pnpm-lock.yaml" pnpm-lock.yaml
-echo "jupyterlab-myst: updated package.json and pnpm-lock.yaml for jupyterlab-myst@${myst_version} (${myst_commit}) with @jupyter/ydoc@${ydoc_version}"
+echo "jupyterlab-myst: updated package.json, pnpm-workspace.yaml and pnpm-lock.yaml for jupyterlab-myst@${myst_version} (${myst_commit}) with @jupyter/ydoc@${ydoc_version}"
