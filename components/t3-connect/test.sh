@@ -1,7 +1,8 @@
 #!/bin/bash
 # The component's own test: runs on the OS layer as the notebook user, with
-# T3 Code and the Jupyter environment. It never contacts T3's services: the
-# device authorization is driven with a stand-in for the `t3` command.
+# T3 Code and the Jupyter environment. It never contacts T3's services: device
+# authorization exercises the real installed `t3` binary against a loopback
+# mock OAuth server, and post-approval failure modes use a stand-in `t3`.
 set -euo pipefail
 python=/opt/conda/bin/python
 work="$(mktemp -d)"
@@ -26,75 +27,118 @@ grep -q '"relayClient": {"status": "available"' <<<"${status}" || { echo "${stat
 # Off by default: nothing is desired, authenticated or linked.
 grep -q '"desired": false, "authenticated": false, "linked": false' <<<"${status}"
 
-# The device authorization, with a stand-in `t3` matching T3 0.1.16's output:
-# the code reaches the state the signed-in user is shown, nothing else of the
-# output does, and Cancel ends the command.
-cat > "${work}/t3" <<'STUB'
-#!/bin/bash
-if [ "$1 $2" = "connect status" ]; then
-    echo '{"desired": false, "authenticated": false, "linked": false, "relayClient": {"status": "available"}}'
-    exit 0
-fi
-echo $$ > "$(dirname "$0")/t3.pid"
-echo "secret-refresh-token-0123456789"
-echo "T3 Connect"
-echo ""
-echo "✓ Relay client ready · cloudflared 2026.11.1"
-echo "Sign in to T3 Connect. Open on any device:"
-echo "  https://accounts.t3.codes/device?user_code=ABCD-2345"
-echo "Code: ABCD-2345"
-echo "Waiting for approval. Expires in 9 min. Ctrl+C cancels."
-exec sleep 600
-STUB
-chmod +x "${work}/t3"
+# Real installed `t3` binary end-to-end against a loopback HTTPS mock OAuth
+# device-authorization endpoint (no external network access): proves the real
+# `t3 connect link --headless` stdout, expiry line, secret isolation, Cancel
+# teardown, and `t3 connect unlink` match `t3_connect.py`.
 PYTHONPATH=/opt/t3-code/lib:/opt/t3-connect/lib "${python}" - "${work}" <<'PYTHON'
-import asyncio, json, os, pathlib, re, sys, t3_connect
+import asyncio, base64, http.server, json, os, pathlib, ssl, subprocess, sys, threading, time, t3_connect
 
 work = pathlib.Path(sys.argv[1])
+cert, key = work / "mock-oauth.crt", work / "mock-oauth.key"
+subprocess.run([
+    "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+    "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "1",
+    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-# Guard against T3 CLI output drift: the installed `t3` binary must still emit
-# the prompt and disconnect lines that `t3_connect.py` parses.
-binary = pathlib.Path(t3_connect.T3).read_bytes()
-for pattern in (
-    rb"Code: \$\{[^}]+\}",
-    rb"Waiting for approval\. Expires in \$\{[^}]+\} min\.",
-    rb"T3 Connect is disabled locally\.",
-    rb"Revoked the relay-side environment record\.",
-):
-    assert re.search(pattern, binary), f"installed t3 CLI output changed: missing {pattern!r}"
+# Relay-side revocation requires a live cloud token, so guard that phrasing
+# directly against the installed `t3` binary.
+assert b"Revoked the relay-side environment record." in pathlib.Path(t3_connect.T3).read_bytes(), (
+    "installed t3 CLI unlink output changed"
+)
+
+seen_paths = []
+
+
+class MockOAuthHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        _ = self.rfile.read(length)
+        seen_paths.append(self.path)
+        if self.path == "/oauth/device_authorization":
+            body = json.dumps({
+                "device_code": "secret-refresh-token-0123456789",
+                "user_code": "ABCD-2345",
+                "verification_uri": "https://accounts.t3.codes/device",
+                "verification_uri_complete": "https://accounts.t3.codes/device?user_code=ABCD-2345",
+                "expires_in": 540,
+                "interval": 60,
+            }).encode()
+            self.send_response(200)
+        else:
+            body = json.dumps({"error": "authorization_pending"}).encode()
+            self.send_response(400)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockOAuthHandler)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
+httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+port = httpd.server_address[1]
+threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+publishable_key = "pk_test_" + base64.b64encode(f"127.0.0.1:{port}$".encode()).decode()
+environ = {
+    **os.environ,
+    "T3CODE_HOME": str(work / "real-t3home"),
+    "T3CODE_CLERK_PUBLISHABLE_KEY": publishable_key,
+    "NODE_EXTRA_CA_CERTS": str(cert),
+}
+
 
 async def main():
-    manager = t3_connect.ConnectManager(t3=str(work / "t3"))
+    manager = t3_connect.ConnectManager(environ=environ)
     assert manager.snapshot()["state"] == "idle" and not manager.snapshot()["linked"]
     await manager.action("link")
-    for _ in range(100):
-        if manager.snapshot()["code"]:
+    for _ in range(150):
+        snap = manager.snapshot()
+        if snap["code"] or snap["state"] in ("error", "expired"):
             break
         await asyncio.sleep(0.1)
     state = manager.snapshot()
     assert state["state"] == "authorizing" and state["code"] == "ABCD-2345", state
     assert state["verification_url"] == "https://accounts.t3.codes/device", state
-    assert 500 < state["expires_at"] - __import__("time").time() <= 540, state
+    assert 500 < state["expires_at"] - time.time() <= 540, state
     assert "secret-refresh-token" not in json.dumps(state), state
-    pid = int((work / "t3.pid").read_text())
+    assert "/oauth/device_authorization" in seen_paths, seen_paths
+    pid = manager._active_pgid
+    assert pid is not None
     state = await manager.action("cancel")
     assert state["state"] == "idle" and state["code"] is None, state
     await asyncio.sleep(0.3)
-    assert not os.path.exists(f"/proc/{pid}"), "Cancel left the authorization command running"
+    assert not os.path.exists(f"/proc/{pid}"), "Cancel left the real t3 authorization process running"
+    # Real `t3 connect unlink` against an unlinked home settles cleanly to idle.
+    await manager.action("disconnect")
+    await manager.task
+    state = manager.snapshot()
+    assert state["state"] == "idle" and state["message"].startswith("Disconnected."), state
     # Legacy T3 0.1.5 phrasing remains accepted.
-    legacy = t3_connect.ConnectManager(t3=str(work / "t3"))
+    legacy = t3_connect.ConnectManager(environ=environ)
     legacy.authorization_line("Confirm this code when asked: WXYZ-6789\n")
     legacy.authorization_line("Waiting for approval (expires in 7 min)\n")
     assert legacy.snapshot()["state"] == "authorizing" and legacy.snapshot()["code"] == "WXYZ-6789", legacy.snapshot()
-    assert 380 < legacy.snapshot()["expires_at"] - __import__("time").time() <= 420, legacy.snapshot()
+    assert 380 < legacy.snapshot()["expires_at"] - time.time() <= 420, legacy.snapshot()
     try:
         await manager.action("format-disk")
         raise AssertionError("an unknown action was accepted")
     except Exception as error:
         assert getattr(error, "status_code", None) == 400, error
 
-asyncio.run(main())
-print("device authorization: the code is shown, the rest is not, Cancel ends it")
+
+try:
+    asyncio.run(main())
+finally:
+    httpd.shutdown()
+    httpd.server_close()
+print("device authorization (real t3 binary): code, expiry, cancel, and unlink all match")
 PYTHON
 
 # What T3 0.1.5's commands do after an approval, with a stand-in `t3` that
