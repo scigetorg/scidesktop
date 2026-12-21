@@ -4,6 +4,10 @@ import os
 import secrets
 import sys
 
+if "/opt/scidesktop" not in sys.path:
+    sys.path.append("/opt/scidesktop")
+from proxy_hardening import make_request_headers, make_rewrite_response  # noqa: E402
+
 # Desktop credential, generated per container. The proxy injects the matching
 # header, so the user never sees a login prompt.
 _user = os.environ.get("NB_USER", "jovyan")
@@ -29,9 +33,12 @@ c.ServerProxy.servers.update({  # noqa: F821
             'SELKIES_BASIC_AUTH_USER': _user,
             'SELKIES_BASIC_AUTH_PASSWORD': _password,
         },
-        'request_headers_override': {
-            'Authorization': f'Basic {_auth}',
-        },
+        'request_headers_override': make_request_headers(
+            {'Authorization': f'Basic {_auth}'},
+            strip_cookies=True,
+            label='Desktop',
+        ),
+        'rewrite_response': make_rewrite_response(strip_set_cookie=True),
         'launcher_entry': {
             'path_info': 'desktop',
             'title': 'Desktop',
@@ -42,6 +49,4 @@ c.ServerProxy.servers.update({  # noqa: F821
 })
 
 # One catalog for all applications. No per-package proxy servers or tiles.
-if "/opt/scidesktop" not in sys.path:
-    sys.path.append("/opt/scidesktop")
 c.ServerApp.jpserver_extensions.update({"desktop_app": True})  # noqa: F821

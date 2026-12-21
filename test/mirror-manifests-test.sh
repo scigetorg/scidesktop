@@ -237,6 +237,17 @@ expect "main stayed: a:${date} moved" "steady/a:${date}" "steady/a:${short_sha}"
 expect "main stayed: b:latest moved" "steady/b:latest" "steady/b:${short_sha}"
 expect "main stayed: b:${date} moved" "steady/b:${date}" "steady/b:${short_sha}"
 
+# Mirroring by exact MIRROR_DIGEST (as image.yml passes from publish outputs).
+setup_case by_digest
+digest_a="$("${real_crane}" digest "${src_registry}/${name}/by_digest/a:${short_sha}")"
+PATH="$(dirname "${real_crane}"):${work}/bin:${PATH}" CASE_DIR="${case_dir}" GITHUB_SHA="${sha}" \
+    MIRROR_DIGEST="${digest_a}" \
+    MIRROR_RETRY_BASE_SECONDS=1 MIRROR_RETRY_MAX_SECONDS=2 \
+    MIRROR_COPY_TIMEOUT_SECONDS=60 MIRROR_METADATA_TIMEOUT_SECONDS=30 \
+    "${case_dir}/repo/.github/scripts/mirror-manifests" "${src_registry}/${name}" "${dst_registry}/${name}" "by_digest/a"
+expect "MIRROR_DIGEST mirrored exact manifest" "by_digest/a:${short_sha}" "by_digest/a:${short_sha}"
+expect "MIRROR_DIGEST updated latest" "by_digest/a:latest" "by_digest/a:${short_sha}"
+
 setup_case quay_readonly
 fail_file="${case_dir}/fail_count"
 run_mirror quay_readonly \

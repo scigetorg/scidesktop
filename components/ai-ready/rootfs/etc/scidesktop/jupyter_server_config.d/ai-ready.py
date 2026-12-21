@@ -9,16 +9,24 @@ for _dir in ("/opt/scidesktop", "/opt/ai-ready/lib"):
     if _dir not in sys.path:
         sys.path.append(_dir)
 from ai_ready_services import AIRFLOW_PORT, MLFLOW_PORT  # noqa: E402
+from proxy_hardening import make_request_headers, make_rewrite_response  # noqa: E402
 from stop_supervisor import register_supervisor_shutdown  # noqa: E402
 
 # Airflow and MLflow listen on loopback only. The proxy checks the notebook
 # server's login before it forwards a request, Airflow's admin UI included.
+# Mutating cookie-authenticated requests require a same-origin Origin header;
+# Airflow keeps its own session cookies while MLflow strips Jupyter cookies.
 # update() adds to the entries of other components.
 c.ServerProxy.servers.update({  # noqa: F821
     name: {
         "port": port,
         # Both serve under the session's own path, so the proxy keeps it.
         "absolute_url": True,
+        "request_headers_override": make_request_headers(
+            strip_cookies=strip_cookies,
+            label=title,
+        ),
+        "rewrite_response": make_rewrite_response(strip_set_cookie=strip_cookies),
         "launcher_entry": {
             "enabled": True,
             "title": title,
@@ -26,7 +34,10 @@ c.ServerProxy.servers.update({  # noqa: F821
             "category": "AI Ready",
         },
     }
-    for name, title, port in (("airflow", "Airflow", AIRFLOW_PORT), ("mlflow", "MLflow", MLFLOW_PORT))
+    for name, title, port, strip_cookies in (
+        ("airflow", "Airflow", AIRFLOW_PORT, False),
+        ("mlflow", "MLflow", MLFLOW_PORT, True),
+    )
 })
 # Register the dashboard as a server extension (idempotent dict update) rather
 # than appending to ServerApp list traits: traitlets LazyConfigValue lists

@@ -42,7 +42,13 @@ jobs:
 
       - name: Ruff (Python)
         run: |
-          pipx run ruff check --select E9,F63,F7,F82,F401,F841 components test scripts
+          set -euo pipefail
+          ver="0.17.8"
+          sha="eb8f0373b712c82e328f85665d1db98ca3442c7e3a7bf6ba64bc9cbaaf94d5d5"
+          curl -fsSL -o /tmp/ruff.tar.gz "https://github.com/astral-sh/ruff/releases/download/${ver}/ruff-x86_64-unknown-linux-gnu.tar.gz"
+          printf '%s  %s\n' "${sha}" /tmp/ruff.tar.gz | sha256sum -c -
+          tar -xzf /tmp/ruff.tar.gz -C /tmp --strip-components=1 ruff-x86_64-unknown-linux-gnu/ruff
+          /tmp/ruff check --select E9,F63,F7,F82,F401,F841 components test scripts .github/scripts/split-registry
 
       - name: Application catalog and launch actions
         run: python3 test/test_applications.py
@@ -55,6 +61,9 @@ jobs:
 
       - name: code-server readiness launcher unit tests
         run: python3 test/test_code_server_ready.py
+
+      - name: Shared proxy hardening unit tests
+        run: python3 test/test_proxy_hardening.py
 
       - name: Actionlint (workflows)
         run: |

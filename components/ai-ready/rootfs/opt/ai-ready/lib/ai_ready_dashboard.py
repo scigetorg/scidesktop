@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import JupyterHandler
 from jupyter_server.utils import url_path_join
 from tornado.web import HTTPError, authenticated
@@ -28,6 +29,7 @@ ASSETS = {
 
 class AiReadyDashboard(JupyterHandler):
     @authenticated
+    @authorized(action="read", resource="status")
     def get(self):
         self.set_header("Content-Type", "text/html; charset=utf-8")
         template = TEMPLATES.get_template("ai_ready_dashboard.html")
@@ -36,6 +38,7 @@ class AiReadyDashboard(JupyterHandler):
 
 class AiReadyAsset(JupyterHandler):
     @authenticated
+    @authorized(action="read", resource="status")
     def get(self, name: str):
         path = ASSETS.get(name)
         if path is None or not path.is_file():

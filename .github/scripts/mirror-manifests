@@ -200,11 +200,28 @@ PY
 }
 
 # Pass 1: copy every image's immutable short-SHA manifest and verify all target
-# architectures are present before any rolling tag moves.
+# architectures are present before any rolling tag moves. When MIRROR_DIGEST is
+# set (for a single-image invocation from CI), copy by immutable source digest
+# instead of re-resolving the mutable short-SHA tag.
+if [ -n "${MIRROR_DIGEST:-}" ]; then
+    if [ "$#" -ne 1 ]; then
+        echo "mirror-manifests: MIRROR_DIGEST requires exactly one image argument" >&2
+        exit 1
+    fi
+    if [[ ! "${MIRROR_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        echo "mirror-manifests: invalid MIRROR_DIGEST '${MIRROR_DIGEST}'" >&2
+        exit 1
+    fi
+fi
+
 for image in "$@"; do
     src_repo="${src_prefix}/${image}"
     dst_repo="${dst_prefix}/${image}"
-    run_crane_retry "${copy_timeout}" "" "" copy "${src_repo}:${short_sha}" "${dst_repo}:${short_sha}"
+    src_ref="${src_repo}:${short_sha}"
+    if [ -n "${MIRROR_DIGEST:-}" ]; then
+        src_ref="${src_repo}@${MIRROR_DIGEST}"
+    fi
+    run_crane_retry "${copy_timeout}" "" "" copy "${src_ref}" "${dst_repo}:${short_sha}"
     verify_multiarch "${dst_repo}:${short_sha}"
     echo "mirrored ${dst_repo}:${short_sha} for ${arches}"
 done

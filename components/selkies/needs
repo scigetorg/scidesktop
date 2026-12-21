@@ -2,3 +2,4 @@
 # (test/contract.py S9).
 jupyter-env  # served through the Jupyter server
 sciget  # resolved catalog and interactive shell/GUI commands
+startup  # uses proxy_hardening.py

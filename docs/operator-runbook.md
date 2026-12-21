@@ -4,7 +4,7 @@ How to run scidesktop as a JupyterHub single-user image, what the platform
 must provide, and how to check and triage a deployment. Deploy an image digest
 or an immutable short-SHA tag, not `latest`:
 
-- **GHCR** (primary, with GitHub build provenance attestations): `ghcr.io/scigetorg/<image>`
+- **GHCR** (primary, with GitHub SLSA build provenance and SPDX SBOM attestations): `ghcr.io/scigetorg/<image>`
 - **Quay.io** (optional mirror, populated for builds published after mirroring is enabled): `quay.io/scigetorg/<image>`
 
 For any immutable short-SHA tag (`<short-sha>`) that has successfully mirrored
@@ -12,7 +12,11 @@ to Quay.io, `quay.io/scigetorg/<image>:<short-sha>` can be used interchangeably
 with `ghcr.io/scigetorg/<image>:<short-sha>` in the `docker run` and
 `c.KubeSpawner.image` examples below (older GHCR tags are not backfilled, and
 rolling tags such as `latest` or `<YYYY-MM-DD>` can lag behind GHCR if a
-per-image mirror fails or is skipped when `main` advances).
+per-image mirror fails or is skipped when `main` advances). OCI-attached
+attestations live on GHCR; Quay.io digests can be verified against GitHub's
+attestation store with `gh attestation verify`. Repository admins enabling
+Quay.io mirroring should store `QUAY_USERNAME` and `QUAY_ROBOT_TOKEN` in a
+`main`-only GitHub Environment rather than unscoped repository secrets.
 
 Every tag is one image for amd64 and arm64; each node pulls its own
 architecture.
@@ -69,20 +73,32 @@ user create a namespace but refused Apptainer's user mapping, while a kernel
 6.8 host allowed both.
 
 **Workstations (`docker run`):** Docker's default seccomp and AppArmor profiles
-block user namespaces. Run with dropped capabilities, `no-new-privileges`, and
-only the seccomp/AppArmor relaxation needed for unprivileged user namespaces:
+block user namespaces. Prefer the narrow profiles shipped under `deploy/`
+([seccomp-apptainer.json](../deploy/seccomp-apptainer.json) and
+[apparmor-scidesktop](../deploy/apparmor-scidesktop)), which permit Apptainer's
+unprivileged user namespaces while keeping high-risk syscalls (`io_uring_*`,
+`bpf`, `userfaultfd`, `kexec_*`, `open_by_handle_at`, `perf_event_open`) and
+`/proc`/`/sys` write restrictions enforced:
 
 ```sh
+# Install the AppArmor profile once (Ubuntu 24.04+):
+sudo cp deploy/apparmor-scidesktop /etc/apparmor.d/scidesktop-apptainer
+sudo apparmor_parser -r -W /etc/apparmor.d/scidesktop-apptainer
+
 docker run --rm -p 8888:8888 --shm-size=2g \
     --cap-drop ALL --security-opt no-new-privileges:true \
-    --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+    --security-opt seccomp=deploy/seccomp-apptainer.json \
+    --security-opt apparmor=scidesktop-apptainer \
     --device /dev/fuse \
     ghcr.io/scigetorg/scidesktop:<short-sha>
 ```
 
-If terminals still say containers are unavailable, the host restricts user
-namespaces as above; on a host you control, `sudo sysctl -w
-kernel.apparmor_restrict_unprivileged_userns=0` lifts it until reboot.
+On hosts where installing a custom AppArmor/seccomp profile is not possible,
+`--security-opt seccomp=unconfined --security-opt apparmor=unconfined` works
+with `--cap-drop ALL --security-opt no-new-privileges:true`; if Ubuntu 24.04+
+still blocks user-namespace mapping under `unconfined`, prefer installing
+`deploy/apparmor-scidesktop` over lifting
+`kernel.apparmor_restrict_unprivileged_userns=0` host-wide.
 
 ## JupyterHub configuration
 

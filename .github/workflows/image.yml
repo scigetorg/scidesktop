@@ -74,6 +74,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digests: ${{ steps.publish.outputs.digests }}
 
     steps:
       - name: Checkout
@@ -94,9 +96,15 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Join the candidates and tag them
+        id: publish
         run: |
+          set -euo pipefail
+          digests_file="${RUNNER_TEMP}/published-digests.json"
           # shellcheck disable=SC2086
-          .github/scripts/publish-manifests "ghcr.io/${GITHUB_REPOSITORY_OWNER}" "${CANDIDATE}" ${PUBLISH}
+          PUBLISH_DIGESTS_OUT="${digests_file}" \
+            .github/scripts/publish-manifests "ghcr.io/${GITHUB_REPOSITORY_OWNER}" "${CANDIDATE}" ${PUBLISH}
+          digests_json="$(python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1])), separators=(",", ":")))' "${digests_file}")"
+          echo "digests=${digests_json}" >> "${GITHUB_OUTPUT}"
 
       - name: Write publish summary
         run: |
@@ -164,15 +172,23 @@ jobs:
       - name: Mirror multi-arch image to Quay.io
         env:
           IMAGE_NAME: ${{ matrix.image }}
+          PUBLISHED_DIGESTS: ${{ needs.publish.outputs.digests }}
         run: |
-          .github/scripts/mirror-manifests "ghcr.io/${GITHUB_REPOSITORY_OWNER}" "quay.io/${QUAY_ORG}" "${IMAGE_NAME}"
+          set -euo pipefail
+          digest="$(python3 -c 'import json, os, sys; print(json.loads(os.environ["PUBLISHED_DIGESTS"])[os.environ["IMAGE_NAME"]])')"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "Unexpected published digest for ${IMAGE_NAME}: '${digest}'" >&2
+              exit 1
+          fi
+          MIRROR_DIGEST="${digest}" \
+            .github/scripts/mirror-manifests "ghcr.io/${GITHUB_REPOSITORY_OWNER}" "quay.io/${QUAY_ORG}" "${IMAGE_NAME}"
 
   attest:
-    name: Attest build provenance (${{ matrix.image }})
+    name: Attest build provenance & SBOM (${{ matrix.image }})
     needs: publish
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -195,14 +211,13 @@ jobs:
         id: digest
         env:
           IMAGE_NAME: ${{ matrix.image }}
-          SHORT_SHA: ${{ github.sha }}
+          PUBLISHED_DIGESTS: ${{ needs.publish.outputs.digests }}
         run: |
           set -euo pipefail
           repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}"
-          short_sha="$(printf '%.7s' "${SHORT_SHA}")"
-          digest="$(docker buildx imagetools inspect "${repo}:${short_sha}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          digest="$(python3 -c 'import json, os; print(json.loads(os.environ["PUBLISHED_DIGESTS"])[os.environ["IMAGE_NAME"]])')"
           if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "Unexpected manifest digest for ${repo}:${short_sha}: '${digest}'" >&2
+              echo "Unexpected published digest for ${repo}: '${digest}'" >&2
               exit 1
           fi
           echo "repo=${repo}" >> "${GITHUB_OUTPUT}"
@@ -213,4 +228,43 @@ jobs:
         with:
           subject-name: ${{ steps.digest.outputs.repo }}
           subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
+
+      - name: Generate SPDX SBOM
+        id: sbom
+        env:
+          IMAGE_REF: ${{ steps.digest.outputs.repo }}@${{ steps.digest.outputs.digest }}
+        run: |
+          set -euo pipefail
+          ver="0.76.2"
+          sha="bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
+          curl -fsSL -o /tmp/trivy.tar.gz \
+              "https://github.com/aquasecurity/trivy/releases/download/v${ver}/trivy_${ver}_Linux-64bit.tar.gz"
+          printf '%s  %s\n' "${sha}" /tmp/trivy.tar.gz | sha256sum -c -
+          tar -xzf /tmp/trivy.tar.gz -C /tmp trivy
+          /tmp/trivy image --image-src remote --format spdx-json --output /tmp/sbom.spdx.json "${IMAGE_REF}"
+          python3 - /tmp/sbom.spdx.json <<'PY'
+          import json, os, sys
+          path = sys.argv[1]
+          data = json.load(open(path, encoding="utf-8"))
+          with open(path, "w", encoding="utf-8") as fh:
+              json.dump(data, fh, separators=(",", ":"))
+          size = os.path.getsize(path)
+          print(f"SPDX SBOM size: {size} bytes ({len(data.get('packages') or [])} packages)")
+          PY
+          size="$(stat -c %s /tmp/sbom.spdx.json)"
+          if [ "${size}" -le 16000000 ]; then
+              echo "attestable=true" >> "${GITHUB_OUTPUT}"
+          else
+              echo "::warning::SPDX SBOM (${size} bytes) exceeds 16 MB attest-sbom limit; skipping SBOM attestation"
+              echo "attestable=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Attest SPDX SBOM
+        if: steps.sbom.outputs.attestable == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ steps.digest.outputs.repo }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          sbom-path: /tmp/sbom.spdx.json
           push-to-registry: true

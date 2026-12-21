@@ -49,7 +49,7 @@ variable "MICROMAMBA_SHA256_ARM64" { default = "5a4b89f59e08f077d2110b791b803ee0
 variable "APPTAINER_VERSION" { default = "1.5.5" }
 variable "APPTAINER_SHA256" { default = "d61347c9e554954ae662f40077a163d2af6422e65bbd254797606a8a36cf31c6" }
 # renovate: datasource=docker depName=apptainer-go packageName=golang
-variable "APPTAINER_GO_VERSION" { default = "1.27.5-bookworm" }
+variable "APPTAINER_GO_VERSION" { default = "1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e" }
 # renovate: datasource=go depName=google.golang.org/grpc
 variable "APPTAINER_GRPC_VERSION" { default = "1.85.0" }
 # renovate: datasource=go depName=golang.org/x/crypto
@@ -72,7 +72,7 @@ variable "SLURM_TAG" { default = "slurm-25-11-9-1" }
 variable "SLURM_SHA256" { default = "c1aa51d19899cd874b0d40c30bd9a1a380ed1643ed1d351d6d3c8b4b33afed06" }
 
 # renovate: datasource=docker depName=sciget-go packageName=golang
-variable "SCIGET_GO_VERSION" { default = "1.27.5-bookworm" }
+variable "SCIGET_GO_VERSION" { default = "1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e" }
 
 # The command-line coding agents (components/coding-agents). Each is its
 # upstream's release binary; docs/coding-agents.md has their licences.
@@ -96,8 +96,8 @@ variable "OPENCODE_SHA256_ARM64" { default = "f8c5a82075fede9b5b044ed6c8a6d13ad8
 # jupyterlab-myst, jupyterlab-neuroglancer, jupyterlab-scigethelpers,
 # jupyterlab-clowder). At runtime acp-adapters shares code-server's Node binary
 # (/opt/code-server/lib/node).
-# renovate: datasource=node-version depName=node
-variable "NODE_VERSION" { default = "24.22.3" }
+# renovate: datasource=docker depName=node
+variable "NODE_VERSION" { default = "24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530" }
 
 # T3 Code (components/t3-code). Its base-path adapter is written against the
 # web client of this release; the component's test says when a bump moves it.
@@ -489,6 +489,7 @@ target "selkies" {
 target "selkies-test" {
   inherits = ["selkies"]
   target   = "test"
+  contexts = { startup = "target:startup" }
   output   = ["type=cacheonly"]
 }
 
@@ -507,6 +508,7 @@ target "voxl-test" {
   target   = "test"
   contexts = {
     jupyter-env = "target:jupyter-env"
+    startup     = "target:startup"
   }
   output   = ["type=cacheonly"]
 }

@@ -26,6 +26,8 @@ short_sha="$(printf '%.7s' "${sha}")"
 branch="${PUBLISH_BRANCH:-main}"
 date="$(TZ=UTC git show --no-patch --date=format-local:%Y-%m-%d --format=%cd "${sha}")"
 
+declare -A published_digests=()
+
 for image in "$@"; do
     repo="${registry,,}/${image}"
     sources=()
@@ -34,14 +36,37 @@ for image in "$@"; do
     done
     docker buildx imagetools create --tag "${repo}:${short_sha}" "${sources[@]}"
     # The moving tags follow only an image that holds every architecture.
-    published="$(docker buildx imagetools inspect "${repo}:${short_sha}" \
-        --format '{{range .Manifest.Manifests}}{{if eq .Platform.OS "linux"}}{{.Platform.Architecture}} {{end}}{{end}}')"
+    inspect_out="$(docker buildx imagetools inspect "${repo}:${short_sha}" \
+        --format '{{json .Manifest.Digest}}|{{range .Manifest.Manifests}}{{if eq .Platform.OS "linux"}}{{.Platform.Architecture}} {{end}}{{end}}')"
+    digest="${inspect_out%%|*}"
+    digest="${digest//\"/}"
+    published="${inspect_out#*|}"
+    if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        echo "publish-manifests: unexpected digest '${digest}' for ${repo}:${short_sha}" >&2
+        exit 1
+    fi
     if [ "$(printf '%s\n' ${published} | sort)" != "$(printf '%s\n' ${arches} | sort)" ]; then
         echo "publish-manifests: ${repo}:${short_sha} holds '${published}', not '${arches}'" >&2
         exit 1
     fi
-    echo "published ${repo}:${short_sha} for ${arches}"
+    published_digests["${image}"]="${digest}"
+    echo "published ${repo}:${short_sha} (${digest}) for ${arches}"
 done
+
+if [ -n "${PUBLISH_DIGESTS_OUT:-}" ]; then
+    digest_pairs=()
+    for image in "$@"; do
+        digest_pairs+=("${image}=${published_digests[${image}]}")
+    done
+    python3 - "${PUBLISH_DIGESTS_OUT}" "${digest_pairs[@]}" <<'PY'
+import json, sys
+out = sys.argv[1]
+mapping = dict(pair.split("=", 1) for pair in sys.argv[2:])
+with open(out, "w", encoding="utf-8") as fh:
+    json.dump(mapping, fh, indent=2, sort_keys=True)
+    fh.write("\n")
+PY
+fi
 
 for image in "$@"; do
     repo="${registry,,}/${image}"
@@ -51,6 +76,6 @@ for image in "$@"; do
         echo "publish-manifests: ${short_sha} is not the head of ${branch} ($(printf '%.7s' "${head}")); :latest and :${date} of ${image} and any image after it are left where they are"
         exit 0
     fi
-    docker buildx imagetools create --tag "${repo}:${date}" --tag "${repo}:latest" "${repo}:${short_sha}"
+    docker buildx imagetools create --tag "${repo}:${date}" --tag "${repo}:latest" "${repo}@${published_digests[${image}]}"
     echo "tagged ${repo}:${date} and :latest"
 done

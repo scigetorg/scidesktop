@@ -591,6 +591,36 @@ def static():
         if actual_perms != expected_perms:
             fail("S6", f"{rel(CI_BUILD)}: jobs.{jname}.permissions must be {expected_perms!r} (got {actual_perms!r})")
 
+    # Every external base/toolchain container image in docker-bake.hcl must carry an immutable @sha256: digest.
+    bake_raw = BAKE.read_text()
+    for var_name in ("UBUNTU", "APPTAINER_GO_VERSION", "SCIGET_GO_VERSION", "NODE_VERSION"):
+        m = re.search(rf'^variable\s+"{var_name}"\s*\{{\s*default\s*=\s*"([^"]+)"\s*\}}', bake_raw, re.M)
+        if not m or not re.search(r"@sha256:[0-9a-f]{64}$", m.group(1)):
+            fail("S5", f"docker-bake.hcl: variable {var_name} must pin an immutable @sha256:<64-hex> digest")
+
+    # Validate the narrow Apptainer seccomp profile shipped under deploy/.
+    seccomp_path = ROOT / "deploy" / "seccomp-apptainer.json"
+    if seccomp_path.is_file():
+        try:
+            seccomp_doc = json.loads(seccomp_path.read_text())
+        except ValueError as err:
+            fail("S6", f"{rel(seccomp_path)}: invalid JSON: {err}")
+        else:
+            if seccomp_doc.get("defaultAction") != "SCMP_ACT_ERRNO":
+                fail("S6", f"{rel(seccomp_path)}: defaultAction must be SCMP_ACT_ERRNO")
+            allowed = {
+                name
+                for rule in seccomp_doc.get("syscalls") or []
+                if rule.get("action") == "SCMP_ACT_ALLOW"
+                for name in rule.get("names") or []
+            }
+            for req in ("unshare", "clone", "clone3", "setns", "mount", "umount2", "pivot_root"):
+                if req not in allowed:
+                    fail("S6", f"{rel(seccomp_path)}: missing required Apptainer syscall {req!r}")
+            for blocked in ("io_uring_setup", "io_uring_enter", "io_uring_register", "bpf", "userfaultfd", "kexec_load", "kexec_file_load", "open_by_handle_at", "perf_event_open"):
+                if blocked in allowed:
+                    fail("S6", f"{rel(seccomp_path)}: high-risk syscall {blocked!r} must remain blocked")
+
     strip_shell_comments_and_heredocs = _strip_shell_comments_and_heredocs
 
     publish_raw = (ci_doc.get("env") or {}).get("PUBLISH")

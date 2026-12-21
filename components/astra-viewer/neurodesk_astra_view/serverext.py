@@ -28,6 +28,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import APIHandler, JupyterHandler
 from jupyter_server.utils import url_path_join
 from tornado import web
@@ -121,6 +122,7 @@ class AstraGraphHandler(APIHandler):
     """Build the viewer JSON model for a confined spec/universe/run triple."""
 
     @web.authenticated
+    @authorized(action="read", resource="contents")
     async def get(self) -> None:
         root = Path(self.settings["server_root_dir"]).expanduser()
         spec = self.get_query_argument("spec")
@@ -154,6 +156,7 @@ class AstraAssetHandler(JupyterHandler):
     """Serve the packaged viewer frontend to the JupyterLab document widget."""
 
     @web.authenticated
+    @authorized(action="read", resource="contents")
     def get(self, name: str) -> None:
         content_type, body = _assets()[name]
         self.set_header("Content-Type", content_type)

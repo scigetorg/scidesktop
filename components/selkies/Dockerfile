@@ -54,6 +54,7 @@ COPY --from=build /out/lib/ /opt/scidesktop/
 COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 
 FROM os AS test
+COPY --from=startup / /
 COPY --from=component / /
 RUN /opt/selkies/bin/python -c 'import pathlib, selkies, pixelflux, pcmflux; root = pathlib.Path(selkies.__file__).parent; js = (root / "selkies_web/selkies-core.js").read_text(); html = (root / "selkies_web/index.html").read_text(); ih = (root / "input_handler.py").read_text(); assert "__scidesktopCapDensity" in js; assert "__scidesktopMacClipboard" in js; assert "mac-clipboard-shim.js" in html; assert (root / "selkies_web/mac-clipboard-shim.js").is_file(); assert "def offer_primary(" in ih; print("selkies", selkies.__file__)' \
     && /opt/selkies/bin/selkies --help >/dev/null \

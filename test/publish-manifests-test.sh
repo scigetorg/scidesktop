@@ -85,8 +85,16 @@ publish() {
     short_sha="$(printf '%.7s' "${sha}")"
     date="$(TZ=UTC git -C "${dir}/repo" show --no-patch --date=format-local:%Y-%m-%d --format=%cd HEAD)"
     PATH="${work}/bin:${PATH}" CASE_DIR="${dir}" ADVANCE_AFTER="${2:-}" GITHUB_SHA="${sha}" \
+        PUBLISH_DIGESTS_OUT="${dir}/digests.json" \
         GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.org GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.org \
         "${dir}/repo/.github/scripts/publish-manifests" "${registry}/${name}" run "$1/a" "$1/b"
+    python3 - "${dir}/digests.json" "$1/a" "$1/b" <<'PY'
+import json, re, sys
+data = json.load(open(sys.argv[1]))
+assert set(data) == set(sys.argv[2:]), data
+for img, dig in data.items():
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", dig), (img, dig)
+PY
 }
 
 failed=0

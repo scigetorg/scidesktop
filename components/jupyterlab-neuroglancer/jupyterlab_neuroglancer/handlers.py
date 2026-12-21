@@ -3,6 +3,7 @@
 import os
 import re
 
+from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import JupyterHandler
 from jupyter_server.utils import url_path_join
 from tornado.web import StaticFileHandler, authenticated
@@ -54,6 +55,7 @@ class NeuroglancerRedirectHandler(JupyterHandler):
         return _allow_same_origin_framing(super().content_security_policy)
 
     @authenticated
+    @authorized(action="read", resource="contents")
     def get(self):
         target = url_path_join(self.base_url, "neuroglancer/")
         if self.request.query:
@@ -91,10 +93,12 @@ class NeuroglancerStaticHandler(JupyterHandler, StaticFileHandler):
         return super().get_content_type()
 
     @authenticated
+    @authorized(action="read", resource="contents")
     async def get(self, path, include_body=True):
         await super().get(path, include_body)
 
     @authenticated
+    @authorized(action="read", resource="contents")
     async def head(self, path):
         await self.get(path, include_body=False)
 

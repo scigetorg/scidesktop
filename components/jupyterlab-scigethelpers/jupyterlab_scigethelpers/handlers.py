@@ -14,6 +14,7 @@ from contextlib import suppress
 import json
 import os
 from pathlib import Path
+import re
 import signal
 from typing import Any
 from urllib.parse import urlparse
@@ -357,7 +358,7 @@ class CiteHandler(_BaseHelpersHandler):
 
 def setup_handlers(server_app: Any) -> None:
     web_app = server_app.web_app
-    base_url = web_app.settings["base_url"]
+    base_url = re.escape(web_app.settings["base_url"])
     handlers = [
         (url_path_join(base_url, "scigethelpers/api/overview"), OverviewHandler),
         (url_path_join(base_url, "scigethelpers/api/info"), InfoHandler),
