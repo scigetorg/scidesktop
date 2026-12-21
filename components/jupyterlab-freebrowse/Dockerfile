@@ -19,14 +19,18 @@ FROM docker.io/library/node:${NODE_VERSION}-bookworm-slim AS build
 ARG FREEBROWSE_COMMIT
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY --from=freebrowse-src . /src
-COPY yarn.lock /src/jupyter/yarn.lock
+COPY package.json /tmp/package.json
+COPY .yarnrc.yml yarn.lock /src/jupyter/
 COPY patch_freebrowse_csp.py /tmp/patch_freebrowse_csp.py
 # npm installs exactly the viewer's lock, and jlpm the extension's checked-in
-# yarn.lock; neither runs an install script. The build has no network.
+# yarn.lock, solved from the checked-in package.json, which must be
+# upstream's at the pin; neither runs an install script. The build has no
+# network.
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=cache,target=/root/.npm \
     --mount=type=cache,target=/root/.yarn/berry/cache \
-    export PATH="${PATH}:/opt/conda/bin" \
+    cmp /tmp/package.json /src/jupyter/package.json \
+    && export PATH="${PATH}:/opt/conda/bin" \
     && cd /src/frontend \
     && npm ci --ignore-scripts --no-audit --no-fund \
     && cd /src/jupyter \
