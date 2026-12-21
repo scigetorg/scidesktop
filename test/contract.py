@@ -449,6 +449,33 @@ def copied_components(targets):
                    if context in components and source == f"target:{context}"})
 
 
+def js_installs_with_scripts(dockerfile):
+    """The JavaScript package installs in a Dockerfile's RUN instructions that
+    leave lifecycle scripts on: npm and pnpm without --ignore-scripts, Yarn
+    (and jlpm, JupyterLab's Yarn) without YARN_ENABLE_SCRIPTS=0 before it."""
+    found = []
+    for ins, text in instructions(dockerfile):
+        if ins != "RUN":
+            continue
+        for command in re.split(r"&&|\|\||[;|]", text):
+            words = command.split()
+            env = []
+            while words and re.fullmatch(r"\w+=\S*", words[0]):
+                env.append(words.pop(0))
+            if not words:
+                continue
+            tool = words[0].rsplit("/", 1)[-1]
+            args = [w for w in words[1:] if not w.startswith("-")]
+            sub = args[0] if args else ""
+            if tool in ("npm", "pnpm") and sub in ("ci", "install", "i", "add"):
+                if "--ignore-scripts" not in words:
+                    found.append(command.strip())
+            elif tool in ("yarn", "jlpm") and sub in ("", "install", "add"):
+                if not {"YARN_ENABLE_SCRIPTS=0", "YARN_ENABLE_SCRIPTS=false"} & set(env):
+                    found.append(command.strip())
+    return found
+
+
 def static():
     bake = bake_print()
     targets, groups = bake["target"], bake["group"]
@@ -495,6 +522,10 @@ def static():
         for ins, line in instructions(df):
             if ins == "ARG" and "=" in line:
                 fail("S4", f"{u}: ARG with a value; put it in docker-bake.hcl: {line}")
+        # S11: JavaScript installs run no package's install scripts.
+        for command in js_installs_with_scripts(df):
+            fail("S11", f"{u}: runs install scripts; add --ignore-scripts (npm, pnpm) "
+                        f"or YARN_ENABLE_SCRIPTS=0 (yarn, jlpm): {command[:70]}")
 
     # S7: the architecture comes from buildx. Nothing asks the machine, and a
     # conda environment has a lock for every architecture.

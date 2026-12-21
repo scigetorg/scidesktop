@@ -19,20 +19,23 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY --from=neuroglancer-src . /src/neuroglancer
 COPY labextension /src/labextension
 COPY jupyterlab_neuroglancer /src/jupyterlab_neuroglancer
-RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
-    --mount=type=cache,target=/root/.npm \
+# npm installs exactly each lock and runs no install script; the build has no network.
+RUN --mount=type=cache,target=/root/.npm \
+    cd /src/neuroglancer \
+    && npm ci --ignore-scripts --no-audit --no-fund \
+    && cd /src/labextension \
+    && npm ci --ignore-scripts --no-audit --no-fund
+RUN --network=none --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     : "${NEUROGLANCER_COMMIT:?}" \
     && export PATH="${PATH}:/opt/conda/bin" \
-    # 1. Build the official standalone Neuroglancer web client (exact npm lockfile).
+    # 1. Build the official standalone Neuroglancer web client.
     && cd /src/neuroglancer \
-    && npm ci --no-audit --no-fund \
     && static_dir=/out/opt/jupyterlab-neuroglancer/lib/jupyterlab_neuroglancer/static/neuroglancer \
     && install -d -m 0755 "${static_dir}" \
     && npm run build -- --no-typecheck --no-lint --output "${static_dir}" \
     && test -f "${static_dir}/index.html" \
     # 2. Build the JupyterLab federated extension against jupyter-env's JupyterLab.
     && cd /src/labextension \
-    && npm ci --no-audit --no-fund \
     && jupyter-builder build --core-package-file=/opt/conda/share/jupyter/lab/static/package.json . \
     # 3. Assemble the Python server extension and labextension layout.
     && labextension=/out/opt/jupyterlab-neuroglancer/lib/share/jupyter/labextensions/jupyterlab-neuroglancer \
