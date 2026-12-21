@@ -98,6 +98,11 @@ NOT_RENOVATED = {
     "ANTIGRAVITY_ACP_SHA256_ARM64": "checksum of the pinned Google CLI archive",
     "CODEX_ACP_RANGE_EXCEPTION": "explicit override for verify_codex_acp_compatibility.cjs, not a version",
 }
+# Committed JavaScript locks Renovate does not refresh, and why.
+LOCKS_NOT_REFRESHED = {
+    "components/jupyterlab-myst/pnpm-lock.yaml": "solved with upstream's pnpm-workspace.yaml overrides, "
+                                                 "which are not committed",
+}
 # Instructions the assembly may use: image metadata a component cannot provide.
 ASSEMBLY_ALLOWED = {"FROM", "COPY", "LABEL", "ENV", "EXPOSE", "HEALTHCHECK",
                     "ENTRYPOINT", "CMD", "WORKDIR", "USER", "ARG", "SHELL"}
@@ -533,6 +538,19 @@ def static():
         for lock in sorted(COMPONENTS.rglob(name)):
             if "node_modules" not in lock.parts and not (lock.parent / "package.json").is_file():
                 fail("S11", f"{rel(lock)}: no package.json beside it; run the component's ./lock")
+
+    # S11: Renovate refreshes every committed JavaScript lock.
+    renovate = json.loads((ROOT / "renovate.json").read_text())
+    if not renovate.get("npm", {}).get("lockFileMaintenance", {}).get("enabled"):
+        fail("S11", "renovate.json: npm lockFileMaintenance is not enabled")
+    for name in ("package-lock.json", "pnpm-lock.yaml", "yarn.lock"):
+        for lock in sorted(COMPONENTS.rglob(name)):
+            if "node_modules" in lock.parts or str(rel(lock)) in LOCKS_NOT_REFRESHED:
+                continue
+            paths = (str(rel(lock)), str(rel(lock.parent / "package.json")))
+            ignored = [p for p in renovate.get("ignorePaths", []) if p in paths]
+            if ignored:
+                fail("S11", f"renovate.json: ignorePaths leaves {rel(lock)} unrefreshed: {ignored}")
 
     # S7: the architecture comes from buildx. Nothing asks the machine, and a
     # conda environment has a lock for every architecture.
