@@ -1,0 +1,47 @@
+#!/bin/bash
+# `docker buildx bake` with CI's cache arguments (.github/scripts/bake-args),
+# retried once for each of two transient errors:
+#
+#   CACHE_REPO=ghcr.io/<owner>/scidesktop-cache [LOCAL_REGISTRY=127.0.0.1:5000] \
+#       ci-bake <arch> <cache mode of bake-args> <target>...
+#
+# It prints how long the bake took.
+set -euo pipefail
+usage="usage: ci-bake <arch> <cache mode> <target>..."
+arch="${1:?${usage}}"
+cache_mode="${2:?${usage}}"
+shift 2
+[ "$#" -gt 0 ] || { echo "${usage}" >&2; exit 1; }
+cd "$(dirname "$0")/../.."
+
+cache_repo="${CACHE_REPO:?ci-bake: set CACHE_REPO}"
+cache_repo="${cache_repo,,}"
+cache_path="${cache_repo#*/}"
+log="$(mktemp)"
+trap 'rm -f "${log}"' EXIT
+
+args_out="$(.github/scripts/bake-args "${arch}" ci "${cache_mode}")"
+mapfile -t args <<<"${args_out}"
+buildkit_retried=0
+blob_retried=0
+# The bake's own exit status, not tee's (pipefail).
+until docker buildx bake "${args[@]}" "$@" 2>&1 | tee "${log}"; do
+    if [ "${buildkit_retried}" -eq 0 ] && grep -qE 'inconsistent graph state|mount callback failed .*failed to Lchown .*: no such file or directory' "${log}"; then
+        buildkit_retried=1
+        echo "::warning::Buildx hit a transient graph or unpack error; retrying with cache."
+        continue
+    fi
+    # Only retry no-cache on a blob-unknown error attributed to the
+    # configured GHCR cache repository, never local-registry errors.
+    if [ "${blob_retried}" -eq 0 ] && grep -Eiq \
+        "(${cache_repo}|/v2/${cache_path}/blobs/).*blob unknown|blob unknown.*(${cache_repo}|/v2/${cache_path}/blobs/)" \
+        "${log}"; then
+        blob_retried=1
+        echo "::warning::A registry cache blob vanished during the build; building once more without it."
+        args_out="$(.github/scripts/bake-args "${arch}" ci no-cache)"
+        mapfile -t args <<<"${args_out}"
+        continue
+    fi
+    exit 1
+done
+echo "Timing: bake $* = ${SECONDS}s"

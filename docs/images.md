@@ -327,17 +327,18 @@ that list equal to the folders.
 - **Pull requests:** `.github/workflows/image.yml` invokes
   `.github/workflows/_image-build.yml` with `packages: read` (one build runner
   per architecture, no emulation). The build job runs the static contract
-  checks, builds every component, test and image (reading from the registry
-  cache without writing) and uploads the images. Then the smoke jobs run
-  `test/image-smoke.sh` and browser smoke, the scan jobs run Trivy and
-  `pip-audit`, and a `layers` job per architecture runs `contract.py layers`
-  from the registry cache, building again any component the PR changed.
+  checks, builds every image (reading from the registry cache without writing)
+  and uploads them. Then the smoke jobs run `test/image-smoke.sh` and browser
+  smoke, and the scan jobs run Trivy and `pip-audit`. Beside all of these, a
+  `components` job per architecture runs every component's test and
+  `contract.py layers`; a component the PR changed is built in both jobs.
   Nothing is pushed and PR jobs never hold package write credentials.
-- **Pushes to `main`:** the same jobs; `layers` reads the cache tags `build`
-  just exported. Each build job also pushes the images
+- **Pushes to `main`:** the same jobs; `components` writes the
+  `<component>-test-<arch>` cache tags and `build` the others. Each build job
+  also pushes the images
   named in `PUBLISH` to `ghcr.io/<owner>/<image>` under a candidate tag,
   `run-<run id>-<arch>`, before the smoke jobs run. When both architectures
-  have built and every smoke, scan and layers job has passed, the `publish`
+  have built and every smoke, scan and components job has passed, the `publish`
   job joins the candidates into one multi-arch image and tags it
   `<short sha>`, `<YYYY-MM-DD>` (the commit's date) and `latest`. If either
   architecture fails, nothing is tagged. Every image gets its `<short sha>`

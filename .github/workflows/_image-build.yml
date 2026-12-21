@@ -156,78 +156,31 @@ jobs:
           curl -fsS --max-time 2 "http://${endpoint}/v2/" >/dev/null
           echo "Started local registry ${cid} on ${endpoint}"
 
-      # Build every component's test stage and the base image first, push
-      # deduplicated layers to the runner-local registry (without default
-      # provenance attestation indexes), then bake all domain images together.
+      # Build the base image first, push deduplicated layers to the runner-local
+      # registry (without default provenance attestation indexes), then bake all
+      # domain images together. The component tests run in the `components` job.
       # Runs that push candidates pull the images into dockerd for the push:
       # scidesktop once, then the domain images' deltas in parallel.
       # Only main runs (inputs.write-cache=true) write GHCR registry cache tags,
       # with separate export modes so `test` writes only `*-test-<arch>` tags
       # and `scidesktop` writes only component + `scidesktop-<arch>` tags; the
       # domain images' bake writes only their own `<image>-<arch>` tags.
-      - name: Build components, component tests and images
+      - name: Build the images
         env:
           PLATFORM: linux/${{ matrix.arch }}
           WRITE_CACHE: ${{ inputs.write-cache }}
           PUSH_CANDIDATES: ${{ inputs.push-candidates }}
           BUILDX_NO_DEFAULT_ATTESTATIONS: '1'
         run: |
-          # The build's own exit status, not tee's.
           set -euo pipefail
-          cache_repo_lc="${CACHE_REPO,,}"
-          cache_path="${cache_repo_lc#*/}"
-          run_bake() {
-              local cache_mode="$1"
-              shift
-              local args_out=""
-              local args=()
-              if [ "${cache_mode}" = read-cache ]; then
-                  args_out="$(.github/scripts/bake-args "${{ matrix.arch }}" ci)" || return 1
-              else
-                  args_out="$(.github/scripts/bake-args "${{ matrix.arch }}" ci "${cache_mode}")" || return 1
-              fi
-              mapfile -t args <<<"${args_out}"
-
-              local buildkit_retried=0 blob_retried=0
-              while true; do
-                  if docker buildx bake "${args[@]}" "$@" 2>&1 | tee /tmp/bake.log; then
-                      return 0
-                  fi
-                  if [ "${buildkit_retried}" -eq 0 ] && grep -qE 'inconsistent graph state|mount callback failed .*failed to Lchown .*: no such file or directory' /tmp/bake.log; then
-                      buildkit_retried=1
-                      echo "::warning::Buildx hit a transient graph or unpack error; retrying with cache."
-                      continue
-                  fi
-                  # Only retry no-cache on a blob-unknown error attributed to the
-                  # configured GHCR cache repository, never local-registry errors.
-                  if [ "${blob_retried}" -eq 0 ] && grep -Eiq \
-                      "(${cache_repo_lc}|/v2/${cache_path}/blobs/).*blob unknown|blob unknown.*(${cache_repo_lc}|/v2/${cache_path}/blobs/)" \
-                      /tmp/bake.log; then
-                      blob_retried=1
-                      echo "::warning::A registry cache blob vanished during the build; building once more without it."
-                      args_out="$(.github/scripts/bake-args "${{ matrix.arch }}" ci no-cache)" || return 1
-                      mapfile -t args <<<"${args_out}"
-                      continue
-                  fi
-                  return 1
-              done
-          }
-          test_cache_mode=read-cache
           base_cache_mode=read-cache
           domain_cache_mode=read-cache
           if [ "${WRITE_CACHE}" = true ]; then
-              test_cache_mode=write-test-cache
               base_cache_mode=write-cache
               domain_cache_mode=write-image-cache
           fi
 
-          t0=$SECONDS
-          run_bake "${test_cache_mode}" test
-          echo "Timing: bake test = $((SECONDS - t0))s"
-
-          t0=$SECONDS
-          run_bake "${base_cache_mode}" scidesktop
-          echo "Timing: bake scidesktop -> local registry = $((SECONDS - t0))s"
+          .github/scripts/ci-bake "${{ matrix.arch }}" "${base_cache_mode}" scidesktop
 
           if [ "${PUSH_CANDIDATES}" = true ]; then
               t0=$SECONDS
@@ -244,14 +197,12 @@ jobs:
           done
 
           if [ "${#domain_images[@]}" -gt 0 ]; then
-              t0=$SECONDS
               # Read every cache tag here: with type=registry export, bake scidesktop
               # can satisfy base components lazily from GHCR without materializing
               # their intermediate stages locally, so the single batched domain bake
               # needs cache-from for base components too. Main runs also write each
               # domain image's own assembly cache.
-              run_bake "${domain_cache_mode}" "${domain_images[@]}"
-              echo "Timing: bake ${#domain_images[@]} domain images -> local registry = $((SECONDS - t0))s"
+              .github/scripts/ci-bake "${{ matrix.arch }}" "${domain_cache_mode}" "${domain_images[@]}"
           fi
 
           if [ "${#domain_images[@]}" -gt 0 ] && [ "${PUSH_CANDIDATES}" = true ]; then
@@ -576,18 +527,16 @@ jobs:
           done
           exit "${failed}"
 
-  # docs/components.md: what each component writes (no overlaps, no shadowing,
-  # no permission changes to shared folders, a manifest entry). Runs after
-  # `build` alongside `scan` and `smoke`, from the GHCR cache tags; a component
-  # a PR changed is not in them, so this job builds it again.
-  layers:
-    name: Contract layers (${{ matrix.arch }})
-    needs: build
-    permissions:
-      contents: read
-      packages: read
+  # Every component's own test, then docs/components.md: what each component
+  # writes (no overlaps, no shadowing, no permission changes to shared folders,
+  # a manifest entry), from the same BuildKit daemon. Runs beside `build`, so
+  # the scan and smoke jobs wait for neither; a component that is not in the
+  # GHCR cache is built in both jobs. Like `build`, it writes cache tags on main
+  # only, with the caller's token scope.
+  components:
+    name: Component tests (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -606,16 +555,16 @@ jobs:
         with:
           persist-credentials: false
 
+      # In the background, as in the build job.
       - name: Free disk space
         if: runner.environment == 'github-hosted'
         run: |
-          sudo rm -rf \
+          sudo nohup rm -rf \
             /usr/share/dotnet \
             /usr/local/lib/android \
             /opt/ghc \
             /usr/local/share/boost \
-            /opt/hostedtoolcache/CodeQL
-          df -h /
+            /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
 
       - name: Prepare Fusion workspace and build dependencies
         if: matrix.runner == 'ibm-arm-scidesktop'
@@ -631,6 +580,7 @@ jobs:
         if: matrix.runner != 'ibm-arm-scidesktop'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
+          driver-opts: network=host
           cleanup: false
 
       - name: Log in to GHCR
@@ -662,6 +612,14 @@ jobs:
       - name: Load apt downloads
         run: .github/scripts/apt-cache load "${{ matrix.arch }}" "${RUNNER_TEMP}/apt-cache"
 
+      # Main runs write only the `<component>-test-<arch>` cache tags here; the
+      # build job writes the others.
+      - name: Component tests
+        env:
+          PLATFORM: linux/${{ matrix.arch }}
+          CACHE_MODE: ${{ inputs.write-cache && 'write-test-cache' || 'read-cache' }}
+        run: .github/scripts/ci-bake "${{ matrix.arch }}" "${CACHE_MODE}" test
+
       - name: Contract (layers)
         env:
           PLATFORM: linux/${{ matrix.arch }}
@@ -670,6 +628,10 @@ jobs:
           CONTRACT_BAKE_ARGS="$(.github/scripts/bake-args "${{ matrix.arch }}" ci read-cache | grep -- '\.cache-from=')"
           export CONTRACT_BAKE_ARGS
           python3 -u test/contract.py layers
+
+      - name: Disk use
+        if: always()
+        run: df -h /
 
   # Scans the images the build job uploaded, alongside the smoke jobs, so a
   # finding does not stop the smoke tests from running.
