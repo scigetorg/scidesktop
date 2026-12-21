@@ -98,7 +98,10 @@ async def main():
     manager = t3_connect.ConnectManager(environ=environ)
     assert manager.snapshot()["state"] == "idle" and not manager.snapshot()["linked"]
     await manager.action("link")
-    for _ in range(150):
+    # Two real `t3` start-ups (status, then link) come before the code, each
+    # about two CPU-seconds, on a runner that may be busy with other tests.
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
         snap = manager.snapshot()
         if snap["code"] or snap["state"] in ("error", "expired"):
             break
