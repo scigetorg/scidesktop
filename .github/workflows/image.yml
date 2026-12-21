@@ -4,6 +4,9 @@ name: Image
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
   pull_request:
     branches: [main]
     # No image build or test reads these, so a pull request that changes only
