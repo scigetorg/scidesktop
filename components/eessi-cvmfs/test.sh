@@ -60,9 +60,19 @@ module() {
 }
 EOF
 MOCK_LMOD_LOG="${tmp}/lmod.log" EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_LMOD_INIT="${tmp}/mock-lmod.sh" \
-    /usr/local/bin/eessi-launch --stack 2025.06 -- ParaView/6.0.1-foss-2025b echo ok-exact >"${tmp}/launch.out"
+    /usr/local/bin/eessi-launch --stack 2025.06 -- ParaView/6.0.1-foss-2025b echo ok-exact >"${tmp}/launch.out" 2>"${tmp}/launch.quiet.err"
 grep -q '^ok-exact$' "${tmp}/launch.out"
+[ ! -s "${tmp}/launch.quiet.err" ]
 [ "$(cat "${tmp}/lmod.log")" = "$(printf 'LOAD:EESSI/2025.06\nLOAD:ParaView/6.0.1-foss-2025b')" ]
+
+# EESSI_LAUNCH_VERBOSE=1 emits progress lines to stderr without polluting stdout.
+: >"${tmp}/lmod.log"
+MOCK_LMOD_LOG="${tmp}/lmod.log" EESSI_LAUNCH_VERBOSE=1 EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_LMOD_INIT="${tmp}/mock-lmod.sh" \
+    /usr/local/bin/eessi-launch --stack 2025.06 -- ParaView/6.0.1-foss-2025b echo ok-verbose >"${tmp}/launch.out" 2>"${tmp}/launch.verbose.err"
+grep -q '^ok-verbose$' "${tmp}/launch.out"
+grep -q '\[eessi\] Loading EESSI/2025\.06' "${tmp}/launch.verbose.err"
+grep -q '\[eessi\] Loading module ParaView/6\.0\.1-foss-2025b' "${tmp}/launch.verbose.err"
+grep -q '\[eessi\] Starting echo' "${tmp}/launch.verbose.err"
 
 # Exact module missing falls back to package name.
 : >"${tmp}/lmod.log"

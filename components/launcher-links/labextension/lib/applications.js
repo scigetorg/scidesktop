@@ -45,6 +45,43 @@ async function request(id, shortcuts = false) {
   return response.json();
 }
 
+async function requestStatus(id) {
+  const settings = ServerConnection.makeSettings();
+  const url = URLExt.join(settings.baseUrl, "scidesktop", "applications") +
+    "?status=" + encodeURIComponent(id);
+  const response = await ServerConnection.makeRequest(url, {}, settings);
+  if (!response.ok) return null;
+  return response.json();
+}
+
+function renderDesktopPlaceholder(tab, appName) {
+  const doc = tab.document;
+  doc.title = "Starting " + appName + "…";
+  doc.head.replaceChildren();
+  const style = doc.createElement("style");
+  style.textContent =
+    "body{margin:0;min-height:100vh;display:grid;place-items:center;" +
+    "background:#111827;color:#e5e7eb;font:15px/1.5 system-ui,-apple-system,sans-serif;}" +
+    ".box{text-align:center;max-width:460px;padding:24px;}" +
+    ".spin{width:28px;height:28px;margin:0 auto 16px;border:3px solid #374151;" +
+    "border-top-color:#60a5fa;border-radius:50%;animation:s .9s linear infinite;}" +
+    "h1{margin:0 0 8px;font-size:18px;font-weight:600;}" +
+    "p{margin:0;color:#9ca3af;font-size:14px;}" +
+    "@keyframes s{to{transform:rotate(360deg);}}" +
+    "@media(prefers-reduced-motion:reduce){.spin{animation:none;}}";
+  doc.head.append(style);
+  const box = doc.createElement("div");
+  box.className = "box";
+  const spin = doc.createElement("div");
+  spin.className = "spin";
+  const h1 = doc.createElement("h1");
+  h1.textContent = "Starting " + appName + "…";
+  const p = doc.createElement("p");
+  p.textContent = "Preparing your desktop session. First launch may take a minute.";
+  box.append(spin, h1, p);
+  doc.body.replaceChildren(box);
+}
+
 function desktopUrl() {
   return new URL(URLExt.join(ServerConnection.makeSettings().baseUrl, "desktop/"), window.location.origin);
 }
@@ -103,10 +140,12 @@ class Applications extends Widget {
     this.apps = [];
     this.selected = new Map();
     this.pending = new Set();
+    this.pollToken = 0;
+    this.pollTimer = null;
     const header = el("div", "sd-apps-header");
     this.refresh = button("Refresh", () => this.load());
     header.append(el("h2", "", "Applications"), this.refresh);
-    const help = el("p", "sd-apps-help", "Apps and terminals open on your desktop. First use may prompt you to download a tool.");
+    const help = el("p", "sd-apps-help", "Apps and terminals open on your desktop. First launch may take a minute or prompt to download a container.");
     const filters = el("div", "sd-apps-filters");
     this.search = el("input");
     this.search.type = "search";
@@ -118,7 +157,17 @@ class Applications extends Widget {
     this.count = el("div", "sd-apps-count");
     this.warning = el("div", "sd-apps-warning");
     this.feedback = el("div", "sd-apps-feedback");
-    for (const n of [this.feedback, this.count, this.warning]) n.setAttribute("role", "status");
+    this.feedbackSpinner = el("span", "sd-apps-spinner");
+    this.feedbackSpinner.setAttribute("aria-hidden", "true");
+    this.feedbackSpinner.hidden = true;
+    this.feedbackText = el("span", "sd-apps-feedback-text");
+    this.feedbackText.setAttribute("role", "status");
+    this.feedbackElapsed = el("span", "sd-apps-feedback-elapsed");
+    this.feedbackElapsed.setAttribute("aria-hidden", "true");
+    this.feedbackLink = this.desktopLink();
+    this.feedbackLink.hidden = true;
+    this.feedback.append(this.feedbackSpinner, this.feedbackText, this.feedbackElapsed, this.feedbackLink);
+    for (const n of [this.count, this.warning]) n.setAttribute("role", "status");
     const top = el("div", "sd-apps-top");
     top.append(header, help, filters, this.warning, this.feedback, this.count);
     this.list = el("div", "sd-apps-list");
@@ -155,7 +204,8 @@ class Applications extends Widget {
 
   async load() {
     this.refresh.disabled = true;
-    this.feedback.textContent = "";
+    this.stopPolling();
+    this.clearFeedback();
     this.count.textContent = "Loading applications…";
     this.warning.textContent = "";
     try {
@@ -281,39 +331,158 @@ class Applications extends Widget {
     return row;
   }
 
+  dispose() {
+    this.stopPolling();
+    super.dispose();
+  }
+
+  stopPolling() {
+    this.pollToken += 1;
+    if (this.pollTimer !== null) {
+      window.clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  desktopLink() {
+    const link = el("a", "", "Open desktop");
+    link.href = desktopUrl().href;
+    link.target = DESKTOP;
+    link.onclick = event => {
+      if (openDesktop()) event.preventDefault();
+    };
+    return link;
+  }
+
+  clearFeedback() {
+    delete this.feedback.dataset.state;
+    this.feedbackSpinner.hidden = true;
+    this.feedbackText.textContent = "";
+    this.feedbackElapsed.textContent = "";
+    this.feedbackLink.hidden = true;
+  }
+
+  setFeedback(message, { busy = false, error = false, showDesktopLink = false, elapsed = "" } = {}) {
+    this.feedback.dataset.state = error ? "error" : busy ? "busy" : "ok";
+    this.feedbackSpinner.hidden = !busy;
+    if (this.feedbackText.textContent !== message) {
+      this.feedbackText.textContent = message;
+    }
+    this.feedbackElapsed.textContent = elapsed ? `(${elapsed})` : "";
+    this.feedbackLink.hidden = !showDesktopLink;
+  }
+
+  pollLaunch(appName, statusId, token) {
+    const deadline = Date.now() + 180000;
+    let consecutiveErrors = 0;
+    const tick = async () => {
+      if (this.isDisposed || token !== this.pollToken) return;
+      try {
+        const info = await requestStatus(statusId);
+        if (this.isDisposed || token !== this.pollToken) return;
+        if (!info) {
+          consecutiveErrors += 1;
+          if (consecutiveErrors >= 3 || Date.now() >= deadline) {
+            this.setFeedback(appName + " is starting on your desktop.", { showDesktopLink: true });
+            return;
+          }
+        } else {
+          consecutiveErrors = 0;
+          if (info.status === "running") {
+            this.setFeedback(appName + " is open on your desktop.", { showDesktopLink: true });
+            return;
+          }
+          if (info.status === "failed") {
+            const reason = info.detail ? ": " + info.detail : ".";
+            this.setFeedback("Could not start " + appName + reason, { error: true, showDesktopLink: true });
+            return;
+          }
+          if (info.status === "timed_out") {
+            this.setFeedback(appName + " is still starting; check your desktop.", { showDesktopLink: true });
+            return;
+          }
+          if (info.status === "exited") {
+            this.setFeedback(appName + " finished on your desktop.", { showDesktopLink: true });
+            return;
+          }
+          if (info.status === "idle") {
+            this.setFeedback(appName + " launched on your desktop.", { showDesktopLink: true });
+            return;
+          }
+          if (info.status === "starting") {
+            const secs = Math.max(0, Math.round(info.elapsed || 0));
+            const msg = info.detail
+              ? `Starting ${appName} — ${info.detail}`
+              : secs >= 3
+                ? `Starting ${appName} on your desktop (first launch may take a minute)…`
+                : `Starting ${appName} on your desktop…`;
+            this.setFeedback(msg, {
+              busy: true,
+              showDesktopLink: true,
+              elapsed: secs >= 1 ? `${secs}s` : "",
+            });
+          }
+        }
+      } catch {
+        if (this.isDisposed || token !== this.pollToken) return;
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 3 || Date.now() >= deadline) {
+          this.setFeedback(appName + " is starting on your desktop.", { showDesktopLink: true });
+          return;
+        }
+      }
+      if (Date.now() < deadline && !this.isDisposed && token === this.pollToken) {
+        this.pollTimer = window.setTimeout(tick, 1500);
+      } else if (!this.isDisposed && token === this.pollToken) {
+        this.setFeedback(appName + " is still starting; check your desktop.", { showDesktopLink: true });
+      }
+    };
+    this.pollTimer = window.setTimeout(tick, 1500);
+  }
+
   async start(app, action, button) {
     if (this.pending.has(action.id)) return;
     this.pending.add(action.id);
+    this.stopPolling();
+    const token = this.pollToken;
+    const origLabel = button.textContent;
     button.disabled = true;
-    this.feedback.textContent = "Starting " + app.name + "…";
+    button.textContent = "Starting…";
+    this.setFeedback("Starting " + app.name + "…", { busy: true });
     // Reserve the named tab inside the user gesture, before the async POST.
     const tab = window.open("", DESKTOP);
     let placeholder = false;
     try {
       if (tab && tab.location.href === "about:blank") {
         placeholder = true;
-        tab.document.title = app.name;
-        tab.document.body.textContent = this.feedback.textContent;
+        renderDesktopPlaceholder(tab, app.name);
       }
     } catch { /* A tab that navigated away will be returned to the stream. */ }
     try {
       const result = await request(action.id);
       openDesktop(tab);
-      const link = el("a", "", "Open desktop");
-      link.href = desktopUrl().href;
-      link.target = DESKTOP;
-      link.onclick = event => {
-        if (openDesktop()) event.preventDefault();
-      };
-      const status = { raised: "is already open", starting: "is starting", started: "started" };
-      this.feedback.replaceChildren(app.name + " " + status[result.status] + ". ", link);
+      if (this.isDisposed || token !== this.pollToken) return;
+      if (result.status === "raised") {
+        this.setFeedback(app.name + " is already open on your desktop.", { showDesktopLink: true });
+      } else {
+        this.setFeedback(
+          "Starting " + app.name + " on your desktop (first launch may take a minute)…",
+          { busy: true, showDesktopLink: true }
+        );
+        this.pollLaunch(app.name, result.launchId || action.id, token);
+      }
     } catch (error) {
       if (placeholder && !tab.closed) tab.close();
-      this.feedback.textContent = error.message;
+      if (!this.isDisposed && token === this.pollToken) {
+        this.setFeedback(error.message, { error: true });
+      }
     } finally {
       this.pending.delete(action.id);
       const current = this.list.querySelector(`[data-action="${action.id}"]`);
-      if (current) current.disabled = false;
+      if (current) {
+        current.disabled = false;
+        current.textContent = origLabel;
+      }
     }
   }
 }

@@ -6,7 +6,8 @@ locked Python bioimaging kernel.
 
 - **Tools.** `sciget find` lists the `microscopy` catalog; `sciget install
   <tool>/<version>` downloads a tool's container and writes its module; choose
-  **Applications** in JupyterLab or on the desktop taskbar to start a tool. See
+  **Applications** in JupyterLab or **Apps (sciget)** on the desktop taskbar to
+  start a tool. See
   [Tool catalogs](../../docs/images.md#tool-catalogs).
 - **Viewers.** OME-Zarr, N5, Precomputed, NIfTI and mesh datasets open in
   Neuroglancer from JupyterLab's file browser or launcher tile. See

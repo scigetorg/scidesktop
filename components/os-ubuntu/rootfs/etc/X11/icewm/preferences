@@ -1,4 +1,4 @@
-# IceWM settings. The taskbar switches between windows and opens Applications,
+# IceWM settings. The taskbar switches between windows and opens sciget,
 # the file manager and a terminal. No start menu, workspaces, desktop icons
 # or system monitors. A user's ~/.icewm/preferences overrides this file.
 

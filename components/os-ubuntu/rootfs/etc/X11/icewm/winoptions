@@ -1,2 +1,6 @@
 # Window options for app mode. Replaces /usr/share/icewm/winoptions, whose
 # example rules hide some X11 tools (xeyes) from the taskbar.
+# Keep the transient launch-progress window from stealing focus or cluttering
+# the taskbar while a slow GUI application loads.
+scidesktop-launch-status.noFocusOnMap: 1
+scidesktop-launch-status.ignoreTaskBar: 1

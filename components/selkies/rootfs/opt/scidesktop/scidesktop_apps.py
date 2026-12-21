@@ -1,4 +1,4 @@
-"""One application list for JupyterLab and the IceWM taskbar."""
+"""Application catalog discovery and launch commands for JupyterLab."""
 
 import base64
 import configparser
@@ -128,8 +128,98 @@ def applications(*, include_catalog=True):
     return {"apps": [groups[k] for k in sorted(groups)], "warning": warning}, commands
 
 
-def launch_command(argv):
-    """Run ready GUIs directly. Keep prompts and shell sessions interactive."""
+def _clean_label(text):
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", str(text or "")).strip()[:120]
+
+
+def action_titles(data):
+    """Map each action ID to a concise, control-character-free display label."""
+    titles = {}
+    for app in data.get("apps", []):
+        name = _clean_label(app.get("name", ""))
+        for variant in app.get("variants", []):
+            build = " · ".join(filter(None, (
+                _clean_label(variant.get("version", "")),
+                _clean_label(variant.get("origin", "")),
+            )))
+            full = f"{name} ({build})" if build else name
+            for action in variant.get("actions", []):
+                titles[action["id"]] = full
+    return titles
+
+
+def _split_eessi_terminal(argv):
+    """If argv launches xfce4-terminal through eessi-launch, return
+    (eessi_prefix, term_opts, inner_cmd) so the terminal opens immediately
+    and loads the EESSI module inside it."""
+    if not argv or Path(argv[0]).name != "eessi-launch":
+        return None
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--":
+            i += 1
+            break
+        if arg == "--stack":
+            i += 2
+        elif arg.startswith("--stack="):
+            i += 1
+        elif arg.startswith("-"):
+            return None
+        else:
+            break
+    cmd_idx = i + 1
+    if cmd_idx >= len(argv) or Path(argv[cmd_idx]).name != "xfce4-terminal":
+        return None
+    eessi_prefix = argv[:cmd_idx]
+    term_args = argv[cmd_idx:]
+    term_opts = [term_args[0]]
+    j = 1
+    while j < len(term_args):
+        arg = term_args[j]
+        if arg in ("-x", "--execute"):
+            inner = term_args[j + 1:]
+            return (eessi_prefix, term_opts, inner) if inner else None
+        if arg in ("-e", "--command"):
+            if j + 2 != len(term_args):
+                return None
+            try:
+                inner = shlex.split(term_args[j + 1])
+            except ValueError:
+                return None
+            return (eessi_prefix, term_opts, inner) if inner else None
+        if arg.startswith("--command="):
+            if j + 1 != len(term_args):
+                return None
+            try:
+                inner = shlex.split(arg.split("=", 1)[1])
+            except ValueError:
+                return None
+            return (eessi_prefix, term_opts, inner) if inner else None
+        term_opts.append(arg)
+        j += 1
+    return None
+
+
+TERMINAL_WRAPPER = (
+    'printf "Starting %s...\\n" "$1"; shift; "$@"; rc=$?; '
+    '[ "$rc" -eq 0 ] || read -rp "Press Enter to close."; exit "$rc"'
+)
+
+
+def launch_command(argv, title=""):
+    """Run ready GUIs directly. Open terminals immediately with startup feedback
+    and keep download prompts and errors visible."""
+    safe_title = _clean_label(title)
+    eessi_term = _split_eessi_terminal(argv)
+    if eessi_term is not None:
+        eessi_prefix, term_opts, inner = eessi_term
+        if "--disable-server" not in term_opts:
+            term_opts.append("--disable-server")
+        banner = safe_title or _clean_label(
+            next((a.split("=", 1)[1] for a in term_opts if a.startswith("--title=")), "application")
+        ) or "application"
+        return [*term_opts, "-x", "bash", "-c", TERMINAL_WRAPPER, "eessi-launch", banner, *eessi_prefix, *inner]
     if argv[0] != SCIGET or len(argv) < 2:
         return argv
     if argv[1] == "exec":
@@ -142,30 +232,8 @@ def launch_command(argv):
             pass
     # sciget prompts before pulling a missing image. Leave a failed command's
     # diagnostic visible until dismissed. All catalog values stay in argv.
-    return ["xfce4-terminal", "--disable-server", "-x", "bash", "-c",
-            '"$@" || read -rp "Press Enter to close."', "sciget", *argv]
-
-
-def pick_application():
-    """The desktop already has a terminal for sciget's shell and download prompts."""
-    data, commands = applications()
-    rows = []
-    for app in data["apps"]:
-        for variant in app["variants"]:
-            build = " ".join(filter(None, (variant["version"], variant["origin"])))
-            for action in variant["actions"]:
-                rows.append(f"{action['id']}\t{app['name']}  ·  {action['label']}  ·  {build}")
-    rows.append("sciget\tManage containers in sciget")
-    result = subprocess.run(
-        ["fzf", "--prompt=Applications > ", "--header=" + (data["warning"] or "Enter to start · Esc to cancel"),
-         "--layout=reverse", "--delimiter=\t", "--with-nth=2.."],
-        input="\n".join(rows), stdout=subprocess.PIPE, text=True,
-    )
-    if result.returncode == 0:
-        key = result.stdout.split("\t", 1)[0]
-        argv = [SCIGET] if key == "sciget" else commands[key]
-        os.execvp(argv[0], argv)
-
-
-if __name__ == "__main__":
-    pick_application()
+    term = ["xfce4-terminal", "--disable-server"]
+    if safe_title:
+        term.append(f"--title={safe_title}")
+    banner = safe_title or _clean_label(argv[-1]) or "application"
+    return [*term, "-x", "bash", "-c", TERMINAL_WRAPPER, "sciget", banner, *argv]

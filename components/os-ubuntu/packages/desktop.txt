@@ -1,6 +1,5 @@
 # IceWM session (settings in rootfs/etc/X11/icewm): a taskbar, applications
-# maximised. A file manager and a terminal on the taskbar; xfce4-terminal also
-# runs the searchable application picker.
+# maximised. sciget, a file manager and a terminal on the taskbar.
 icewm
 thunar
 xfce4-terminal
