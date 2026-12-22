@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Scan the published images with the gate that builds go through.
+
+    scan-published <registry/owner> <amd64|arm64> <SARIF output>
+
+Reads the `latest` tag of every image in image.yml's PUBLISH from the registry,
+without pulling it into dockerd. scan-gate judges Trivy's reports against
+.github/scan-exceptions.txt, and the images' Python packages are looked up in
+OSV against .github/pip-audit-ignore.txt. Findings go to the SARIF file; the
+log has only their number. Needs crane and trivy, with its database, on PATH.
+"""
+import contextlib
+from datetime import datetime, timezone
+from importlib.machinery import SourceFileLoader
+import importlib.util
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import quote
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+NEXTFLOW = "opt/workflow-engines/bin/nextflow"
+# Installed distributions only: not the copies a package vendors.
+INSTALLED = re.compile(r"/(?:site-packages|lib)/[^/]+\.(?:dist|egg)-info/[^/]+$")
+FAIL = re.compile(r"\s+\[FAIL\] (\S+): (.*)")
+ADVISORY = re.compile(r"(?:CVE|GHSA|PYSEC)-\S+")
+
+
+def load(name):
+    loader = SourceFileLoader(name.replace("-", "_"), str(ROOT / ".github/scripts" / name))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def run(command, attempts=3):
+    """Standard output of a command that reads from the network."""
+    for attempt in range(1, attempts + 1):
+        done = subprocess.run(command, stdout=subprocess.PIPE)
+        if done.returncode == 0:
+            return done.stdout
+        if attempt < attempts:
+            time.sleep(10 * attempt)
+    raise RuntimeError(f"exit {done.returncode}: {' '.join(command[:3])}")
+
+
+def scan(registry, arch, images, folder):
+    """Write trivy-<image>.json and layers-<image>.json, as scan-gate reads them."""
+    trivy = ["trivy", "--quiet"]
+    options = ["--skip-db-update", "--list-all-pkgs", "--scanners", "vuln", "--format", "json", "--output"]
+    platform = ["--platform", f"linux/{arch}"]
+    # All digests first, so that a release during the scan does not mix two.
+    names = {image: f"{registry}/{image}" for image in images}
+    refs = {image: f"{name}@{run(['crane', 'digest', *platform, f'{name}:latest']).decode().strip()}"
+            for image, name in names.items()}
+    for image, ref in refs.items():
+        config = json.loads(run(["crane", "config", ref]))
+        if config["architecture"] != arch:
+            raise RuntimeError(f"{ref} is {config['architecture']}, not {arch}")
+        (folder / f"layers-{image}.json").write_text(json.dumps(config["rootfs"]["diff_ids"]))
+        run([*trivy, "image", "--image-src", "remote", *platform, *options, str(folder / f"trivy-{image}.json"), ref])
+        if image == "scidesktop":
+            # Trivy reads Nextflow, a jar behind a shell script, only by a .jar name.
+            (folder / "nextflow").mkdir()
+            script = 'set -o pipefail; crane export "$1" - | tar -xO "$2"'
+            jar = run(["bash", "-c", script, "bash", ref, NEXTFLOW])
+            (folder / "nextflow/nextflow.jar").write_bytes(jar)
+            run([*trivy, "rootfs", *options, str(folder / "trivy-nextflow.json"), str(folder / "nextflow")])
+
+
+def python_packages(folder, images, normal):
+    """{(name, version): {images}} of the installed Python packages."""
+    where = {}
+    for image in images:
+        report = json.loads((folder / f"trivy-{image}.json").read_text(encoding="utf-8"))
+        for result in report.get("Results") or []:
+            for package in result.get("Packages") or [] if result.get("Type") == "python-pkg" else []:
+                if INSTALLED.search("/" + package.get("FilePath", "")):
+                    where.setdefault((normal(package["Name"]), package["Version"]), set()).add(image)
+        if not any(image in found for found in where.values()):
+            raise RuntimeError(f"{image}: no Python packages in the report")
+    return where
+
+
+def judge(folder, images, gate, audit):
+    """{(advisory or None, text): {images}} of everything the gate would fail."""
+    out, found = io.StringIO(), {}
+    with contextlib.redirect_stdout(out):
+        failed = gate.main(ROOT / ".github/scan-exceptions.txt", folder, [*images, "nextflow"],
+                           datetime.now(timezone.utc).date())
+    for match in filter(None, map(FAIL.fullmatch, out.getvalue().splitlines())):
+        advisory = ADVISORY.match(match[2])
+        found.setdefault((advisory and advisory[0], match[2]), set()).add(match[1])
+    if bool(failed) != bool(found):
+        raise RuntimeError(f"scan-gate returned {failed} with {len(found)} findings")
+    where, skip = python_packages(folder, images, audit.normal), audit.ignored()
+    for package, advisories in audit.query(where).items():
+        for advisory in advisories:
+            if advisory not in skip:
+                found[advisory, f"{advisory} {' '.join(package)} Python"] = where[package]
+    return found
+
+
+def sarif(found):
+    rules = sorted({advisory for advisory, _ in found if advisory})
+    return {"version": "2.1.0", "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "runs": [{
+        "tool": {"driver": {"name": "scan-published", "rules": [
+            {"id": r, "shortDescription": {"text": r}, "helpUri": f"https://osv.dev/vulnerability/{r}",
+             "properties": {"tags": ["security"], "security-severity": "8.0"}} for r in rules]}},
+        "results": [
+            {"ruleId": advisory, "level": "error",
+             "message": {"text": f"{text}\nImages: {', '.join(sorted(images))}"},
+             "partialFingerprints": {"finding/v1": text.split(" (")[0]},
+             "locations": [{"physicalLocation": {
+                 "artifactLocation": {"uri": quote(" ".join(text.split(" (")[0].split()[1:]).replace(" ", "/"))},
+                 "region": {"startLine": 1}}}]}
+            for (advisory, text), images in sorted(found.items(), key=str) if advisory]}]}
+
+
+def main(registry, arch, output):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/image.yml").read_text(encoding="utf-8"))
+    images = workflow["env"]["PUBLISH"].split()
+    with tempfile.TemporaryDirectory() as tmp:
+        scan(registry, arch, images, Path(tmp))
+        found = judge(Path(tmp), images, load("scan-gate"), load("audit-conda-locks"))
+    Path(output).write_text(json.dumps(sarif(found), indent=1), encoding="utf-8")
+    for advisory, text in sorted(found, key=str):
+        if not advisory:
+            print(f"  [FAIL] {text}")
+    advisories = sum(1 for advisory, _ in found if advisory)
+    print(f"scan-published: {len(images)} {arch} images, {advisories} findings, listed under Security > Code scanning")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4:
+        sys.exit(__doc__)
+    sys.exit(main(*sys.argv[1:]))

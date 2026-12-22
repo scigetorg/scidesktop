@@ -1,0 +1,70 @@
+---
+name: Published image scan
+
+# Advisories published since an image was built do not show until something
+# scans it again. A finding fails the run and is listed under Security > Code
+# scanning, which closes it once a published image no longer has it.
+on:
+  schedule:
+    - cron: '17 19 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/published-scan.yml
+      - .github/scripts/scan-published
+
+permissions:
+  contents: read
+
+concurrency:
+  group: published-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Published images (${{ matrix.arch }})
+    if: github.repository == 'scigetorg/scidesktop'
+    # The images are read from the registry and never run, so one kind of
+    # runner scans both architectures.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install crane and Trivy
+        run: |
+          set -euo pipefail
+          bin="${RUNNER_TEMP}/bin"
+          .github/scripts/install-crane "${bin}"
+          ver="0.76.2"
+          sha="bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
+          curl -fsSL --retry 5 -o "${RUNNER_TEMP}/trivy.tar.gz" \
+              "https://github.com/aquasecurity/trivy/releases/download/v${ver}/trivy_${ver}_Linux-64bit.tar.gz"
+          printf '%s  %s\n' "${sha}" "${RUNNER_TEMP}/trivy.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/trivy.tar.gz" -C "${bin}" trivy
+          "${bin}/trivy" image --quiet --download-db-only \
+              --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db
+          echo "${bin}" >> "${GITHUB_PATH}"
+
+      - name: Scan
+        run: .github/scripts/scan-published "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" "${{ matrix.arch }}" findings.sarif
+
+      # Not on pull requests: main's alerts are about the published images.
+      - name: List the findings under code scanning
+        if: always() && github.event_name != 'pull_request' && hashFiles('findings.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: findings.sarif
+          category: published-${{ matrix.arch }}
