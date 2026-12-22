@@ -126,12 +126,13 @@ _omop_export_var() {
 # status (ST_RDONLY), ownership, and tree-wide writability.
 # Prints: "<st_rdonly:0|1> <owned_by_user:0|1> <tree_writable_or_go_write:0|1>"
 _omop_inspect_ro_dir() {
-    local canon="$1" check_tree="$2"
+    local canon="$1" check_tree="$2" allow_in_dir_symlinks="${3:-0}"
     [ -n "${_omop_py}" ] || { printf '0 1 1\n'; return 0; }
     _omop_as_user "${_omop_py}" -I -c '
 import os, stat, sys
 p = sys.argv[1]
 check_tree = sys.argv[2] == "1"
+allow_in_dir_symlinks = sys.argv[3] == "1"
 uid = os.getuid()
 try:
     vfs = os.statvfs(p)
@@ -142,7 +143,10 @@ except OSError:
     sys.exit(0)
 owned = 1 if st.st_uid == uid else 0
 bad_write = 1 if (os.access(p, os.W_OK) or (st.st_mode & 0o022)) else 0
-if check_tree and not bad_write:
+# Skip walking large asset trees (e.g. embedding caches) when already on a
+# kernel-enforced read-only mount (ST_RDONLY); JDBC trees still walk.
+if check_tree and not bad_write and not (st_rdonly and allow_in_dir_symlinks):
+    prefix = p.rstrip("/") + "/"
     for root, dirs, files in os.walk(p, followlinks=False):
         for name in dirs + files:
             ep = os.path.join(root, name)
@@ -152,15 +156,29 @@ if check_tree and not bad_write:
                 bad_write = 1
                 break
             if stat.S_ISLNK(est.st_mode):
-                bad_write = 1
-                break
+                if not allow_in_dir_symlinks:
+                    bad_write = 1
+                    break
+                try:
+                    real = os.path.realpath(ep)
+                    rst = os.stat(real)
+                except OSError:
+                    bad_write = 1
+                    break
+                if real != p and not real.startswith(prefix):
+                    bad_write = 1
+                    break
+                if rst.st_uid == uid or (rst.st_mode & 0o022) or os.access(real, os.W_OK):
+                    bad_write = 1
+                    break
+                continue
             if est.st_uid == uid or (est.st_mode & 0o022) or os.access(ep, os.W_OK):
                 bad_write = 1
                 break
         if bad_write:
             break
 print(f"{st_rdonly} {owned} {bad_write}")
-' "${canon}" "${check_tree}" 2>/dev/null || printf '0 1 1\n'
+' "${canon}" "${check_tree}" "${allow_in_dir_symlinks}" 2>/dev/null || printf '0 1 1\n'
 }
 
 _omop_canon_home=""
@@ -181,6 +199,11 @@ fi
 #   session user, and requires either a true read-only mount (ST_RDONLY) or
 #   a non-user-owned, non-writable tree with no group/other write bits or
 #   symlinks.
+# - strict_ro=always_assets (OMOP_AGENT_ASSETS_DIR): same fail-closed location,
+#   ownership, and read-only guarantees as `always`, allows in-directory
+#   Kubernetes ConfigMap symlinks (rejecting escaping symlinks on writable
+#   mounts), and skips recursive tree walking when ST_RDONLY is already set
+#   (OA_CONFIG_PATH itself is always individually checked for containment).
 # - strict_ro=policy (OMOP_VOCAB_DIR, USAGI_INDEX_DIR, OMOP_ETL_DATA_DIR):
 #   when OMOP_REQUIRE_RO_MOUNTS != 0 (default 1), requires a true read-only
 #   mount (ST_RDONLY) so user-owned 0555 directories (chmod u+w bypass) are
@@ -214,9 +237,10 @@ _omop_wire_ro_dir() {
         return 0
     fi
 
-    local check_tree=0
-    if [ "${strict_ro}" = "always" ]; then
+    local check_tree=0 allow_in_dir_symlinks=0
+    if [ "${strict_ro}" = "always" ] || [ "${strict_ro}" = "always_assets" ]; then
         check_tree=1
+        [ "${strict_ro}" = "always_assets" ] && allow_in_dir_symlinks=1
         if _omop_under_dir "${canon}" /tmp \
             || _omop_under_dir "${canon}" /var/tmp \
             || _omop_under_dir "${canon}" /dev/shm \
@@ -230,9 +254,9 @@ _omop_wire_ro_dir() {
     fi
 
     local st_rdonly=0 owned=1 bad_write=1
-    read -r st_rdonly owned bad_write <<<"$(_omop_inspect_ro_dir "${canon}" "${check_tree}")"
+    read -r st_rdonly owned bad_write <<<"$(_omop_inspect_ro_dir "${canon}" "${check_tree}" "${allow_in_dir_symlinks}")"
 
-    if [ "${strict_ro}" = "always" ]; then
+    if [ "${strict_ro}" = "always" ] || [ "${strict_ro}" = "always_assets" ]; then
         if [ "${owned}" -eq 1 ]; then
             echo "[omop-runtime] WARNING: refusing ${var} (${canon}) owned by the session user; unsetting" >&2
             _omop_clear_var "${var}"
@@ -252,13 +276,77 @@ _omop_wire_ro_dir() {
     fi
 
     _omop_export_var "${var}" "${canon}"
-    _omop_bind_append "${canon}:${canon}:ro"
+    if [ "${_omop_auto_bind}" -eq 1 ]; then
+        _omop_bind_append "${canon}:${canon}:ro"
+    elif [ "${var}" = "OMOP_AGENT_ASSETS_DIR" ]; then
+        echo "[omop-runtime] WARNING: ${var} (${canon}) was not auto-bound because APPTAINER_BIND/APPTAINER_BINDPATH is explicitly overridden" >&2
+    fi
 }
 
 _omop_wire_ro_dir OMOP_VOCAB_DIR /omop/vocabularies policy
 _omop_wire_ro_dir USAGI_INDEX_DIR /omop/usagi-index policy
 _omop_wire_ro_dir OMOP_ETL_DATA_DIR /omop/etl-data policy
 _omop_wire_ro_dir WHITERABBIT_EXTRA_JDBC_DIR /omop/jdbc-drivers always
+_omop_wire_ro_dir OMOP_AGENT_ASSETS_DIR /omop/agent-assets always_assets
+
+# Groundworkers read-only OA_CONFIG_PATH (.toml): must live inside validated
+# OMOP_AGENT_ASSETS_DIR (auto-discovered at ${OMOP_AGENT_ASSETS_DIR}/omop-config.toml
+# when unset). Allows Kubernetes ConfigMap symlinks whose resolved target stays
+# inside OMOP_AGENT_ASSETS_DIR, and exports the logical path so ConfigMap
+# rotation does not leave a stale timestamped path.
+_omop_oa_raw="${OA_CONFIG_PATH:-}"
+_omop_oa_explicit=1
+if [ -z "${_omop_oa_raw}" ]; then
+    _omop_oa_explicit=0
+    if [ -n "${OMOP_AGENT_ASSETS_DIR:-}" ] \
+        && _omop_as_user test -f "${OMOP_AGENT_ASSETS_DIR}/omop-config.toml" -a -r "${OMOP_AGENT_ASSETS_DIR}/omop-config.toml" 2>/dev/null; then
+        _omop_oa_raw="${OMOP_AGENT_ASSETS_DIR}/omop-config.toml"
+    fi
+fi
+if [ -n "${_omop_oa_raw}" ]; then
+    if [ -z "${OMOP_AGENT_ASSETS_DIR:-}" ]; then
+        echo "[omop-runtime] WARNING: refusing OA_CONFIG_PATH without a validated read-only OMOP_AGENT_ASSETS_DIR; unsetting" >&2
+        _omop_clear_var OA_CONFIG_PATH
+    elif ! _omop_is_safe_path "${_omop_oa_raw}"; then
+        echo "[omop-runtime] WARNING: ignoring invalid OA_CONFIG_PATH; unsetting" >&2
+        _omop_clear_var OA_CONFIG_PATH
+    elif [ -n "${_omop_py}" ]; then
+        _omop_oa_checked="$(_omop_as_user "${_omop_py}" -I -c '
+import os, posixpath, stat, sys
+raw = sys.argv[1]
+assets = os.path.realpath(sys.argv[2])
+uid = os.getuid()
+norm = posixpath.normpath(raw)
+prefix = assets.rstrip("/") + "/"
+if not norm.endswith(".toml") or not norm.startswith(prefix):
+    sys.exit(1)
+try:
+    real = os.path.realpath(norm)
+    st = os.stat(real)
+except OSError:
+    sys.exit(1)
+if not real.startswith(prefix):
+    sys.exit(1)
+if not stat.S_ISREG(st.st_mode) or not os.access(real, os.R_OK):
+    sys.exit(1)
+if st.st_uid == uid or (st.st_mode & 0o022) or os.access(real, os.W_OK):
+    sys.exit(1)
+print(norm)
+' "${_omop_oa_raw}" "${OMOP_AGENT_ASSETS_DIR}" 2>/dev/null || true)"
+        if [ -n "${_omop_oa_checked}" ] && _omop_is_safe_path "${_omop_oa_checked}"; then
+            _omop_export_var OA_CONFIG_PATH "${_omop_oa_checked}"
+        else
+            [ "${_omop_oa_explicit}" -eq 1 ] && echo "[omop-runtime] WARNING: OA_CONFIG_PATH must be a non-user-owned read-only .toml file inside OMOP_AGENT_ASSETS_DIR; unsetting" >&2
+            _omop_clear_var OA_CONFIG_PATH
+        fi
+        unset _omop_oa_checked
+    else
+        _omop_clear_var OA_CONFIG_PATH
+    fi
+else
+    _omop_clear_var OA_CONFIG_PATH
+fi
+unset _omop_oa_raw _omop_oa_explicit
 
 # Session-scoped writable USAGI_WORK_DIR so read-only USAGI_INDEX_DIR can be
 # symlinked into a private writable directory per session without colliding
@@ -406,7 +494,152 @@ if [ -z "${_omop_pg_err}" ] && [ -n "${PGSSLMODE:-}" ]; then
 fi
 
 _omop_pg_file_canons=()
-for _omop_pg_fvar in PGPASSFILE PGSERVICEFILE PGSSLROOTCERT; do
+if [ -z "${_omop_pg_err}" ] && [ -n "${PGPASSFILE:-}" ]; then
+    if ! _omop_is_safe_path "${PGPASSFILE}"; then
+        _omop_pg_err="PGPASSFILE is not a valid path"
+    elif [ -z "${_omop_py}" ]; then
+        _omop_pg_err="PGPASSFILE validation requires python3"
+    else
+        # Validate libpq's 0600/0400 requirement and handle Kubernetes Secret
+        # mounts (root-owned / fsGroup 0440) by staging a private 0600
+        # content-hashed copy under XDG_RUNTIME_DIR (or /tmp/runtime-<uid> when
+        # XDG_RUNTIME_DIR is unset). World-accessible or user-owned
+        # group-accessible PGPASSFILEs are rejected fail-closed.
+        _omop_pgpass_res="$(_omop_as_user "${_omop_py}" -I -c '
+import hashlib, os, posixpath, stat, sys, tempfile
+from pathlib import Path
+
+MAX_PGPASS_BYTES = 1024 * 1024
+raw = sys.argv[1]
+xdg_rt = sys.argv[2]
+uid = os.getuid()
+norm = posixpath.normpath(raw)
+try:
+    real = os.path.realpath(norm)
+    st = os.stat(real)
+except OSError:
+    print("ERR:PGPASSFILE is not a readable file")
+    sys.exit(0)
+if not stat.S_ISREG(st.st_mode) or not os.access(real, os.R_OK):
+    print("ERR:PGPASSFILE is not a readable file")
+    sys.exit(0)
+mode = stat.S_IMODE(st.st_mode)
+if mode & 0o007:
+    print("ERR:PGPASSFILE must not be world-accessible (use mode 0600 or 0400)")
+    sys.exit(0)
+if st.st_uid == uid and (mode & 0o070):
+    print("ERR:PGPASSFILE must have mode 0600 or 0400 (libpq ignores group-accessible files)")
+    sys.exit(0)
+
+# Stage only when ownership or mode would cause libpq to ignore the file
+# (e.g. root-owned Kubernetes Secret under fsGroup). User-owned 0600/0400
+# files — including those reached through a symlinked HOME/data dir — keep
+# their resolved path directly.
+needs_stage = (st.st_uid != uid) or bool(mode & 0o077)
+if not needs_stage:
+    print(f"OK:{real}")
+    sys.exit(0)
+
+if st.st_size > MAX_PGPASS_BYTES:
+    print("ERR:PGPASSFILE exceeds maximum supported size")
+    sys.exit(0)
+
+if xdg_rt:
+    if not xdg_rt.startswith("/"):
+        print("ERR:XDG_RUNTIME_DIR is not an absolute path for PGPASSFILE staging")
+        sys.exit(0)
+    base = Path(xdg_rt)
+    base_create = False
+else:
+    base = Path(f"/tmp/runtime-{uid}")
+    base_create = True
+
+flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+if base_create:
+    try:
+        base.mkdir(mode=0o700, exist_ok=True)
+    except OSError:
+        print("ERR:failed to create private runtime directory for PGPASSFILE staging")
+        sys.exit(0)
+try:
+    bfd = os.open(str(base), flags)
+except OSError:
+    print("ERR:runtime directory is not accessible for PGPASSFILE staging")
+    sys.exit(0)
+try:
+    bst = os.fstat(bfd)
+    if not stat.S_ISDIR(bst.st_mode) or bst.st_uid != uid:
+        print("ERR:runtime directory is not owned by the session user for PGPASSFILE staging")
+        sys.exit(0)
+    if base_create:
+        os.fchmod(bfd, 0o700)
+        bst = os.fstat(bfd)
+    if stat.S_IMODE(bst.st_mode) & 0o077:
+        print("ERR:runtime directory must have mode 0700 for PGPASSFILE staging")
+        sys.exit(0)
+finally:
+    os.close(bfd)
+
+stage_dir = base / "omop-pg"
+try:
+    stage_dir.mkdir(mode=0o700, exist_ok=True)
+    dfd = os.open(str(stage_dir), flags)
+    try:
+        dst = os.fstat(dfd)
+        if not stat.S_ISDIR(dst.st_mode) or dst.st_uid != uid:
+            print("ERR:omop-pg staging directory is not owned by the session user")
+            sys.exit(0)
+        os.fchmod(dfd, 0o700)
+    finally:
+        os.close(dfd)
+    with open(real, "rb") as src:
+        data = src.read(MAX_PGPASS_BYTES + 1)
+    if len(data) > MAX_PGPASS_BYTES:
+        print("ERR:PGPASSFILE exceeds maximum supported size")
+        sys.exit(0)
+    digest = hashlib.sha256(data).hexdigest()[:16]
+    target = stage_dir / f"pgpass-{digest}"
+    fd, tmp_name = tempfile.mkstemp(prefix=".pgpass.", dir=str(stage_dir))
+    tmp_path = Path(tmp_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    staged_real = os.path.realpath(target)
+except OSError:
+    print("ERR:failed to stage private 0600 PGPASSFILE copy")
+    sys.exit(0)
+print(f"OK:{staged_real}")
+' "${PGPASSFILE}" "${XDG_RUNTIME_DIR:-}" 2>/dev/null || printf 'ERR:failed to validate PGPASSFILE\n')"
+        case "${_omop_pgpass_res}" in
+            OK:*)
+                _omop_pgpass_path="${_omop_pgpass_res#OK:}"
+                if _omop_is_safe_path "${_omop_pgpass_path}"; then
+                    _omop_pg_file_canons+=("PGPASSFILE=${_omop_pgpass_path}")
+                else
+                    _omop_pg_err="staged PGPASSFILE path is invalid"
+                fi
+                unset _omop_pgpass_path
+                ;;
+            ERR:*)
+                _omop_pg_err="${_omop_pgpass_res#ERR:}"
+                ;;
+            *)
+                _omop_pg_err="failed to validate PGPASSFILE"
+                ;;
+        esac
+        unset _omop_pgpass_res
+    fi
+fi
+
+for _omop_pg_fvar in PGSERVICEFILE PGSSLROOTCERT; do
     [ -z "${_omop_pg_err}" ] || break
     _omop_pg_fval="${!_omop_pg_fvar:-}"
     [ -n "${_omop_pg_fval}" ] || continue
@@ -438,7 +671,11 @@ else
         _omop_pg_fc="${_omop_pg_entry#*=}"
         _omop_export_var "${_omop_pg_fvar}" "${_omop_pg_fc}"
         if [ -z "${_omop_canon_home}" ] || ! _omop_under_dir "${_omop_pg_fc}" "${_omop_canon_home}"; then
-            _omop_bind_append "${_omop_pg_fc}:${_omop_pg_fc}:ro"
+            if [ "${_omop_auto_bind}" -eq 1 ]; then
+                _omop_bind_append "${_omop_pg_fc}:${_omop_pg_fc}:ro"
+            elif [ "${_omop_pg_fvar}" = "PGPASSFILE" ]; then
+                echo "[omop-runtime] WARNING: PGPASSFILE (${_omop_pg_fc}) is outside HOME and was not auto-bound because APPTAINER_BIND/APPTAINER_BINDPATH is explicitly overridden" >&2
+            fi
         fi
     done
     unset _omop_pg_entry _omop_pg_fvar _omop_pg_fc

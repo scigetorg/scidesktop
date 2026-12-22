@@ -119,6 +119,51 @@ echo ROOT_AGENTS_OK
     assert run.returncode == 0 and "ROOT_AGENTS_OK" in run.stdout, run.stdout + run.stderr
 
 
+def test_mcp_stdio_groundworkers_opt_in_with_ro_assets(ref):
+    """OMOP_AGENTS_ENABLE=1 + OMOP_GROUNDWORKERS_TRANSPORT=stdio with a
+    root-owned read-only /omop/agent-assets mount generates local stdio MCP
+    configs for OpenCode and Claude pointing at /opt/omop-agents/bin/omop-groundworkers-mcp."""
+    assets = Path(tempfile.mkdtemp(prefix="sdtest-omop-assets-"))
+    try:
+        cfg = assets / "omop-config.toml"
+        cfg.write_text('[groundworkers]\nmcp_transport = "stdio"\n')
+        cfg.chmod(0o444)
+        assets.chmod(0o555)
+        script = """
+set -e
+[ -n "${OPENCODE_CONFIG:-}" ] && [ -r "${OPENCODE_CONFIG}" ]
+[ "${OMOP_AGENT_ASSETS_DIR}" = "/omop/agent-assets" ]
+[ "${OA_CONFIG_PATH}" = "/omop/agent-assets/omop-config.toml" ]
+[ "${APPTAINERENV_OA_CONFIG_PATH}" = "/omop/agent-assets/omop-config.toml" ]
+omop-mcp-status --json
+"""
+        run = run_once(
+            ref,
+            script,
+            options=[
+                "--network", "none",
+                "--user", "12345:100",
+                "-e", "HOME=/tmp/stdio-home",
+                "-e", "SCIDESKTOP_SLURM=no",
+                "-e", "OMOP_AGENTS_ENABLE=1",
+                "-e", "OMOP_GROUNDWORKERS_TRANSPORT=stdio",
+                "-v", f"{assets}:/omop/agent-assets:ro",
+            ],
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        rep = json.loads(run.stdout[run.stdout.index("{"):])
+        gw = next(s for s in rep["servers"] if s["name"] == "groundworkers")
+        assert gw["transport"] == "stdio" and gw["configured"] is True, rep
+        assert gw["config_path"] == "/omop/agent-assets/omop-config.toml", rep
+    finally:
+        try:
+            assets.chmod(0o755)
+            (assets / "omop-config.toml").chmod(0o644)
+        except OSError:
+            pass
+        shutil.rmtree(assets, ignore_errors=True)
+
+
 SWITCHED = """
     [ "$(readlink "${HOME}/.codex/AGENTS.md")" = "/opt/omop-agents/AGENTS.md" ] && echo "switch_refreshed=ok"
     [ "$(cat "${HOME}/.claude/CLAUDE.md")" = "custom-user-claude" ] && echo "switch_kept_file=ok"

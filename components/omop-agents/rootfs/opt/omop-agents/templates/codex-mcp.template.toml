@@ -1,7 +1,35 @@
 # Opt-in Codex MCP server reference for OMOP VRE (copy into ~/.codex/config.toml
-# only after LLM governance approval and with your deployment's HTTPS endpoints).
-# No credentials or model choices are hardcoded here.
+# only after LLM governance approval and with your deployment's read-only assets
+# or HTTPS endpoints). No credentials or model choices are hardcoded here.
 
+# Preferred local stdio transport for Groundworkers (runs inside Apptainer via
+# sciget with --transport stdio --config-read-only --config-path "$OA_CONFIG_PATH"):
+# [mcp_servers.groundworkers]
+# command = "/opt/omop-agents/bin/omop-groundworkers-mcp"
+# args = []
+# env_vars = [
+#   "OMOP_AGENTS_ENABLE",
+#   "OMOP_GROUNDWORKERS_TRANSPORT",
+#   "OMOP_GROUNDWORKERS_VERSION",
+#   "OMOP_AGENT_ASSETS_DIR",
+#   "OA_CONFIG_PATH",
+#   "APPTAINER_BIND",
+#   "APPTAINER_BINDPATH",
+#   "APPTAINERENV_OMOP_AGENT_ASSETS_DIR",
+#   "APPTAINERENV_OA_CONFIG_PATH",
+#   "APPTAINERENV_PGHOST",
+#   "APPTAINERENV_PGPORT",
+#   "APPTAINERENV_PGDATABASE",
+#   "APPTAINERENV_PGUSER",
+#   "APPTAINERENV_PGSSLMODE",
+#   "APPTAINERENV_PGPASSFILE",
+#   "APPTAINERENV_PGSERVICE",
+#   "APPTAINERENV_PGSERVICEFILE",
+#   "APPTAINERENV_PGSSLROOTCERT",
+#   "APPTAINERENV_PGOPTIONS",
+# ]
+
+# Optional authenticated remote HTTPS transport for Groundworkers:
 # [mcp_servers.groundworkers]
 # url = "https://groundworkers.example.org/mcp"
 # bearer_token_env_var = "OMOP_GROUNDWORKERS_API_KEY"

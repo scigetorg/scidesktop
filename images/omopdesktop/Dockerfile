@@ -10,9 +10,8 @@
 # launcher tiles, home defaults and checks; changes to them belong in
 # components/, where other images can copy them too (docs/images.md).
 #
-#   sciget-omop    pre-registers the omop domain catalog (disabled until
-#                  published to apps-catalog/domains.json) alongside the active
-#                  datascience companion catalog
+#   sciget-omop    configures the omop domain catalog (priority 1) alongside the
+#                  datascience companion catalog (priority 2)
 #   omop-env       locked Python 3.13 OMOP & SQL kernel (duckdb, duckdb-engine,
 #                  sqlalchemy, jupysql, psycopg, pyomop, sqlglot, pandas,
 #                  polars, pyarrow, statsmodels, scikit-learn, plotly, altair,

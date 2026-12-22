@@ -1573,6 +1573,8 @@ target "omop-agents" {
     coding-agents = "target:coding-agents"
     startup       = "target:startup"
     jupyter-env   = "target:jupyter-env"
+    sciget        = "target:sciget"
+    omop-runtime  = "target:omop-runtime"
   }
 }
 
