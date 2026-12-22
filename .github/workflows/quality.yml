@@ -65,6 +65,22 @@ jobs:
       - name: Shared proxy hardening unit tests
         run: python3 test/test_proxy_hardening.py
 
+      - name: Conda lock audit unit tests
+        run: python3 test/test_audit_conda_locks.py
+
+      # A pull request fails only on packages its base does not have.
+      - name: Security audit (conda locks)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          base=()
+          if [ -n "${BASE_SHA}" ]; then
+            git fetch --quiet --depth=1 origin "${BASE_SHA}"
+            base=(--base "${BASE_SHA}")
+          fi
+          .github/scripts/audit-conda-locks "${base[@]}"
+
       - name: Actionlint (workflows)
         run: |
           ver="1.7.12"
@@ -87,7 +103,7 @@ jobs:
           fi
           for lock in components/*/*requirements.lock; do
             echo "=== pip-audit ${lock} ==="
-            /tmp/pip-audit-venv/bin/pip-audit -r "${lock}" --no-deps --disable-pip "${pip_audit_ignore_args[@]}"
+            /tmp/pip-audit-venv/bin/pip-audit -r "${lock}" --no-deps --disable-pip -s osv --strict "${pip_audit_ignore_args[@]}"
           done
           rm -rf /tmp/pip-audit-venv
           # Every npm lock in a component, so a new one is audited without a change here.

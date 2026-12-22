@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Look up the Python packages of every conda lock in OSV.
+
+    audit-conda-locks [--base <git ref>]
+
+Reads components/*/linux-*.lock and queries OSV's PyPI advisories, any
+severity, for the version each environment ends up with: where the component's
+requirements.lock pins the same package, pip's version replaces conda's. OSV
+has no conda ecosystem, so native libraries are not covered.
+
+Advisories in .github/pip-audit-ignore.txt are left out until they expire.
+With --base, a finding whose package and version the base ref's locks already
+have is printed as a warning; only new ones fail.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import urllib.request
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+OSV = "https://api.osv.dev/v1/querybatch"
+CONDA = re.compile(r"https://\S+/([^/\s#]+)-([^-/\s#]+)-[^-/\s#]+\.(?:conda|tar\.bz2)(?:#\S+)?")
+PIP = re.compile(r"([A-Za-z0-9_.-]+)==([^\s;\\]+)")
+# conda-forge names that differ from PyPI's.
+PYPI_NAMES = {
+    "dask-core": "dask",
+    "matplotlib-base": "matplotlib",
+    "python-duckdb": "duckdb",
+    "py-opencv": "opencv-python-headless",
+    "python-tzdata": "tzdata",
+    "pytables": "tables",
+    "pytorch": "torch",
+    "seaborn-base": "seaborn",
+}
+
+
+def normal(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def packages(lock_text, requirements_text=""):
+    """{PyPI name: version} of an environment."""
+    found = {}
+    for line in lock_text.splitlines():
+        if match := CONDA.fullmatch(line.strip()):
+            found[normal(PYPI_NAMES.get(match[1], match[1]))] = match[2]
+    if not found:
+        raise ValueError("no packages found")
+    for line in requirements_text.splitlines():
+        if match := PIP.match(line):
+            found[normal(match[1])] = match[2]
+    return found
+
+
+def read_tree(ref=None):
+    """{(name, version): [locks]} of the working tree, or of a git ref."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True, text=True).stdout
+
+    if ref:
+        files = git("ls-tree", "-r", "--name-only", ref, "components").splitlines()
+        def read(path):
+            return git("show", f"{ref}:{path}")
+    else:
+        files = [str(p.relative_to(ROOT)) for p in ROOT.glob("components/*/*.lock")]
+        def read(path):
+            return (ROOT / path).read_text(encoding="utf-8")
+    locks = [f for f in files if re.fullmatch(r"components/[^/]+/linux-[^/]+\.lock", f)]
+    if not locks:
+        raise ValueError(f"no conda locks in {ref or ROOT}")
+    where = {}
+    for lock in sorted(locks):
+        requirements = f"{lock.rpartition('/')[0]}/requirements.lock"
+        for package in packages(read(lock), read(requirements) if requirements in files else "").items():
+            where.setdefault(package, []).append(lock)
+    return where
+
+
+def query(wanted):
+    """{(name, version): [advisory IDs]} for the packages OSV has findings for."""
+    wanted, hits = sorted(wanted), {}
+    for start in range(0, len(wanted), 500):
+        batch = wanted[start:start + 500]
+        body = json.dumps({"queries": [{"package": {"ecosystem": "PyPI", "name": n}, "version": v} for n, v in batch]})
+        request = urllib.request.Request(OSV, body.encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=60) as response:
+            results = json.load(response)["results"]
+        if len(results) != len(batch):
+            raise ValueError(f"OSV answered {len(results)} of {len(batch)} queries")
+        for package, result in zip(batch, results):
+            if result.get("vulns"):
+                hits[package] = [v["id"] for v in result["vulns"]]
+    return hits
+
+
+def ignored():
+    """Advisory IDs pip-audit-ignore-args accepts; it fails on an expired one."""
+    script = ROOT / ".github/scripts/pip-audit-ignore-args"
+    output = subprocess.run([str(script)], check=True, stdout=subprocess.PIPE, text=True).stdout
+    return set(output.split()) - {"--ignore-vuln"}
+
+
+def main(argv=None, osv=query, ignore=ignored):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base")
+    base_ref = parser.parse_args(argv).base
+    where = read_tree()
+    base = read_tree(base_ref) if base_ref else {}
+    skip = ignore()
+    hits = {p: left for p, ids in osv(where).items() if (left := [i for i in ids if i not in skip])}
+    failed = 0
+    for package, advisories in sorted(hits.items()):
+        known = package in base
+        failed += not known
+        print(f"  [{'warn, also in the base' if known else 'FAIL'}] {'=='.join(package)} "
+              f"{', '.join(advisories)} in {', '.join(where[package])}")
+    print(f"audit-conda-locks: {len(where)} packages, {len(hits)} with advisories, {failed} new")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
