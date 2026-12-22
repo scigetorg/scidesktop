@@ -54,7 +54,10 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends python3-yaml zstd
+      # Fusion provides Buildx in the rootless daemon. A nested BuildKit
+      # container would require a sysfs mount blocked by the pod.
       - name: Set up Buildx
+        if: matrix.runner != 'ibm-arm-scidesktop'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: network=host
@@ -616,7 +619,10 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends python3-yaml zstd
+      # Fusion provides Buildx in the rootless daemon. A nested BuildKit
+      # container would require a sysfs mount blocked by the pod.
       - name: Set up Buildx
+        if: matrix.runner != 'ibm-arm-scidesktop'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
