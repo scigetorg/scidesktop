@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Replaces Java libraries bundled in nf-test.jar with newer releases.
+
+    repack-nf-test <nf-test.jar> <library.jar>...
+
+Every file of the bundled copy of each library (its packages, its Maven
+records, its services) gives way to the library's own files.
+"""
+import os
+import re
+import sys
+import zipfile
+
+MAVEN = re.compile(r"META-INF/maven/([^/]+/[^/]+)/")
+
+
+def owned(name, packages, maven):
+    if name.startswith("META-INF/maven/"):
+        return name.startswith(tuple(f"META-INF/maven/{m}/" for m in maven))
+    path = re.sub(r"^META-INF/versions/\d+/", "", name)
+    return path.rpartition("/")[0] in packages
+
+
+def main(jar, libraries):
+    files, packages, maven = {}, set(), set()
+    for library in libraries:
+        with zipfile.ZipFile(library) as z:
+            for name in z.namelist():
+                if name.endswith("/") or name in ("META-INF/MANIFEST.MF", "META-INF/LICENSE", "META-INF/NOTICE") \
+                        or name.endswith("module-info.class"):
+                    continue
+                files[name] = z.read(name)
+                if name.endswith(".class"):
+                    packages.add(re.sub(r"^META-INF/versions/\d+/", "", name).rpartition("/")[0])
+                if m := MAVEN.match(name):
+                    maven.add(m[1])
+    out = f"{jar}.new"
+    with zipfile.ZipFile(jar) as old, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as new:
+        kept = [i for i in old.infolist() if i.filename not in files and not owned(i.filename, packages, maven)]
+        dropped = len(old.infolist()) - len(kept)
+        for info in kept:
+            new.writestr(info, old.read(info))
+        for name in sorted(files):
+            new.writestr(zipfile.ZipInfo(name), files[name], zipfile.ZIP_DEFLATED)
+    os.replace(out, jar)
+    print(f"repack-nf-test: {dropped} files replaced by {len(files)} from {', '.join(sorted(maven))}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2:])

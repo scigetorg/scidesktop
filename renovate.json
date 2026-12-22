@@ -727,6 +727,9 @@
       "matchDepNames": [
         "nextflow-io/nextflow",
         "askimed/nf-test",
+        "com.fasterxml.jackson.core:jackson-databind",
+        "com.fasterxml.jackson.core:jackson-annotations",
+        "commons-beanutils:commons-beanutils",
         "viash-io/viash",
         "adoptium/temurin21-binaries"
       ],
