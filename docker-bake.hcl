@@ -191,8 +191,8 @@ variable "TEMURIN_JRE_SHA256_AMD64" { default = "18f44fab9065217f3ba61d0eef8a7b5
 variable "TEMURIN_JRE_SHA256_ARM64" { default = "52bc58323d9266538a6361a3cf8365fc1186dd9510d7f33f623681c4aabb7e72" }
 
 # renovate: datasource=github-releases depName=nextflow-io/nextflow extractVersion=^v(?<version>.*)$
-variable "NEXTFLOW_VERSION" { default = "26.10.7" }
-variable "NEXTFLOW_SHA256" { default = "c54cd4b7be058e8954180b378a8efa6d61085bc433d7d9b06ec2cad2ad6580a6" }
+variable "NEXTFLOW_VERSION" { default = "26.10.9" }
+variable "NEXTFLOW_SHA256" { default = "cc24eb05d78e9b52c5f786bc679e5d786c78fc2ef27b3cececf64032c5404a1d" }
 # renovate: datasource=github-releases depName=askimed/nf-test extractVersion=^v(?<version>.*)$
 variable "NF_TEST_VERSION" { default = "0.9.5" }
 variable "NF_TEST_SHA256" { default = "b7679eb90cdc9642bfa89e9634db02ce6e699de53ad35ef0e2f4847634fc1641" }
