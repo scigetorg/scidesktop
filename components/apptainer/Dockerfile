@@ -98,6 +98,10 @@ COPY --from=startup / /
 COPY --from=component / /
 RUN set -e \
     && apptainer --version && singularity --version \
+    # .github/scan-exceptions.txt: Docker's client is linked, its daemon and registry
+    # packages are not.
+    && grep -q 'github.com/docker/docker/client' /opt/apptainer/bin/apptainer \
+    && ! grep -qE 'github.com/docker/docker/(daemon|registry)' /opt/apptainer/bin/apptainer \
     && test -x /usr/local/bin/before-notebook.d/10-apptainer \
     && test ! -e /opt/apptainer/libexec/apptainer/bin/starter-suid \
     && grep -qx 'allow setuid = no' /opt/apptainer/etc/apptainer/apptainer.conf \

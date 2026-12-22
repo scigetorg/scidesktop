@@ -65,6 +65,9 @@ jobs:
       - name: Shared proxy hardening unit tests
         run: python3 test/test_proxy_hardening.py
 
+      - name: Image scan gate unit tests
+        run: python3 test/test_scan_gate.py
+
       - name: Conda lock audit unit tests
         run: python3 test/test_audit_conda_locks.py
 

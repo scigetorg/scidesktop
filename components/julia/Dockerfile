@@ -76,6 +76,9 @@ RUN julia --version \
     && julia -e 'import Pkg, Libdl; Pkg.activate("/opt/julia/env"); Pkg.instantiate(); using Downloads, LibCURL_jll, LibGit2_jll, OpenSSL_jll, p7zip_jll, KomaMRI, KomaMRICore, KomaMRIFiles, KomaMRIFiles.MAT; curl_ver = pkgversion(LibCURL_jll); @assert curl_ver >= v"8.23.0" curl_ver; @assert pkgversion(OpenSSL_jll) >= v"3.5.10" pkgversion(OpenSSL_jll); @assert pkgversion(LibGit2_jll) >= v"1.9.8" pkgversion(LibGit2_jll); rt_curl = unsafe_string(ccall((:curl_version, LibCURL_jll.libcurl), Cstring, ())); curl_libs = filter(p -> occursin("libcurl", p), Libdl.dllist()); println("libcurl ok: LibCURL_jll=", curl_ver, " runtime=", rt_curl, " loaded=", curl_libs); sys = Scanner(); seq = PulseDesigner.EPI_example(); obj = brain_phantom2D()[1:50:end]; raw = simulate(obj, seq, sys); @assert length(raw.profiles) > 0; println("julia-komamri ok: ", VERSION, " KomaMRI=", pkgversion(KomaMRI), " profiles=", length(raw.profiles))' \
     && test -x /opt/julia/bin/julia \
     && test -x /opt/julia/bin/komaui-server \
+    # .github/scan-exceptions.txt: KomaUI has no protected route, Bonito's only use of MbedTLS.
+    && ! grep -qi 'ProtectedRoute' /opt/julia/bin/komaui-server \
+    && [ "$(grep -rl --include='*.jl' 'MbedTLS' /opt/julia/depot/packages/Bonito/*/src)" = "$(ls /opt/julia/depot/packages/Bonito/*/src/HTTPServer/protectedroute.jl)" ] \
     && test -r /usr/local/share/jupyter/kernels/julia-1.14/kernel.json \
     && grep -q '"/opt/julia/bin/julia"' /usr/local/share/jupyter/kernels/julia-1.14/kernel.json \
     && test -r /opt/scidesktop/manifest.d/julia.json
