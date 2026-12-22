@@ -1,0 +1,4 @@
+# Versions that replace a dependency's own limit. Read by ./lock.
+# snakemake 9.27.2 allows docutils below 0.23 only; the fixed releases start at
+# 0.23.1 (CVE-2026-144963, CVE-2026-144966).
+docutils==0.23.2
