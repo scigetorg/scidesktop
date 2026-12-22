@@ -17,7 +17,7 @@ ARG MYST_YDOC_VERSION
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY --from=jupyterlab-myst-src . /src
 COPY --from=jupyterlab-rise-src app /tmp/rise/app
-COPY package.json pnpm-lock.yaml /tmp/myst-lock/
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml /tmp/myst-lock/
 COPY patch_jupyterlab_myst.py /tmp/patch_jupyterlab_myst.py
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=cache,target=/root/.npm \
@@ -28,7 +28,10 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     # Fail loudly if jupyter-env's jupyterlab_rise, JupyterLab's @jupyter/ydoc major,
     # or our committed lockfile drifts from docker-bake.hcl.
     && /opt/conda/bin/python -c 'import importlib.metadata as m, json, pathlib, re; rise = m.version("jupyterlab_rise"); assert rise == "'"${JUPYTERLAB_RISE_VERSION}"'", rise; jlab_ydoc = (json.loads(pathlib.Path("/opt/conda/share/jupyter/lab/static/package.json").read_text()).get("resolutions") or {}).get("@jupyter/ydoc", ""); mm = re.search(r"(\d+)\.", jlab_ydoc); assert mm and "'"${MYST_YDOC_VERSION}"'".split(".")[0] == mm.group(1), (jlab_ydoc, "'"${MYST_YDOC_VERSION}"'"); src_pkg = json.loads(pathlib.Path("/src/package.json").read_text()); lock_pkg = json.loads(pathlib.Path("/tmp/myst-lock/package.json").read_text()); assert src_pkg["version"] == "'"${JUPYTERLAB_MYST_VERSION}"'", src_pkg["version"]; assert lock_pkg["version"] == "'"${JUPYTERLAB_MYST_VERSION}"'", lock_pkg["version"]; assert (lock_pkg.get("dependencies") or {}).get("@jupyter/ydoc") == "'"${MYST_YDOC_VERSION}"'"' \
-    && cp /tmp/myst-lock/package.json /tmp/myst-lock/pnpm-lock.yaml /src/ \
+    # The committed workspace file is upstream's with overrides added and a
+    # longer release-age hold; ./lock writes it.
+    && /opt/conda/bin/python -c 'import sys, yaml; up, ours = (yaml.safe_load(open(p)) for p in sys.argv[1:]); assert {k: v for k, v in up.items() if k not in ("overrides", "minimumReleaseAge")} == {k: v for k, v in ours.items() if k not in ("overrides", "minimumReleaseAge")}, "run ./lock"; assert up["overrides"].items() <= ours["overrides"].items(), "run ./lock"' /src/pnpm-workspace.yaml /tmp/myst-lock/pnpm-workspace.yaml \
+    && cp /tmp/myst-lock/package.json /tmp/myst-lock/pnpm-lock.yaml /tmp/myst-lock/pnpm-workspace.yaml /src/ \
     && /opt/conda/bin/python /tmp/patch_jupyterlab_myst.py /src \
     # npm and pnpm install exactly their pins and run no install script; the
     # build has no network.
@@ -83,3 +86,7 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && printf '%s\n' "${labs}" | grep -q "jupyterlab-myst .*enabled.*OK" \
     && ! printf '%s\n' "${labs}" | grep -q "jupyterlab-myst .*not compatible" \
     && test -r /opt/scidesktop/manifest.d/jupyterlab-myst.json
+# The renderer's bundled libraries are at or above the releases that fix
+# their published advisories.
+RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
+    /opt/conda/bin/python -c 'import json, re; minimum = {"katex": "0.16.21", "linkify-it": "5.0.2", "nanoid": "5.1.16"}; v = lambda s: tuple(int(n) for n in re.findall(r"\d+", s)[:3]); bundled = json.load(open("/usr/local/share/jupyter/labextensions/jupyterlab-myst/static/third-party-licenses.json"))["packages"]; old = [(p["name"], p["versionInfo"]) for p in bundled if p["name"] in minimum and v(p["versionInfo"]) < v(minimum[p["name"]])]; assert not old, old; assert minimum.keys() <= {p["name"] for p in bundled}'

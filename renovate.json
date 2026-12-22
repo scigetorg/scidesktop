@@ -24,9 +24,7 @@
     "**/tests/**",
     "**/__fixtures__/**",
     "**/.mise/locks/**",
-    "**/.config/mise/locks/**",
-    "components/jupyterlab-myst/package.json",
-    "components/jupyterlab-myst/pnpm-lock.yaml"
+    "**/.config/mise/locks/**"
   ],
   "pip_requirements": {
     "managerFilePatterns": [
@@ -650,6 +648,22 @@
       "addLabels": [
         "component:virtualgl"
       ]
+    },
+    {
+      "description": "Component jupyterlab-myst: package.json and pnpm-workspace.yaml are upstream's at JUPYTERLAB_MYST_COMMIT with our pins, written by ./lock, and the build checks them, so their ranges are not updated here.",
+      "matchFileNames": [
+        "components/jupyterlab-myst/package.json",
+        "components/jupyterlab-myst/pnpm-workspace.yaml"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest"
+      ],
+      "enabled": false
     },
     {
       "description": "Component jupyterlab-myst: its updates arrive together and run its own test.",
