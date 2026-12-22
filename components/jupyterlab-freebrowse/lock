@@ -2,7 +2,7 @@
 # Regenerates the FreeBrowse JupyterLab extension's npm project from the
 # pinned FREEBROWSE_COMMIT in docker-bake.hcl: upstream's package.json, its
 # .yarnrc.yml with install scripts off, and a yarn.lock solved afresh by
-# jupyter-env's jlpm.
+# jupyter-env's jlpm, with minimatch raised.
 # Requires a locally built scidesktop:latest image (`docker buildx bake scidesktop`).
 #
 #   ./lock
@@ -23,7 +23,12 @@ docker run --rm --entrypoint bash \
     set -euo pipefail
     export PATH="/opt/code-server/lib:/opt/conda/bin:${PATH}"
     cd /work
-    YARN_ENABLE_IMMUTABLE_INSTALLS=0 jlpm install --mode=update-lockfile
+    export YARN_ENABLE_IMMUTABLE_INSTALLS=0
+    jlpm install --mode=update-lockfile
+    # rimraf needs a glob that asks for minimatch ^9.0.4, and every release
+    # in that range has known advisories. package.json must match upstream.
+    jlpm set resolution "minimatch@npm:^9.0.4" npm:11.0.19
+    jlpm install --mode=update-lockfile
 '
 install -m 0644 "${project}/package.json" package.json
 install -m 0644 "${project}/.yarnrc.yml" .yarnrc.yml

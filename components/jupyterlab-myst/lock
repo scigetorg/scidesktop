@@ -37,7 +37,7 @@ import yaml
 OVERRIDES = {
     "katex": "^0.16.22",
     "linkify-it@^4": "^5.0.2",
-    "minimatch@^9": "^9.0.7",
+    "minimatch@^9": "^11.0.8",
     "nanoid@^4": "^5.1.16",
     "prismjs": "^1.30.0",
 }
