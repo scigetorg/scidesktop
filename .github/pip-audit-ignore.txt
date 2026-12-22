@@ -4,3 +4,4 @@
 # .github/scripts/pip-audit-ignore-args reads this file in CI (both
 # quality.yml and _image-build.yml) and fails the run as soon as today (UTC)
 # passes an entry's expiry date, so temporary ignores cannot linger silently.
+GHSA-rr9w-vmjp-9cg9 2027-01-21 # pillow 13.0.0, moderate: ImageMath integer division can crash the process; no fixed release
