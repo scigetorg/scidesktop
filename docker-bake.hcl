@@ -196,6 +196,19 @@ variable "NEXTFLOW_SHA256" { default = "c54cd4b7be058e8954180b378a8efa6d61085bc4
 # renovate: datasource=github-releases depName=askimed/nf-test extractVersion=^v(?<version>.*)$
 variable "NF_TEST_VERSION" { default = "0.9.5" }
 variable "NF_TEST_SHA256" { default = "b7679eb90cdc9642bfa89e9634db02ce6e699de53ad35ef0e2f4847634fc1641" }
+# Java libraries that replace the copies bundled in nf-test.jar
+# (components/workflow-engines/repack-nf-test).
+# renovate: datasource=maven depName=com.fasterxml.jackson.core:jackson-databind
+variable "JACKSON_VERSION" { default = "2.21.10" }
+variable "JACKSON_CORE_SHA256" { default = "2b6b26c0191ec1f6c65229cbaadc14714066f1602b619420d9d619e42ffb68b7" }
+variable "JACKSON_DATABIND_SHA256" { default = "5cbec414f9ca96c0426fb34ec1620bb5e22e7a1e8c4270105625aaa1da0fa635" }
+variable "JACKSON_YAML_SHA256" { default = "b9aef10960e2186596a70d1cda183163d64b0727247a8a5089a65f34e366e832" }
+# renovate: datasource=maven depName=com.fasterxml.jackson.core:jackson-annotations
+variable "JACKSON_ANNOTATIONS_VERSION" { default = "2.21" }
+variable "JACKSON_ANNOTATIONS_SHA256" { default = "53ca085f4a150f703f49e1aabd935bd03b43e1ea3d55d135438292af22cef56b" }
+# renovate: datasource=maven depName=commons-beanutils:commons-beanutils
+variable "BEANUTILS_VERSION" { default = "1.11.0" }
+variable "BEANUTILS_SHA256" { default = "9e44ba68ec9a3f21286fa2a8bbb003b735c0f69101bb43144b79f4f8aaa74709" }
 # renovate: datasource=github-releases depName=viash-io/viash
 variable "VIASH_VERSION" { default = "0.9.7" }
 variable "VIASH_SHA256" { default = "63f282fa1d49bc6a52fe2e25e265bce8b4223f0d8f521d38094942deb5a1ccc4" }
@@ -1339,6 +1352,14 @@ target "workflow-engines" {
     NEXTFLOW_SHA256  = NEXTFLOW_SHA256
     NF_TEST_VERSION  = NF_TEST_VERSION
     NF_TEST_SHA256   = NF_TEST_SHA256
+    JACKSON_VERSION             = JACKSON_VERSION
+    JACKSON_CORE_SHA256         = JACKSON_CORE_SHA256
+    JACKSON_DATABIND_SHA256     = JACKSON_DATABIND_SHA256
+    JACKSON_YAML_SHA256         = JACKSON_YAML_SHA256
+    JACKSON_ANNOTATIONS_VERSION = JACKSON_ANNOTATIONS_VERSION
+    JACKSON_ANNOTATIONS_SHA256  = JACKSON_ANNOTATIONS_SHA256
+    BEANUTILS_VERSION           = BEANUTILS_VERSION
+    BEANUTILS_SHA256            = BEANUTILS_SHA256
     VIASH_VERSION    = VIASH_VERSION
     VIASH_SHA256     = VIASH_SHA256
   }

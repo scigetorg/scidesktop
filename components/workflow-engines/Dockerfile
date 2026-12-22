@@ -18,6 +18,14 @@ ARG NEXTFLOW_VERSION
 ARG NEXTFLOW_SHA256
 ARG NF_TEST_VERSION
 ARG NF_TEST_SHA256
+ARG JACKSON_VERSION
+ARG JACKSON_CORE_SHA256
+ARG JACKSON_DATABIND_SHA256
+ARG JACKSON_YAML_SHA256
+ARG JACKSON_ANNOTATIONS_VERSION
+ARG JACKSON_ANNOTATIONS_SHA256
+ARG BEANUTILS_VERSION
+ARG BEANUTILS_SHA256
 ARG VIASH_VERSION
 ARG VIASH_SHA256
 ARG TEMURIN_JRE_VERSION
@@ -35,6 +43,7 @@ COPY requirements.lock /tmp/
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     --mount=type=bind,from=components,source=trim-python-env,target=/usr/local/bin/trim-python-env \
+    --mount=type=bind,source=repack-nf-test,target=/usr/local/bin/repack-nf-test \
     install -d -m 0755 /opt/workflow-engines/bin /opt/workflow-engines/nf-test /opt/workflow-engines/viash \
         /out/usr/local/bin /out/usr/bin /out/usr/lib/jvm /out/opt/scidesktop/manifest.d \
     && fetch "https://github.com/nextflow-io/nextflow/releases/download/v${NEXTFLOW_VERSION:?}/nextflow-${NEXTFLOW_VERSION}-dist" \
@@ -67,6 +76,19 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && tar -xzf /tmp/nf-test.tar.gz -C /opt/workflow-engines/nf-test \
     && test -f /opt/workflow-engines/nf-test/nf-test.jar \
     && rm -f /tmp/nf-test.tar.gz \
+    && maven=https://maven-central.storage-download.googleapis.com/maven2 && jackson="${maven}/com/fasterxml/jackson" && install -d /tmp/jars \
+    && fetch "${jackson}/core/jackson-core/${JACKSON_VERSION:?}/jackson-core-${JACKSON_VERSION}.jar" \
+        "${JACKSON_CORE_SHA256:?}" /tmp/jars/jackson-core.jar \
+    && fetch "${jackson}/core/jackson-databind/${JACKSON_VERSION}/jackson-databind-${JACKSON_VERSION}.jar" \
+        "${JACKSON_DATABIND_SHA256:?}" /tmp/jars/jackson-databind.jar \
+    && fetch "${jackson}/dataformat/jackson-dataformat-yaml/${JACKSON_VERSION}/jackson-dataformat-yaml-${JACKSON_VERSION}.jar" \
+        "${JACKSON_YAML_SHA256:?}" /tmp/jars/jackson-dataformat-yaml.jar \
+    && fetch "${jackson}/core/jackson-annotations/${JACKSON_ANNOTATIONS_VERSION:?}/jackson-annotations-${JACKSON_ANNOTATIONS_VERSION}.jar" \
+        "${JACKSON_ANNOTATIONS_SHA256:?}" /tmp/jars/jackson-annotations.jar \
+    && fetch "${maven}/commons-beanutils/commons-beanutils/${BEANUTILS_VERSION:?}/commons-beanutils-${BEANUTILS_VERSION}.jar" \
+        "${BEANUTILS_SHA256:?}" /tmp/jars/commons-beanutils.jar \
+    && /opt/conda/bin/python /usr/local/bin/repack-nf-test /opt/workflow-engines/nf-test/nf-test.jar /tmp/jars/*.jar \
+    && rm -rf /tmp/jars \
     && /opt/conda/bin/python -m venv --without-pip /opt/workflow-engines/snakemake \
     && /opt/conda/bin/python -m pip --python /opt/workflow-engines/snakemake/bin/python install \
         --no-cache-dir --no-deps --require-hashes --no-compile -r /tmp/requirements.lock \
@@ -102,6 +124,7 @@ COPY --from=component / /
 RUN --mount=type=bind,source=test-ca.sh,target=/tmp/test-ca.sh bash /tmp/test-ca.sh
 USER ${NB_UID}
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
+    --mount=type=bind,source=test-nf-test-jar.py,target=/tmp/test-nf-test-jar.py \
     set -eu \
     && HOME="$(mktemp -d)" && export HOME && cd "${HOME}" \
     && [ "$(readlink -f "$(command -v java)")" = /opt/workflow-engines/jre/bin/java ] \
@@ -110,6 +133,13 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && nf_ver="$(nextflow -version)" && grep -q "version" <<<"${nf_ver}" \
     && nft_ver="$(nf-test version)" && grep -qi "nf-test" <<<"${nft_ver}" \
     && vsh_ver="$(viash --version)" && grep -qi "viash" <<<"${vsh_ver}" \
+    && /opt/conda/bin/python /tmp/test-nf-test-jar.py \
+    && mkdir -p "${HOME}/nft" && cd "${HOME}/nft" \
+    && printf 'process HELLO {\n    input: val name\n    output: path "out.yml"\n    script: "echo greeting: hello-${name} > out.yml"\n}\n' > main.nf \
+    && printf 'who: yaml\n' > params.yml \
+    && printf 'nextflow_process {\n    name "YAML"\n    script "main.nf"\n    process "HELLO"\n    test("reads YAML") {\n        when {\n            params { load("$projectDir/params.yml") }\n            process { "input[0] = params.who" }\n        }\n        then {\n            assert process.success\n            assert path(process.out[0][0]).yaml.greeting == "hello-yaml"\n        }\n    }\n}\n' > main.nf.test \
+    && { NXF_OFFLINE=true nf-test test main.nf.test > nft.log 2>&1 || { cat nft.log; exit 1; }; } \
+    && grep -q "1 test" nft.log && cd "${HOME}" \
     && test -r /etc/scidesktop/nextflow/scidesktop.config \
     && mkdir -p "${HOME}/vsh" \
     && printf 'name: greet\narguments:\n  - name: --name\n    type: string\n    default: world\n  - name: --output\n    type: file\n    direction: output\n    required: true\nresources:\n  - type: bash_script\n    path: script.sh\nengines:\n  - type: native\nrunners:\n  - type: executable\n  - type: nextflow\n' > "${HOME}/vsh/config.vsh.yaml" \
