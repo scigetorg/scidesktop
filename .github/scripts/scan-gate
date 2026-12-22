@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Fail on any high or critical finding in Trivy reports.
+
+    scan-gate <exceptions file> <reports folder> <image>...
+
+The folder holds trivy-<image>.json for each image and, for a container image,
+layers-<image>.json: its layer list according to dockerd, which must be the
+one Trivy scanned. Findings count whether or not a fixed release exists.
+
+Each line of the exceptions file is
+    <advisory> <package> <version> <target> <YYYY-MM-DD> # <reason>
+with the names as Trivy reports them. The gate also fails on a malformed or
+expired line (UTC) and on one that matches no finding.
+"""
+from datetime import date, datetime, timezone
+import json
+from pathlib import Path
+import re
+import sys
+
+LINE = re.compile(r"((?:CVE|GHSA)-[A-Za-z0-9-]+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\d{4}-\d{2}-\d{2})\s+#\s*\S.*")
+
+
+def read_exceptions(path, today):
+    """{(advisory, package, version, target): line number}, and the errors."""
+    entries, errors = {}, []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        match = LINE.fullmatch(line.strip())
+        try:
+            *key, expiry = match.groups()
+            expiry = date.fromisoformat(expiry)
+        except (AttributeError, ValueError):
+            errors.append(f"{path.name}:{number}: malformed: {line}")
+            continue
+        if today > expiry:
+            errors.append(f"{path.name}:{number}: expired on {expiry}: {key[0]} {key[1]}")
+        entries[tuple(key)] = number
+    return entries, errors
+
+
+def check_image(report, layers):
+    """Errors when the report is not a complete scan of the image."""
+    meta = report.get("Metadata") or {}
+    os_packages = sum(len(r.get("Packages") or []) for r in report.get("Results") or [] if r.get("Class") == "os-pkgs")
+    errors = []
+    if (meta.get("DiffIDs") or []) != layers:
+        errors.append("Trivy scanned other layers than dockerd's image has")
+    if (meta.get("OS") or {}).get("Family") != "ubuntu" or not os_packages:
+        errors.append(f"Trivy did not scan Ubuntu packages (OS {meta.get('OS')}, {os_packages} packages)")
+    return errors
+
+
+def findings(report):
+    for result in report.get("Results") or []:
+        for v in result.get("Vulnerabilities") or []:
+            if v.get("Severity") in ("HIGH", "CRITICAL"):
+                target = "os-pkgs" if result.get("Class") == "os-pkgs" else result.get("Target", "")
+                yield (v["VulnerabilityID"], v["PkgName"], v["InstalledVersion"], target), v
+
+
+def main(exceptions_file, folder, images, today):
+    exceptions, errors = read_exceptions(Path(exceptions_file), today)
+    used = set()
+    for image in images:
+        try:
+            report = json.loads((Path(folder) / f"trivy-{image}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            errors.append(f"{image}: no readable Trivy report: {err}")
+            continue
+        layers = Path(folder) / f"layers-{image}.json"
+        if layers.exists():
+            errors += [f"{image}: {e}" for e in check_image(report, json.loads(layers.read_text(encoding="utf-8")))]
+        elif not report.get("Results"):
+            errors.append(f"{image}: Trivy found nothing to scan")
+        excepted = 0
+        for key, v in findings(report):
+            if key in exceptions:
+                used.add(key)
+                excepted += 1
+            else:
+                errors.append(f"{image}: {' '.join(key)} ({v['Severity']}, fix: {v.get('FixedVersion') or 'none'})")
+        print(f"{image}: {excepted} excepted")
+    errors += [f"{Path(exceptions_file).name}:{n}: matches no finding; remove it: {' '.join(k)}"
+               for k, n in exceptions.items() if k not in used]
+    for error in errors:
+        print(f"  [FAIL] {error}")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 4:
+        sys.exit(__doc__)
+    sys.exit(main(sys.argv[1], sys.argv[2], sys.argv[3:], datetime.now(timezone.utc).date()))

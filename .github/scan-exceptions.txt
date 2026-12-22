@@ -1,0 +1,24 @@
+# High and critical Trivy findings the image scan accepts, read by
+# .github/scripts/scan-gate:
+#   <advisory> <package> <version> <target> <YYYY-MM-DD expiry> # <reason>
+# The scan fails on an expired entry and on one that matches no finding.
+
+# pip lists setuptools among its vendored code but ships only pkg_resources,
+# without the affected package_index module (tested in components/jupyter-env).
+CVE-2025-47273 setuptools 70.3.0 Python 2027-03-22 # affected module not shipped
+
+# Docker daemon flaws; apptainer links only Docker's client and API packages
+# (tested in components/apptainer).
+CVE-2026-41567 github.com/docker/docker v28.5.2+incompatible opt/apptainer/bin/apptainer 2027-03-22 # daemon code not linked
+CVE-2026-42306 github.com/docker/docker v28.5.2+incompatible opt/apptainer/bin/apptainer 2027-03-22 # daemon code not linked
+
+# TLS and PSA flaws; Bonito calls MbedTLS only to hash passwords of protected
+# routes, which KomaUI does not have (tested in components/julia). Mbed TLS
+# 2.28 is end of life and Bonito has no release without it.
+CVE-2026-34872 MbedTLS_jll 2.28.1010+0 opt/julia/env/Manifest.toml 2027-03-22 # TLS not used
+CVE-2026-34877 MbedTLS_jll 2.28.1010+0 opt/julia/env/Manifest.toml 2027-03-22 # TLS not used
+CVE-2026-25835 MbedTLS_jll 2.28.1010+0 opt/julia/env/Manifest.toml 2027-03-22 # PSA random generator not used
+
+# Needs a program that keeps writing a gzip file after a failed write. Every
+# Julia 1.14 release bundles this zlib.
+CVE-2026-85091 Zlib_jll 1.3.2+0 opt/julia/env/Manifest.toml 2027-01-31 # no Julia 1.14 release has the fix

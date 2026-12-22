@@ -722,6 +722,7 @@ jobs:
           PIP_AUDIT_TARGETS: >-
             scidesktop:ci:/opt/astra-viewer/lib
             scidesktop:ci:/opt/notebook-intelligence/lib
+            scidesktop:ci:/opt/jupyterlab-slurm/lib
             preclinicaldesktop:ci:/opt/jupyterlab-niivue/lib
             moleculardesktop:ci:/opt/jupyterlab-niivue/lib
             neurodesktop:ci:/opt/jupyterlab-niivue/lib
@@ -852,61 +853,22 @@ jobs:
           /tmp/trivy image --download-db-only \
               --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db
           failed=0
+          reports="${audit_dir}/reports"
+          mkdir "${reports}"
           for image in ${PUBLISH}; do
-              echo "::group::trivy ${image}"
-              expected_layers="$(docker image inspect -f '{{json .RootFS.Layers}}' "${image}:ci")"
-              trivy_rc=0
+              docker image inspect -f '{{json .RootFS.Layers}}' "${image}:ci" > "${reports}/layers-${image}.json"
               /tmp/trivy image --image-src remote --skip-db-update --list-all-pkgs \
-                  --scanners vuln --ignore-unfixed \
-                  --format json --output "/tmp/trivy-${image}.json" \
-                  "${LOCAL_REGISTRY}/${image}:ci" || trivy_rc=$?
-              if [ "${trivy_rc}" -ne 0 ]; then
-                  echo "  [FAIL] trivy exited with status ${trivy_rc}"
-                  failed=1
-              else
-                  python3 - "/tmp/trivy-${image}.json" "${expected_layers}" <<'PY' || failed=1
-          import json, sys
-          data = json.load(open(sys.argv[1]))
-          expected_layers = json.loads(sys.argv[2])
-          meta = data.get("Metadata") or {}
-          diff_ids = meta.get("DiffIDs") or []
-          os_family = (meta.get("OS") or {}).get("Family", "")
-          results = data.get("Results") or []
-          if diff_ids != expected_layers:
-              print(f"  [FAIL] Trivy scanned DiffIDs ({len(diff_ids)}) != dockerd image layers ({len(expected_layers)})")
-              sys.exit(1)
-          os_pkgs_count = sum(
-              len(r.get("Packages") or [])
-              for r in results
-              if r.get("Class") == "os-pkgs"
-          )
-          if os_family != "ubuntu" or os_pkgs_count == 0:
-              print(f"  [FAIL] Trivy did not scan Ubuntu OS packages (OS={os_family!r}, os_pkgs={os_pkgs_count}, classes={[r.get('Class') for r in results]})")
-              sys.exit(1)
-          os_high_crit, any_crit, lib_high = [], [], []
-          for res in results:
-              cls = res.get("Class", "")
-              tgt = res.get("Target", "")
-              for v in res.get("Vulnerabilities") or []:
-                  sev = v.get("Severity", "")
-                  entry = f"{tgt}: {v.get('PkgName')} {v.get('InstalledVersion')} {v.get('VulnerabilityID')} ({sev}, fix: {v.get('FixedVersion')})"
-                  if sev == "CRITICAL":
-                      any_crit.append(entry)
-                  if cls == "os-pkgs" and sev in ("HIGH", "CRITICAL"):
-                      os_high_crit.append(entry)
-                  elif cls != "os-pkgs" and sev == "HIGH":
-                      lib_high.append(entry)
-          print(f"OS packages scanned: {os_pkgs_count} | OS HIGH/CRITICAL: {len(os_high_crit)}, Any CRITICAL: {len(any_crit)}, Library HIGH (informational): {len(lib_high)}")
-          for e in lib_high:
-              print("  [info]", e)
-          for e in os_high_crit + any_crit:
-              print("  [FAIL]", e)
-          sys.exit(1 if (os_high_crit or any_crit) else 0)
-          PY
-              fi
-              rm -f "/tmp/trivy-${image}.json"
-              echo "::endgroup::"
+                  --scanners vuln --format json --output "${reports}/trivy-${image}.json" \
+                  "${LOCAL_REGISTRY}/${image}:ci" || failed=1
           done
+          # Nextflow is a jar behind a shell script; Trivy reads it only by a .jar name.
+          mkdir "${audit_dir}/nextflow"
+          docker run --rm --entrypoint cat scidesktop:ci /opt/workflow-engines/bin/nextflow \
+              > "${audit_dir}/nextflow/nextflow.jar"
+          /tmp/trivy rootfs --skip-db-update --list-all-pkgs --scanners vuln --format json \
+              --output "${reports}/trivy-nextflow.json" "${audit_dir}/nextflow" || failed=1
+          # shellcheck disable=SC2086
+          .github/scripts/scan-gate .github/scan-exceptions.txt "${reports}" ${PUBLISH} nextflow || failed=1
 
           pip_audit_rc=0
           wait "${pip_audit_pid}" || pip_audit_rc=$?
