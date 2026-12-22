@@ -20,6 +20,8 @@ ARG VSCODE_GITHUB_PR_VERSION
 ARG VSCODE_GITHUB_PR_SHA256
 ARG VSCODE_CSV_VERSION
 ARG VSCODE_CSV_SHA256
+ARG PAPAPARSE_VERSION
+ARG PAPAPARSE_SHA256
 ARG VSCODE_SLURM_VERSION
 ARG VSCODE_SLURM_SHA256
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -35,6 +37,15 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && install-extension ms-toolsai jupyter "${VSCODE_JUPYTER_VERSION:?}" "${VSCODE_JUPYTER_SHA256:?}" /out \
     && install-extension GitHub vscode-pull-request-github "${VSCODE_GITHUB_PR_VERSION:?}" "${VSCODE_GITHUB_PR_SHA256:?}" /out \
     && install-extension ReprEng csv "${VSCODE_CSV_VERSION:?}" "${VSCODE_CSV_SHA256:?}" /out \
+    # Replace the extension's bundled papaparse with a release that has the fix
+    # for CVE-2026-127056, within the range the extension asks for.
+    && papaparse="$(echo /out/usr/local/share/code-server/extensions/repreng.csv-*/node_modules/papaparse)" \
+    && test -f "${papaparse}/package.json" \
+    && fetch "https://registry.npmjs.org/papaparse/-/papaparse-${PAPAPARSE_VERSION:?}.tgz" \
+        "${PAPAPARSE_SHA256:?}" /tmp/papaparse.tgz \
+    && rm -rf "${papaparse}" && install -d -m 0755 "${papaparse}" \
+    && tar -xzf /tmp/papaparse.tgz -C "${papaparse}" --strip-components=1 --no-same-owner \
+    && chmod -R a+rX,go-w "${papaparse}" \
     && install-extension xy-sss slurm--extension "${VSCODE_SLURM_VERSION:?}" "${VSCODE_SLURM_SHA256:?}" /out \
     && install -d -m 0755 /out/opt/scidesktop/manifest.d \
     && printf '{"ms-python.python": "%s", "ms-toolsai.jupyter": "%s", "github.vscode-pull-request-github": "%s", "repreng.csv": "%s", "xy-sss.slurm--extension": "%s"}\n' \
@@ -52,3 +63,12 @@ USER ${NB_UID}
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=tests,source=vscode-extensions-check.py,target=/tmp/vscode-extensions-check.py \
     /opt/conda/bin/python /tmp/vscode-extensions-check.py vscode-core
+# The CSV extension finds a fixed papaparse, and papaparse reads back what it writes.
+RUN cd /usr/local/share/code-server/extensions/repreng.csv-* \
+    && /opt/code-server/lib/node -e ' \
+        const assert = require("assert"); \
+        const [major, minor, patch] = require("papaparse/package.json").version.split(".").map(Number); \
+        assert(major === 5 && (minor > 7 || (minor === 7 && patch >= 1)), `papaparse ${major}.${minor}.${patch}`); \
+        const papa = require("papaparse"); \
+        const rows = [["a", "b"], ["1", "x, y"]]; \
+        assert.deepStrictEqual(papa.parse(papa.unparse(rows, { delimiter: "," }), { dynamicTyping: false, delimiter: "," }).data, rows);'

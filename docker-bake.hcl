@@ -168,6 +168,10 @@ variable "VSCODE_GITHUB_PR_SHA256" { default = "d777b9c7d59bc1e34a93366633ac254a
 # renovate: datasource=custom.open-vsx depName=repreng.csv packageName=ReprEng/csv
 variable "VSCODE_CSV_VERSION" { default = "1.5.2" }
 variable "VSCODE_CSV_SHA256" { default = "8e3dc016152ce46ec57bc5c0a93144e442b396a4bcff40681ef87f3b06dc8a10" }
+# Security patch for papaparse bundled inside repreng.csv (CVE-2026-127056).
+# renovate: datasource=npm depName=papaparse
+variable "PAPAPARSE_VERSION" { default = "5.7.2" }
+variable "PAPAPARSE_SHA256" { default = "06fa9b00eee7d9f606dcf1e2c1b3b3def321688f590191323b7fb96e7170241f" }
 # renovate: datasource=custom.open-vsx depName=korbinianeckstein.niivue packageName=KorbinianEckstein/niivue
 variable "VSCODE_NIIVUE_VERSION" { default = "2.11.168" }
 variable "VSCODE_NIIVUE_SHA256" { default = "df0a0ed8a644ff07c59cb601dbd726be536facc7425886a397500c739ef8a228" }
@@ -1116,6 +1120,8 @@ target "vscode-core" {
     VSCODE_GITHUB_PR_SHA256    = VSCODE_GITHUB_PR_SHA256
     VSCODE_CSV_VERSION         = VSCODE_CSV_VERSION
     VSCODE_CSV_SHA256          = VSCODE_CSV_SHA256
+    PAPAPARSE_VERSION          = PAPAPARSE_VERSION
+    PAPAPARSE_SHA256           = PAPAPARSE_SHA256
     VSCODE_SLURM_VERSION       = VSCODE_SLURM_VERSION
     VSCODE_SLURM_SHA256        = VSCODE_SLURM_SHA256
   }
