@@ -730,7 +730,7 @@ def static():
                     re.M | re.S,
                 )
                 audit_m = re.search(
-                    r"""^\s*/tmp/pip-audit-venv/bin/pip-audit\s+-r\s+([^\s;&|]+)(?:\s|[;&|]|$)""",
+                    r"""^\s*\.github/scripts/osv-retry\s+/tmp/pip-audit-venv/bin/pip-audit\s+-r\s+([^\s;&|]+)(?:\s|[;&|]|$)""",
                     body,
                     re.M,
                 )
@@ -740,7 +740,7 @@ def static():
             if audit_step is not None:
                 break
         if audit_step is None:
-            fail("S6", f"{rel(CI_BUILD)}: jobs.scan must have a step with env.PIP_AUDIT_SPECS looped into `/tmp/pip-audit-venv/bin/pip-audit`")
+            fail("S6", f"{rel(CI_BUILD)}: jobs.scan must have a step with env.PIP_AUDIT_SPECS looped into `.github/scripts/osv-retry /tmp/pip-audit-venv/bin/pip-audit`")
         else:
             step, specs = audit_step
             audited = set(specs)

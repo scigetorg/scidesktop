@@ -71,6 +71,9 @@ jobs:
       - name: Conda lock audit unit tests
         run: python3 test/test_audit_conda_locks.py
 
+      - name: OSV retry unit tests
+        run: python3 test/test_osv_retry.py
+
       # A pull request fails only on packages its base does not have.
       - name: Security audit (conda locks)
         env:
@@ -82,7 +85,7 @@ jobs:
             git fetch --quiet --depth=1 origin "${BASE_SHA}"
             base=(--base "${BASE_SHA}")
           fi
-          .github/scripts/audit-conda-locks "${base[@]}"
+          .github/scripts/osv-retry .github/scripts/audit-conda-locks "${base[@]}"
 
       - name: Actionlint (workflows)
         run: |
@@ -106,7 +109,7 @@ jobs:
           fi
           for lock in components/*/*requirements.lock; do
             echo "=== pip-audit ${lock} ==="
-            /tmp/pip-audit-venv/bin/pip-audit -r "${lock}" --no-deps --disable-pip -s osv --strict "${pip_audit_ignore_args[@]}"
+            .github/scripts/osv-retry /tmp/pip-audit-venv/bin/pip-audit -r "${lock}" --no-deps --disable-pip -s osv --strict "${pip_audit_ignore_args[@]}"
           done
           rm -rf /tmp/pip-audit-venv
           # Every npm lock in a component, so a new one is audited without a change here.
