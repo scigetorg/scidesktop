@@ -186,8 +186,13 @@ check "hooks: CVMFS config renderer and precedence" bash -c '
     grep -q "external mode uses the host/CSI /cvmfs mount" <<<"${ext_out}"
     [ -z "$(SCIDESKTOP_CVMFS_MODE=disabled CVMFS_PREFETCH_FILEBUNDLES=yes /usr/local/bin/before-notebook.d/20-cvmfs)" ]'
 
+# imlib2, IceWM's image library, loads images without its PostScript loader
+check "desktop: imlib2 has no PostScript loader" bash -c '! ls /usr/lib/*/imlib2/loaders/ps.so 2>/dev/null | grep -q .'
+
 # nothing a desktop image should not carry
 check "no development headers" bash -c '! ls /usr/include/qt*/QtCore /usr/include/glib-2.0 2>/dev/null | grep -q .'
+check "no kernel or C library headers" bash -c '! ls /usr/include/linux /usr/include/stdio.h 2>/dev/null | grep -q .'
+check "no Ghostscript" bash -c '! ldconfig -p | grep "libgs\.so"'
 
 if [ "${FAILED}" -gt 0 ]; then
     echo "os-contract: ${FAILED} check(s) failed"; exit 1

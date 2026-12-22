@@ -132,6 +132,24 @@ EOF
     prefetch_tmp=""
 }
 
+# Empty packages that satisfy two dependencies the image has no use for, so apt
+# leaves out what they pull in:
+#   libspectre1  imlib2's PostScript loader, which brings Ghostscript
+#   uuid-dev     named by CERN's cvmfs package; brings libc6-dev and the kernel
+#                headers (linux-libc-dev)
+# The high version keeps apt from replacing them.
+placeholder_tmp="$(mktemp -d)"
+for name in libspectre1 uuid-dev; do
+    install -d -m 0755 "${placeholder_tmp}/${name}/DEBIAN"
+    printf '%s\n' "Package: ${name}" 'Version: 9999-scidesktop' \
+        'Architecture: all' 'Maintainer: scidesktop' \
+        'Description: Empty placeholder, see components/os-ubuntu/install-packages' \
+        > "${placeholder_tmp}/${name}/DEBIAN/control"
+    dpkg-deb --root-owner-group --build "${placeholder_tmp}/${name}" "${placeholder_tmp}/${name}.deb"
+done
+dpkg -i "${placeholder_tmp}"/*.deb
+rm -rf "${placeholder_tmp}"
+
 # Retry only network operations (index update and --download-only) so already
 # completed .deb downloads in /var/cache/apt/archives are reused across retries,
 # then run each dpkg transaction once.

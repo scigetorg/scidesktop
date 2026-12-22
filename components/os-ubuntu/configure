@@ -14,6 +14,9 @@ if [ -x /usr/bin/vim.tiny ] && [ ! -e /usr/bin/vim ]; then
     ln -s /usr/bin/vim.tiny /usr/bin/vim
 fi
 
+# imlib2's PostScript loader needs libspectre, which install-packages leaves out.
+rm -f /usr/lib/*/imlib2/loaders/ps.so
+
 # Locales, as docker-stacks generates them.
 printf '%s\n' "en_US.UTF-8 UTF-8" "C.UTF-8 UTF-8" > /etc/locale.gen
 locale-gen
