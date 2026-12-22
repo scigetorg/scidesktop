@@ -1,7 +1,7 @@
 """The datascience-env component, in a session with EESSI mounted.
 
 The datascience kernel: Polars, PyArrow, DuckDB (with SQLAlchemy and duckdb-
-engine), scikit-learn, XGBoost, LightGBM, statsmodels, SHAP, Optuna, Plotly,
+engine), scikit-learn, XGBoost, statsmodels, SHAP, Optuna, Plotly,
 Altair and JupySQL. The default python3 kernel stays on /opt/conda, and Applications includes R + CRAN.
 """
 from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import pyarrow as pa
-import duckdb, sqlalchemy, sql, scipy, statsmodels, xgboost as xgb, lightgbm as lgb
+import duckdb, sqlalchemy, sql, scipy, statsmodels, xgboost as xgb
 import optuna, shap, matplotlib, seaborn, plotly, altair, watermark
 from sklearn.linear_model import Ridge
 
@@ -31,12 +31,11 @@ eng = sqlalchemy.create_engine("duckdb:///:memory:")
 with eng.connect() as conn:
     assert conn.execute(sqlalchemy.text("SELECT 42")).scalar() == 42
 
-# Fit quick models with scikit-learn, XGBoost, LightGBM
+# Fit quick models with scikit-learn and XGBoost
 X = np.array([[1.0, 0.0], [2.0, 1.0], [3.0, 0.0], [4.0, 1.0]])
 y = np.array([1.0, 2.0, 3.0, 4.0])
 Ridge().fit(X, y)
 xgb.XGBRegressor(n_estimators=2, max_depth=2).fit(X, y)
-lgb.LGBMRegressor(n_estimators=2, min_child_samples=1, verbose=-1).fit(X, y)
 print("DS_OK", total, pl.__version__, duckdb.__version__)
 """
 

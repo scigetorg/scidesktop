@@ -29,7 +29,8 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
     apt-get update && apt-get install --no-install-recommends -y ca-certificates curl
 RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
     --mount=type=bind,source=.,target=/src \
-    check-lock /src/requirements.in /src/requirements.lock
+    check-lock /src/requirements.in /src/requirements.lock \
+    && check-lock /src/overrides.in /src/requirements.lock
 COPY requirements.lock /tmp/
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
@@ -129,4 +130,6 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && snakemake --executor slurm --help >/dev/null \
     && printf 'rule all:\n    output: "done.txt"\n    shell: "echo smk-ok > {output}"\n' > "${HOME}/Snakefile" \
     && snakemake --snakefile "${HOME}/Snakefile" --directory "${HOME}" --cores 1 \
-    && [ "$(cat "${HOME}/done.txt")" = "smk-ok" ]
+    && [ "$(cat "${HOME}/done.txt")" = "smk-ok" ] \
+    # Snakemake renders report text with docutils (overrides.in).
+    && /opt/workflow-engines/snakemake/bin/python -W ignore -c 'from docutils.core import publish_parts; from snakemake.utils import report; report("A **bold** caption.", "report.html"); assert "<strong>bold</strong>" in open("report.html").read(); assert "<strong>" in publish_parts("**x**", writer_name="html")["body"]'

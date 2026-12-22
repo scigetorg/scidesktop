@@ -9,7 +9,7 @@
 #   sciget-datascience narrows sciget to the datascience catalog only
 #   datascience-env    isolated Python 3.13 Data Science kernel (numpy, scipy,
 #                      pandas, polars, pyarrow, duckdb, jupysql, scikit-learn,
-#                      statsmodels, xgboost, lightgbm, optuna, shap, matplotlib,
+#                      statsmodels, xgboost, optuna, shap, matplotlib,
 #                      seaborn, plotly, altair, sqlalchemy)
 #   ai-ready           Intersect Australia's AI Ready workshop: its notebooks
 #                      and kernel, plus Airflow, MLflow and PostgreSQL in every
