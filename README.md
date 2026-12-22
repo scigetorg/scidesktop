@@ -92,7 +92,13 @@ Domain images build `FROM scidesktop` and add only their own files, like the
 base alongside them, so nothing needs publishing first. To start a new one, or
 to build one for your own community in a fork, see [docs/images.md](docs/images.md).
 
-CI builds and tests every image on amd64 and arm64. On `main` it publishes
+CI builds and tests every image on amd64 and arm64. In `scigetorg/scidesktop`,
+the native ARM64 image build and layer checks use the ten-slot Fusion ARC pool
+(`ibm-arm-scidesktop`). Bake assembles the images together on one runner per
+architecture. The slots are shared across runs. Forks and pull requests from
+forks use GitHub-hosted runners, as do the scan and smoke jobs.
+
+On `main` it publishes
 scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, omopdesktop, neurodesktop and mrseqdesktop as multi-arch images tagged with the commit's short SHA, the UTC date and `latest`:
 
 - **GHCR** (primary, with build provenance attestations): `ghcr.io/scigetorg/<image>:<tag>`
