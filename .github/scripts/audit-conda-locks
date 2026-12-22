@@ -8,6 +8,7 @@ severity, for the version each environment ends up with: where the component's
 requirements.lock pins the same package, pip's version replaces conda's. OSV
 has no conda ecosystem, so native libraries are not covered.
 
+Advisories in .github/pip-audit-ignore.txt are left out until they expire.
 With --base, a finding whose package and version the base ref's locks already
 have is printed as a warning; only new ones fail.
 """
@@ -95,13 +96,21 @@ def query(wanted):
     return hits
 
 
-def main(argv=None, osv=query):
+def ignored():
+    """Advisory IDs pip-audit-ignore-args accepts; it fails on an expired one."""
+    script = ROOT / ".github/scripts/pip-audit-ignore-args"
+    output = subprocess.run([str(script)], check=True, stdout=subprocess.PIPE, text=True).stdout
+    return set(output.split()) - {"--ignore-vuln"}
+
+
+def main(argv=None, osv=query, ignore=ignored):
     parser = argparse.ArgumentParser()
     parser.add_argument("--base")
     base_ref = parser.parse_args(argv).base
     where = read_tree()
     base = read_tree(base_ref) if base_ref else {}
-    hits = osv(where)
+    skip = ignore()
+    hits = {p: left for p, ids in osv(where).items() if (left := [i for i in ids if i not in skip])}
     failed = 0
     for package, advisories in sorted(hits.items()):
         known = package in base

@@ -33,16 +33,21 @@ class AuditCondaLocks(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit.packages("@EXPLICIT\n")
 
-    def run_main(self, base):
+    def run_main(self, base, ignore=()):
         trees = {None: {LIGHTGBM: ["components/x/linux-64.lock"]}, "base": base}
         with mock.patch.object(audit, "read_tree", lambda ref=None: trees[ref]), \
                 contextlib.redirect_stdout(io.StringIO()):
-            return audit.main(["--base", "base"], osv=lambda wanted: {p: ["GHSA-x"] for p in wanted})
+            return audit.main(["--base", "base"], osv=lambda wanted: {p: ["GHSA-x"] for p in wanted},
+                              ignore=lambda: set(ignore))
 
     def test_only_findings_the_base_lacks_fail(self):
         self.assertEqual(self.run_main({}), 1)
         self.assertEqual(self.run_main({("lightgbm", "4.6.0"): []}), 1)
         self.assertEqual(self.run_main({LIGHTGBM: []}), 0)
+
+    def test_ignored_advisory_passes(self):
+        self.assertEqual(self.run_main({}, ignore=["GHSA-x"]), 0)
+        self.assertEqual(self.run_main({}, ignore=["GHSA-y"]), 1)
 
     def test_every_repository_lock_is_read(self):
         self.assertGreater(len(audit.read_tree()), 500)
