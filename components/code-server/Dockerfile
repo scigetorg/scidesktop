@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 # code-server (VS Code in the browser) at /opt/code-server, opened from the
 # VS Code launcher tile. It is the upstream release for the build's
-# architecture, unmodified and checked against the checksum in
-# docker-bake.hcl. Not part of the base image; domain images copy it
+# architecture, checked against the checksum in docker-bake.hcl, with two of
+# its bundled npm packages (cross-spawn, tar) replaced by fixed releases. Not part of the base image; domain images copy it
 # (docs/images.md).
 
 # Versions and checksums come from docker-bake.hcl.
@@ -16,6 +16,8 @@ ARG CODE_SERVER_SHA256_AMD64
 ARG CODE_SERVER_SHA256_ARM64
 ARG CROSS_SPAWN_VERSION
 ARG CROSS_SPAWN_SHA256
+ARG NODE_TAR_VERSION
+ARG NODE_TAR_SHA256
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
@@ -24,6 +26,7 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     : "${CODE_SERVER_VERSION:?}" "${CODE_SERVER_SHA256_AMD64:?}" "${CODE_SERVER_SHA256_ARM64:?}" \
       "${CROSS_SPAWN_VERSION:?}" "${CROSS_SPAWN_SHA256:?}" \
+      "${NODE_TAR_VERSION:?}" "${NODE_TAR_SHA256:?}" \
     && sha256="CODE_SERVER_SHA256_${TARGETARCH^^}" \
     && release="code-server-${CODE_SERVER_VERSION}-linux-$(target-arch deb)" \
     && fetch "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/${release}.tar.gz" \
@@ -38,6 +41,14 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && mkdir -p /opt/code-server/node_modules/cross-spawn \
     && tar -xzf /tmp/cross-spawn.tgz -C /opt/code-server/node_modules/cross-spawn --strip-components=1 --no-same-owner \
     && rm /tmp/cross-spawn.tgz \
+    # Replace VS Code's bundled tar 7.x, which has no fixed 7.x release.
+    && fetch "https://registry.npmjs.org/tar/-/tar-${NODE_TAR_VERSION}.tgz" \
+        "${NODE_TAR_SHA256}" /tmp/node-tar.tgz \
+    && test -d /opt/code-server/lib/vscode/node_modules/tar \
+    && rm -rf /opt/code-server/lib/vscode/node_modules/tar \
+    && mkdir -p /opt/code-server/lib/vscode/node_modules/tar \
+    && tar -xzf /tmp/node-tar.tgz -C /opt/code-server/lib/vscode/node_modules/tar --strip-components=1 --no-same-owner \
+    && rm /tmp/node-tar.tgz \
     # Remove source maps, TypeScript declaration files, and unused bundled
     # GitHub Copilot SDK native prebuilds (~259 MB) not used in this stack.
     && rm -rf \

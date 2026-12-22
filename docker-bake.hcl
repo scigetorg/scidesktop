@@ -128,6 +128,9 @@ variable "CODE_SERVER_SHA256_ARM64" { default = "c63a93feaf4f902ca3af7a0ce784777
 # renovate: datasource=npm depName=cross-spawn
 variable "CROSS_SPAWN_VERSION" { default = "7.1.2" }
 variable "CROSS_SPAWN_SHA256" { default = "0410553aef3843250cad63603c4d808217ac1ed9f16381879b8617696f64c101" }
+# renovate: datasource=npm depName=tar
+variable "NODE_TAR_VERSION" { default = "8.1.9" }
+variable "NODE_TAR_SHA256" { default = "05ebae98f888f03a43bb1e1a15725e5a7f2866152dc4daddc9978aacc1cb6e1e" }
 
 # voxl desktop streaming server (components/voxl), fetched from crates.io with
 # pinned VOXL_SHA256, patched locally (voxl-mac-clipboard.patch), and built with --locked.
@@ -967,6 +970,8 @@ target "code-server" {
     CODE_SERVER_SHA256_ARM64 = CODE_SERVER_SHA256_ARM64
     CROSS_SPAWN_VERSION      = CROSS_SPAWN_VERSION
     CROSS_SPAWN_SHA256       = CROSS_SPAWN_SHA256
+    NODE_TAR_VERSION         = NODE_TAR_VERSION
+    NODE_TAR_SHA256          = NODE_TAR_SHA256
   }
 }
 
