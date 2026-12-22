@@ -597,12 +597,14 @@ def static():
         fail("S6", f"{rel(CI)}: jobs.build-pr must pass `write-cache: false` and `push-candidates: false`")
 
     # Reusable workflow jobs must follow least-privilege token scoping:
-    # `build` omits permissions so it inherits the caller ceiling (read on PR,
-    # write on main), while downstream jobs narrow their own scope.
-    if "permissions" in build_job:
-        fail("S6", f"{rel(CI_BUILD)}: jobs.build must omit `permissions` so caller controls PR vs main package scope")
+    # `build` and `components` omit permissions so they inherit the caller
+    # ceiling (read on PR, write on main, for the cache tags), while the other
+    # jobs narrow their own scope.
+    components_job = build_jobs.get("components") or {}
+    for jname, job in (("build", build_job), ("components", components_job)):
+        if "permissions" in job:
+            fail("S6", f"{rel(CI_BUILD)}: jobs.{jname} must omit `permissions` so caller controls PR vs main package scope")
     expected_job_perms = {
-        "layers": {"contents": "read", "packages": "read"},
         "scan": {"contents": "read"},
         "smoke": {"contents": "read"},
     }
@@ -611,12 +613,19 @@ def static():
         if actual_perms != expected_perms:
             fail("S6", f"{rel(CI_BUILD)}: jobs.{jname}.permissions must be {expected_perms!r} (got {actual_perms!r})")
 
-    # Scan and smoke wait only for the images: the layers contract is a job of
-    # its own on every run, never a step of the build job.
-    if any("contract.py layers" in str(step.get("run", "")) for step in build_job.get("steps") or []):
-        fail("S6", f"{rel(CI_BUILD)}: jobs.build runs `contract.py layers`; it belongs in jobs.layers")
-    if "if" in (build_jobs.get("layers") or {}):
-        fail("S6", f"{rel(CI_BUILD)}: jobs.layers must run on every run (no `if`)")
+    # Scan and smoke wait only for the images: the component tests and the
+    # layers contract are a job of their own, beside the build on every run.
+    for what, command in (("the component tests", r"(run_bake|ci-bake)\s.*\stest\s*$"),
+                          ("the layers contract", r"contract\.py layers\s*$")):
+        def runs(job):
+            return any(re.search(command, str(step.get("run", "")), re.M) for step in job.get("steps") or [])
+        if runs(build_job):
+            fail("S6", f"{rel(CI_BUILD)}: jobs.build runs {what}; they belong in jobs.components")
+        if not runs(components_job):
+            fail("S6", f"{rel(CI_BUILD)}: jobs.components does not run {what}")
+    for key in ("if", "needs"):
+        if key in components_job:
+            fail("S6", f"{rel(CI_BUILD)}: jobs.components must run beside the build on every run (no `{key}`)")
 
     # Every external base/toolchain container image in docker-bake.hcl must carry an immutable @sha256: digest.
     bake_raw = BAKE.read_text()
