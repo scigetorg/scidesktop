@@ -11,6 +11,7 @@ CVE-2025-47273 setuptools 70.3.0 Python 2027-03-22 # affected module not shipped
 # (tested in components/apptainer).
 CVE-2026-41567 github.com/docker/docker v28.5.2+incompatible opt/apptainer/bin/apptainer 2027-03-22 # daemon code not linked
 CVE-2026-42306 github.com/docker/docker v28.5.2+incompatible opt/apptainer/bin/apptainer 2027-03-22 # daemon code not linked
+CVE-2026-92543 github.com/docker/docker v28.5.2+incompatible opt/apptainer/bin/apptainer 2027-03-22 # registry code not linked
 
 # TLS and PSA flaws; Bonito calls MbedTLS only to hash passwords of protected
 # routes, which KomaUI does not have (tested in components/julia). Mbed TLS
