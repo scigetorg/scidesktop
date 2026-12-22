@@ -317,7 +317,9 @@ that list equal to the folders.
   exported to an ephemeral loopback `registry:2` on an OS-assigned port
   (`LOCAL_REGISTRY`, with `BUILDX_NO_DEFAULT_ATTESTATIONS=1`). This avoids
   retransferring shared `scidesktop` layers in Docker export tarballs on load
-  into `dockerd` and lets Trivy scan via `--image-src remote` without full
+  into `dockerd`, lets `main` builds copy candidate tags directly from
+  `LOCAL_REGISTRY` to GHCR with `crane` without unpacking all images into
+  `dockerd`, and lets Trivy scan via `--image-src remote` without full
   `docker save` tarballs. The build job splits that registry
   (`.github/scripts/split-registry`) into an `images-<arch>-common` artifact,
   holding the blobs two or more images share, and one `images-<arch>-<image>`

@@ -79,6 +79,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Install crane
+        if: inputs.push-candidates
+        run: |
+          .github/scripts/install-crane "${RUNNER_TEMP}/bin"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+
       # docs/components.md: the assembly only assembles, one copy of each version,
       # every component has a target and a test.
       # The OS layer's apt downloads from earlier runs (.github/scripts/apt-cache),
@@ -159,8 +165,8 @@ jobs:
       # Build the base image first, push deduplicated layers to the runner-local
       # registry (without default provenance attestation indexes), then bake all
       # domain images together. The component tests run in the `components` job.
-      # Runs that push candidates pull the images into dockerd for the push:
-      # scidesktop once, then the domain images' deltas in parallel.
+      # Runs that push candidates copy straight from the runner-local registry
+      # to GHCR with crane instead of unpacking all images into dockerd.
       # Only main runs (inputs.write-cache=true) write GHCR registry cache tags,
       # with separate export modes so `test` writes only `*-test-<arch>` tags
       # and `scidesktop` writes only component + `scidesktop-<arch>` tags; the
@@ -169,7 +175,6 @@ jobs:
         env:
           PLATFORM: linux/${{ matrix.arch }}
           WRITE_CACHE: ${{ inputs.write-cache }}
-          PUSH_CANDIDATES: ${{ inputs.push-candidates }}
           BUILDX_NO_DEFAULT_ATTESTATIONS: '1'
         run: |
           set -euo pipefail
@@ -181,13 +186,6 @@ jobs:
           fi
 
           .github/scripts/ci-bake "${{ matrix.arch }}" "${base_cache_mode}" scidesktop
-
-          if [ "${PUSH_CANDIDATES}" = true ]; then
-              t0=$SECONDS
-              docker pull --quiet "${LOCAL_REGISTRY}/scidesktop:ci"
-              docker tag "${LOCAL_REGISTRY}/scidesktop:ci" scidesktop:ci
-              echo "Timing: pull scidesktop -> dockerd = $((SECONDS - t0))s"
-          fi
 
           domain_images=()
           for dockerfile in images/*/Dockerfile; do
@@ -205,76 +203,13 @@ jobs:
               .github/scripts/ci-bake "${{ matrix.arch }}" "${domain_cache_mode}" "${domain_images[@]}"
           fi
 
-          if [ "${#domain_images[@]}" -gt 0 ] && [ "${PUSH_CANDIDATES}" = true ]; then
-              t0=$SECONDS
-              max_pull_workers=2
-              pull_log_dir="$(mktemp -d)"
-              declare -A pull_pid_img=()
-              # shellcheck disable=SC2317,SC2329
-              cleanup_pulls() {
-                  local p="" img=""
-                  for p in "${!pull_pid_img[@]}"; do
-                      pkill -TERM -P "${p}" 2>/dev/null || true
-                      kill -TERM "${p}" 2>/dev/null || true
-                  done
-                  for p in "${!pull_pid_img[@]}"; do
-                      wait "${p}" 2>/dev/null || true
-                      img="${pull_pid_img[${p}]}"
-                      echo "::group::pull ${img} (unfinished)"
-                      cat "${pull_log_dir}/${img}.log" 2>/dev/null || true
-                      echo "::endgroup::"
-                  done
-                  rm -rf "${pull_log_dir}"
-              }
-              trap cleanup_pulls EXIT
-              trap 'exit 130' INT
-              trap 'exit 143' TERM
-
-              pull_active=0
-              pull_failed=0
-              reap_pull_one() {
-                  local done_pid="" rc=0 p=""
-                  wait -n -p done_pid || rc=$?
-                  if [ -z "${done_pid:-}" ]; then
-                      for p in "${!pull_pid_img[@]}"; do
-                          done_pid="${p}"
-                          break
-                      done
-                      rc=0
-                      wait "${done_pid}" || rc=$?
-                  fi
-                  local done_img="${pull_pid_img[${done_pid}]}"
-                  unset "pull_pid_img[${done_pid}]"
-                  pull_active=$((pull_active - 1))
-                  if [ "${rc}" -ne 0 ]; then
-                      echo "::group::pull ${done_img} (exit ${rc})"
-                      cat "${pull_log_dir}/${done_img}.log" 2>/dev/null || true
-                      echo "::endgroup::"
-                      pull_failed=1
-                  fi
-              }
-              for image in "${domain_images[@]}"; do
-                  while [ "${pull_active}" -ge "${max_pull_workers}" ]; do
-                      reap_pull_one
-                  done
-                  (
-                      docker pull --quiet "${LOCAL_REGISTRY}/${image}:ci"
-                      docker tag "${LOCAL_REGISTRY}/${image}:ci" "${image}:ci"
-                  ) >"${pull_log_dir}/${image}.log" 2>&1 &
-                  pid=$!
-                  pull_pid_img["${pid}"]="${image}"
-                  pull_active=$((pull_active + 1))
-              done
-              while [ "${pull_active}" -gt 0 ]; do
-                  reap_pull_one
-              done
-              [ "${pull_failed}" -eq 0 ] || exit 1
-              echo "Timing: pull ${#domain_images[@]} domain images -> dockerd = $((SECONDS - t0))s"
-          fi
-
           mounts="$(docker logs "${LOCAL_REGISTRY_CID}" 2>&1 | grep -c 'mount=.* 201 ' || true)"
           echo "Local registry cross-repo blob mounts (HTTP 201): ${mounts}"
-          df -h /
+          df -h / "${RUNNER_TEMP}"
+          if [ -d /var/lib/docker ]; then
+              df -h /var/lib/docker || true
+          fi
+          docker system df || true
 
       # Also after a failed build, so a rerun keeps what it had downloaded.
       # Only save when write-cache is true (main), so PR runs cannot evict main's cache quota.
@@ -417,50 +352,58 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-      # Stop the local registry before candidate pushes (and on early failures).
-      - name: Remove local registry
-        if: always()
-        run: |
-          if [ -n "${LOCAL_REGISTRY_CID:-}" ]; then
-              docker rm -fv "${LOCAL_REGISTRY_CID}" >/dev/null 2>&1 || true
-          fi
-
-      # Pushed under a tag nothing deploys, before the smoke jobs run. The
-      # publish job gives the images their real tags once every smoke job has
-      # passed. (Already logged in to GHCR before the build step.)
+      # Pushed straight from the runner-local registry under a tag nothing
+      # deploys, before the smoke jobs run, without unpacking the images into
+      # dockerd. The publish job gives the images their real tags once every
+      # smoke job has passed. (Already logged in to GHCR before the build step.)
       - name: Push images as candidates
         if: inputs.push-candidates
         run: |
           set -euo pipefail
           push_with_retry() {
-              local ref="$1"
-              local attempt delay=5
+              local src="$1"
+              local dst="$2"
+              local attempt delay=5 rc log_file
               for attempt in 1 2 3 4; do
-                  if docker push "${ref}"; then
+                  log_file="$(mktemp)"
+                  rc=0
+                  timeout 900s crane copy --jobs 4 "${src}" "${dst}" >"${log_file}" 2>&1 || rc=$?
+                  cat "${log_file}"
+                  if [ "${rc}" -eq 0 ]; then
+                      rm -f "${log_file}"
                       return 0
                   fi
+                  if grep -Eiq '(unauthorized|unauthenticated|authentication required|incorrect username|invalid username|forbidden|denied:|requested access.*denied)' "${log_file}"; then
+                      rm -f "${log_file}"
+                      echo "::error::crane copy ${dst} failed with an authentication or authorization error; not retrying."
+                      return "${rc}"
+                  fi
+                  rm -f "${log_file}"
                   if [ "${attempt}" -eq 4 ]; then
-                      echo "::error::Failed to push ${ref} after ${attempt} attempts."
+                      echo "::error::Failed to push ${dst} after ${attempt} attempts."
                       return 1
                   fi
-                  echo "::warning::docker push ${ref} failed (attempt ${attempt}/4); retrying in ${delay}s..."
+                  echo "::warning::crane copy ${dst} failed (attempt ${attempt}/4, exit ${rc}); retrying in ${delay}s..."
                   sleep "${delay}"
                   delay=$((delay * 2))
               done
           }
 
-          # Push scidesktop first so shared base layers are already in GHCR
-          # before domain images push concurrently.
+          # Push scidesktop first so domain pushes can mount its shared base
+          # layers server-side inside GHCR before copying only their deltas
+          # from the runner-local registry.
+          base_ref=""
           domain_images=()
           for image in ${PUBLISH}; do
+              src="${LOCAL_REGISTRY}/${image}:ci"
               ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${image}:${CANDIDATE}-${{ matrix.arch }}"
-              docker tag "${image}:ci" "${ref}"
               if [ "${image}" = "scidesktop" ]; then
                   echo "::group::push ${image}"
                   base_rc=0
-                  push_with_retry "${ref}" || base_rc=$?
+                  push_with_retry "${src}" "${ref}" || base_rc=$?
                   echo "::endgroup::"
                   [ "${base_rc}" -eq 0 ] || exit "${base_rc}"
+                  base_ref="${ref}"
               else
                   domain_images+=("${image}")
               fi
@@ -485,7 +428,9 @@ jobs:
               done
               rm -rf "${log_dir}"
           }
-          trap cleanup_push EXIT INT TERM
+          trap cleanup_push EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
 
           active=0
           failed=0
@@ -515,8 +460,16 @@ jobs:
               while [ "${active}" -ge "${max_workers}" ]; do
                   reap_push_one
               done
+              src="${LOCAL_REGISTRY}/${image}:ci"
               ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${image}:${CANDIDATE}-${{ matrix.arch }}"
-              push_with_retry "${ref}" >"${log_dir}/${image}.log" 2>&1 &
+              (
+                  if [ -n "${base_ref}" ]; then
+                      if ! timeout 120s crane copy --jobs 4 "${base_ref}" "${ref}"; then
+                          echo "::warning::Base layer mount from ${base_ref} to ${ref} failed; uploading directly."
+                      fi
+                  fi
+                  push_with_retry "${src}" "${ref}"
+              ) >"${log_dir}/${image}.log" 2>&1 &
               pid=$!
               pid_img["${pid}"]="${image}"
               active=$((active + 1))
@@ -526,6 +479,14 @@ jobs:
               reap_push_one
           done
           exit "${failed}"
+
+      # Stop the local registry after candidate pushes (and on early failures).
+      - name: Remove local registry
+        if: always()
+        run: |
+          if [ -n "${LOCAL_REGISTRY_CID:-}" ]; then
+              docker rm -fv "${LOCAL_REGISTRY_CID}" >/dev/null 2>&1 || true
+          fi
 
   # Every component's own test, then docs/components.md: what each component
   # writes (no overlaps, no shadowing, no permission changes to shared folders,
@@ -590,6 +551,12 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install crane
+        if: inputs.push-candidates
+        run: |
+          .github/scripts/install-crane "${RUNNER_TEMP}/bin"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
 
       # The OS layer's apt downloads from earlier runs (.github/scripts/apt-cache),
       # so rebuilding its packages fetches only new ones from the snapshot service.
