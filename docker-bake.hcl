@@ -1412,7 +1412,7 @@ target "microscopy-env-test" {
 }
 
 # Optional: general Data Science Python kernel (numpy, scipy, pandas, polars,
-# pyarrow, duckdb, jupysql, scikit-learn, statsmodels, xgboost, lightgbm,
+# pyarrow, duckdb, jupysql, scikit-learn, statsmodels, xgboost,
 # optuna, shap, plotly, altair, sqlalchemy). Copied by datadesktop.
 target "datascience-env" {
   inherits = ["_component"]

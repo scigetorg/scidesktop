@@ -4,7 +4,7 @@
 `datascience` catalog (`sciget-datascience`) and adds a locked Python 3.13
 **Data Science** Jupyter kernel (`/opt/datascience-env`) with `numpy`, `scipy`,
 `pandas`, `polars`, `pyarrow`, `duckdb` (+ `jupysql` / `duckdb-engine`),
-`scikit-learn`, `statsmodels`, `xgboost`, `lightgbm`, `optuna`, `shap`,
+`scikit-learn`, `statsmodels`, `xgboost`, `optuna`, `shap`,
 `matplotlib`, `seaborn`, `plotly`, `altair`, and `sqlalchemy`. It also carries
 Intersect Australia's
 [AI Ready workshop](https://github.com/IntersectAustralia/ai-ready-containers):
