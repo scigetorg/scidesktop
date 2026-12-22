@@ -1,10 +1,14 @@
 #!/opt/conda/bin/python3 -I
-"""Governance-gated, opt-in MCP configuration helper for omopdesktop.
+"""Governance-gated, opt-in MCP configuration & stdio launch helper for omopdesktop.
 
-Disabled by default (fail-closed): requires OMOP_AGENTS_ENABLE=1|true|yes AND
-at least one valid HTTPS endpoint URL (HTTP allowed only for loopback
-development endpoints) in OMOP_GROUNDWORKERS_MCP_URL or
-OMOP_STUDY_AGENT_MCP_URL.
+Disabled by default (fail-closed): requires OMOP_AGENTS_ENABLE=1|true|yes|on AND:
+- For remote HTTP(S) MCP servers (groundworkers remote mode, ohdsi-study-agent):
+  a valid HTTPS endpoint URL (HTTP allowed only for loopback development) in
+  OMOP_GROUNDWORKERS_MCP_URL or OMOP_STUDY_AGENT_MCP_URL.
+- For local stdio Groundworkers MCP:
+  explicit OMOP_GROUNDWORKERS_TRANSPORT=stdio AND a validated, non-user-owned,
+  read-only OA_CONFIG_PATH (.toml) inside a validated read-only
+  OMOP_AGENT_ASSETS_DIR.
 
 Never hardcodes LLM models or writes literal API keys to disk: generated
 configs reference per-session environment variables via OpenCode `{env:...}`
@@ -12,23 +16,45 @@ and Claude `${...}` placeholders only. Rejects placeholder characters (`{`,
 `}`, `$`) in endpoint URLs so config interpolation cannot exfiltrate local
 files or environment variables. Cleans up stale generated configs across all
 candidate state directories whenever opt-in is disabled or endpoints change.
+
+When invoked as `omop-groundworkers-mcp` (or with `--exec-groundworkers`),
+re-validates opt-in, transport, and read-only config/assets fail-closed,
+resolves the `groundworkers` container in the `omop` sciget catalog, changes
+directory to `/`, and execs `sciget exec` with `--transport stdio
+--config-read-only --config-path <OA_CONFIG_PATH>` without writing anything
+to stdout.
 """
 
 import argparse
 import json
 import os
 from pathlib import Path
+import platform
+import posixpath
+import re
 import stat
+import subprocess
 import sys
 import tempfile
 from urllib.parse import urlparse
 
 ENABLE_ENV = "OMOP_AGENTS_ENABLE"
+GROUNDWORKERS_TRANSPORT_ENV = "OMOP_GROUNDWORKERS_TRANSPORT"
+GROUNDWORKERS_VERSION_ENV = "OMOP_GROUNDWORKERS_VERSION"
+AGENT_ASSETS_ENV = "OMOP_AGENT_ASSETS_DIR"
+OA_CONFIG_ENV = "OA_CONFIG_PATH"
+GROUNDWORKERS_STDIO_BIN = "/opt/omop-agents/bin/omop-groundworkers-mcp"
+SCIGET_BIN = "/usr/local/bin/sciget"
+
 TRUTHY = {"1", "true", "yes", "on"}
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 FORBIDDEN_URL_CHARS = frozenset("{}$")
+SAFE_PATH_RE = re.compile(r"^/[A-Za-z0-9._/@+-]+$")
+SAFE_VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+){1,3}([._+-][A-Za-z0-9._+-]+)?$")
+SAFE_CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._+-]+$")
+GROUNDWORKERS_TOOLS = frozenset({"groundworkers", "groundworkers_arm64"})
 
-SERVERS = (
+REMOTE_SERVERS = (
     (
         "groundworkers",
         "OMOP_GROUNDWORKERS_MCP_URL",
@@ -46,6 +72,26 @@ SERVERS = (
 
 def is_enabled(env: dict[str, str] | os._Environ[str]) -> bool:
     return env.get(ENABLE_ENV, "").strip().lower() in TRUTHY
+
+
+def _is_safe_path(raw: str | None) -> bool:
+    if not raw or raw == "/" or not raw.startswith("/"):
+        return False
+    if not SAFE_PATH_RE.match(raw):
+        return False
+    parts = raw.split("/")
+    if any(p in {".", ".."} for p in parts):
+        return False
+    return True
+
+
+def _under_dir(child: str, parent: str) -> bool:
+    if not parent:
+        return False
+    p = parent.rstrip("/")
+    if not p:
+        return False
+    return child == p or child.startswith(p + "/")
 
 
 def validate_mcp_url(raw: str | None) -> tuple[str | None, str | None, str | None]:
@@ -76,6 +122,95 @@ def validate_mcp_url(raw: str | None) -> tuple[str | None, str | None, str | Non
     host_fmt = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
     origin = f"{parsed.scheme}://{host_fmt}:{port}" if port is not None else f"{parsed.scheme}://{host_fmt}"
     return url, origin, None
+
+
+def validate_groundworkers_version(raw: str | None) -> tuple[str | None, str | None]:
+    """Return (validated_version_or_None, error_reason)."""
+    if raw is None or not raw:
+        return None, None
+    if raw != raw.strip() or len(raw) > 64 or ".." in raw or not SAFE_VERSION_RE.match(raw):
+        return None, "invalid OMOP_GROUNDWORKERS_VERSION pin"
+    return raw, None
+
+
+def validate_agent_assets_and_config(
+    env: dict[str, str] | os._Environ[str],
+) -> tuple[str | None, str | None, str | None]:
+    """Validate read-only OMOP_AGENT_ASSETS_DIR and contained OA_CONFIG_PATH (.toml).
+
+    Returns (canonical_assets_dir, logical_oa_config_path, error_reason).
+    Mirrors 39-omop-runtime.sh fail-closed checks so stdio launch cannot be
+    bypassed even if 39-omop-runtime.sh was not sourced or env vars changed.
+    """
+    uid = os.getuid()
+    raw_assets = env.get(AGENT_ASSETS_ENV, "")
+    if not raw_assets:
+        return None, None, f"{AGENT_ASSETS_ENV} is not set"
+    if not _is_safe_path(raw_assets):
+        return None, None, f"{AGENT_ASSETS_ENV} is not a valid path"
+
+    try:
+        assets_canon = os.path.realpath(raw_assets)
+    except OSError:
+        return None, None, f"{AGENT_ASSETS_ENV} cannot be resolved"
+    if not _is_safe_path(assets_canon) or not os.path.isdir(assets_canon) or not os.access(assets_canon, os.R_OK | os.X_OK):
+        return None, None, f"{AGENT_ASSETS_ENV} is not a readable directory"
+
+    forbidden_roots = ["/tmp", "/var/tmp", "/dev/shm", "/opt/conda"]
+    for env_key in ("XDG_RUNTIME_DIR", "HOME"):
+        val = env.get(env_key, "").strip()
+        if val and os.path.isdir(val):
+            try:
+                forbidden_roots.append(os.path.realpath(val))
+            except OSError:
+                pass
+    for root in forbidden_roots:
+        if _under_dir(assets_canon, root):
+            return None, None, f"{AGENT_ASSETS_ENV} must not reside inside a user-writable location"
+
+    try:
+        vfs = os.statvfs(assets_canon)
+        st_rdonly = bool(vfs.f_flag & getattr(os, "ST_RDONLY", 1))
+        ast = os.stat(assets_canon)
+    except OSError:
+        return None, None, f"{AGENT_ASSETS_ENV} could not be inspected"
+
+    if ast.st_uid == uid:
+        return None, None, f"{AGENT_ASSETS_ENV} must not be owned by the session user"
+    if not st_rdonly and (os.access(assets_canon, os.W_OK) or (ast.st_mode & 0o022)):
+        return None, None, f"{AGENT_ASSETS_ENV} must be mounted read-only and non-writable"
+
+    raw_cfg = env.get(OA_CONFIG_ENV, "")
+    if not raw_cfg:
+        candidate = posixpath.join(assets_canon, "omop-config.toml")
+        if os.path.isfile(candidate) and os.access(candidate, os.R_OK):
+            raw_cfg = candidate
+        else:
+            return None, None, f"{OA_CONFIG_ENV} is not set"
+    if not _is_safe_path(raw_cfg):
+        return None, None, f"{OA_CONFIG_ENV} is not a valid path"
+
+    norm_cfg = posixpath.normpath(raw_cfg)
+    prefix = assets_canon.rstrip("/") + "/"
+    if not norm_cfg.endswith(".toml"):
+        return None, None, f"{OA_CONFIG_ENV} must be a .toml file"
+    if not norm_cfg.startswith(prefix):
+        return None, None, f"{OA_CONFIG_ENV} must reside inside {AGENT_ASSETS_ENV}"
+
+    try:
+        cfg_real = os.path.realpath(norm_cfg)
+        cst = os.stat(cfg_real)
+    except OSError:
+        return None, None, f"{OA_CONFIG_ENV} is not a readable file"
+
+    if not cfg_real.startswith(prefix):
+        return None, None, f"{OA_CONFIG_ENV} target escapes {AGENT_ASSETS_ENV}"
+    if not stat.S_ISREG(cst.st_mode) or not os.access(cfg_real, os.R_OK):
+        return None, None, f"{OA_CONFIG_ENV} is not a readable regular file"
+    if cst.st_uid == uid or (cst.st_mode & 0o022) or os.access(cfg_real, os.W_OK):
+        return None, None, f"{OA_CONFIG_ENV} must be non-user-owned and read-only"
+
+    return assets_canon, norm_cfg, None
 
 
 def _is_safe_private_base(path: Path, uid: int) -> bool:
@@ -208,16 +343,75 @@ def _atomic_write_json(target: Path, payload: dict) -> None:
         raise
 
 
+def _parse_groundworkers_transport(env: dict[str, str] | os._Environ[str]) -> tuple[str | None, str | None]:
+    """Return (normalized_transport_or_None, error_reason)."""
+    raw = env.get(GROUNDWORKERS_TRANSPORT_ENV)
+    if raw is None or not raw:
+        return None, None
+    val = raw.strip().lower()
+    if val in {"remote", "stdio"}:
+        return val, None
+    return None, f"{GROUNDWORKERS_TRANSPORT_ENV} must be 'stdio' or 'remote'"
+
+
 def collect_servers(env: dict[str, str] | os._Environ[str]) -> tuple[dict, list[dict]]:
     valid: dict[str, dict] = {}
     status_list: list[dict] = []
-    for name, url_env, key_env, desc in SERVERS:
+
+    for name, url_env, key_env, desc in REMOTE_SERVERS:
+        if name == "groundworkers":
+            transport, transport_err = _parse_groundworkers_transport(env)
+            if transport_err:
+                status_list.append({
+                    "name": name,
+                    "description": desc,
+                    "transport": "invalid",
+                    "url_env": url_env,
+                    "key_env": key_env,
+                    "configured": False,
+                    "origin": None,
+                    "auth_env_set": False,
+                    "config_path": None,
+                    "ignored_url_env": False,
+                    "error": transport_err,
+                })
+                continue
+
+            if transport == "stdio":
+                assets_dir, oa_cfg, cfg_err = validate_agent_assets_and_config(env)
+                ver_pin, ver_err = validate_groundworkers_version(env.get(GROUNDWORKERS_VERSION_ENV))
+                err = cfg_err or ver_err
+                ignored_url = bool(env.get(url_env, "").strip())
+                entry = {
+                    "name": name,
+                    "description": desc,
+                    "transport": "stdio",
+                    "url_env": url_env,
+                    "key_env": key_env,
+                    "configured": err is None,
+                    "origin": None,
+                    "auth_env_set": False,
+                    "assets_dir": assets_dir,
+                    "config_path": oa_cfg,
+                    "version_pin": ver_pin,
+                    "ignored_url_env": ignored_url,
+                    "error": err,
+                }
+                status_list.append(entry)
+                if err is None:
+                    valid[name] = {
+                        "transport": "stdio",
+                        "command": GROUNDWORKERS_STDIO_BIN,
+                    }
+                continue
+
         raw_url = env.get(url_env)
         url, origin, err = validate_mcp_url(raw_url)
         has_key = bool(env.get(key_env, "").strip())
         entry = {
             "name": name,
             "description": desc,
+            "transport": "remote",
             "url_env": url_env,
             "key_env": key_env,
             "configured": bool(url),
@@ -228,6 +422,7 @@ def collect_servers(env: dict[str, str] | os._Environ[str]) -> tuple[dict, list[
         status_list.append(entry)
         if url:
             valid[name] = {
+                "transport": "remote",
                 "url": url,
                 "key_env": key_env,
                 "has_key": has_key,
@@ -248,8 +443,18 @@ def cmd_apply(env: dict[str, str] | os._Environ[str]) -> int:
 
     for item in status_list:
         if item["error"]:
+            if item.get("transport") == "stdio":
+                label = "stdio"
+            elif item.get("transport") == "invalid":
+                label = GROUNDWORKERS_TRANSPORT_ENV
+            else:
+                label = item["url_env"]
             sys.stderr.write(
-                f"[omop-agents] WARNING: ignoring invalid {item['url_env']} ({item['error']})\n"
+                f"[omop-agents] WARNING: ignoring invalid {item['name']} ({label}: {item['error']})\n"
+            )
+        elif item.get("ignored_url_env"):
+            sys.stderr.write(
+                f"[omop-agents] WARNING: {item['url_env']} is ignored while {GROUNDWORKERS_TRANSPORT_ENV}=stdio\n"
             )
 
     if not valid:
@@ -268,19 +473,30 @@ def cmd_apply(env: dict[str, str] | os._Environ[str]) -> int:
     opencode_servers = {}
     claude_mcp = {}
     for name, spec in valid.items():
-        oc_entry: dict = {
-            "type": "remote",
-            "url": spec["url"],
-        }
-        cl_entry: dict = {
-            "type": "http",
-            "url": spec["url"],
-        }
-        if spec["has_key"]:
-            oc_entry["headers"] = {"Authorization": f"Bearer {{env:{spec['key_env']}}}"}
-            cl_entry["headers"] = {"Authorization": f"Bearer ${{{spec['key_env']}}}"}
-        opencode_servers[name] = oc_entry
-        claude_mcp[name] = cl_entry
+        if spec["transport"] == "stdio":
+            opencode_servers[name] = {
+                "type": "local",
+                "command": [spec["command"]],
+            }
+            claude_mcp[name] = {
+                "type": "stdio",
+                "command": spec["command"],
+                "args": [],
+            }
+        else:
+            oc_entry: dict = {
+                "type": "remote",
+                "url": spec["url"],
+            }
+            cl_entry: dict = {
+                "type": "http",
+                "url": spec["url"],
+            }
+            if spec["has_key"]:
+                oc_entry["headers"] = {"Authorization": f"Bearer {{env:{spec['key_env']}}}"}
+                cl_entry["headers"] = {"Authorization": f"Bearer ${{{spec['key_env']}}}"}
+            opencode_servers[name] = oc_entry
+            claude_mcp[name] = cl_entry
 
     opencode_doc = {
         "$schema": "https://opencode.ai/config.json",
@@ -297,6 +513,138 @@ def cmd_apply(env: dict[str, str] | os._Environ[str]) -> int:
     _atomic_write_json(claude_path, claude_doc)
     sys.stdout.write(f"{opencode_path}\n")
     return 0
+
+
+def resolve_groundworkers_container(
+    sciget_bin: str,
+    env: dict[str, str],
+    version_pin: str | None,
+) -> tuple[str | None, str | None]:
+    """Resolve an exact `tool/version` for groundworkers in the `omop` catalog."""
+    try:
+        proc = subprocess.run(
+            [sciget_bin, "find", "--catalog", "omop", "--json", "groundworkers"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=env,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, f"failed to query sciget omop catalog ({exc})"
+
+    if proc.returncode != 0:
+        detail = (proc.stderr or "").strip().splitlines()
+        msg = detail[-1] if detail else f"exit {proc.returncode}"
+        return None, f"sciget find failed ({msg})"
+
+    try:
+        entries = json.loads(proc.stdout or "[]")
+    except json.JSONDecodeError:
+        return None, "sciget find returned invalid JSON"
+    if not isinstance(entries, list):
+        return None, "sciget find returned unexpected format"
+
+    matches: list[dict] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        if item.get("catalog") != "omop" or item.get("hidden"):
+            continue
+        tool = item.get("tool")
+        version = item.get("version")
+        name = item.get("name")
+        if tool not in GROUNDWORKERS_TOOLS:
+            continue
+        if not isinstance(name, str) or not SAFE_CONTAINER_NAME_RE.match(name) or ".." in name:
+            continue
+        if version_pin is not None and version != version_pin:
+            continue
+        matches.append(item)
+
+    if not matches:
+        if version_pin is not None:
+            return None, f"groundworkers version {version_pin} not found in omop catalog"
+        return None, "no groundworkers container found in omop catalog; run sciget refresh or verify CVMFS"
+
+    machine = platform.machine().lower()
+    preferred_tool = "groundworkers_arm64" if machine in {"aarch64", "arm64"} else "groundworkers"
+    preferred = [m for m in matches if m.get("tool") == preferred_tool]
+    chosen = (preferred or matches)[-1]
+    return chosen["name"], None
+
+
+def cmd_exec_groundworkers(env: dict[str, str] | os._Environ[str]) -> int:
+    """Fail-closed stdio MCP launcher for Groundworkers inside Apptainer via sciget.
+
+    Never writes to stdout: stdout is exclusively reserved for MCP JSON-RPC.
+    """
+    if os.geteuid() == 0:
+        sys.stderr.write("[omop-agents] refusing to launch groundworkers MCP as root\n")
+        return 1
+    if not is_enabled(env):
+        sys.stderr.write(f"[omop-agents] groundworkers MCP disabled (set {ENABLE_ENV}=1)\n")
+        return 1
+    transport, transport_err = _parse_groundworkers_transport(env)
+    if transport_err or transport != "stdio":
+        sys.stderr.write(
+            f"[omop-agents] groundworkers stdio launcher requires {GROUNDWORKERS_TRANSPORT_ENV}=stdio\n"
+        )
+        return 1
+
+    assets_dir, oa_cfg, cfg_err = validate_agent_assets_and_config(env)
+    if cfg_err or not assets_dir or not oa_cfg:
+        sys.stderr.write(f"[omop-agents] refusing to launch groundworkers stdio MCP ({cfg_err})\n")
+        return 1
+
+    ver_pin, ver_err = validate_groundworkers_version(env.get(GROUNDWORKERS_VERSION_ENV))
+    if ver_err:
+        sys.stderr.write(f"[omop-agents] refusing to launch groundworkers stdio MCP ({ver_err})\n")
+        return 1
+
+    if not (os.path.isfile(SCIGET_BIN) and os.access(SCIGET_BIN, os.X_OK)):
+        sys.stderr.write(f"[omop-agents] sciget binary not executable at {SCIGET_BIN}\n")
+        return 1
+
+    child_env = dict(env)
+    child_env[AGENT_ASSETS_ENV] = assets_dir
+    child_env[f"APPTAINERENV_{AGENT_ASSETS_ENV}"] = assets_dir
+    child_env[OA_CONFIG_ENV] = oa_cfg
+    child_env[f"APPTAINERENV_{OA_CONFIG_ENV}"] = oa_cfg
+    for drop_key in (
+        f"SINGULARITYENV_{AGENT_ASSETS_ENV}",
+        f"SINGULARITYENV_{OA_CONFIG_ENV}",
+        "APPTAINERENV_PGPASSWORD",
+        "SINGULARITYENV_PGPASSWORD",
+    ):
+        child_env.pop(drop_key, None)
+
+    target_name, resolve_err = resolve_groundworkers_container(SCIGET_BIN, child_env, ver_pin)
+    if resolve_err or not target_name:
+        sys.stderr.write(f"[omop-agents] {resolve_err}\n")
+        return 1
+
+    try:
+        os.chdir("/")
+    except OSError as exc:
+        sys.stderr.write(f"[omop-agents] failed to chdir('/'): {exc}\n")
+        return 1
+
+    argv = [
+        SCIGET_BIN,
+        "exec",
+        "--catalog",
+        "omop",
+        target_name,
+        "groundworkers",
+        "--transport",
+        "stdio",
+        "--config-read-only",
+        "--config-path",
+        oa_cfg,
+    ]
+    os.execve(SCIGET_BIN, argv, child_env)
+    return 1
 
 
 def cmd_status(env: dict[str, str] | os._Environ[str], as_json: bool) -> int:
@@ -330,8 +678,13 @@ def cmd_status(env: dict[str, str] | os._Environ[str], as_json: bool) -> int:
         if item["error"]:
             print(f"  {item['name']}: INVALID ({item['error']})")
         elif item["configured"]:
-            auth = "api-key env set" if item["auth_env_set"] else "no api-key env"
-            print(f"  {item['name']}: {item['origin']} ({auth})")
+            if item.get("transport") == "stdio":
+                extra = f"; {item['url_env']} ignored" if item.get("ignored_url_env") else ""
+                pin = f", version={item['version_pin']}" if item.get("version_pin") else ""
+                print(f"  {item['name']}: stdio via sciget omop ({item['config_path']}{pin}{extra})")
+            else:
+                auth = "api-key env set" if item["auth_env_set"] else "no api-key env"
+                print(f"  {item['name']}: {item['origin']} ({auth})")
         else:
             print(f"  {item['name']}: not configured ({item['url_env']} unset)")
     for path in opencode_files:
@@ -344,12 +697,18 @@ def cmd_status(env: dict[str, str] | os._Environ[str], as_json: bool) -> int:
 
 def main() -> int:
     invoked_as = Path(sys.argv[0]).name
+    if invoked_as == "omop-groundworkers-mcp":
+        return cmd_exec_groundworkers(os.environ)
+
     parser = argparse.ArgumentParser(description="Opt-in OMOP MCP configuration helper.")
     parser.add_argument("--apply", action="store_true", help="Generate or clean up managed MCP configs.")
     parser.add_argument("--status", action="store_true", help="Show governance opt-in and endpoint status.")
     parser.add_argument("--json", action="store_true", help="Output status as JSON.")
+    parser.add_argument("--exec-groundworkers", action="store_true", help="Launch Groundworkers over stdio MCP.")
     args = parser.parse_args()
 
+    if args.exec_groundworkers:
+        return cmd_exec_groundworkers(os.environ)
     if args.apply:
         return cmd_apply(os.environ)
     if args.status or invoked_as == "omop-mcp-status":

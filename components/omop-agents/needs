@@ -2,4 +2,6 @@
 # (test/contract.py S9).
 coding-agents  # the CLI agents whose home-defaults and OPENCODE_CONFIG extension points this uses
 startup        # 25-home-defaults hook and /opt/scidesktop/run-as-user
-jupyter-env    # /opt/conda/bin/python3 used by omop-agents-configure and omop-mcp-status
+jupyter-env    # /opt/conda/bin/python3 used by omop-agents-configure, omop-mcp-status, and omop-groundworkers-mcp
+sciget         # /usr/local/bin/sciget invoked by omop-groundworkers-mcp for stdio MCP execution
+omop-runtime   # 39-omop-runtime.sh validates OMOP_AGENT_ASSETS_DIR and OA_CONFIG_PATH before 47-omop-agents.sh

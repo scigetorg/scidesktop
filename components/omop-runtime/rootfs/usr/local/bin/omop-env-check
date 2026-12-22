@@ -19,6 +19,7 @@ RO_MOUNTS = (
     ("USAGI_INDEX_DIR", "/omop/usagi-index", "Usagi vocabulary index"),
     ("OMOP_ETL_DATA_DIR", "/omop/etl-data", "ETL training data"),
     ("WHITERABBIT_EXTRA_JDBC_DIR", "/omop/jdbc-drivers", "WhiteRabbit extra JDBC drivers"),
+    ("OMOP_AGENT_ASSETS_DIR", "/omop/agent-assets", "OMOP agent assets (read-only)"),
 )
 
 LAUNCHER_ENVS = (
@@ -79,6 +80,30 @@ def inspect_dir(path_str: str | None) -> dict:
     }
 
 
+def inspect_file(path_str: str | None) -> dict:
+    if not path_str:
+        return {
+            "configured": False,
+            "path": None,
+            "exists": False,
+            "readable": False,
+            "read_only": None,
+        }
+    p = Path(path_str)
+    exists = p.is_file()
+    readable = bool(exists and os.access(p, os.R_OK))
+    read_only = None
+    if exists:
+        read_only = not os.access(p, os.W_OK)
+    return {
+        "configured": True,
+        "path": str(p),
+        "exists": exists,
+        "readable": readable,
+        "read_only": read_only,
+    }
+
+
 def collect_report() -> dict:
     mounts = {}
     for var, default_path, label in RO_MOUNTS:
@@ -123,6 +148,7 @@ def collect_report() -> dict:
         "flavour": os.environ.get("SCIDESKTOP_FLAVOUR") or None,
         "cdm_version": os.environ.get("OMOP_CDM_VERSION") or "5.5",
         "mounts": mounts,
+        "oa_config_path": inspect_file(os.environ.get("OA_CONFIG_PATH")),
         "usagi_work_dir": inspect_dir(os.environ.get("USAGI_WORK_DIR")),
         "dbt_profiles_dir": inspect_dir(os.environ.get("DBT_PROFILES_DIR")),
         "postgres": pg,
@@ -151,6 +177,13 @@ def main() -> int:
             ro = "ro" if info["read_only"] else "WRITABLE"
             state = "ok" if info["readable"] else "unreadable"
             print(f"  {var}: {info['path']} [{state}, {ro}]")
+    oa = report["oa_config_path"]
+    if oa["configured"]:
+        ro = "ro" if oa["read_only"] else "WRITABLE"
+        state = "ok" if oa["readable"] else "unreadable"
+        print(f"OA config path: {oa['path']} [{state}, {ro}]")
+    else:
+        print("OA config path: not configured")
     print(f"Usagi work dir: {report['usagi_work_dir']['path'] or 'unset'}")
     print(f"dbt profiles dir: {report['dbt_profiles_dir']['path'] or 'default (~/.dbt)'}")
     pg = report["postgres"]

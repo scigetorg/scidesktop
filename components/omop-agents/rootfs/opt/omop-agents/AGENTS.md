@@ -15,9 +15,11 @@ sessions; `/tmp` does not.
   tokens into prompts, notebooks, commits, or logs.
 - **Read-only shared resources.** Treat operator-mounted vocabularies
   (`$OMOP_VOCAB_DIR`), pre-built Usagi indices (`$USAGI_INDEX_DIR`), ETL
-  training source datasets (`$OMOP_ETL_DATA_DIR`), and extra JDBC drivers
-  (`$WHITERABBIT_EXTRA_JDBC_DIR`) as strictly read-only. Write derived
-  outputs, ETL scripts, and mapping CSVs into your workspace under `$HOME`.
+  training source datasets (`$OMOP_ETL_DATA_DIR`), extra JDBC drivers
+  (`$WHITERABBIT_EXTRA_JDBC_DIR`), and agent assets/config
+  (`$OMOP_AGENT_ASSETS_DIR`, `$OA_CONFIG_PATH`) as strictly read-only. Write
+  derived outputs, ETL scripts, and mapping CSVs into your workspace under
+  `$HOME`.
 - **Vocabulary licensing.** Australian terminologies (SNOMED CT-AU, AMT,
   ICD-10-AM/ACHI) and restricted Athena vocabularies (e.g. CPT4) carry specific
   licence terms. Do not redistribute licensed vocabulary files outside the VRE;
@@ -82,10 +84,18 @@ study design with ATLAS 3 / WebAPI 3 / HADES) is **disabled by default**
 pending LLM governance approval.
 
 - Operators enable automatic OpenCode MCP overlay wiring by setting
-  `OMOP_AGENTS_ENABLE=1` alongside HTTPS endpoint URLs
-  (`OMOP_GROUNDWORKERS_MCP_URL`, `OMOP_STUDY_AGENT_MCP_URL`) and optional
-  per-session API key environment variables (`OMOP_GROUNDWORKERS_API_KEY`,
-  `OMOP_STUDY_AGENT_API_KEY`). No model or credential is ever hardcoded.
+  `OMOP_AGENTS_ENABLE=1` alongside either:
+  - **Local stdio Groundworkers MCP (preferred on multi-user nodes):**
+    `OMOP_GROUNDWORKERS_TRANSPORT=stdio` with a root-owned read-only
+    `$OMOP_AGENT_ASSETS_DIR` (`/omop/agent-assets`) and contained
+    `$OA_CONFIG_PATH` (`omop-config.toml`), launched fail-closed via
+    `/opt/omop-agents/bin/omop-groundworkers-mcp` (`sciget exec --catalog omop`
+    forcing `--transport stdio --config-read-only --config-path`), or
+  - **Authenticated remote HTTPS MCP endpoints:**
+    `OMOP_GROUNDWORKERS_MCP_URL` (when `OMOP_GROUNDWORKERS_TRANSPORT` is unset
+    or `remote`) and/or `OMOP_STUDY_AGENT_MCP_URL`, with optional per-session
+    API key environment variables (`OMOP_GROUNDWORKERS_API_KEY`,
+    `OMOP_STUDY_AGENT_API_KEY`). No model or credential is ever hardcoded.
 - Run `omop-mcp-status` to inspect opt-in state and sanitized endpoint origins.
 - Reference templates for OpenCode, Claude Code, Codex, and ACP clients live in
   `/opt/omop-agents/templates/`.

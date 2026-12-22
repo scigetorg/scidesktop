@@ -4,9 +4,10 @@
 #
 # When OMOP_AGENTS_ENABLE is unset/false, removes any stale generated MCP
 # overlay and leaves OPENCODE_CONFIG untouched. When explicitly opted in with
-# valid HTTPS (or loopback HTTP) endpoints, generates a private per-user
-# OpenCode MCP overlay containing only `{env:...}` placeholders (never literal
-# credentials or hardcoded models) and points OPENCODE_CONFIG at it if unset.
+# either OMOP_GROUNDWORKERS_TRANSPORT=stdio + validated read-only OA_CONFIG_PATH
+# or valid HTTPS (or loopback HTTP) endpoints, generates a private per-user
+# OpenCode MCP overlay (never writing literal credentials or hardcoded models)
+# and points OPENCODE_CONFIG at it if unset.
 #
 # Never uses `set -e`/`-u` or `exit` (sourced by start.sh).
 

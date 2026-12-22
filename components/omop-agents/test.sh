@@ -143,7 +143,155 @@ assert servers["groundworkers"]["type"] == "remote", servers
 assert servers["groundworkers"]["url"] == "https://groundworkers.example.org/mcp", servers
 PY
 
-# 6. No preset LLM model or literal credential is shipped in /opt/omop-agents.
+# 6. Local stdio Groundworkers MCP wiring (OMOP_GROUNDWORKERS_TRANSPORT=stdio):
+#    - Presence of OA_CONFIG_PATH alone NEVER implicitly activates stdio.
+#    - Explicit OMOP_GROUNDWORKERS_TRANSPORT=stdio with validated root-owned
+#      read-only OMOP_AGENT_ASSETS_DIR + OA_CONFIG_PATH generates OpenCode 2.x
+#      `type: "local"` and Claude `type: "stdio"` configs, parses cleanly with
+#      `opencode debug config --standalone`, and ignores OMOP_GROUNDWORKERS_MCP_URL.
+#    - Invalid transport or untrusted/escaping config fails closed with no fallback.
+out_no_implicit="$(
+    env -u OPENCODE_CONFIG -u OMOP_GROUNDWORKERS_TRANSPORT \
+    OMOP_AGENTS_ENABLE=1 \
+    OMOP_AGENT_ASSETS_DIR=/omop/test-agent-assets \
+    OA_CONFIG_PATH=/omop/test-agent-assets/omop-config.toml \
+    bash -c ". '${hook}'; printf '%s' \"\${OPENCODE_CONFIG:-}\""
+)"
+[ -z "${out_no_implicit}" ]
+
+stdio_cfg="$(
+    env -u OPENCODE_CONFIG \
+    OMOP_AGENTS_ENABLE=1 \
+    OMOP_GROUNDWORKERS_TRANSPORT=stdio \
+    OMOP_GROUNDWORKERS_MCP_URL="https://ignored-remote.example.org/mcp" \
+    OMOP_AGENT_ASSETS_DIR=/omop/test-agent-assets \
+    OA_CONFIG_PATH=/omop/test-agent-assets/omop-config.toml \
+    bash -c ". '${hook}'; printf '%s' \"\${OPENCODE_CONFIG:-}\""
+)"
+[ "${stdio_cfg}" = "${XDG_RUNTIME_DIR}/omop-agents/opencode.json" ]
+[ "$(stat -c '%a' "${stdio_cfg}")" = "600" ]
+! grep -q "ignored-remote.example.org" "${stdio_cfg}"
+! grep -q "/omop/test-agent-assets" "${stdio_cfg}"
+
+# Verify OpenCode 2.x parses the generated `type: "local"` stdio entry cleanly.
+parsed_stdio="$(OPENCODE_CONFIG="${stdio_cfg}" opencode debug config --standalone)"
+/opt/conda/bin/python3 - "${parsed_stdio}" "${stdio_cfg}" "${XDG_RUNTIME_DIR}/omop-agents/claude-mcp.json" <<'PY'
+import json, sys
+docs = json.loads(sys.argv[1])
+cfg_path = sys.argv[2]
+claude_path = sys.argv[3]
+matched = [d for d in docs if d.get("path") == cfg_path]
+assert matched, docs
+gw = matched[0]["info"]["mcp"]["servers"]["groundworkers"]
+assert gw["type"] == "local", gw
+assert gw["command"] == ["/opt/omop-agents/bin/omop-groundworkers-mcp"], gw
+cl = json.load(open(claude_path))["mcpServers"]["groundworkers"]
+assert cl == {"type": "stdio", "command": "/opt/omop-agents/bin/omop-groundworkers-mcp", "args": []}, cl
+PY
+
+# Status reports stdio transport, logical config path, and ignored remote URL.
+stdio_status="$(
+    OMOP_AGENTS_ENABLE=1 \
+    OMOP_GROUNDWORKERS_TRANSPORT=stdio \
+    OMOP_GROUNDWORKERS_MCP_URL="https://ignored-remote.example.org/mcp" \
+    OMOP_AGENT_ASSETS_DIR=/omop/test-agent-assets \
+    OA_CONFIG_PATH=/omop/test-agent-assets/omop-config.toml \
+    omop-mcp-status --json
+)"
+/opt/conda/bin/python3 - "${stdio_status}" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+gw = next(s for s in d["servers"] if s["name"] == "groundworkers")
+assert gw["transport"] == "stdio" and gw["configured"] is True, gw
+assert gw["config_path"] == "/omop/test-agent-assets/omop-config.toml", gw
+assert gw["ignored_url_env"] is True, gw
+PY
+
+# Unknown transport or escaping/missing config fails closed without fallback to remote URL.
+for bad_args in \
+    "OMOP_GROUNDWORKERS_TRANSPORT=bogus OMOP_GROUNDWORKERS_MCP_URL=https://groundworkers.example.org/mcp" \
+    "OMOP_GROUNDWORKERS_TRANSPORT=stdio OMOP_GROUNDWORKERS_MCP_URL=https://groundworkers.example.org/mcp OMOP_AGENT_ASSETS_DIR=/omop/test-agent-assets-escape" \
+    "OMOP_GROUNDWORKERS_TRANSPORT=stdio OMOP_AGENT_ASSETS_DIR=/omop/test-agent-assets OMOP_GROUNDWORKERS_VERSION=../bad"; do
+    out_bad="$(
+        env -u OPENCODE_CONFIG \
+        OMOP_AGENTS_ENABLE=1 \
+        bash -c "export ${bad_args}; . '${hook}'; printf '%s' \"\${OPENCODE_CONFIG:-}\""
+    )"
+    [ -z "${out_bad}" ]
+done
+
+# 7. End-to-end test of the fail-closed stdio wrapper (`omop-groundworkers-mcp`)
+#    using the real `/usr/local/bin/sciget` binary against a local catalog cache
+#    and a fake apptainer binary (configured via SCIGET_CONFIG apptainer_path).
+sciget_work="$(mktemp -d)"
+cat_url="https://example.invalid/domains.json"
+cat_hash="$(printf '%s\n%s' "${cat_url}" "omop" | sha256sum | cut -c1-12)"
+arch_tool="groundworkers"
+[ "${TARGETARCH:-amd64}" = "arm64" ] && arch_tool="groundworkers_arm64"
+mkdir -p "${sciget_work}/cache/catalogs/omop-${cat_hash}" \
+    "${sciget_work}/containers/${arch_tool}_0.19.1_20261222"
+touch "${sciget_work}/containers/${arch_tool}_0.19.1_20261222/${arch_tool}_0.19.1_20261222.simg"
+printf '[{"name":"omop","url":"%s","domain":"omop","use":true,"dir":"%s/containers"}]\n' \
+    "${cat_url}" "${sciget_work}" > "${sciget_work}/catalogs.json"
+printf '{"%s":{"apps":{"%s 0.19.1":{"version":"20261222"}}}}\n' \
+    "${arch_tool}" "${arch_tool}" > "${sciget_work}/cache/catalogs/omop-${cat_hash}/apps.json"
+cat > "${sciget_work}/fake-apptainer" <<'SH'
+#!/bin/bash
+printf '%s\n' "$PWD" > "${FAKE_APPTAINER_LOG}.pwd"
+printf '%s\n' "$@" > "${FAKE_APPTAINER_LOG}.argv"
+printf 'OA=%s\nASSETS=%s\nPGPASS=%s\n' \
+    "${APPTAINERENV_OA_CONFIG_PATH:-}" \
+    "${APPTAINERENV_OMOP_AGENT_ASSETS_DIR:-}" \
+    "${APPTAINERENV_PGPASSWORD:-}" > "${FAKE_APPTAINER_LOG}.env"
+printf '{"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n'
+SH
+chmod 0755 "${sciget_work}/fake-apptainer"
+printf '{"cache_dir":"%s/cache","apptainer_path":"%s/fake-apptainer"}\n' \
+    "${sciget_work}" "${sciget_work}" > "${sciget_work}/config.json"
+
+# Wrapper refuses to launch when disabled or transport != stdio (nothing on stdout).
+! out_refused="$(OMOP_AGENTS_ENABLE=0 OMOP_GROUNDWORKERS_TRANSPORT=stdio /opt/omop-agents/bin/omop-groundworkers-mcp 2>/dev/null)"
+[ -z "${out_refused}" ]
+
+# Wrapper resolves exact tool/version, chdir('/'), forces --transport stdio
+# --config-read-only --config-path, strips APPTAINERENV_PGPASSWORD, and emits
+# ONLY the JSON-RPC response on stdout.
+rpc_out="$(
+    SCIGET_SYSTEM_CATALOGS="${sciget_work}/catalogs.json" \
+    SCIGET_CONFIG="${sciget_work}/config.json" \
+    FAKE_APPTAINER_LOG="${sciget_work}/call" \
+    OMOP_AGENTS_ENABLE=1 \
+    OMOP_GROUNDWORKERS_TRANSPORT=stdio \
+    OMOP_AGENT_ASSETS_DIR=/omop/test-agent-assets \
+    OA_CONFIG_PATH=/omop/test-agent-assets/omop-config.toml \
+    APPTAINERENV_PGPASSWORD=must-be-stripped \
+    /opt/omop-agents/bin/omop-groundworkers-mcp
+)"
+[ "${rpc_out}" = '{"jsonrpc":"2.0","id":1,"result":{"ok":true}}' ]
+[ "$(cat "${sciget_work}/call.pwd")" = "/" ]
+/opt/conda/bin/python3 - "${sciget_work}/call.argv" "${sciget_work}/containers/${arch_tool}_0.19.1_20261222/${arch_tool}_0.19.1_20261222.simg" <<'PY'
+import sys
+argv = open(sys.argv[1]).read().splitlines()
+simg = sys.argv[2]
+assert argv[:3] == ["--silent", "exec", "--cleanenv"], argv
+assert "--pwd" in argv and argv[argv.index("--pwd") + 1] == "/", argv
+expected_tail = [
+    simg,
+    "groundworkers",
+    "--transport",
+    "stdio",
+    "--config-read-only",
+    "--config-path",
+    "/omop/test-agent-assets/omop-config.toml",
+]
+assert argv[-len(expected_tail):] == expected_tail, argv
+PY
+grep -qx "OA=/omop/test-agent-assets/omop-config.toml" "${sciget_work}/call.env"
+grep -qx "ASSETS=/omop/test-agent-assets" "${sciget_work}/call.env"
+grep -qx "PGPASS=" "${sciget_work}/call.env"
+rm -rf "${sciget_work}"
+
+# 8. No preset LLM model or literal credential is shipped in /opt/omop-agents.
 if grep -rnE '"model"|sk-[A-Za-z0-9]{8}|Bearer [A-Za-z0-9._-]{8}' "${component}"; then
     echo "omop-agents unexpectedly presets a model or carries a literal credential" >&2
     exit 1

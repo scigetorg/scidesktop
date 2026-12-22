@@ -27,9 +27,24 @@ FROM scratch AS component
 COPY --from=rootfs /rootfs/ /
 
 FROM os AS test
+ARG TARGETARCH
 COPY --from=coding-agents / /
 COPY --from=startup / /
 COPY --from=jupyter-env / /
+COPY --from=sciget / /
+COPY --from=omop-runtime / /
 COPY --from=component / /
+# Root-owned read-only test fixtures (test stage only, never shipped) to exercise
+# non-user-owned OMOP_AGENT_ASSETS_DIR / OA_CONFIG_PATH validation including
+# Kubernetes ConfigMap ..data symlinks and symlink-escape rejection.
+RUN install -d -m 0555 /omop/test-agent-assets /omop/test-agent-assets/..2026_12_22 /omop/test-agent-assets-escape \
+    && printf '[groundworkers]\nmcp_transport = "streamable-http"\n' > /omop/test-agent-assets/..2026_12_22/omop-config.toml \
+    && chmod 0444 /omop/test-agent-assets/..2026_12_22/omop-config.toml \
+    && ln -s ..2026_12_22 /omop/test-agent-assets/..data \
+    && ln -s ..data/omop-config.toml /omop/test-agent-assets/omop-config.toml \
+    && printf '[groundworkers]\n' > /omop/test-agent-assets/direct.toml \
+    && chmod 0444 /omop/test-agent-assets/direct.toml \
+    && ln -s /etc/hostname /omop/test-agent-assets-escape/omop-config.toml \
+    && chmod 0555 /omop/test-agent-assets /omop/test-agent-assets/..2026_12_22 /omop/test-agent-assets-escape
 USER ${NB_UID}
 RUN --mount=type=bind,source=test.sh,target=/tmp/test.sh bash /tmp/test.sh

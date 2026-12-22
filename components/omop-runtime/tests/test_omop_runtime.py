@@ -9,11 +9,17 @@
   foreign UID with custom HOME (no /home/jovyan assumption).
 """
 import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
 
+import pytest
 from harness.session import run_once
+
+ALPINE = os.environ.get("SMOKE_ALPINE") or "alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
+needs_apptainer_pull = pytest.mark.skipif((os.environ.get("SMOKE_APPTAINER") or "1") != "1",
+                                          reason="SMOKE_APPTAINER=0")
 
 
 def test_omop_launcher_links_enabled(session):
@@ -147,3 +153,65 @@ def test_omop_runtime_root_startup_drops_privileges(ref):
             except OSError:
                 pass
         shutil.rmtree(root, ignore_errors=True)
+
+
+@needs_apptainer_pull
+def test_pgpassfile_visible_inside_apptainer_cleanenv(ref):
+    """A 0600 PGPASSFILE mounted outside HOME (matching sciget-cloud v1.2.5's
+    /run/omop-pgpass/pgpass) is visible read-only with mode 0600 inside
+    `apptainer exec --cleanenv` via APPTAINER_BINDPATH + APPTAINERENV_PGPASSFILE."""
+    pgdir = Path(tempfile.mkdtemp(prefix="sdtest-omop-pgpass-"))
+    try:
+        run_uid = os.getuid() or 1000
+        run_gid = os.getgid() or 100
+        pgfile = pgdir / "pgpass"
+        pgfile.write_text("omop-db.internal:5432:omop_cdm:omop_reader:synthetic-sentinel\n")
+        pgfile.chmod(0o600)
+        pgdir.chmod(0o755)
+        if os.getuid() == 0:
+            os.chown(pgfile, run_uid, run_gid)
+            os.chown(pgdir, run_uid, run_gid)
+        script = """
+set -euo pipefail
+sb="$(mktemp -d -u /tmp/pgsb.XXXXXX)"
+apptainer build --sandbox "${sb}" "docker://${SMOKE_ALPINE}" >/tmp/pgsb.log 2>&1
+# Verify inside `apptainer exec --cleanenv` that PGPASSFILE is injected,
+# readable, mode 0600, matches expected synthetic host, and is mounted :ro by
+# Apptainer itself (the host bind into Docker is :rw to prove Apptainer's :ro).
+apptainer exec --cleanenv "${sb}" /bin/sh -c '
+    set -eu
+    [ "${PGPASSFILE:-}" = "/run/omop-pgpass/pgpass" ]
+    [ -f "${PGPASSFILE}" ] && [ -r "${PGPASSFILE}" ]
+    [ "$(stat -c %a "${PGPASSFILE}")" = "600" ]
+    cut -d: -f1-4 "${PGPASSFILE}" | grep -qx "omop-db.internal:5432:omop_cdm:omop_reader"
+    ! (echo x >> "${PGPASSFILE}" 2>/dev/null)
+    echo APPTAINER_PGPASS_OK
+'
+"""
+        run = run_once(
+            ref,
+            script,
+            options=[
+                "--security-opt", "seccomp=unconfined",
+                "--security-opt", "apparmor=unconfined",
+                "--user", f"{run_uid}:{run_gid}",
+                "-e", "HOME=/tmp/pgpass-home",
+                "-e", "SCIDESKTOP_SLURM=no",
+                "-e", f"SMOKE_ALPINE={ALPINE}",
+                "-e", "PGHOST=omop-db.internal",
+                "-e", "PGPORT=5432",
+                "-e", "PGDATABASE=omop_cdm",
+                "-e", "PGUSER=omop_reader",
+                "-e", "PGPASSFILE=/run/omop-pgpass/pgpass",
+                "-v", f"{pgdir}:/run/omop-pgpass:rw",
+            ],
+        )
+        assert run.returncode == 0 and "APPTAINER_PGPASS_OK" in run.stdout, run.stdout + run.stderr
+        assert "synthetic-sentinel" not in run.stdout + run.stderr
+    finally:
+        try:
+            pgdir.chmod(0o755)
+            (pgdir / "pgpass").chmod(0o600)
+        except OSError:
+            pass
+        shutil.rmtree(pgdir, ignore_errors=True)

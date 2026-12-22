@@ -1,11 +1,9 @@
 {
   "mcpServers": {
     "groundworkers": {
-      "type": "http",
-      "url": "https://groundworkers.example.org/mcp",
-      "headers": {
-        "Authorization": "Bearer ${OMOP_GROUNDWORKERS_API_KEY}"
-      }
+      "type": "stdio",
+      "command": "/opt/omop-agents/bin/omop-groundworkers-mcp",
+      "args": []
     },
     "ohdsi-study-agent": {
       "type": "http",
