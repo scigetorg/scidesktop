@@ -8,9 +8,10 @@ import pytest
 from harness.catalog import as_user, downloaded, offered
 from harness.session import docker
 
-CATALOGS = ["neuroimaging", "microscopy", "datascience", "dermatology", "preclinical", "molecular-imaging", "genomics"]
+CATALOGS = ["neuroimaging", "microscopy", "datascience", "dermatology", "preclinical", "molecular-imaging", "genomics", "omop"]
 TOOLS = {"neuroimaging": "niimath", "microscopy": "nextpyp", "datascience": "postgresanalytics",
-         "dermatology": "qupath", "preclinical": "brkraw", "molecular-imaging": "stir", "genomics": "nextflow"}
+         "dermatology": "qupath", "preclinical": "brkraw", "molecular-imaging": "stir",
+         "genomics": "nextflow", "omop": "usagi"}
 
 
 @pytest.fixture(scope="module", autouse=True)

@@ -47,5 +47,12 @@
     "domain": "genomics",
     "use": true,
     "dir": "/cvmfs/neurodesk.ardc.edu.au/containers"
+  },
+  {
+    "name": "omop",
+    "url": "https://apps-catalog.scigetorg.workers.dev/domains.json",
+    "domain": "omop",
+    "use": true,
+    "dir": "/cvmfs/neurodesk.ardc.edu.au/containers"
   }
 ]
