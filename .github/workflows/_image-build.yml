@@ -188,14 +188,14 @@ jobs:
               fi
               mapfile -t args <<<"${args_out}"
 
-              local graph_retried=0 blob_retried=0
+              local buildkit_retried=0 blob_retried=0
               while true; do
                   if docker buildx bake "${args[@]}" "$@" 2>&1 | tee /tmp/bake.log; then
                       return 0
                   fi
-                  if [ "${graph_retried}" -eq 0 ] && grep -qE 'inconsistent graph state' /tmp/bake.log; then
-                      graph_retried=1
-                      echo "::warning::Buildx hit a transient graph-state error; retrying with cache."
+                  if [ "${buildkit_retried}" -eq 0 ] && grep -qE 'inconsistent graph state|mount callback failed .*failed to Lchown .*: no such file or directory' /tmp/bake.log; then
+                      buildkit_retried=1
+                      echo "::warning::Buildx hit a transient graph or unpack error; retrying with cache."
                       continue
                   fi
                   # Only retry no-cache on a blob-unknown error attributed to the

@@ -102,6 +102,9 @@ COPY --from=bart / /
 COPY --from=component / /
 COPY --chmod=0644 test.py /tmp/test.py
 USER ${NB_UID}
+# LLVM OpenMP aborts in CPU topology discovery on Fusion's ARM64 worker.
+# Only the build-time checks use a flat topology and a single OpenMP thread.
+ENV KMP_TOPOLOGY_METHOD=flat OMP_NUM_THREADS=1
 RUN /opt/mrseq-env/bin/python /tmp/test.py \
     && git-lfs --version \
     && edmri-optimise --help >/dev/null \
