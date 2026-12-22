@@ -76,7 +76,7 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && tar -xzf /tmp/nf-test.tar.gz -C /opt/workflow-engines/nf-test \
     && test -f /opt/workflow-engines/nf-test/nf-test.jar \
     && rm -f /tmp/nf-test.tar.gz \
-    && maven=https://repo1.maven.org/maven2 && jackson="${maven}/com/fasterxml/jackson" && install -d /tmp/jars \
+    && maven=https://maven-central.storage-download.googleapis.com/maven2 && jackson="${maven}/com/fasterxml/jackson" && install -d /tmp/jars \
     && fetch "${jackson}/core/jackson-core/${JACKSON_VERSION:?}/jackson-core-${JACKSON_VERSION}.jar" \
         "${JACKSON_CORE_SHA256:?}" /tmp/jars/jackson-core.jar \
     && fetch "${jackson}/core/jackson-databind/${JACKSON_VERSION}/jackson-databind-${JACKSON_VERSION}.jar" \
