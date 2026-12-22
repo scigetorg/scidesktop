@@ -17,6 +17,23 @@ manifest=/opt/scidesktop/manifest.d/code-server.json
 version="$(sed -n 's/.*"code-server": "\([^"]*\)".*/\1/p' "${manifest}")"
 code-server --version | grep -F "${version}"
 
+# VS Code's bundled tar is a fixed release, and code-server's own Node extracts
+# an archive with it the way VS Code calls it.
+mkdir "${HOME}/tar-in" "${HOME}/tar-out"
+echo ok > "${HOME}/tar-in/file"
+tar -czf "${HOME}/test.tgz" -C "${HOME}/tar-in" file
+cat > "${HOME}/tar-test.mjs" <<'EOF'
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+const require = createRequire("/opt/code-server/lib/vscode/out/server-main.js");
+const [major, minor, patch] = require("tar/package.json").version.split(".").map(Number);
+if (major < 8 || (major === 8 && minor === 0 && patch < 2)) throw new Error(`tar ${major}.${minor}.${patch}`);
+const tar = await import(pathToFileURL(require.resolve("tar")));
+await tar.x({ file: process.argv[2], cwd: process.argv[3] });
+EOF
+/opt/code-server/lib/node "${HOME}/tar-test.mjs" "${HOME}/test.tgz" "${HOME}/tar-out"
+[ "$(cat "${HOME}/tar-out/file")" = ok ]
+
 # It serves the editor on a Unix socket only the user can open, as the tile
 # starts it, on this OS and without a network.
 code-server --auth none --disable-telemetry --disable-update-check \
