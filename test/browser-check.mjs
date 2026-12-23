@@ -976,6 +976,18 @@ async function main() {
       fail("Chat launcher card clickable");
     }
 
+    // jupyterlmod bundles a second server-proxy plugin, which must stay inactive
+    // (components/jupyter-env/patches/jupyterlmod_single_server_proxy.py).
+    if (await lab.waitFor(`!!document.querySelector('#module-jupyterlab')`, 15000)) {
+      pass("Lmod module browser is in the sidebar");
+    } else {
+      fail("Lmod module browser is in the sidebar");
+    }
+    const doubleProxy = lab.errors.filter((e) =>
+      /server-proxy:open.*already registered|restore\(\) must be called before/.test(e));
+    if (doubleProxy.length === 0) pass("jupyter-server-proxy activated once");
+    else fail("jupyter-server-proxy activated once", doubleProxy.join("\n"));
+
     if (lab.server5xx.length === 0) pass("JupyterLab + viewers + Chat had zero HTTP 5xx responses");
     else fail("JupyterLab + viewers + Chat had zero HTTP 5xx responses", lab.server5xx.join("\n"));
     await lab.close();
