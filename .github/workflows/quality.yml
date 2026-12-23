@@ -68,6 +68,9 @@ jobs:
       - name: Image scan gate unit tests
         run: python3 test/test_scan_gate.py
 
+      - name: Published image scan unit tests
+        run: python3 test/test_scan_published.py
+
       - name: Conda lock audit unit tests
         run: python3 test/test_audit_conda_locks.py
 
