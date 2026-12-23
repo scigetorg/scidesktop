@@ -76,6 +76,7 @@ class TestFlavourWebappsMapping(unittest.TestCase):
             "genomicsdesktop": "https://genomicsapps.sciget.org/",
             "preclinicaldesktop": "https://preclinicalapps.sciget.org/",
             "scidesktop": "https://webapps.sciget.org/",
+            "ecodesktop": "https://webapps.sciget.org/",
             "moleculardesktop": "https://webapps.sciget.org/",
             "mrseqdesktop": "https://webapps.sciget.org/",
         }

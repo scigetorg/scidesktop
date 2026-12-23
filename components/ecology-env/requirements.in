@@ -1,0 +1,5 @@
+# TERN's data clients (Apache-2.0) for /opt/ecology-env. ecoplots is patched by
+# patch_ecoplots.py, which names the version it applies to. Run ./lock after
+# changing a pin.
+terndata-ecoplots==1.2.1
+terndata-flux==1.0.7
