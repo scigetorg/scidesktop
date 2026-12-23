@@ -18,7 +18,29 @@ locked Python bioimaging kernel.
   `/opt/microscopy-env` provides `numpy`, `scipy`, `pandas`, `scikit-image`,
   `scikit-learn`, `matplotlib`, `seaborn`, `dask`, `xarray`, `imageio`,
   `tifffile`, `imagecodecs`, `zarr`, `ome-zarr`, `bioio` (`bioio-ome-tiff`,
-  `bioio-ome-zarr`, `bioio-tifffile`) and `watermark`.
+  `bioio-ome-zarr`, `bioio-tifffile`, `bioio-nd2`, `bioio-lif`), `czifile`,
+  `nd2`, `liffile`, `anybioimage` and `watermark`.
+- **Zeiss, Nikon and Leica files.** `BioImage("cells.nd2")` and
+  `BioImage("cells.lif")` read ND2 and LIF. For CZI use `czifile`, because
+  bioio's CZI plugin is GPL and not included. `czifile.imread("cells.czi")`
+  returns the first scene only; for the others:
+
+  ```python
+  import czifile
+  with czifile.CziFile("cells.czi") as czi:
+      images = [czi.scenes[key].asarray() for key in czi.scenes]
+  ```
+- **Image viewer in a notebook.** `anybioimage` shows channels, z and time,
+  lays label masks over the image, and returns the regions you draw:
+
+  ```python
+  from anybioimage import BioImageViewer
+  from bioio import BioImage
+  viewer = BioImageViewer()
+  viewer.set_image(BioImage("cells.nd2"))
+  viewer            # draw rectangles, polygons or points
+  viewer.rois_df    # in the next cell: the rectangles as a table
+  ```
 - **Clowder data transfer (v1 and v2).** The `clowder` CLI pulls and pushes
   datasets and nested folders against NCSA Clowder v1 (`/api/...`) and Clowder
   v2 (`/api/v2/...`) servers with profile management (`clowder profile add`),

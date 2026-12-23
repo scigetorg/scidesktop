@@ -136,7 +136,7 @@ the sciget catalog to their domain; [which image has which](docs/images.md)):
 | | |
 |---|---|
 | Domain catalogs | Narrow sciget to one domain: `sciget-neuroimaging`, `sciget-microscopy`, `sciget-datascience`, `sciget-dermatology`, `sciget-ecology`, `sciget-preclinical`, `sciget-molecular-imaging`, `sciget-genomics` or `sciget-omop` ([docs/images.md](docs/images.md#tool-catalogs)) |
-| Microscopy Python | The `microscopy` Jupyter kernel (`scikit-image`, `tifffile`, `imagecodecs`, `zarr`, `ome-zarr`, `bioio`, `dask`, `xarray`) at `/opt/microscopy-env` |
+| Microscopy Python | The `microscopy` Jupyter kernel (`scikit-image`, `tifffile`, `imagecodecs`, `zarr`, `ome-zarr`, `bioio`, `dask`, `xarray`, readers for CZI, ND2 and LIF, and the `anybioimage` viewer) at `/opt/microscopy-env` |
 | Data Science Python | The `datascience` Jupyter kernel (`polars`, `pyarrow`, `duckdb`, `jupysql`, `scikit-learn`, `statsmodels`, `xgboost`, `optuna`, `shap`, `plotly`, `altair`, `sqlalchemy`) at `/opt/datascience-env` |
 | Dermatology Python | The `dermatology` Jupyter kernel (`scikit-image`, `tifffile`, `imagecodecs`, `zarr`, `ome-zarr`, `bioio`, `openslide`, `pydicom`, `colour-science`, `trimesh`, `statsmodels`, `dask`, `xarray`) at `/opt/dermatology-env` |
 | Ecology Python | The `ecology` Jupyter kernel (`terndata.ecoplots`, `terndata.flux`, `geopandas`, `rasterio`, `rioxarray`, `xarray`, `netcdf4`, `cartopy`, `folium`, `ipyleaflet`, `scikit-learn`, `statsmodels`) at `/opt/ecology-env`, and launcher tiles for TERN's [EcoPlots](https://ecoplots.tern.org.au) portal and [tutorials](https://github.com/ternaustralia/TERN-Data-Skills) |
