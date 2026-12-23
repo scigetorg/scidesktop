@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 loader = SourceFileLoader("scan_published", str(ROOT / ".github/scripts/scan-published"))
@@ -55,6 +56,26 @@ class ScanPublished(unittest.TestCase):
         found = self.judge(gate("a: Trivy scanned other layers than dockerd's image has"), audit())
         self.assertEqual([advisory for advisory, _ in found], [None])
         self.assertEqual(published.sarif(found)["runs"][0]["results"], [])
+
+    def sarif_written(self, *lines):
+        def scan(_registry, _arch, images, folder):
+            package = {"Name": "NumPy", "Version": "2.0", "FilePath": SITE + "numpy-2.0.dist-info/METADATA"}
+            for image in images:
+                (folder / f"trivy-{image}.json").write_text(json.dumps(
+                    {"Results": [{"Type": "python-pkg", "Packages": [package]}]}))
+        modules = {"scan-gate": gate(*lines), "audit-conda-locks": audit()}
+        with (tempfile.TemporaryDirectory() as tmp, mock.patch.object(published, "scan", scan),
+              mock.patch.object(published, "load", modules.get)):
+            output = Path(tmp) / "findings.sarif"
+            self.assertEqual(published.main("registry", "amd64", output), 1 if lines else 0)
+            return output.exists()
+
+    def test_incomplete_scan_writes_no_sarif(self):
+        self.assertTrue(self.sarif_written())
+        self.assertTrue(self.sarif_written("scidesktop: CVE-1-1 lib 1.0 opt/app (HIGH, fix: none)"))
+        self.assertTrue(self.sarif_written("scan-exceptions.txt:9: expired on 2026-12-01: CVE-1-1 lib"))
+        for image in ("scidesktop", "nextflow"):
+            self.assertFalse(self.sarif_written(f"{image}: no readable Trivy report: x"))
 
     def test_python_advisories_and_ignores(self):
         hits = {("numpy", "2.0"): ["GHSA-x", "PYSEC-1"]}
