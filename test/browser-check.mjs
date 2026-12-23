@@ -2034,7 +2034,7 @@ async function main() {
       const api = (route, init) => fetch(`${BASE_URL}/api/${route}?token=${encodeURIComponent(TOKEN)}`, init);
       const openNotebook = async () => {
         await altTab.goto("about:blank");
-        await altTab.goto(`${BASE_URL}/lab/tree/${notebook}?token=${encodeURIComponent(TOKEN)}`);
+        await altTab.goto(`${BASE_URL}/lab/tree/${notebook}?reset&token=${encodeURIComponent(TOKEN)}`);
         return altTab.waitFor(`document.querySelectorAll('.jp-Notebook .jp-CodeCell').length === 3`, 60000);
       };
       // Per chart, the tallest and the shortest column of pixels in Vega's default
