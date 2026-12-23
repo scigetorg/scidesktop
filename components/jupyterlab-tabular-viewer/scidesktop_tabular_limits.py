@@ -70,10 +70,16 @@ def read_parquet(path, served_type, json_text):
     with pq.ParquetFile(path) as file:
         check_parquet(file)
         tables, size = [served(file.schema_arrow.empty_table())], 0
-        for batch in file.iter_batches(PARQUET_BATCH_ROWS):
-            tables.append(served(pa.Table.from_batches([batch])))
-            size += tables[-1].nbytes
-            check_bytes(size)
+        try:
+            for batch in file.iter_batches(PARQUET_BATCH_ROWS):
+                tables.append(served(pa.Table.from_batches([batch])))
+                size += tables[-1].nbytes
+                check_bytes(size)
+        except ValueError:
+            # Without this the server keeps what a refused table took.
+            tables.clear()
+            pa.default_memory_pool().release_unused()
+            raise
     return pa.concat_tables(tables)
 
 
