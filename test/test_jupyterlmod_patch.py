@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import subprocess
 import tempfile
 import unittest
@@ -40,38 +41,73 @@ class JupyterlmodPatchTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.prefix = Path(tmp.name)
-        self.chunk = self.prefix / patcher.CHUNK
-        self.chunk.parent.mkdir(parents=True)
+        self.extension = self.prefix / patcher.EXTENSION
+        self.static = self.extension / "static"
+        self.static.mkdir(parents=True)
+
+        chunk_sha = hashlib.sha256(UPSTREAM.encode()).hexdigest()
+        entry = json.dumps({"path": chunk_sha[:20], "v": chunk_sha[:20]})
+        entry_sha = hashlib.sha256(entry.encode()).hexdigest()
+        self.chunk = self.static / f"980.{chunk_sha[:20]}.js"
+        self.entry = self.static / f"remoteEntry.{entry_sha[:20]}.js"
+        self.chunk.write_text(UPSTREAM, encoding="utf-8")
+        self.entry.write_text(entry, encoding="utf-8")
+        self.package = self.extension / "package.json"
+        self.package.write_text(
+            json.dumps({"jupyterlab": {"_build": {"load": f"static/{self.entry.name}"}}}),
+            encoding="utf-8",
+        )
+        for name, value in (("CHUNK_SHA256", chunk_sha), ("ENTRY_SHA256", entry_sha)):
+            patched = patch.object(patcher, name, value)
+            patched.start()
+            self.addCleanup(patched.stop)
 
     def run_main(self):
         with patch("sys.argv", ["patch", str(self.prefix)]):
             return patcher.main()
 
-    def activations(self):
+    def files(self):
+        return {p.name: p.read_bytes() for p in self.extension.rglob("*") if p.is_file()}
+
+    def loaded_chunk(self):
+        """The chunk a browser reaches from package.json, and the URLs on the way."""
+        load = json.loads(self.package.read_text(encoding="utf-8"))["jupyterlab"]["_build"]["load"]
+        entry = json.loads((self.extension / load).read_text(encoding="utf-8"))
+        self.assertEqual(entry["path"], entry["v"])
+        chunk = self.static / f"980.{entry['path']}.js"
+        return chunk.read_text(encoding="utf-8"), {load, chunk.name}
+
+    def activations(self, chunk):
         out = subprocess.run(
-            ["node", "-e", self.chunk.read_text(encoding="utf-8") + DRIVER],
-            check=True, capture_output=True, text=True,
+            ["node", "-e", chunk + DRIVER], check=True, capture_output=True, text=True,
         )
         return out.stdout.strip()
 
     def test_bundled_copy_activates_only_without_the_native_plugin(self):
-        self.chunk.write_text(UPSTREAM, encoding="utf-8")
-        self.assertEqual(self.activations(), '[[1,"map"],[1,"map"]]')
-        digest = hashlib.sha256(UPSTREAM.encode()).hexdigest()
-        with patch.object(patcher, "UPSTREAM_SHA256", digest):
-            self.assertEqual(self.run_main(), 0)
-            self.assertEqual(self.activations(), '[[0,"map"],[1,"map"]]')
-            once = self.chunk.read_bytes()
-            self.assertEqual(self.run_main(), 0)
-        self.assertEqual(self.chunk.read_bytes(), once)
+        before, old_urls = self.loaded_chunk()
+        self.assertEqual(self.activations(before), '[[1,"map"],[1,"map"]]')
+        self.assertEqual(self.run_main(), 0)
+        after, new_urls = self.loaded_chunk()
+        self.assertEqual(self.activations(after), '[[0,"map"],[1,"map"]]')
+        # A browser that cached the old files must not reuse them.
+        self.assertFalse(old_urls & new_urls)
+        self.assertEqual(len(self.files()), 3)
 
-    def test_other_release_fails_and_is_left_alone(self):
-        self.chunk.write_text(UPSTREAM, encoding="utf-8")
-        self.assertEqual(self.run_main(), 1)
-        self.assertEqual(self.chunk.read_text(encoding="utf-8"), UPSTREAM)
+    def test_changed_files_fail_and_are_left_alone(self):
+        for path in (self.chunk, self.entry, self.package):
+            with self.subTest(path.name):
+                original = path.read_bytes()
+                path.write_bytes(b"{}")
+                before = self.files()
+                self.assertEqual(self.run_main(), 1)
+                self.assertEqual(self.files(), before)
+                path.write_bytes(original)
 
     def test_missing_file_fails(self):
+        self.entry.unlink()
+        before = self.files()
         self.assertEqual(self.run_main(), 1)
+        self.assertEqual(self.files(), before)
 
 
 if __name__ == "__main__":
