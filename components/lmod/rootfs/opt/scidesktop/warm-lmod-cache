@@ -9,7 +9,8 @@
 #
 # Environment:
 #   SCIDESKTOP_LMOD_CACHE_WARMUP          yes (default) | auto | no
-#   SCIDESKTOP_LMOD_CACHE_WARMUP_TIMEOUT  overall budget in seconds (default 900)
+#   SCIDESKTOP_LMOD_CACHE_WARMUP_TIMEOUT  budget in seconds for the build, and again
+#                                         for waiting on a running one (default 900)
 #   SCIDESKTOP_LMOD_CACHE_WARMUP_JOBS     parallel modulefile readers (default 16)
 set -uo pipefail
 
@@ -72,26 +73,28 @@ PROVIDER="${SCIDESKTOP_LMOD_CVMFS_PROVIDER:-/etc/scidesktop/modulepath.d/60-neur
 CVMFS_ROOT="${NEURODESK_CVMFS_ROOT:-/cvmfs/neurodesk.ardc.edu.au}"
 [ -r "${LMOD_INIT}" ] || exit 0
 
-declare -a RAW_DIRS=()
-if [ "$#" -gt 0 ]; then
-    RAW_DIRS=("$@")
-elif [ -x "${PROVIDER}" ]; then
-    mapfile -t RAW_DIRS < <("${PROVIDER}" 2>/dev/null || true)
-fi
-
+# Sets DIRS to the module folders that hold modules now. Called again after each
+# build: another process may still be linking a catalog's folder meanwhile.
 declare -a DIRS=()
-for d in "${RAW_DIRS[@]}"; do
-    [ -n "${d}" ] && [ -d "${d}" ] || continue
-    if [ -n "$(find "${d}" -mindepth 2 -maxdepth 2 \( -type f -o -type l \) -print -quit 2>/dev/null)" ]; then
-        DIRS+=("${d}")
-    fi
-done
-[ "${#DIRS[@]}" -gt 0 ] || exit 0
-
 cvmfs_mp=""
-for d in "${DIRS[@]}"; do
-    cvmfs_mp="${cvmfs_mp:+${cvmfs_mp}:}${d}"
-done
+find_dirs() {
+    local d
+    local -a raw_dirs=("$@")
+    if [ "$#" -eq 0 ] && [ -x "${PROVIDER}" ]; then
+        mapfile -t raw_dirs < <("${PROVIDER}" 2>/dev/null || true)
+    fi
+    DIRS=()
+    cvmfs_mp=""
+    for d in "${raw_dirs[@]}"; do
+        [ -n "${d}" ] && [ -d "${d}" ] || continue
+        if [ -n "$(find "${d}" -mindepth 2 -maxdepth 2 \( -type f -o -type l \) -print -quit 2>/dev/null)" ]; then
+            DIRS+=("${d}")
+            cvmfs_mp="${cvmfs_mp:+${cvmfs_mp}:}${d}"
+        fi
+    done
+}
+find_dirs "$@"
+[ "${#DIRS[@]}" -gt 0 ] || exit 0
 
 # shellcheck source=/dev/null
 source "${LMOD_INIT}" >/dev/null 2>&1 || exit 0
@@ -131,9 +134,14 @@ fi
 
 # Brace-group redirects only the open error, keeping stderr intact afterwards.
 { exec 9>"${lock_file}"; } 2>/dev/null || exit 0
-if ! flock -n 9; then
+# Wait for a running warm-up, then look again: it may have given up because the
+# folders kept changing, or missed a change made while it published.
+if ! flock -w "${TIMEOUT}" 9; then
+    log "[WARN] Another warm-up still holds the lock after ${TIMEOUT}s; skipping."
     exit 0
 fi
+find_dirs "$@"
+[ "${#DIRS[@]}" -gt 0 ] || exit 0
 
 stage_root=""
 cleanup_stage() {
@@ -265,6 +273,11 @@ for attempt in 1 2; do
         exit 0
     fi
 
+    find_dirs "$@"
+    if [ "${#DIRS[@]}" -eq 0 ]; then
+        log "[WARN] No module folders left after the build; cache not published."
+        exit 0
+    fi
     after_fp="$(compute_fingerprint)"
     if [ "${after_fp}" = "${want_fp}" ]; then
         lua_base="$(basename "${staged_lua}")"
