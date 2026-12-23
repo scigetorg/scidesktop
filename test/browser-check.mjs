@@ -848,6 +848,45 @@ async function main() {
       }
     }
 
+    // Upstream's extension does not register tractograms, and lays CIFTI data out
+    // wrongly on a surface (components/jupyterlab-niivue/patch_niivue.py).
+    if (HAS_NIIVUE) {
+      const tractPt = await lab.waitFor(`(() => {
+        const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+          .find(n => (n.textContent || '').trim() === 'smoke_tract.trk');
+        if (!node) return null;
+        node.scrollIntoView({ block: 'center' });
+        const r = node.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return null;
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+      })()`, 30000);
+      if (tractPt) await lab.clickAt(tractPt.x, tractPt.y, 2);
+      const tractFrame = `[...document.querySelectorAll('.jp-NiivueWidget iframe')].find(f => f.getBoundingClientRect().width > 150
+        && /smoke_tract\\.trk/i.test(f.contentDocument?.body?.innerText || ''))`;
+      const tractRect = tractPt && await lab.waitFor(`(() => {
+        const el = ${tractFrame};
+        if (!el || !/Number of Points: [1-9]/.test(el.contentDocument.body.innerText)) return null;
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+      })()`, 30000);
+      if (tractRect) {
+        await pollRenderedPixels(lab, tractRect, "NiiVue rendered tractogram pixels");
+        // The header of a CIFTI dscalar file is enough: NIfTI-2, intent 3006.
+        await lab.eval(`(() => {
+          const data = new ArrayBuffer(1000), h = new DataView(data);
+          h.setInt32(0, 540, true); h.setInt32(504, 3006, true);
+          ${tractFrame}.contentWindow.postMessage({ type: 'addMeshOverlay', body: { index: 0, uri: 'smoke.dscalar.nii', data } }, '*');
+        })()`);
+        const refused = await lab.waitFor(`/cannot place CIFTI/.test(${tractFrame}?.contentDocument.body.innerText || '') || null`, 10000);
+        if (refused) pass("NiiVue refuses CIFTI data on a surface");
+        else fail("NiiVue refuses CIFTI data on a surface");
+      } else {
+        const dialog = await lab.eval(`document.querySelector('.jp-Dialog')?.innerText || ''`);
+        fail("NiiVue opened smoke_tract.trk on double-click", dialog);
+        await lab.eval(`document.querySelector('.jp-Dialog button')?.click()`);
+      }
+    }
+
     if (HAS_NEUROGLANCER) {
       await lab.eval(`(() => {
         const tab = document.querySelector('.jp-SideBar [data-id="filebrowser"]');
