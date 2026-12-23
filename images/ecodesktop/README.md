@@ -40,6 +40,17 @@ tower["Ta"].squeeze().plot()  # one variable against time
 
 More about the viewer: [docs/viewers.md](../../docs/viewers.md).
 
+## Tips for the apps
+
+- **QGIS and GRASS** are built for x86_64 (Intel and AMD) computers only.
+- **GRASS** comes with QGIS and has no row of its own in **Applications**.
+  Search for `grass`, or open the **•••** menu on the `qgis` row, then choose
+  **Open grass**. GRASS creates `~/grassdata` for its projects. To change
+  project, right-click a mapset in the **Data** panel and choose
+  **Switch mapset**.
+- **CloudCompare** compresses lidar only if the file name ends in lowercase
+  `.laz`. A file that ends in `.LAZ` is not compressed.
+
 ## The Ecology kernel
 
 - **TERN data:** `terndata.ecoplots` (plot observations and samples) and
