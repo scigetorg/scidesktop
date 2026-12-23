@@ -21,7 +21,8 @@ images/
                    datascience-env and ai-ready: general data science
                    and the AI Ready workshop
   dermdesktop/     FROM scidesktop, plus sciget-dermatology,
-                   jupyterlab-neuroglancer and dermatology-env: dermatology
+                   jupyterlab-neuroglancer, jupyterlab-niivue and
+                   dermatology-env: dermatology
   preclinicaldesktop/
                    FROM scidesktop, plus sciget-preclinical, vscode-niivue,
                    jupyterlab-niivue and preclinical-env: preclinical imaging
@@ -61,7 +62,8 @@ images/
 | `sciget-molecular-imaging`, `molecular-imaging-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | yes | no | no | no | no |
 | `sciget-genomics`, `viash-hub`, `genomics-env`, `genomics-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | yes | no | no | no |
 | `sciget-omop`, `omop-env`, `omop-runtime`, `omop-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | yes | no | no |
-| `jupyterlab-niivue`, `vscode-niivue` ([viewers.md](viewers.md)) | no | no | no | no | yes | yes | no | no | yes | yes |
+| `jupyterlab-niivue` ([viewers.md](viewers.md)) | no | no | no | yes | yes | yes | no | no | yes | yes |
+| `vscode-niivue` ([viewers.md](viewers.md)) | no | no | no | no | yes | yes | no | no | yes | yes |
 | `ai-ready` ([ai-ready.md](ai-ready.md)) | no | no | yes | no | no | no | no | no | no | no |
 | `jupyterlab-freebrowse`, `neuroimaging-env`, `neurodesk-compat` ([viewers.md](viewers.md), [neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | no | yes | no |
 | `neurodesk-agents` ([neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | no | yes | no |

@@ -19,6 +19,7 @@ const HAS_VSCODE = process.argv.includes("--has-vscode");
 const HAS_MYST = process.argv.includes("--has-myst");
 const HAS_MYST_FULL = process.argv.includes("--has-myst-full");
 const HAS_NIIVUE = process.argv.includes("--has-niivue");
+const HAS_DICOM_PHOTO = process.argv.includes("--has-dicom-photo");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
@@ -30,7 +31,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -490,7 +491,15 @@ function pngColorStats(buf) {
       if (lum < 40) dark += 1;
     }
   }
-  return { width, height, distinctColors: buckets.size, bright, dark };
+  // The share of the picture within 4 of a colour in every channel.
+  const share = (rgb) => {
+    let near = 0;
+    for (let i = 0; i < recon.length; i += bpp) {
+      if (rgb.every((v, c) => Math.abs(recon[i + c] - v) <= 4)) near += 1;
+    }
+    return near / (width * height);
+  };
+  return { width, height, distinctColors: buckets.size, bright, dark, share };
 }
 
 async function pollRenderedPixels(tab, rect, label) {
@@ -893,6 +902,46 @@ async function main() {
       } else {
         const items = await lab.eval(`[...document.querySelectorAll('.jp-DirListing-itemText')].map(n => n.textContent.trim())`);
         fail("smoke_micro.ome.zarr appeared in JupyterLab file browser", JSON.stringify(items));
+      }
+    }
+
+    if (HAS_DICOM_PHOTO) {
+      await lab.eval(`(() => {
+        const tab = document.querySelector('.jp-SideBar [data-id="filebrowser"]');
+        if (tab && !tab.classList.contains('lm-mod-current')) tab.click();
+      })()`);
+      const photoPt = await lab.waitFor(`(() => {
+        const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+          .find(n => (n.textContent || '').trim() === 'smoke_photo.dcm');
+        if (!node) return null;
+        node.scrollIntoView({ block: 'center' });
+        const r = node.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return null;
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+      })()`, 30000);
+      if (photoPt) await lab.clickAt(photoPt.x, photoPt.y, 2);
+      const photoRect = photoPt && await lab.waitFor(`(() => {
+        const el = [...document.querySelectorAll('.jp-NiivueWidget iframe')].find(f => f.getBoundingClientRect().width > 150);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+      })()`, 30000);
+      if (photoRect) {
+        // The colours browser-smoke.sh wrote into smoke_photo.dcm.
+        const colours = [[210, 165, 140], [90, 50, 35], [200, 30, 60], [40, 90, 190]];
+        let shares = [];
+        for (let i = 0; i < 60 && !(shares.length && shares.every((s) => s > 0.02)); i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          const stats = pngColorStats(await lab.screenshotClip(photoRect));
+          shares = colours.map((c) => stats.share(c));
+        }
+        const seen = shares.map((s, i) => `rgb(${colours[i]}) ${(100 * s).toFixed(1)}%`).join(", ");
+        if (shares.every((s) => s > 0.02)) pass(`NiiVue drew smoke_photo.dcm in its own colours (${seen})`);
+        else fail("NiiVue drew smoke_photo.dcm in its own colours", seen);
+      } else {
+        const dialog = await lab.eval(`document.querySelector('.jp-Dialog')?.innerText || ''`);
+        fail("NiiVue opened smoke_photo.dcm on double-click", dialog);
+        await lab.eval(`document.querySelector('.jp-Dialog button')?.click()`);
       }
     }
 

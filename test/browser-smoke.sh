@@ -5,6 +5,7 @@
 #   - FreeBrowse WebGL canvas
 #   - Jupyter AI Chat UI & OpenCode/Codex/Claude personas
 #   - T3 Code SPA behind the base-path proxy
+#   - a dermoscopy DICOM drawn in its own colours on dermdesktop
 #   - VS Code (code-server) workbench when present in the image
 #
 #   ./test/browser-smoke.sh [image]
@@ -148,6 +149,33 @@ if [ -n "${flavour}" ] && docker exec "${NAME}" curl -fsSI --max-time 5 "${expec
 fi
 if [ "${flavour}" = "microdesktop" ]; then
     args+=("--has-webknossos")
+fi
+if [ "${flavour}" = "dermdesktop" ]; then
+    # A photograph as DICOM (VL Photographic Image, uncompressed RGB): four
+    # flat colours, so that a changed or swapped colour channel shows.
+    docker exec -i -u jovyan "${NAME}" /opt/dermatology-env/bin/python - <<'PY' || { echo "  FAIL  could not seed smoke_photo.dcm"; exit 1; }
+import numpy as np
+from pydicom.dataset import FileDataset, FileMetaDataset
+from pydicom.uid import ExplicitVRLittleEndian, VLPhotographicImageStorage, generate_uid
+
+photo = np.zeros((256, 256, 3), np.uint8)
+photo[:128, :128], photo[:128, 128:] = (210, 165, 140), (90, 50, 35)
+photo[128:, :128], photo[128:, 128:] = (200, 30, 60), (40, 90, 190)
+meta = FileMetaDataset()
+meta.TransferSyntaxUID = ExplicitVRLittleEndian
+meta.MediaStorageSOPClassUID = VLPhotographicImageStorage
+meta.MediaStorageSOPInstanceUID = generate_uid()
+ds = FileDataset("smoke_photo.dcm", {}, file_meta=meta, preamble=b"\0" * 128)
+ds.SOPClassUID, ds.SOPInstanceUID = meta.MediaStorageSOPClassUID, meta.MediaStorageSOPInstanceUID
+ds.StudyInstanceUID, ds.SeriesInstanceUID = generate_uid(), generate_uid()
+ds.PatientName, ds.PatientID, ds.Modality = "Smoke^Test", "1", "XC"
+ds.Rows, ds.Columns, ds.SamplesPerPixel, ds.PlanarConfiguration = 256, 256, 3, 0
+ds.PhotometricInterpretation, ds.PixelRepresentation = "RGB", 0
+ds.BitsAllocated, ds.BitsStored, ds.HighBit = 8, 8, 7
+ds.PixelData = photo.tobytes()
+ds.save_as("/home/jovyan/smoke_photo.dcm", enforce_file_format=True)
+PY
+    args+=("--has-dicom-photo")
 fi
 if [ "${flavour}" = "datadesktop" ]; then
     args+=("--has-openmetadata")
