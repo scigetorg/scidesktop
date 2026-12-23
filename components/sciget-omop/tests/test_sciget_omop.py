@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-from harness.catalog import MAKE_SMOKETOOL, UNDO_SMOKETOOL, as_user, downloaded, offered, tools
+from harness.catalog import MAKE_SMOKETOOL, UNDO_SMOKETOOL, as_user, downloaded, native, offered, tools
 from harness.probes import http
 from harness.session import Session
 
@@ -34,11 +34,12 @@ def test_active_catalogs_are_downloaded_at_start(session):
 def test_offers_a_tool_of_the_active_catalogs(session):
     for cat in ACTIVE_CATALOGS:
         assert downloaded(session, cat), f"{cat} not downloaded; see ~/.cache/sciget/refresh.log"
+    tool = native(session, OFFERED_TOOL)
     spec, origin = next(
-        ((s, cat) for cat in ACTIVE_CATALOGS if (s := offered(session, OFFERED_TOOL, cat))),
+        ((s, cat) for cat in ACTIVE_CATALOGS if (s := offered(session, tool, cat))),
         ("", ""),
     )
-    assert spec, f"sciget offers no {OFFERED_TOOL} from {ACTIVE_CATALOGS}"
+    assert spec, f"sciget offers no {tool} from {ACTIVE_CATALOGS}"
     code, body = http(session, "/scidesktop/applications")
     assert code == "200", body[:400]
     data = json.loads(body)

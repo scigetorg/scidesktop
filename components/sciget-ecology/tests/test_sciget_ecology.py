@@ -5,3 +5,4 @@ from harness.catalog import CatalogChecks
 
 class TestScigetEcology(CatalogChecks):
     catalog, offered, other = "ecology", "qgis", "freesurfer"
+    offered_arm64 = "biodiverse"
