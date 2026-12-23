@@ -22,6 +22,7 @@ const HAS_NIIVUE = process.argv.includes("--has-niivue");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
+const HAS_ECOLOGY = process.argv.includes("--has-ecology");
 const PLOTLY_KERNELS = (process.argv.find((a) => a.startsWith("--plotly-kernels=")) || "=").split("=")[1].split(",").filter(Boolean);
 const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
@@ -31,7 +32,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--plotly-kernels=<name,...>] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ecology] [--plotly-kernels=<name,...>] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -702,6 +703,12 @@ async function main() {
         } else {
           fail("launcher omits OHDSI service tiles outside omopdesktop", JSON.stringify({ leakedOmop, apiLinkIds }));
         }
+      }
+      const ternIds = ["ecoplots", "tern-data-skills"].filter((id) => apiLinkIds.includes(id));
+      if (linksResp?.ok && ternIds.length === (HAS_ECOLOGY ? 2 : 0)) {
+        pass(`launcher-links API ${HAS_ECOLOGY ? "serves TERN tiles in" : "omits TERN tiles outside"} ecodesktop`);
+      } else {
+        fail("launcher-links API serves TERN tiles only in ecodesktop", JSON.stringify({ ternIds, linksResp }));
       }
       if (EXPECTED_WEBAPPS_URL) {
         const webappsLink = (linksResp?.body?.links || []).find((l) => l.id === "webapps");
@@ -1992,6 +1999,37 @@ async function main() {
         fail("smoke_ipyniivue.ipynb opened in JupyterLab");
       }
       await nvTab.close();
+    }
+
+    if (HAS_ECOLOGY) {
+      const ecoTab = await openTab(cdp);
+      await ecoTab.goto(`${BASE_URL}/lab/tree/smoke_ecology.ipynb?token=${encodeURIComponent(TOKEN)}`);
+      const ecoReady = await ecoTab.waitFor(`(() => {
+        const kname = (document.querySelector('.jp-Toolbar-kernelName')?.textContent || '').trim();
+        return document.querySelectorAll('.jp-Notebook .jp-CodeCell').length >= 2 && /ecology/i.test(kname);
+      })()`, 60000);
+      if (ecoReady) {
+        const errStart = ecoTab.errors.length;
+        const ran = await runAllCells(ecoTab, "smoke_ecology.ipynb");
+        const widgets = await ecoTab.waitFor(`(() => {
+          const map = document.querySelector('.jp-OutputArea .leaflet-container');
+          const site = map?.querySelector('.leaflet-interactive');
+          const photo = [...document.querySelectorAll('.jp-OutputArea img[draggable="false"]')]
+            .find(i => i.src.startsWith('data:image/png') && i.complete && i.naturalWidth === 8);
+          const r = map?.getBoundingClientRect();
+          return site && photo && r.width >= 100 && r.height >= 100 ? { w: Math.round(r.width), h: Math.round(r.height) } : null;
+        })()`, 90000, 400);
+        const ecoErrors = ecoTab.errors.slice(errStart);
+        if (widgets && ecoErrors.length === 0) {
+          pass(`ecology kernel rendered an ipyleaflet map (${widgets.w}x${widgets.h}) and the EcoPlots sample image viewer`);
+        } else {
+          const dom = await ecoTab.eval(`JSON.stringify([...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim().slice(0, 300)))`);
+          fail("ecology kernel rendered an ipyleaflet map and the EcoPlots sample image viewer", `ran=${ran} errors=${ecoErrors.join("; ")} dom=${dom}`);
+        }
+      } else {
+        fail("smoke_ecology.ipynb opened in JupyterLab");
+      }
+      await ecoTab.close();
     }
 
     // 9. A default Plotly chart in each kernel that has Plotly. Outside hosts are
