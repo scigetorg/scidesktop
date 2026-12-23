@@ -22,6 +22,7 @@ const HAS_NIIVUE = process.argv.includes("--has-niivue");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
+const HAS_PRECLINICAL = process.argv.includes("--has-preclinical");
 const HAS_ECOLOGY = process.argv.includes("--has-ecology");
 const PLOTLY_KERNELS = (process.argv.find((a) => a.startsWith("--plotly-kernels=")) || "=").split("=")[1].split(",").filter(Boolean);
 const HAS_OFFLINE_ALTAIR = process.argv.includes("--has-offline-altair");
@@ -33,7 +34,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ecology] [--plotly-kernels=<name,...>] [--has-offline-altair] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-offline-altair] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -2081,6 +2082,52 @@ async function main() {
         fail("smoke_ipyniivue.ipynb opened in JupyterLab");
       }
       await nvTab.close();
+    }
+
+    // 9. A region drawn on a slice in an ipympl figure reaches the kernel (preclinicaldesktop)
+    if (HAS_PRECLINICAL) {
+      const roiTab = await openTab(cdp);
+      await roiTab.goto(`${BASE_URL}/lab/tree/smoke_roi.ipynb?token=${encodeURIComponent(TOKEN)}`);
+      const roiReady = await roiTab.waitFor(`(() => {
+        const kname = (document.querySelector('.jp-Toolbar-kernelName')?.textContent || '').trim();
+        return document.querySelectorAll('.jp-Notebook .jp-CodeCell').length >= 1 && /preclinical/i.test(kname);
+      })()`, 60000);
+      if (roiReady) {
+        const errStart = roiTab.errors.length;
+        const ran = await runAllCells(roiTab, "smoke_roi.ipynb");
+        // The figure is 640x480 with one image pixel per 10x10 screen pixels, so
+        // a corner at (column, row) is at (10 * column, 10 * row) on the canvas.
+        const canvas = await roiTab.waitFor(`(() => {
+          const c = document.querySelector('.jp-OutputArea .jupyter-matplotlib-canvas-div canvas');
+          if (!c) return null;
+          c.scrollIntoView({ block: 'center' });
+          const r = c.getBoundingClientRect();
+          return r.width === 640 && r.height === 480 ? { x: r.x, y: r.y } : null;
+        })()`, 60000, 400);
+        let drawn = null;
+        if (canvas) {
+          await new Promise((r) => setTimeout(r, 1500));
+          for (const [col, row] of [[10, 8], [40, 8], [40, 30], [10, 30], [10, 8]]) {
+            await roiTab.clickAt(canvas.x + 10 * col, canvas.y + 10 * row, 1);
+            await new Promise((r) => setTimeout(r, 400));
+          }
+          drawn = await roiTab.waitFor(`document.querySelector('.jp-OutputArea')?.textContent.match(/ROI (\\d+) ([\\d.]+)/)?.slice(1).map(Number)`, 20000);
+        }
+        // The slice holds 100 * row + column, so the rectangle's mean needs no Python.
+        let count = 0;
+        let sum = 0;
+        for (let row = 8; row < 30; row++) for (let col = 10; col < 40; col++) { count += 1; sum += 100 * row + col; }
+        const roiErrors = roiTab.errors.slice(errStart);
+        if (drawn && drawn[0] === count && Math.abs(drawn[1] - sum / count) < 0.01 && roiErrors.length === 0) {
+          pass(`ipympl region drawn on a slice reached the Preclinical kernel (${drawn[0]} pixels, mean ${drawn[1]})`);
+        } else {
+          const dom = await roiTab.eval(`JSON.stringify([...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim().slice(0, 300)))`);
+          fail("ipympl region drawn on a slice reached the Preclinical kernel", `ran=${ran} canvas=${JSON.stringify(canvas)} drawn=${JSON.stringify(drawn)} expected=${count},${sum / count} errors=${roiErrors.join("; ")} dom=${dom}`);
+        }
+      } else {
+        fail("smoke_roi.ipynb opened in JupyterLab");
+      }
+      await roiTab.close();
     }
 
     if (HAS_ECOLOGY) {

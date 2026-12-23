@@ -13,7 +13,7 @@
 #   sciget-preclinical  narrows sciget to the preclinical catalog only
 #   vscode-niivue       NiiVue VS Code extension for NIfTI and medical images
 #   jupyterlab-niivue   NiiVue JupyterLab viewer (default for NIfTI files)
-#   preclinical-env     locked Python 3.13 preclinical imaging kernel (nibabel, nilearn, SimpleITK, pydicom, brkraw, ipyniivue, scikit-image, tifffile, zarr, dask, xarray)
+#   preclinical-env     locked Python 3.13 preclinical imaging kernel (nibabel, nilearn, SimpleITK, pydicom, brkraw, ipyniivue, ipympl, scikit-image, tifffile, zarr, dask, xarray)
 #
 # Slurm (+ jupyterlab-slurm), VS Code (+ core extensions), DataLad,
 # workflow engines (Nextflow, nf-test, Snakemake), VirtualGL, scigethelpers,
