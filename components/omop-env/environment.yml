@@ -21,6 +21,8 @@ dependencies:
   # plotly does not draw a figure in a notebook without nbformat.
   - nbformat==5.11.1
   - altair==6.3.0
+  # Carries the scripts that draw Altair charts, so that they need no CDN.
+  - vl-convert-python==1.9.0.post1
   - httpx==0.28.1
   - requests==2.34.2
   - openpyxl==3.1.5

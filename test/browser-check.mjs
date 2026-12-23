@@ -23,6 +23,7 @@ const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
 const PLOTLY_KERNELS = (process.argv.find((a) => a.startsWith("--plotly-kernels=")) || "=").split("=")[1].split(",").filter(Boolean);
+const HAS_OFFLINE_ALTAIR = process.argv.includes("--has-offline-altair");
 const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
 const HAS_OPENMETADATA = process.argv.includes("--has-openmetadata");
@@ -31,7 +32,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--plotly-kernels=<name,...>] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--plotly-kernels=<name,...>] [--has-offline-altair] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -2020,6 +2021,75 @@ async function main() {
         fail(label, `${notebook} did not open`);
       }
       await plotTab.close();
+    }
+
+    // 10. Altair in the omop kernel, outside hosts blocked: a chart as the last
+    // value of a cell, chart.show(), and an interactive chart that zooms. The
+    // charts are still there when the saved notebook is opened without its kernel.
+    if (HAS_OFFLINE_ALTAIR) {
+      const altTab = await openTab(cdp);
+      const outside = await blockOutsideHosts(cdp, altTab);
+      const notebook = "smoke_altair.ipynb";
+      const api = (route, init) => fetch(`${BASE_URL}/api/${route}?token=${encodeURIComponent(TOKEN)}`, init);
+      const openNotebook = async () => {
+        await altTab.goto("about:blank");
+        await altTab.goto(`${BASE_URL}/lab/tree/${notebook}?token=${encodeURIComponent(TOKEN)}`);
+        return altTab.waitFor(`document.querySelectorAll('.jp-Notebook .jp-CodeCell').length === 3`, 60000);
+      };
+      // Per chart, the tallest and the shortest column of pixels in Vega's default
+      // blue: 3 to 1 for the two bars of height 3 and 1.
+      const drawn = () => altTab.waitFor(`(() => {
+        const charts = [...document.querySelectorAll('.jp-OutputArea .vega-embed canvas')].map(c => {
+          const { data, width } = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+          const columns = new Array(width).fill(0);
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i] === 76 && data[i + 1] === 120 && data[i + 2] === 168 && data[i + 3] === 255) columns[(i / 4) % width]++;
+          }
+          const blue = columns.filter(n => n > 10);
+          return blue.length ? Math.max(...blue) / Math.min(...blue) : 0;
+        });
+        return charts.length === 3 && charts.every(ratio => Math.abs(ratio - 3) < 0.2) ? charts.map(n => n.toFixed(2)).join(', ') : null;
+      })()`, 90000, 400);
+      const report = async (label, ok, detail) => {
+        if (ok && outside.size === 0) return pass(label);
+        const dom = await altTab.eval(`[...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim()).join(' | ').slice(0, 300)`);
+        fail(label, `${detail} outside=${[...outside].join(", ")} output=${dom}`);
+      };
+
+      const ran = (await openNotebook()) && (await runAllCells(altTab, notebook));
+      const charts = ran && (await drawn());
+      await report("omop kernel drew default, .show() and interactive Altair charts without outside hosts", charts, `ran=${ran} bar ratios=${charts}`);
+
+      if (charts) {
+        const savePt = await altTab.waitFor(`(() => {
+          const r = document.querySelector('.jp-NotebookPanel-toolbar [data-jp-item-name="save"]')?.getBoundingClientRect();
+          return r?.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+        })()`, 10000);
+        if (savePt) await altTab.clickAt(savePt.x, savePt.y, 1);
+        let saved = false;
+        for (let i = 0; i < 40 && !saved; i++) {
+          const { content } = await (await api(`contents/${notebook}`)).json();
+          saved = content.cells.every((c) => c.outputs.length > 0);
+          if (!saved) await new Promise((r) => setTimeout(r, 500));
+        }
+
+        const wheelPt = await altTab.eval(`(() => {
+          const c = [...document.querySelectorAll('.jp-OutputArea .vega-embed canvas')][2];
+          c.scrollIntoView({ block: 'center' });
+          window.beforeZoom = c.toDataURL();
+          const r = c.getBoundingClientRect();
+          return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+        })()`);
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", ...wheelPt, deltaX: 0, deltaY: -300 }, altTab.sessionId);
+        const zoomed = await altTab.waitFor(`[...document.querySelectorAll('.jp-OutputArea .vega-embed canvas')][2].toDataURL() !== window.beforeZoom`, 10000);
+        await report("interactive Altair chart zooms with the wheel", zoomed, `zoomed=${zoomed}`);
+
+        const session = (await (await api("sessions")).json()).find((s) => s.path.endsWith(notebook));
+        if (session) await api(`sessions/${session.id}`, { method: "DELETE" });
+        const redrawn = saved && (await openNotebook()) && (await drawn());
+        await report("saved Altair charts are drawn again when the notebook is reopened", redrawn, `saved=${saved} bar ratios=${redrawn}`);
+      }
+      await altTab.close();
     }
 
     if (HAS_AI_READY) {

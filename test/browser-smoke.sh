@@ -7,6 +7,7 @@
 #   - T3 Code SPA behind the base-path proxy
 #   - VS Code (code-server) workbench when present in the image
 #   - a Plotly chart in each kernel that has Plotly (datadesktop, omopdesktop, genomicsdesktop)
+#   - Altair charts in the omop kernel (omopdesktop)
 #
 #   ./test/browser-smoke.sh [image]
 #
@@ -380,6 +381,26 @@ PY
 done
 if [ "${#plotly_kernels[@]}" -gt 0 ]; then
     args+=("--plotly-kernels=$(IFS=,; echo "${plotly_kernels[*]}")")
+fi
+
+if [ "${flavour}" = omopdesktop ]; then
+    docker exec -i -u jovyan "${NAME}" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed smoke_altair.ipynb"; exit 1; }
+import nbformat
+
+cells = [
+    'import altair as alt\nimport pandas as pd\n'
+    'data = pd.DataFrame({"x": ["a", "b"], "y": [1, 3]})\n'
+    'chart = alt.Chart(data, height=120).mark_bar().encode(x="x", y="y")\nchart',
+    "chart.show()",
+    "chart.interactive()",
+]
+nb = nbformat.v4.new_notebook(
+    cells=[nbformat.v4.new_code_cell(c) for c in cells],
+    metadata={"kernelspec": {"display_name": "omop", "language": "python", "name": "omop"}},
+)
+nbformat.write(nb, "/home/jovyan/smoke_altair.ipynb")
+PY
+    args+=(--has-offline-altair)
 fi
 
 node_flags=()
