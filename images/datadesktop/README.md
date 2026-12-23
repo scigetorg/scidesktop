@@ -3,7 +3,7 @@
 `scidesktop` for general-purpose data science: narrows sciget to the
 `datascience` catalog (`sciget-datascience`) and adds a locked Python 3.13
 **Data Science** Jupyter kernel (`/opt/datascience-env`) with `numpy`, `scipy`,
-`pandas`, `polars`, `pyarrow`, `duckdb` (+ `jupysql` / `duckdb-engine`),
+`pandas` (+ `openpyxl` for Excel files), `polars`, `pyarrow`, `duckdb` (+ `jupysql` / `duckdb-engine`),
 `scikit-learn`, `statsmodels`, `xgboost`, `optuna`, `shap`,
 `matplotlib`, `seaborn`, `plotly`, `altair`, and `sqlalchemy`. It also carries
 Intersect Australia's

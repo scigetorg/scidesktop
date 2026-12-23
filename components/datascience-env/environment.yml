@@ -10,6 +10,8 @@ dependencies:
   - scipy==1.18.1
   - pandas==3.1.1
   - polars==2.1.0
+  # pandas.read_excel reads .xlsx files through it.
+  - openpyxl==3.1.5
   - pyarrow==26.0.1
   - python-duckdb==2.0.1
   - scikit-learn==1.9.1
@@ -19,6 +21,8 @@ dependencies:
   - matplotlib-base==3.11.2
   - seaborn==0.13.2
   - plotly==7.1.0
+  # plotly does not draw a figure in a notebook without nbformat.
+  - nbformat==5.11.1
   - altair==6.3.0
   - sqlalchemy==2.1.9
   # Held on 6.31.0 (matching neuroimaging-env) to keep widget comms off

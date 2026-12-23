@@ -23,6 +23,7 @@ const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
 const HAS_ECOLOGY = process.argv.includes("--has-ecology");
+const PLOTLY_KERNELS = (process.argv.find((a) => a.startsWith("--plotly-kernels=")) || "=").split("=")[1].split(",").filter(Boolean);
 const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
 const HAS_OPENMETADATA = process.argv.includes("--has-openmetadata");
@@ -31,7 +32,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ecology] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ecology] [--plotly-kernels=<name,...>] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -272,6 +273,25 @@ async function attachTab(cdp, targetId) {
 async function openTab(cdp) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   return attachTab(cdp, targetId);
+}
+
+// Fails every request `tab` makes to a host other than the server's; returns
+// the hosts it asked for, filled in as they are blocked.
+async function blockOutsideHosts(cdp, tab) {
+  const own = new URL(BASE_URL).host;
+  const blocked = new Set();
+  cdp.on("Fetch.requestPaused", ({ requestId, request }, sid) => {
+    if (sid !== tab.sessionId) return;
+    const { protocol, host } = new URL(request.url);
+    const outside = /^https?:$/.test(protocol) && host !== own;
+    if (outside) blocked.add(host);
+    const [method, params] = outside
+      ? ["Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }]
+      : ["Fetch.continueRequest", { requestId }];
+    cdp.send(method, params, sid).catch(() => { /* the request or its tab is gone */ });
+  });
+  await cdp.send("Fetch.enable", {}, tab.sessionId);
+  return blocked;
 }
 
 // Runs every cell of the notebook open in `tab`; true once a cell has started.
@@ -2091,6 +2111,35 @@ async function main() {
         fail("smoke_ecology.ipynb opened in JupyterLab");
       }
       await ecoTab.close();
+    }
+
+    // 9. A default Plotly chart in each kernel that has Plotly. Outside hosts are
+    // blocked, so a chart that needs a CDN is not drawn.
+    for (const kernel of PLOTLY_KERNELS) {
+      const label = `${kernel} kernel drew a default Plotly chart without outside hosts`;
+      const plotTab = await openTab(cdp);
+      const outside = await blockOutsideHosts(cdp, plotTab);
+      const notebook = `smoke_plotly_${kernel}.ipynb`;
+      // reset: do not reopen the notebooks of earlier checks beside this one.
+      await plotTab.goto(`${BASE_URL}/lab/tree/${notebook}?reset&token=${encodeURIComponent(TOKEN)}`);
+      if (await plotTab.waitFor(`document.querySelectorAll('.jp-Notebook .jp-CodeCell').length === 1`, 60000)) {
+        const ran = await runAllCells(plotTab, notebook);
+        // The two bars of px.bar(x=["a", "b"], y=[1, 3]), at their real heights.
+        const bars = await plotTab.waitFor(`(() => {
+          const r = [...document.querySelectorAll('.jp-OutputArea .js-plotly-plot .barlayer .point path')].map(p => p.getBoundingClientRect());
+          return r.length === 2 && r.every(b => b.width > 20 && b.height > 20) && Math.abs(r[1].height / r[0].height - 3) < 0.1
+            ? r.map(b => Math.round(b.width) + 'x' + Math.round(b.height)).join(', ') : null;
+        })()`, 90000, 400);
+        if (bars && outside.size === 0) {
+          pass(`${label} (bars ${bars})`);
+        } else {
+          const dom = await plotTab.eval(`[...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim()).join(' ').slice(0, 300)`);
+          fail(label, `ran=${ran} bars=${bars} outside=${[...outside].join(", ")} output=${dom}`);
+        }
+      } else {
+        fail(label, `${notebook} did not open`);
+      }
+      await plotTab.close();
     }
 
     if (HAS_AI_READY) {
