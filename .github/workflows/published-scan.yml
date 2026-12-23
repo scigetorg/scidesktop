@@ -13,6 +13,7 @@ on:
     paths:
       - .github/workflows/published-scan.yml
       - .github/scripts/scan-published
+      - .github/scripts/install-trivy
 
 permissions:
   contents: read
@@ -25,9 +26,11 @@ jobs:
   scan:
     name: Published images (${{ matrix.arch }})
     if: github.repository == 'scigetorg/scidesktop'
-    # The images are read from the registry and never run, so one kind of
-    # runner scans both architectures.
-    runs-on: ubuntu-24.04
+    # Keep external PR code off the repository's self-hosted runners.
+    runs-on: >-
+      ${{ matrix.arch == 'arm64' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+          'ibm-arm-scidesktop' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -43,17 +46,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install PyYAML on Fusion
+        if: runner.environment == 'self-hosted'
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends python3-yaml
+
       - name: Install crane and Trivy
         run: |
           set -euo pipefail
           bin="${RUNNER_TEMP}/bin"
           .github/scripts/install-crane "${bin}"
-          ver="0.76.2"
-          sha="bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
-          curl -fsSL --retry 5 -o "${RUNNER_TEMP}/trivy.tar.gz" \
-              "https://github.com/aquasecurity/trivy/releases/download/v${ver}/trivy_${ver}_Linux-64bit.tar.gz"
-          printf '%s  %s\n' "${sha}" "${RUNNER_TEMP}/trivy.tar.gz" | sha256sum -c -
-          tar -xzf "${RUNNER_TEMP}/trivy.tar.gz" -C "${bin}" trivy
+          .github/scripts/install-trivy "${bin}"
           "${bin}/trivy" image --quiet --download-db-only \
               --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db
           echo "${bin}" >> "${GITHUB_PATH}"

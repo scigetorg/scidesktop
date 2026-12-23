@@ -38,7 +38,8 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
-            runner: >-
+            # Never run code from forks on the repository's Fusion pool.
+            runner: &arm-runner >-
               ${{ github.repository == 'scigetorg/scidesktop' &&
                   (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
                   'ibm-arm-scidesktop' || 'ubuntu-24.04-arm' }}
@@ -505,10 +506,7 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
-            runner: >-
-              ${{ github.repository == 'scigetorg/scidesktop' &&
-                  (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-                  'ibm-arm-scidesktop' || 'ubuntu-24.04-arm' }}
+            runner: *arm-runner
 
     steps:
       - name: Checkout
@@ -616,7 +614,7 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
-            runner: ubuntu-24.04-arm
+            runner: *arm-runner
 
     steps:
       - name: Checkout
@@ -625,6 +623,7 @@ jobs:
           persist-credentials: false
 
       - name: Free disk space
+        if: runner.environment == 'github-hosted'
         run: |
           sudo rm -rf \
             /usr/share/dotnet \
@@ -633,6 +632,13 @@ jobs:
             /usr/local/share/boost \
             /opt/hostedtoolcache/CodeQL
           df -h /
+
+      - &fusion-test-dependencies
+        name: Install Python venv on Fusion
+        if: matrix.runner == 'ibm-arm-scidesktop'
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends python3-venv
 
       # The split artifacts share no file, so they extract into one registry.
       - name: Download images
@@ -716,7 +722,7 @@ jobs:
                       fi
                   done
               fi
-              rm -rf "${audit_dir}" /tmp/pip-audit-venv /tmp/trivy /tmp/trivy.tar.gz
+              rm -rf "${audit_dir}" /tmp/pip-audit-venv /tmp/trivy
           }
           trap cleanup_scan EXIT INT TERM
 
@@ -805,18 +811,7 @@ jobs:
           ) &
           pip_audit_pid=$!
 
-          ver="0.76.2"
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-              trivy_arch="ARM64"
-              sha="ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3"
-          else
-              trivy_arch="64bit"
-              sha="bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
-          fi
-          curl -fsSL -o /tmp/trivy.tar.gz \
-              "https://github.com/aquasecurity/trivy/releases/download/v${ver}/trivy_${ver}_Linux-${trivy_arch}.tar.gz"
-          printf '%s  %s\n' "${sha}" /tmp/trivy.tar.gz | sha256sum -c -
-          tar -xzf /tmp/trivy.tar.gz -C /tmp trivy
+          .github/scripts/install-trivy /tmp
           /tmp/trivy image --download-db-only \
               --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db
           failed=0
@@ -899,13 +894,13 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
-            runner: ubuntu-24.04-arm
+            runner: *arm-runner
           # test/contract.py (S6) checks each image and architecture here has
           # both parts.
           - {image: datadesktop, arch: amd64, part: common, runner: ubuntu-24.04}
           - {image: datadesktop, arch: amd64, part: ai-ready, runner: ubuntu-24.04}
-          - {image: datadesktop, arch: arm64, part: common, runner: ubuntu-24.04-arm}
-          - {image: datadesktop, arch: arm64, part: ai-ready, runner: ubuntu-24.04-arm}
+          - {image: datadesktop, arch: arm64, part: common, runner: *arm-runner}
+          - {image: datadesktop, arch: arm64, part: ai-ready, runner: *arm-runner}
     env:
       IMAGE: ${{ matrix.image }}
       SMOKE_PART: ${{ matrix.part }}
@@ -915,6 +910,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - *fusion-test-dependencies
 
       # The blobs this image shares with others, then its own (no file in both).
       - name: Download shared image layers
@@ -955,7 +952,21 @@ jobs:
           "${RUNNER_TEMP}/test-venv/bin/pip" install --quiet --require-hashes -r test/requirements.txt
           echo "${RUNNER_TEMP}/test-venv/bin" >> "${GITHUB_PATH}"
 
-      # The runner restricts unprivileged user namespaces through AppArmor,
+      # Fusion's rootless daemon shares the sidecar cgroup with its children.
+      # Exercise automatic detection separately from KubeSpawner-style limits.
+      - name: Check resource detection against the Fusion cgroup
+        if: matrix.runner == 'ibm-arm-scidesktop' && matrix.image == 'scidesktop'
+        run: |
+          docker run --rm --entrypoint bash "${IMAGE}:ci" -euc '
+            read -r quota period < /sys/fs/cgroup/cpu.max
+            read -r memory < /sys/fs/cgroup/memory.max
+            limits=$(env -u CPU_LIMIT -u MEM_LIMIT /opt/scidesktop/resource-limits)
+            echo "$limits"
+            grep -Fx "CPU_LIMIT=$(( (quota + period - 1) / period ))" <<< "$limits"
+            grep -Fx "MEM_LIMIT=$memory" <<< "$limits"
+          '
+
+      # GitHub-hosted runners restrict unprivileged user namespaces through AppArmor,
       # which refuses Apptainer's user mapping. Lifting it matches the
       # clusters, whose `notebook` AppArmor profile allows user namespaces.
       #
@@ -966,7 +977,12 @@ jobs:
       - name: Smoke test
         run: |
           set -euo pipefail
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+          if [ "${{ matrix.runner }}" = ibm-arm-scidesktop ]; then
+              # Docker runs in a sidecar. Only the workspace is shared, so
+              # temporary bind mounts must live there, not in the pod's /tmp.
+              export TMPDIR="${RUNNER_TEMP}"
+              export SMOKE_SPAWNER_LIMITS=1
+          elif [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
               sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           ./test/image-smoke.sh "${IMAGE}" "${IMAGE}:ci"
