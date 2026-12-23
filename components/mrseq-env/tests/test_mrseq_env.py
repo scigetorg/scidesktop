@@ -91,9 +91,9 @@ def status(**headers):
     return r.status, "TensorBoard" in r.read().decode()
 
 print("PATH", path)
-print("LOGGED_IN", *status(Authorization="token %s"))
+print("LOGGED_IN", *status(Authorization="token TOKEN"))
 print("ANONYMOUS", *status())
-""" % TOKEN
+""".replace("TOKEN", TOKEN)
 
 CLIS = (
     'git-lfs --version'
