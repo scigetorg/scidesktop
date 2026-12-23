@@ -5,6 +5,18 @@ bioio==3.7.1
 bioio-ome-tiff==1.5.0
 bioio-ome-zarr==3.9.1
 bioio-tifffile==1.3.1
+# Zeiss CZI, Nikon ND2 and Leica LIF. bioio's own CZI plugin (bioio-czi) is GPL,
+# so CZI is read with czifile and not through BioImage.
+bioio-nd2==3.0.2
+bioio-lif==3.2.2
+czifile==2026.12.12
+nd2==0.12.1
+liffile==2026.12.12
+# Notebook viewer with channels, label overlays and regions. Not its "sam"
+# extra, which brings PyTorch.
+anybioimage==0.4.0
+# The release of dask-core in environment.yml; distributed requires the same one.
+distributed==2026.8.0
 watermark==2.6.0
 # conda-forge's build of ipycanvas also requires orjson; PyPI's does not.
 ipycanvas==0.14.3
