@@ -2037,19 +2037,13 @@ async function main() {
         await altTab.goto(`${BASE_URL}/lab/tree/${notebook}?reset&token=${encodeURIComponent(TOKEN)}`);
         return altTab.waitFor(`document.querySelectorAll('.jp-Notebook .jp-CodeCell').length === 3`, 60000);
       };
-      // Per chart, the tallest and the shortest column of pixels in Vega's default
-      // blue: 3 to 1 for the two bars of height 3 and 1.
+      // The bars of the three charts: in each, two bars with heights 1 to 3.
       const drawn = () => altTab.waitFor(`(() => {
-        const charts = [...document.querySelectorAll('.jp-OutputArea .vega-embed canvas')].map(c => {
-          const { data, width } = c.getContext('2d').getImageData(0, 0, c.width, c.height);
-          const columns = new Array(width).fill(0);
-          for (let i = 0; i < data.length; i += 4) {
-            if (data[i] === 76 && data[i + 1] === 120 && data[i + 2] === 168 && data[i + 3] === 255) columns[(i / 4) % width]++;
-          }
-          const blue = columns.filter(n => n > 10);
-          return blue.length ? Math.max(...blue) / Math.min(...blue) : 0;
+        const ratios = [...document.querySelectorAll('.jp-OutputArea .vega-embed svg.marks')].map(svg => {
+          const r = [...svg.querySelectorAll('.mark-rect.role-mark path')].map(p => p.getBoundingClientRect());
+          return r.length === 2 && r.every(b => b.width > 5 && b.height > 20) ? r[1].height / r[0].height : 0;
         });
-        return charts.length === 3 && charts.every(ratio => Math.abs(ratio - 3) < 0.2) ? charts.map(n => n.toFixed(2)).join(', ') : null;
+        return ratios.length === 3 && ratios.every(n => Math.abs(n - 3) < 0.1) ? ratios.map(n => n.toFixed(2)).join(', ') : null;
       })()`, 90000, 400);
       const report = async (label, ok, detail) => {
         if (ok && outside.size === 0) return pass(label);
@@ -2075,14 +2069,14 @@ async function main() {
         }
 
         const wheelPt = await altTab.eval(`(() => {
-          const c = [...document.querySelectorAll('.jp-OutputArea .vega-embed canvas')][2];
+          const c = [...document.querySelectorAll('.jp-OutputArea .vega-embed svg.marks')][2];
           c.scrollIntoView({ block: 'center' });
-          window.beforeZoom = c.toDataURL();
+          window.beforeZoom = c.textContent; // the axis labels
           const r = c.getBoundingClientRect();
           return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
         })()`);
         await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", ...wheelPt, deltaX: 0, deltaY: -300 }, altTab.sessionId);
-        const zoomed = await altTab.waitFor(`[...document.querySelectorAll('.jp-OutputArea .vega-embed canvas')][2].toDataURL() !== window.beforeZoom`, 10000);
+        const zoomed = await altTab.waitFor(`[...document.querySelectorAll('.jp-OutputArea .vega-embed svg.marks')][2].textContent !== window.beforeZoom`, 10000);
         await report("interactive Altair chart zooms with the wheel", zoomed, `zoomed=${zoomed}`);
 
         const session = (await (await api("sessions")).json()).find((s) => s.path.endsWith(notebook));
