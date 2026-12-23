@@ -176,6 +176,7 @@ publisher provides one. Renovate proposes updates rather than builds drifting si
 
 See the [operator runbook](docs/operator-runbook.md) for JupyterHub deployment,
 the CVMFS and Apptainer environment contract, resource sizing and triage.
+If a security scan fails, see [docs/security-scans.md](docs/security-scans.md).
 
 ## Licence
 
