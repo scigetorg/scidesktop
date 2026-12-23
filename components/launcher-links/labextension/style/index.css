@@ -126,17 +126,32 @@
 .sd-apps-icon {
   display: grid;
   place-items: center;
+  width: 38px;
   height: 38px;
   border-radius: 8px;
   background: #23537c;
   color: #fff;
   font-weight: 600;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 .sd-apps-icon[data-color="1"] { background: #19675e; }
 .sd-apps-icon[data-color="2"] { background: #66549b; }
 .sd-apps-icon[data-color="3"] { background: #964b34; }
 .sd-apps-icon[data-color="4"] { background: #426087; }
-.sd-apps-icon img { width: 100%; border-radius: inherit; }
+.sd-apps-icon.sd-apps-icon-img {
+  grid-template: 100% / 100%;
+  background: #fff;
+  border: 1px solid var(--jp-border-color2);
+  padding: 3px;
+}
+.sd-apps-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  border-radius: 4px;
+}
 .sd-apps-info { overflow-wrap: anywhere; }
 .sd-apps-description {
   display: -webkit-box;

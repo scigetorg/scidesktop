@@ -726,6 +726,12 @@ def desktop_app_log(s):
 def test_application_discovery_and_launch_require_authentication(app_session):
     for args in [(), ("--json", "{}")]:
         assert http(app_session, "/scidesktop/applications", *args, token=None)[0] in {"302", "401", "403"}
+    assert http(app_session, "/scidesktop/applications/icons/datalad.png", token=None)[0] in {"302", "401", "403"}
+    code, headers = http(app_session, "/scidesktop/applications/icons/datalad.png", "-D", "-", "-o", "/dev/null")
+    assert code == "200" and "content-type: image/png" in headers.lower() and "x-content-type-options: nosniff" in headers.lower(), (code, headers)
+    code, headers = http(app_session, "/scidesktop/applications/icons/napari.svg", "-D", "-", "-o", "/dev/null")
+    assert code == "200" and "content-type: image/svg+xml" in headers.lower() and "content-security-policy: default-src 'none'; sandbox" in headers.lower(), (code, headers)
+    assert http(app_session, "/scidesktop/applications/icons/index.json")[0] == "404"
     assert http(app_session, "/scidesktop/applications", "--json", '{"id":"bad"}')[0] == "400"
     unknown = json.dumps({"id": "d" + "0" * 64})
     assert http(app_session, "/scidesktop/applications", "--json", unknown)[0] == "409"

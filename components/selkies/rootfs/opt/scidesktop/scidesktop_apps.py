@@ -12,12 +12,74 @@ import subprocess
 
 SCIGET = "/usr/local/bin/sciget"
 ICONS = Path("/etc/scidesktop/eessi-icons")
+NEUROCONTAINER_ICONS = Path("/etc/scidesktop/neurocontainer-icons")
+ICON_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|svg)$")
+ICON_CONTENT_TYPES = {".png": "image/png", ".svg": "image/svg+xml"}
+ICON_URL_PREFIX = "scidesktop/applications/icons/"
 CATEGORY_NAMES = {
     "X-ImageAnalysis": "image analysis", "X-DataAccess": "data management",
     "Development": "programming", "Graphics": "visualization", "Math": "statistics",
     "Biology": "molecular biology",
 }
 EESSI_LABEL = re.compile(r" \(EESSI(?:/([^()]+))?\)$")
+_icon_index_cache = (None, None, {})
+
+
+def resolve_icon_file(filename):
+    """Return (path, content_type) for an image-baked NeuroContainer icon, or None."""
+    if not isinstance(filename, str) or not ICON_FILENAME_RE.fullmatch(filename):
+        return None
+    candidate = NEUROCONTAINER_ICONS / filename
+    try:
+        if candidate.is_symlink() or not candidate.is_file():
+            return None
+    except OSError:
+        return None
+    content_type = ICON_CONTENT_TYPES.get(candidate.suffix.lower())
+    return (candidate, content_type) if content_type else None
+
+
+def _neurocontainer_icon_index():
+    global _icon_index_cache
+    index_path = NEUROCONTAINER_ICONS / "index.json"
+    try:
+        st = index_path.stat()
+    except OSError:
+        return {}
+    stat_key = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+    cached_path, cached_stat, cached_map = _icon_index_cache
+    if cached_path == index_path and cached_stat == stat_key:
+        return cached_map
+    try:
+        raw = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    mapping = {
+        k.casefold(): v
+        for k, v in raw.items()
+        if isinstance(k, str) and isinstance(v, str) and ICON_FILENAME_RE.fullmatch(v)
+    } if isinstance(raw, dict) else {}
+    _icon_index_cache = (index_path, stat_key, mapping)
+    return mapping
+
+
+def neurocontainer_icon(tool):
+    """Return the relative icon endpoint URL for a NeuroContainers tool, or ''."""
+    if not isinstance(tool, str):
+        return ""
+    key = tool.strip().casefold()
+    if not key:
+        return ""
+    index = _neurocontainer_icon_index()
+    candidates = [key]
+    for suffix in ("_arm64", "-arm64", "_aarch64", "-aarch64"):
+        if key.endswith(suffix):
+            candidates.append(key.removesuffix(suffix))
+    for candidate in candidates:
+        filename = index.get(candidate)
+        if filename and resolve_icon_file(filename) is not None:
+            return ICON_URL_PREFIX + filename
+    return ""
 
 
 def shortcut_icon(entry, path):
@@ -92,7 +154,7 @@ def catalog():
             if action not in actions:
                 actions.insert(0 if primary else len(actions), action)
         actions.append(("Terminal", [SCIGET, "shell", *target]))
-        yield name, app["version"], app["catalog"], app["categories"], app["description"], "", actions
+        yield name, app["version"], app["catalog"], app["categories"], app["description"], neurocontainer_icon(name), actions
 
 
 def applications(*, include_catalog=True):
@@ -103,6 +165,8 @@ def applications(*, include_catalog=True):
     def add(entries, source):
         for name, version, origin, categories, description, icon, actions in entries:
             group = groups.setdefault(name.casefold(), dict(name=name, icon=icon, variants=[]))
+            if icon and not group["icon"]:
+                group["icon"] = icon
             tasks = [c.strip() for c in categories or [] if c.strip()]
             variant = dict(version=version, origin=origin, categories=tasks or ["other"],
                            description=" ".join(description.split())[:500], actions=[])

@@ -90,6 +90,13 @@ function formatElapsed(seconds) {
   return `${mins}m ${String(rem).padStart(2, "0")}s`;
 }
 
+function iconUrl(raw) {
+  if (typeof raw !== "string" || !raw) return "";
+  if (raw.startsWith("data:image/")) return raw;
+  if (raw.startsWith("/") || raw.includes("://") || raw.includes("\\")) return "";
+  return URLExt.join(ServerConnection.makeSettings().baseUrl, raw);
+}
+
 function desktopUrl() {
   return new URL(URLExt.join(ServerConnection.makeSettings().baseUrl, "desktop/"), window.location.origin);
 }
@@ -270,14 +277,24 @@ class Applications extends Widget {
     const row = el("article", "sd-apps-row");
     const icon = el("span", "sd-apps-icon");
     icon.setAttribute("aria-hidden", "true");
-    if (app.icon) {
-      const img = el("img");
-      img.src = app.icon;
-      img.alt = "";
-      icon.append(img);
-    } else {
+    const fallbackIcon = () => {
+      icon.replaceChildren();
+      icon.classList.remove("sd-apps-icon-img");
       icon.textContent = app.name.slice(0, 2).toUpperCase();
       icon.dataset.color = [...app.name].reduce((n, c) => n + c.charCodeAt(0), 0) % 5;
+    };
+    const src = iconUrl(app.icon);
+    if (src) {
+      icon.classList.add("sd-apps-icon-img");
+      const img = el("img");
+      img.src = src;
+      img.alt = "";
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.onerror = fallbackIcon;
+      icon.append(img);
+    } else {
+      fallbackIcon();
     }
     const info = el("div", "sd-apps-info");
     const name = el("h3", "", app.name);
