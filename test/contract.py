@@ -71,6 +71,8 @@ NOT_RENOVATED = {
     "NEURODESKTOP_IMAGE": "output tag",
     "MRSEQDESKTOP_IMAGE": "output tag",
     "SLURM_TAG": "tracked by its own Renovate rule (github-tags, regex versioning)",
+    "SEQEYES_COMMIT": "the source of SEQEYES_VERSION (the build checks they agree)",
+    "SEQEYES_SRC": "built from SEQEYES_COMMIT",
     "SCIGET_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
     "SCIGET_SRC": "built from SCIGET_COMMIT",
     "NEUROCONTAINERS_COMMIT": "tracked by its own Renovate rule (git-refs on main)",

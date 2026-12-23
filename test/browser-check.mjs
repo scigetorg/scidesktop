@@ -35,11 +35,14 @@ const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
 const HAS_OPENMETADATA = process.argv.includes("--has-openmetadata");
 const HAS_OMOP_SERVICES = process.argv.includes("--has-omop-services");
+const argValue = (name) => process.argv.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1) || "";
+const SEQEYES_PEAKS = argValue("--seqeyes-peaks").split("/").filter(Boolean).map(Number);
+const SEQEYES_HOSTILE = argValue("--seqeyes-hostile").split("|").filter(Boolean);
 const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-webapps-url="));
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-freebrowse] [--has-neuroglancer] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-freebrowse] [--seqeyes-peaks=x/y/z --seqeyes-hostile=file|file] [--has-neuroglancer] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -688,6 +691,121 @@ async function checkMrseqNotebook(cdp) {
     fs.writeFileSync(path.join(process.env.BROWSER_SMOKE_SHOTS, `mrseq-${new URL(BASE_URL).port}.png`), Buffer.from(data, "base64"));
   }
   await tab.close();
+}
+
+// Opens a file of ~/smoke_seq in SeqEyes and returns what the user sees: the
+// opener's own message, or the text, axis labels and error of SeqEyes' page.
+async function openSequence(cdp, name) {
+  const tab = await openTab(cdp);
+  let frame = null;
+  cdp.on("Target.attachedToTarget", (params, sid) => {
+    if (sid === tab.sessionId && params.targetInfo.type === "iframe") frame = params.sessionId;
+  });
+  // The page's sandboxed frame has a process of its own.
+  await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, tab.sessionId);
+  // A workspace of its own: files open in several tabs at once.
+  await tab.goto(`${BASE_URL}/lab/workspaces/seq-${tab.targetId}/tree/smoke_seq/${encodeURIComponent(name)}?token=${encodeURIComponent(TOKEN)}`);
+  const seen = { tab, message: await tab.waitFor(`(() => {
+    const viewer = document.querySelector('.scidesktop-seqeyes');
+    if (viewer?.querySelector('iframe')) return 'frame';
+    return viewer?.innerText || null;
+  })()`, 120000) };
+  if (seen.message !== "frame") return seen;
+  const inFrame = async (expression) => {
+    const res = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, frame);
+    return res.result?.value;
+  };
+  for (let i = 0; i < 100 && !seen.state; i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    if (!frame) continue;
+    try {
+      seen.state = await inFrame(`(() => {
+        const alert = document.getElementById('host-alert')?.textContent || '';
+        return alert || document.title.startsWith('SeqEyes:') ? { alert, title: document.title } : null;
+      })()`);
+    } catch { /* frame loading */ }
+  }
+  if (!seen.state) return seen;
+  // Redraw, and note the gradient axis labels of the last drawing, top to bottom.
+  Object.assign(seen, await inFrame(`(async () => {
+    let peaks = [], last = 0;
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y) {
+      if (/mT\\/m/.test(text)) {
+        if (y <= last) peaks = [];
+        last = y;
+        peaks.push(parseFloat(String(text).replace('±', '')));
+      }
+      return fillText.apply(this, arguments);
+    };
+    [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Fit').click();
+    await new Promise(r => setTimeout(r, 1000));
+    let parentAccess = 'allowed';
+    try { window.parent.document.title; } catch (e) { parentAccess = e.name; }
+    return {
+      peaks, origin, parentAccess, injected: window.PWNED === 1 || document.querySelectorAll('img[onerror]').length > 0,
+    };
+  })()`));
+  return seen;
+}
+
+async function checkSeqEyes(cdp) {
+  const show = ({ tab, ...seen }) => JSON.stringify(seen);
+  const gre = await openSequence(cdp, "gre.seq");
+  if (gre.peaks?.length === 3 && gre.peaks.every((v, i) => Math.abs(v - SEQEYES_PEAKS[i]) <= 0.051)) {
+    pass(`SeqEyes shows PyPulseq's peak gradients (${gre.peaks.join("/")} mT/m)`);
+  } else {
+    fail(`SeqEyes shows PyPulseq's peak gradients (${SEQEYES_PEAKS.join("/")} mT/m)`, show(gre));
+  }
+  if (gre.origin === "null" && gre.parentAccess === "SecurityError") pass("SeqEyes' page cannot reach JupyterLab");
+  else fail("SeqEyes' page cannot reach JupyterLab", show(gre));
+  await gre.tab.close();
+
+  const ran = [];
+  for (let i = 0; i < SEQEYES_HOSTILE.length; i += 4) {
+    await Promise.all(SEQEYES_HOSTILE.slice(i, i + 4).map(async (name) => {
+      const seen = await openSequence(cdp, name);
+      if (seen.injected !== false || (await seen.tab.eval("window.PWNED === 1"))) ran.push(`${name}: ${show(seen)}`);
+      await seen.tab.close();
+    }));
+  }
+  if (SEQEYES_HOSTILE.length >= 12 && !ran.length) pass(`SeqEyes ran nothing from ${SEQEYES_HOSTILE.length} hostile files`);
+  else fail(`SeqEyes ran nothing from ${SEQEYES_HOSTILE.length} hostile files`, ran.join("\n"));
+
+  for (const [name, expected] of [
+    ["empty.seq", /file is empty/], ["binary.seq", /binary file/], ["cut.seq", /no \[BLOCKS\] section/],
+    ["broken.seq", /Error loading sequence/], ["many.seq", /251,032 blocks/],
+  ]) {
+    const seen = await openSequence(cdp, name);
+    const said = seen.state?.alert || seen.message || "";
+    if (expected.test(said)) pass(`SeqEyes explains ${name}: ${said.split("\n")[0].slice(0, 110)}`);
+    else fail(`SeqEyes explains ${name}`, show(seen));
+    if (name === "many.seq") {
+      await seen.tab.eval("document.querySelector('.scidesktop-seqeyes button')?.click()");
+      if (await seen.tab.waitFor("!!document.querySelector('.scidesktop-seqeyes iframe')", 20000)) pass("SeqEyes opens many.seq when asked to");
+      else fail("SeqEyes opens many.seq when asked to");
+    }
+    await seen.tab.close();
+  }
+
+  const text = await openTab(cdp);
+  await text.goto(`${BASE_URL}/lab/workspaces/seq-${text.targetId}/tree/smoke_seq?token=${encodeURIComponent(TOKEN)}`);
+  for (const [selector, label, button] of [
+    [".jp-DirListing-itemText", "gre.seq", "right"], [".lm-Menu-itemLabel", "Open With", "left"], [".lm-Menu-itemLabel", "Editor", "left"],
+  ]) {
+    const at = await text.waitFor(`(() => {
+      const item = [...document.querySelectorAll('${selector}')].find(n => n.textContent.trim() === '${label}');
+      const r = item?.getBoundingClientRect();
+      return r?.width > 0 ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+    })()`, 60000);
+    if (at) await text.clickAt(at.x, at.y, 1, button);
+  }
+  if (await text.waitFor("/Pulseq sequence file/.test(document.querySelector('.jp-FileEditor')?.innerText || '')", 30000)) {
+    pass("A .seq file still opens as text through Open With > Editor");
+  } else {
+    fail("A .seq file still opens as text through Open With > Editor");
+  }
+  await text.close();
 }
 
 async function main() {
@@ -1535,6 +1653,8 @@ async function main() {
     await scigentLab.close();
 
     // 4. FreeBrowse WebGL2 app loading the real NIfTI volume (neurodesktop)
+    if (SEQEYES_PEAKS.length) await checkSeqEyes(cdp);
+
     if (HAS_FREEBROWSE) {
       const fb = await openTab(cdp);
       let volStatus = 0;

@@ -31,6 +31,7 @@ BASE_PATH = urlsplit(BASE).path
 # The JupyterLab extension each component ships.
 EXTENSIONS = {
     "jupyterlab-niivue": "@niivue/jupyter",
+    "jupyterlab-seqeyes": "jupyterlab-seqeyes",
     "jupyterlab-freebrowse": "jupyterlab-freebrowse",
     "jupyterlab-neuroglancer": "jupyterlab-neuroglancer",
     "jupyterlab-tabular-viewer": "@stellarshenson/jupyterlab-tabular-data-viewer-extension",
@@ -232,6 +233,27 @@ if VIEWER == "jupyterlab-tabular-viewer":
                                                           "__row_index__": 1}],
           "the tabular viewer reads a SQLite table", f"{status} {body[:300]}")
     fetch("api/contents/" + name, method="DELETE")
+
+if VIEWER == "jupyterlab-seqeyes":
+    # Its page is one file that asks for no other, and holds the place where
+    # the opener puts the sequence.
+    status, _, body = fetch("lab/extensions/jupyterlab-seqeyes/static/viewer.html")
+    page = body.decode(errors="replace")
+    check(status == 200 and page.count("<!-- scidesktop: sequence -->") == 1
+          and not re.search(r"<script[^>]+src=|<link[^>]+href=", page),
+          "SeqEyes' page is served in one piece", status)
+    # JupyterLab hands the viewer the file's bytes, also of one that is not text.
+    for name, sequence in (("jupyterlab-seqeyes-smoke.seq", b"# Pulseq sequence file\n"),
+                           ("jupyterlab-seqeyes-binary.seq", bytes(range(256)))):
+        path = "api/contents/" + quote(name)
+        fetch(path, method="PUT", data=json.dumps(
+            {"type": "file", "format": "base64", "content": base64.b64encode(sequence).decode()}).encode())
+        status, _, body = fetch(path + "?type=file&format=base64")
+        check(status == 200 and base64.b64decode(json.loads(body)["content"]) == sequence,
+              f"{name} reaches the viewer unchanged", status)
+        status, _, _ = fetch(path, authenticated=False)
+        check(status in (302, 403), f"{name} needs the notebook server's login", status)
+    sys.exit(1 if FAILED else 0)
 
 # The viewer opens a file by downloading it from the notebook server.
 name = f"{VIEWER}-smoke.nii.gz"

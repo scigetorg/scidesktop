@@ -74,8 +74,9 @@ PY
 esac
 
 # Nothing root-owned is writable by group or others, and the user can read it all.
-if find "/opt/${component}" /usr/local/share/jupyter/labextensions \
-        "/etc/scidesktop/jupyter_server_config.d/${component}.py" \
+config="/etc/scidesktop/jupyter_server_config.d/${component}.py"
+[ -e "${config}" ] || config=""    # jupyterlab-seqeyes has no server part
+if find "/opt/${component}" /usr/local/share/jupyter/labextensions ${config:+"${config}"} \
         ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then
     echo "bad permissions on the files above" >&2
     exit 1

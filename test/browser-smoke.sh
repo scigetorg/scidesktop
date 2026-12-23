@@ -4,6 +4,7 @@
 #   - NiiVue WebGL2 rendering of a synthetic 3D NIfTI volume and tractogram
 #   - FreeBrowse WebGL canvas
 #   - the tabular viewer showing a Parquet file
+#   - SeqEyes with a PyPulseq sequence, and with hostile and broken files
 #   - Jupyter AI Chat UI & OpenCode/Codex/Claude personas
 #   - A region drawn in an ipympl figure (preclinicaldesktop)
 #   - T3 Code SPA behind the base-path proxy
@@ -301,6 +302,68 @@ with open("/home/jovyan/smoke_tract.trk", "wb") as f:
 open("/home/jovyan/smoke_tract_<b>.trk", "wb").close()
 PY
     args+=("--has-niivue")
+fi
+if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-seqeyes.json 2>/dev/null; then
+    # A gradient echo sequence written by the image's PyPulseq, whose peak
+    # gradients SeqEyes has to show, and files that try to break the viewer.
+    peaks="$(docker exec -i -u jovyan "${NAME}" /opt/mrseq-env/bin/python - <<'PY'
+import os, pathlib
+import pypulseq as pp
+
+sys_ = pp.Opts(max_grad=28, grad_unit="mT/m", max_slew=150, slew_unit="T/m/s")
+seq = pp.Sequence(sys_)
+rf, gz, _ = pp.make_sinc_pulse(flip_angle=0.26, duration=3e-3, slice_thickness=3e-3, apodization=0.42,
+                               time_bw_product=4, system=sys_, return_gz=True, use="excitation")
+gx = pp.make_trapezoid("x", flat_area=32 / 0.256, flat_time=3.2e-3, system=sys_)
+adc = pp.make_adc(32, duration=gx.flat_time, delay=gx.rise_time, system=sys_)
+gx_pre = pp.make_trapezoid("x", area=-gx.area / 2, duration=1e-3, system=sys_)
+for i in range(8):
+    seq.add_block(rf, gz)
+    seq.add_block(gx_pre, pp.make_trapezoid("y", area=(i - 4) / 0.032, duration=1e-3, system=sys_))
+    seq.add_block(gx, adc)
+    seq.add_block(pp.make_delay(5e-3))
+seq.set_definition("FOV", [0.256, 0.256, 3e-3])
+seq.set_definition("Name", "smoke")
+home = pathlib.Path.home() / "smoke_seq"
+home.mkdir()
+seq.write(str(home / "gre.seq"))
+good = (home / "gre.seq").read_text()
+
+# Code after a closing script tag, in every place a file has text or numbers.
+attack = "</script><script>window.PWNED=1</script><img src=x onerror=window.PWNED=1><!--"
+lines = good.splitlines()
+section, first = "comment", {}
+for n, line in enumerate(lines):
+    if line.startswith("["):
+        section = line.strip("[]").lower()
+    elif line and not line.startswith("#"):
+        first.setdefault(section, n)
+def hostile(name, at, line):
+    (home / f"hostile_{name}.seq").write_text("\n".join(lines[:at] + [line] + lines[at + 1:]) + "\n")
+for section, n in first.items():
+    hostile(section, n, f"{lines[n]} {attack}")
+for n in range(first["version"], first["version"] + 3):
+    hostile(lines[n].split()[0], n, f"{lines[n].split()[0]} {attack}")
+hostile("comment", 0, f"# {attack}")
+hostile("section", first["version"] - 1, f"[{attack}]\n[VERSION]")
+hostile("name", next(n for n, line in enumerate(lines) if line.startswith("Name ")), f"Name {attack}")
+hostile("key", first["definitions"], f"{attack.replace(' ', '/')} 1\n{lines[first['definitions']]}")
+hostile("shape_data", next(n for n in range(first["shapes"], len(lines)) if lines[n][:1].isdigit()), attack)
+(home / "hostile_<img src=x onerror=window.PWNED=1>.seq").write_text(good)
+
+(home / "empty.seq").write_text("")
+(home / "binary.seq").write_bytes(b"\x01pulseq\x02" + os.urandom(2000))
+(home / "cut.seq").write_text(good[:good.index("[BLOCKS]")])
+# Half a shape: it has blocks, so SeqEyes itself has to report it.
+(home / "broken.seq").write_text(good[:good.index("num_samples") + 40])
+block = lines[first["blocks"]].split()
+many = "\n".join(f"{n} 100" + " 0" * (len(block) - 2) for n in range(1000, 252000))
+(home / "many.seq").write_text(good.replace("[BLOCKS]\n", f"[BLOCKS]\n{many}\n", 1))
+print("/".join(f"{abs(w[1]).max() / sys_.gamma * 1e3:.3f}" for w in seq.waveforms_and_times()[0][:3]))
+PY
+    )" || { echo "  FAIL  could not seed smoke_seq"; exit 1; }
+    args+=("--seqeyes-peaks=${peaks}")
+    args+=("--seqeyes-hostile=$(docker exec "${NAME}" sh -c 'cd /home/jovyan/smoke_seq && ls hostile_*' | paste -sd '|')")
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-freebrowse.json 2>/dev/null; then
     args+=("--has-freebrowse")
