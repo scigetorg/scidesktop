@@ -38,7 +38,7 @@ The desktop session starts on first use, so a session that only ever uses notebo
 pays for it.
 
 **Tools** come from sciget's catalogs. `scidesktop` ships all sciget domains
-(`neuroimaging`, `microscopy`, `datascience`, `dermatology`, `preclinical`, `molecular-imaging`, `genomics`, `omop` and `ecology`) out of the box; domain images narrow the
+(`neuroimaging`, `microscopy`, `datascience`, `dermatology`, `preclinical`, `molecular-imaging`, `genomics` and `omop`) out of the box; domain images narrow the
 offered catalog to their own community (and users can add more with
 `sciget catalog add <name> <url>`).
 
@@ -97,7 +97,7 @@ CI builds and tests every image on amd64 and arm64. In `scigetorg/scidesktop`,
 the native ARM64 build, component tests, layer checks, smoke tests and security
 scans share ten Fusion ARC slots (`ibm-arm-scidesktop`). Bake assembles the images
 together on one runner per architecture. After the builds finish, the ARM64
-candidate scan and eleven smoke jobs queue for those same slots. The daily
+candidate scan and twelve smoke jobs queue for those same slots. The daily
 ARM64 scan of published images also uses Fusion. AMD64 jobs, forks and pull
 requests from forks use GitHub-hosted runners.
 

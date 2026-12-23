@@ -3,7 +3,7 @@
     "name": "ecology",
     "url": "https://apps-catalog.scigetorg.workers.dev/domains.json",
     "domain": "ecology",
-    "use": true,
+    "use": false,
     "dir": "/cvmfs/neurodesk.ardc.edu.au/containers"
   }
 ]

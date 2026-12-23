@@ -54,12 +54,5 @@
     "domain": "omop",
     "use": true,
     "dir": "/cvmfs/neurodesk.ardc.edu.au/containers"
-  },
-  {
-    "name": "ecology",
-    "url": "https://apps-catalog.scigetorg.workers.dev/domains.json",
-    "domain": "ecology",
-    "use": true,
-    "dir": "/cvmfs/neurodesk.ardc.edu.au/containers"
   }
 ]
