@@ -1,4 +1,4 @@
-# Viewers: ASTRA, FreeBrowse, Neuroglancer and NiiVue in JupyterLab
+# Viewers: ASTRA, FreeBrowse, Neuroglancer, NiiVue and tables in JupyterLab
 
 File and provenance viewers are standalone components in `components/` built
 in their own `/opt/<component>` folders outside `/opt/conda` (with
@@ -11,6 +11,7 @@ in their own `/opt/<component>` folders outside `/opt/conda` (with
 | `jupyterlab-freebrowse` | `neurodesktop` | [FreeBrowse](https://github.com/neurodesk/freebrowse), built from Neurodesk's fork at a pinned commit | `.nvd` NiiVue documents, `.nii` and `.nii.gz` through **Open With** or **Open in FreeBrowse** |
 | `jupyterlab-neuroglancer` | `microdesktop`, `dermdesktop` | [Google Neuroglancer](https://github.com/google/neuroglancer) standalone WebGL2 client at a pinned commit, with a TIFF reader of ours | TIFF images (`.tif`, `.tiff`, `.ome.tif`) and whole slides (`.svs`, `.ndpi`) on double-click; **OME-Zarr** (Zarr v2 & v3), **N5**, and **Precomputed** folders via right-click → **Open in Neuroglancer** (or right-clicking `.zattrs`/`.zgroup`/`.zarray`/`zarr.json`/`attributes.json` → **Open Dataset in Neuroglancer**); `.ngstate` on double-click; `.nii`, `.nii.gz`, `.vtk`, `.obj`, `.swc` via **Open With**; blank viewer via the **Neuroglancer** launcher tile |
 | `jupyterlab-niivue` | `neurodesktop`, `dermdesktop`, `preclinicaldesktop`, `moleculardesktop`, `mrseqdesktop` | [jupyterlab-niivue](https://github.com/niivue/niivue-vscode/tree/main/apps/jupyter), the NiiVue viewer: the wheel from PyPI with a small patch | On double-click: images (`.nii`, `.nii.gz`, `.mgz`, `.dcm`, and others such as `.nrrd.dcm` and `.mif`); surfaces (`.gii`, `.pial`, `.inflated`); tractograms (`.trk`, `.tck`, `.trx`, `.tt.gz`); `.nvd` NiiVue documents. TIFF stacks through **Open With** |
+| `jupyterlab-tabular-viewer` | `datadesktop`, `omopdesktop` | [jupyterlab-tabular-data-viewer-extension](https://github.com/stellarshenson/jupyterlab_tabular_data_viewer_extension): the wheel from PyPI with `patch_tabular_viewer.py` | Parquet, `.xlsx` and SQLite files as tables on double-click; `.csv` files stay with JupyterLab's own viewer |
 
 ## Using them
 
@@ -18,6 +19,7 @@ in their own `/opt/<component>` folders outside `/opt/conda` (with
 - On **`microdesktop`** and **`dermdesktop`**, double-click a TIFF image or a whole slide. [TIFF images and slides](#tiff-images-and-slides) says what to expect.
 - On **`neurodesktop`**, **`preclinicaldesktop`**, **`moleculardesktop`**, and **`mrseqdesktop`**, double-click a `.nii` or `.nii.gz` file in JupyterLab's file browser to open it in NiiVue (and on **`neurodesktop`**, right-click and choose **Open in FreeBrowse**).
 - On **`dermdesktop`**, double-click a `.dcm` file to open it in NiiVue: a dermoscopy or clinical photograph in its own colours, or a multi-frame OCT scan as slices and a 3D rendering. NiiVue converts the file in the browser.
+- On **`datadesktop`** and **`omopdesktop`**, double-click a `.parquet`, `.xlsx` or SQLite (`.db`, `.sqlite`) file to see it as a table: sort, filter, column statistics, and export to CSV, Excel, Parquet or JSON Lines. A workbook's sheets and a database's tables are tabs.
 
 In NiiVue:
 
@@ -44,8 +46,22 @@ of a file as the slices of a volume. The frames of a whole-slide image
 warning. Convert the slide to OME-Zarr and open it in Neuroglancer, or read it
 with `openslide` or `pydicom` in the Dermatology kernel.
 
-All viewers draw in the browser with WebGL2 and keep local data behind the
-notebook server's login (`/files/`).
+The image viewers draw in the browser with WebGL2. All viewers keep local data
+behind the notebook server's login.
+
+**Tables that are too large.** The table viewer reads the whole table into the
+notebook server's memory, so it refuses a table that could end the session, and
+says so in the tab. Use DuckDB or Polars in a notebook for those.
+
+| File | Limit |
+| --- | --- |
+| Parquet | 512 MB in memory; the file is often much smaller |
+| SQLite | 5 million cells, and 256 MB of data; a BLOB shows as its size and does not count |
+| `.xlsx` | 1 million cells, counted while the sheet is read, and 256 MB of text |
+| `.csv`, `.tsv` (**Open With**) | a file of 512 MB |
+
+Reading one takes more memory than the table itself, and .xlsx files are slow:
+about 20 seconds for 1 million cells.
 
 ### TIFF images and slides
 
@@ -158,11 +174,25 @@ no data with a message. Each edit says why. The build stops if upstream
 moves the text, so check on an update whether upstream has fixed the cause and
 drop the edits it no longer needs.
 
+- **The table viewer** reads files on the notebook server, below
+  `<session URL>/jupyterlab-tabular-data-viewer-extension/` and behind its
+  login, and opens what the notebook server's file browser opens. It borrows
+  `polars`, `pyarrow` and `pandas` from the image's data kernel
+  (`/opt/datascience-env` or `/opt/omop-env`) instead of adding 383 MB of
+  copies, and imports them when the first table opens, so sessions start as
+  fast as without it. `scidesktop_tabular_viewer.py` looks in the kernel's
+  folder for the notebook server's Python version: after a kernel moves to
+  another version the viewer says it is not available, and the component's
+  build test and image tests fail. `patch_tabular_viewer.py` adds the limits
+  above, exports times with a time zone to Excel as text, and shows long
+  decimals unrounded.
+
 ## Updating
 
 | What | Where | How |
 | --- | --- | --- |
 | jupyterlab-niivue | `JUPYTERLAB_NIIVUE_VERSION` in `docker-bake.hcl` | Renovate proposes the version. Update `JUPYTERLAB_NIIVUE_SHA256` from the wheel's SHA-256 on PyPI, and review `patch_niivue.py` |
+| The table viewer, openpyxl, xlsxwriter | `components/jupyterlab-tabular-viewer/requirements.in` | Renovate proposes the versions. Run `./lock`. The build stops if the patch no longer fits |
 | FreeBrowse | `FREEBROWSE_COMMIT` in `docker-bake.hcl` | Renovate proposes the fork's new commits |
 | tifffile and imagecodecs, for Neuroglancer | `components/jupyterlab-neuroglancer/requirements.in` | Renovate proposes the version; run `./lock` there |
 | Neuroglancer | `NEUROGLANCER_COMMIT` in `docker-bake.hcl` | Renovate tracks `google/neuroglancer` `master` |
@@ -175,10 +205,12 @@ installs exact lock files for Neuroglancer and its JupyterLab extension.
 ## Checks
 
 ```sh
-docker buildx bake astra-viewer-test jupyterlab-niivue-test jupyterlab-freebrowse-test jupyterlab-neuroglancer-test
+docker buildx bake astra-viewer-test jupyterlab-niivue-test jupyterlab-freebrowse-test jupyterlab-neuroglancer-test jupyterlab-tabular-viewer-test
 python3 -m pytest components --ref scidesktop --component astra-viewer
 python3 -m pytest components --ref neurodesktop --component jupyterlab-niivue --component jupyterlab-freebrowse
 python3 -m pytest components --ref microdesktop --component jupyterlab-neuroglancer
+python3 -m pytest components --ref datadesktop --component jupyterlab-tabular-viewer
+python3 -m pytest components --ref omopdesktop --component jupyterlab-tabular-viewer
 ```
 
 The build tests and the image tests run the same checks, `test/viewer-check.py`;
@@ -186,7 +218,9 @@ the image tests run them in a session under a nested URL with JupyterHub's
 Content-Security-Policy. The checks cover what JupyterLab needs to open a file or OME-Zarr store: the
 extension is offered to the page, its code and application assets are served,
 and a NIfTI file (plus an OME-Zarr v0.4 store with `.zattrs`/`.zgroup`/`.zarray`
-dotfiles for Neuroglancer) comes back unchanged behind the login. End-to-end
+dotfiles for Neuroglancer) comes back unchanged behind the login. The table viewer's
+image tests also check values, each size limit, and that JupyterLab starts when
+the viewer cannot be imported. End-to-end
 WebGL2 rendering is verified in headless Chrome by `./test/browser-smoke.sh`.
 
 ## Licences
@@ -199,3 +233,6 @@ WebGL2 rendering is verified in headless Chrome by `./test/browser-smoke.sh`.
 | Neuroglancer | Apache-2.0 (Google LLC) | `/opt/jupyterlab-neuroglancer/LICENSE` |
 | jupyter-islide | MIT | `/opt/dermatology-env/lib/python3.*/site-packages/jupyter_islide-*.dist-info/licenses/LICENSE` |
 | tifffile, imagecodecs | BSD-3-Clause; imagecodecs bundles codec libraries under their own licences | `/opt/jupyterlab-neuroglancer/lib/*.dist-info/licenses/` |
+| jupyterlab-tabular-data-viewer-extension (modified) | BSD-3-Clause | `/opt/jupyterlab-tabular-viewer/lib/jupyterlab_tabular_data_viewer_extension-*.dist-info/licenses/LICENSE` |
+| openpyxl, et_xmlfile | MIT; et_xmlfile holds code under the Python licence | `/opt/jupyterlab-tabular-viewer/lib/{openpyxl,et_xmlfile}-*.dist-info/LICENCE.*` |
+| xlsxwriter | BSD-2-Clause | `/opt/jupyterlab-tabular-viewer/lib/xlsxwriter-*.dist-info/licenses/` |

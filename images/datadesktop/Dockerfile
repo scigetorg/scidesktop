@@ -11,6 +11,9 @@
 #                      pandas, polars, pyarrow, duckdb, jupysql, scikit-learn,
 #                      statsmodels, xgboost, optuna, shap, matplotlib,
 #                      seaborn, plotly, altair, sqlalchemy)
+#   jupyterlab-tabular-viewer
+#                      opens Parquet, .xlsx and SQLite files as tables in
+#                      JupyterLab, with datascience-env's polars and pyarrow
 #   ai-ready           Intersect Australia's AI Ready workshop: its notebooks
 #                      and kernel, plus Airflow, MLflow and PostgreSQL in every
 #                      session; JupyterLab stays the landing page and its
@@ -25,6 +28,7 @@ FROM scidesktop-base
 
 COPY --link --from=sciget-datascience / /
 COPY --link --from=datascience-env / /
+COPY --link --from=jupyterlab-tabular-viewer / /
 COPY --link --from=ai-ready / /
 
 ENV SCIDESKTOP_FLAVOUR=datadesktop

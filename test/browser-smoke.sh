@@ -3,6 +3,7 @@
 #   - JupyterLab launcher tiles & WebGL2
 #   - NiiVue WebGL2 rendering of a synthetic 3D NIfTI volume and tractogram
 #   - FreeBrowse WebGL canvas
+#   - the tabular viewer showing a Parquet file
 #   - Jupyter AI Chat UI & OpenCode/Codex/Claude personas
 #   - A region drawn in an ipympl figure (preclinicaldesktop)
 #   - T3 Code SPA behind the base-path proxy
@@ -368,6 +369,16 @@ tiff = b"II*\0" + struct.pack("<I", 8) + directory.ljust(194, b"\0") + pixels
 (root.parent / "smoke_cut.svs").write_bytes(tiff[:-1000])
 PY
     args+=("--has-neuroglancer")
+fi
+if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-tabular-viewer.json 2>/dev/null; then
+    # Written with the data kernel, as a user's notebook would.
+    docker exec -i -u jovyan "${NAME}" bash -c \
+        'for p in /opt/datascience-env /opt/omop-env; do [ -x $p/bin/python ] && exec $p/bin/python -; done' <<'PY' || { echo "  FAIL  could not seed smoke_table.parquet"; exit 1; }
+import pyarrow as pa, pyarrow.parquet as pq
+
+pq.write_table(pa.table({"id": [2**53 + 1], "site": ["Karawatha"]}), "/home/jovyan/smoke_table.parquet")
+PY
+    args+=("--has-tabular-viewer")
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/ecology-env.json 2>/dev/null; then
     # Seed a notebook with an ipyleaflet map and ecoplots' sample image viewer on

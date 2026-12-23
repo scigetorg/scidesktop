@@ -48,7 +48,8 @@
       "/^components/neuroimaging-env/requirements\\.in$/",
       "/^components/mrseq-env/requirements\\.in$/",
       "/^components/mrseq-env/merlinpy-requirements\\.in$/",
-      "/^components/notebook-intelligence/requirements\\.in$/"
+      "/^components/notebook-intelligence/requirements\\.in$/",
+      "/^components/jupyterlab-tabular-viewer/requirements\\.in$/"
     ]
   },
   "customDatasources": {
@@ -278,6 +279,16 @@
       "groupName": "component notebook-intelligence",
       "addLabels": [
         "component:notebook-intelligence"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-tabular-viewer: a bump needs ./lock run, and the build stops if patch_tabular_viewer.py no longer fits.",
+      "matchFileNames": [
+        "components/jupyterlab-tabular-viewer/**"
+      ],
+      "groupName": "component jupyterlab-tabular-viewer",
+      "addLabels": [
+        "component:jupyterlab-tabular-viewer"
       ]
     },
     {

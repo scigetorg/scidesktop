@@ -22,6 +22,7 @@ const HAS_NIIVUE = process.argv.includes("--has-niivue");
 const HAS_DICOM_PHOTO = process.argv.includes("--has-dicom-photo");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
+const HAS_TABULAR_VIEWER = process.argv.includes("--has-tabular-viewer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
 const HAS_PRECLINICAL = process.argv.includes("--has-preclinical");
 const HAS_ISLIDE = process.argv.includes("--has-islide");
@@ -36,7 +37,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-offline-altair] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-freebrowse] [--has-neuroglancer] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-offline-altair] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -1145,6 +1146,34 @@ async function main() {
         const dialog = await lab.eval(`document.querySelector('.jp-Dialog')?.innerText || ''`);
         fail("NiiVue opened smoke_photo.dcm on double-click", dialog);
         await lab.eval(`document.querySelector('.jp-Dialog button')?.click()`);
+      }
+    }
+
+    if (HAS_TABULAR_VIEWER) {
+      await lab.eval(`(() => {
+        const tab = document.querySelector('.jp-SideBar [data-id="filebrowser"]');
+        if (tab && !tab.classList.contains('lm-mod-current')) tab.click();
+      })()`);
+      const filePt = await lab.waitFor(`(() => {
+        const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+          .find(n => (n.textContent || '').trim() === 'smoke_table.parquet');
+        if (!node) return null;
+        node.scrollIntoView({ block: 'center' });
+        const r = node.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return null;
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+      })()`, 30000);
+      if (filePt) {
+        await lab.clickAt(filePt.x, filePt.y, 2);
+        const cells = await lab.waitFor(`(() => {
+          const text = [...document.querySelectorAll('.jp-TabularDataViewer-cell')].map(n => n.textContent.trim());
+          return text.includes('9007199254740993') && text.includes('Karawatha') ? text : null;
+        })()`, 60000);
+        if (cells) pass("tabular viewer shows a Parquet file's values on double-click");
+        else fail("tabular viewer shows a Parquet file's values on double-click", await lab.eval(
+          `document.querySelector('.jp-TabularDataViewer')?.innerText.slice(0, 300) ?? 'no viewer opened'`));
+      } else {
+        fail("smoke_table.parquet appeared in JupyterLab file browser");
       }
     }
 
