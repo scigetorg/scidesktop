@@ -2426,7 +2426,7 @@ async function main() {
       await roiTab.close();
     }
 
-    // 9. A whole-slide image in a notebook (dermdesktop)
+    // 10. A whole-slide image in a notebook (dermdesktop)
     if (HAS_ISLIDE) {
       const slideTab = await openTab(cdp);
       await slideTab.goto(`${BASE_URL}/lab/tree/smoke_islide.ipynb?token=${encodeURIComponent(TOKEN)}`);
@@ -2496,7 +2496,7 @@ async function main() {
       await ecoTab.close();
     }
 
-    // 9. A default Plotly chart in each kernel that has Plotly. Outside hosts are
+    // 11. A default Plotly chart in each kernel that has Plotly. Outside hosts are
     // blocked, so a chart that needs a CDN is not drawn.
     for (const kernel of PLOTLY_KERNELS) {
       const label = `${kernel} kernel drew a default Plotly chart without outside hosts`;
@@ -2525,7 +2525,7 @@ async function main() {
       await plotTab.close();
     }
 
-    // 10. Altair in the omop kernel, outside hosts blocked: a chart as the last
+    // 12. Altair in the omop kernel, outside hosts blocked: a chart as the last
     // value of a cell, chart.show(), and an interactive chart that zooms. The
     // charts are still there when the saved notebook is opened without its kernel.
     if (HAS_OFFLINE_ALTAIR) {
