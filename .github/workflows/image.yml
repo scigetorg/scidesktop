@@ -48,6 +48,9 @@ jobs:
     with:
       write-cache: false
       push-candidates: false
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   # Main pushes (and workflow_dispatch on main) receive packages: write to
   # update GHCR build cache tags and push candidate images for publishing.
@@ -67,6 +70,9 @@ jobs:
     with:
       write-cache: true
       push-candidates: true
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   publish:
     name: Publish multi-arch images

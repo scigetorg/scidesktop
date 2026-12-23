@@ -12,6 +12,12 @@ on:
         description: Push per-architecture candidate images to GHCR
         type: boolean
         default: false
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        description: Docker Hub access token, public read-only
+        required: false
 
 env:
   # Must match env.PUBLISH in .github/workflows/image.yml (enforced by test/contract.py S6).
@@ -20,6 +26,8 @@ env:
   CACHE_REPO: ghcr.io/${{ github.repository_owner }}/scidesktop-cache
   # This run's images before they are published: <candidate>-<arch>.
   CANDIDATE: run-${{ github.run_id }}
+  # A step's `if` cannot read secrets.
+  DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
 
 # Permissions are intentionally omitted here so each caller job in image.yml
 # controls its own token scope (packages: read for PRs, packages: write for main).
@@ -79,6 +87,17 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The ARM runners share Docker Hub's limit for anonymous pulls. Without a
+      # login the build still runs, with that limit.
+      - &docker-hub-login
+        name: Log in to Docker Hub
+        if: matrix.runner == 'ibm-arm-scidesktop' && env.DOCKERHUB_USERNAME != ''
+        continue-on-error: true
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Install crane
         if: inputs.push-candidates
@@ -560,6 +579,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - *docker-hub-login
 
       - name: Install crane
         if: inputs.push-candidates
