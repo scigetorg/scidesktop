@@ -515,22 +515,32 @@ async function pollRenderedPixels(tab, rect, label) {
 async function checkMrseqNotebook(cdp) {
   const tab = await openTab(cdp);
   await tab.goto(`${BASE_URL}/lab/tree/smoke_mrseq.ipynb?token=${encodeURIComponent(TOKEN)}`);
-  const cell = await tab.waitFor(`(() => {
+  const opened = await tab.waitFor(`(() => {
     const kernel = document.querySelector('.jp-Toolbar-kernelName')?.textContent || '';
-    const r = document.querySelector('.jp-Notebook .jp-CodeCell .jp-InputArea-editor')?.getBoundingClientRect();
-    return /MR Sequence/.test(kernel) && r?.width > 0 ? { x: r.x + 40, y: r.y + 10 } : null;
+    return /MR Sequence/.test(kernel) && document.querySelectorAll('.jp-Notebook .jp-CodeCell .jp-InputArea-editor').length === 2;
   })()`, 90000);
-  if (!cell) {
+  if (!opened) {
     fail("smoke_mrseq.ipynb opened on the mrseq kernel");
     await tab.close();
     return;
   }
-  await tab.clickAt(cell.x, cell.y);
-  for (let i = 0; i < 2; i++) {
-    for (const type of ["keyDown", "keyUp"]) {
-      await cdp.send("Input.dispatchKeyEvent", {
-        type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8,
-      }, tab.sessionId);
+  // JupyterLab drops keys while it is still starting, so a cell that shows no
+  // sign of running is run again.
+  for (const n of [0, 1]) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const at = await tab.eval(`(() => {
+        const editor = document.querySelectorAll('.jp-Notebook .jp-CodeCell .jp-InputArea-editor')[${n}];
+        editor.scrollIntoView({ block: 'nearest' });
+        const r = editor.getBoundingClientRect();
+        return { x: r.x + 40, y: r.y + 10 };
+      })()`);
+      await tab.clickAt(at.x, at.y);
+      for (const type of ["keyDown", "keyUp"]) {
+        await cdp.send("Input.dispatchKeyEvent", {
+          type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8,
+        }, tab.sessionId);
+      }
+      if (await tab.waitFor(`/[*\\d]/.test(document.querySelectorAll('.jp-Notebook .jp-CodeCell .jp-InputPrompt')[${n}].textContent)`, 10000)) break;
     }
   }
   const outputs = `[...document.querySelectorAll('.jp-Notebook .jp-OutputArea-output')].map(n => n.textContent.trim().slice(0, 300)).join('\\n')`;
