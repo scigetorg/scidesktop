@@ -3,7 +3,7 @@
 notebook server, under a nested URL. Called by the viewer components' build
 tests (components/viewer-test) and image tests (test/harness/viewer.py).
 
-    viewer-check.py <base url> <token> <jupyterlab-niivue|jupyterlab-freebrowse|jupyterlab-neuroglancer>
+    viewer-check.py <base url> <token> <component, one of EXTENSIONS below>
 
 Standard library only. It checks what JupyterLab needs to open a file in the
 viewer: the extension is offered to the page, its code and the viewer's own
@@ -18,8 +18,10 @@ import base64
 import gzip
 import json
 import re
+import sqlite3
 import struct
 import sys
+import tempfile
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -31,6 +33,7 @@ EXTENSIONS = {
     "jupyterlab-niivue": "@niivue/jupyter",
     "jupyterlab-freebrowse": "jupyterlab-freebrowse",
     "jupyterlab-neuroglancer": "jupyterlab-neuroglancer",
+    "jupyterlab-tabular-viewer": "@stellarshenson/jupyterlab-tabular-data-viewer-extension",
 }
 FAILED = 0
 
@@ -183,6 +186,21 @@ if VIEWER == "jupyterlab-neuroglancer":
             fetch("api/contents/" + quote(rel), method="DELETE")
         fetch("api/contents/" + quote(f"{zarr_dir}/0"), method="DELETE")
         fetch("api/contents/" + quote(zarr_dir), method="DELETE")
+
+if VIEWER == "jupyterlab-tabular-viewer":
+    # Its server extension reads the file and sends the rows on screen.
+    name = "jupyterlab-tabular-viewer-smoke.sqlite"
+    with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
+        with sqlite3.connect(file.name) as database:
+            database.execute("CREATE TABLE sites AS SELECT 9007199254740993 AS id, 'Karawatha' AS site")
+        content = base64.b64encode(open(file.name, "rb").read()).decode()
+    fetch("api/contents/" + name, method="PUT",
+          data=json.dumps({"type": "file", "format": "base64", "content": content}).encode())
+    status, _, body = fetch("jupyterlab-tabular-data-viewer-extension/data", data=json.dumps({"path": name}).encode())
+    check(status == 200 and json.loads(body)["data"] == [{"id": "9007199254740993", "site": "Karawatha",
+                                                          "__row_index__": 1}],
+          "the tabular viewer reads a SQLite table", f"{status} {body[:300]}")
+    fetch("api/contents/" + name, method="DELETE")
 
 # The viewer opens a file by downloading it from the notebook server.
 name = f"{VIEWER}-smoke.nii.gz"

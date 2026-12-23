@@ -13,6 +13,7 @@ container as a client alongside NeuroContainers OMOP tools and a locked Python
 | --- | --- |
 | `sciget-omop` | Configures the `omop` domain catalog (priority 1, `omop/apps.json` and `omop/eessi.json`) alongside the `datascience` companion catalog (priority 2, `postgresanalytics`, `rstudio`, and `datascience/eessi.json`). |
 | `omop-env` | Locked Python 3.13 **OMOP** Jupyter kernel (`/opt/omop-env`) with `duckdb`, `duckdb-engine`, `sqlalchemy`, `jupysql`, `psycopg[binary]`, `pyomop`, `sqlglot`, `pandas`, `polars`, `pyarrow`, `scipy`, `statsmodels`, `scikit-learn`, `matplotlib`, `seaborn`, `plotly`, `altair`, `httpx`, `requests`, `openpyxl`, `tabulate`, `pyyaml`, and `watermark`, plus EESSI `R + CRAN` metadata. |
+| `jupyterlab-tabular-viewer` | Opens Parquet, `.xlsx` and SQLite files as tables in JupyterLab ([limits](../../docs/viewers.md#using-them)) |
 | `omop-runtime` | External OHDSI launcher tiles (`/etc/scidesktop/launcher-links.d/omop-services.json`), startup hook (`39-omop-runtime.sh`) validating read-only shared mounts and Apptainer bind/env propagation, session-scoped `USAGI_WORK_DIR`, PostgreSQL/WebAPI validation, and `omop-env-check`. |
 | `omop-agents` | Domain `AGENTS.md` instructions (synthetic/open-data-only governance, vocabulary licensing, human-in-the-loop Usagi/HADES review) and opt-in, default-off MCP/ACP scaffolding (`OMOP_AGENTS_ENABLE=1`, `omop-mcp-status`, `/opt/omop-agents/templates/`) for Groundworkers and OHDSI Study Agent. |
 

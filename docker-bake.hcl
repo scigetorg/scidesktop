@@ -352,6 +352,7 @@ group "test" {
     "jupyterlab-niivue-test",
     "jupyterlab-freebrowse-test",
     "jupyterlab-neuroglancer-test",
+    "jupyterlab-tabular-viewer-test",
     "micromamba-test",
     "ai-ready-test",
     "coding-agents-test",
@@ -795,6 +796,25 @@ target "jupyterlab-niivue-test" {
   inherits = ["jupyterlab-niivue"]
   target   = "test"
   output   = ["type=cacheonly"]
+}
+
+# Its versions are in components/jupyterlab-tabular-viewer/requirements.in.
+target "jupyterlab-tabular-viewer" {
+  inherits = ["_component"]
+  context  = "components/jupyterlab-tabular-viewer"
+  target   = "component"
+  contexts = { jupyter-env = "target:jupyter-env" }
+}
+
+target "jupyterlab-tabular-viewer-test" {
+  inherits = ["jupyterlab-tabular-viewer"]
+  target   = "test"
+  contexts = {
+    jupyter-env     = "target:jupyter-env"
+    datascience-env = "target:datascience-env"
+    omop-env        = "target:omop-env"
+  }
+  output = ["type=cacheonly"]
 }
 
 target "jupyterlab-freebrowse" {
@@ -1819,10 +1839,11 @@ target "datadesktop" {
   inherits = ["_common"]
   context  = "images/datadesktop"
   contexts = {
-    scidesktop-base    = "target:scidesktop"
-    sciget-datascience = "target:sciget-datascience"
-    datascience-env    = "target:datascience-env"
-    ai-ready           = "target:ai-ready"
+    scidesktop-base           = "target:scidesktop"
+    sciget-datascience        = "target:sciget-datascience"
+    datascience-env           = "target:datascience-env"
+    jupyterlab-tabular-viewer = "target:jupyterlab-tabular-viewer"
+    ai-ready                  = "target:ai-ready"
   }
   tags   = [DATADESKTOP_IMAGE]
   output = ["type=docker"]
@@ -1887,11 +1908,12 @@ target "omopdesktop" {
   inherits = ["_common"]
   context  = "images/omopdesktop"
   contexts = {
-    scidesktop-base = "target:scidesktop"
-    sciget-omop     = "target:sciget-omop"
-    omop-env        = "target:omop-env"
-    omop-runtime    = "target:omop-runtime"
-    omop-agents     = "target:omop-agents"
+    scidesktop-base           = "target:scidesktop"
+    sciget-omop               = "target:sciget-omop"
+    omop-env                  = "target:omop-env"
+    jupyterlab-tabular-viewer = "target:jupyterlab-tabular-viewer"
+    omop-runtime              = "target:omop-runtime"
+    omop-agents               = "target:omop-agents"
   }
   tags   = [OMOPDESKTOP_IMAGE]
   output = ["type=docker"]

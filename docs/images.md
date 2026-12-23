@@ -18,8 +18,8 @@ images/
                    jupyterlab-neuroglancer, microscopy-env, clowder and
                    jupyterlab-clowder: microscopy
   datadesktop/     FROM scidesktop, plus sciget-datascience,
-                   datascience-env and ai-ready: general data science
-                   and the AI Ready workshop
+                   datascience-env, jupyterlab-tabular-viewer and ai-ready:
+                   general data science and the AI Ready workshop
   dermdesktop/     FROM scidesktop, plus sciget-dermatology,
                    jupyterlab-neuroglancer and dermatology-env: dermatology
   preclinicaldesktop/
@@ -32,7 +32,8 @@ images/
   genomicsdesktop/ FROM scidesktop, plus sciget-genomics, viash-hub,
                    genomics-env and genomics-agents: genomics and single-cell
   omopdesktop/     FROM scidesktop, plus sciget-omop, omop-env,
-                   omop-runtime and omop-agents: OMOP VRE
+                   jupyterlab-tabular-viewer, omop-runtime and
+                   omop-agents: OMOP VRE
   neurodesktop/    FROM scidesktop, plus sciget-neuroimaging,
                    vscode-niivue, jupyterlab-niivue,
                    jupyterlab-freebrowse, neurodesk-agents, neuroimaging-env
@@ -62,6 +63,7 @@ images/
 | `sciget-genomics`, `viash-hub`, `genomics-env`, `genomics-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | yes | no | no | no |
 | `sciget-omop`, `omop-env`, `omop-runtime`, `omop-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | yes | no | no |
 | `jupyterlab-niivue`, `vscode-niivue` ([viewers.md](viewers.md)) | no | no | no | no | yes | yes | no | no | yes | yes |
+| `jupyterlab-tabular-viewer` ([viewers.md](viewers.md)) | no | no | yes | no | no | no | no | yes | no | no |
 | `ai-ready` ([ai-ready.md](ai-ready.md)) | no | no | yes | no | no | no | no | no | no | no |
 | `jupyterlab-freebrowse`, `neuroimaging-env`, `neurodesk-compat` ([viewers.md](viewers.md), [neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | no | yes | no |
 | `neurodesk-agents` ([neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | no | yes | no |

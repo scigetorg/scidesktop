@@ -3,6 +3,7 @@
 #   - JupyterLab launcher tiles & WebGL2
 #   - NiiVue WebGL2 rendering of a synthetic 3D NIfTI volume
 #   - FreeBrowse WebGL canvas
+#   - the tabular viewer showing a Parquet file
 #   - Jupyter AI Chat UI & OpenCode/Codex/Claude personas
 #   - T3 Code SPA behind the base-path proxy
 #   - VS Code (code-server) workbench when present in the image
@@ -307,6 +308,16 @@ for z in range(nz):
 (root / "0" / "0.0.0").write_bytes(buf)
 PY
     args+=("--has-neuroglancer")
+fi
+if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-tabular-viewer.json 2>/dev/null; then
+    # Written with the data kernel, as a user's notebook would.
+    docker exec -i -u jovyan "${NAME}" bash -c \
+        'for p in /opt/datascience-env /opt/omop-env; do [ -x $p/bin/python ] && exec $p/bin/python -; done' <<'PY' || { echo "  FAIL  could not seed smoke_table.parquet"; exit 1; }
+import pyarrow as pa, pyarrow.parquet as pq
+
+pq.write_table(pa.table({"id": [2**53 + 1], "site": ["Karawatha"]}), "/home/jovyan/smoke_table.parquet")
+PY
+    args+=("--has-tabular-viewer")
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/neuroimaging-env.json 2>/dev/null; then
     # Seed a notebook with two ipyniivue.NiiVue() widgets on the neuroimaging kernel.

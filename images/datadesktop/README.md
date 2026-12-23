@@ -30,6 +30,7 @@ neurocontainer when publishing metadata or lineage from a session.
 | --- | --- |
 | `sciget-datascience` | narrows sciget to the datascience catalog |
 | `datascience-env` | locked Python 3.13 data science kernel (`/opt/datascience-env`) and optional OpenMetadata launcher tile (`SCIDESKTOP_OPENMETADATA_URL`) |
+| `jupyterlab-tabular-viewer` | Opens Parquet, `.xlsx` and SQLite files as tables in JupyterLab ([limits](../../docs/viewers.md#using-them)) |
 | `ai-ready` | AI Ready workshop: notebooks, kernel, Airflow, MLflow and PostgreSQL |
 
 ```sh
