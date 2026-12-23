@@ -24,6 +24,7 @@ const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
 const HAS_PRECLINICAL = process.argv.includes("--has-preclinical");
+const HAS_ISLIDE = process.argv.includes("--has-islide");
 const HAS_ECOLOGY = process.argv.includes("--has-ecology");
 const PLOTLY_KERNELS = (process.argv.find((a) => a.startsWith("--plotly-kernels=")) || "=").split("=")[1].split(",").filter(Boolean);
 const HAS_OFFLINE_ALTAIR = process.argv.includes("--has-offline-altair");
@@ -2177,6 +2178,43 @@ async function main() {
         fail("smoke_roi.ipynb opened in JupyterLab");
       }
       await roiTab.close();
+    }
+
+    // 9. A whole-slide image in a notebook (dermdesktop)
+    if (HAS_ISLIDE) {
+      const slideTab = await openTab(cdp);
+      await slideTab.goto(`${BASE_URL}/lab/tree/smoke_islide.ipynb?token=${encodeURIComponent(TOKEN)}`);
+      const canvasRect = `(() => {
+        const r = document.querySelector('.jp-OutputArea canvas.islide-canvas')?.getBoundingClientRect();
+        return r && r.width > 150 ? { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) } : null;
+      })()`;
+      let slideRect = null;
+      for (let attempt = 0; attempt < 3 && !slideRect; attempt++) {
+        const runPt = await slideTab.waitFor(`(() => {
+          if (!document.querySelector('.jp-Notebook-ExecutionIndicator[data-status="idle"]')) return null;
+          const r = document.querySelector('.jp-NotebookPanel-toolbar [data-command="notebook:run-cell-and-select-next"]')?.getBoundingClientRect();
+          return r?.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+        })()`, 60000);
+        if (runPt) await slideTab.clickAt(runPt.x, runPt.y, 1);
+        slideRect = await slideTab.waitFor(canvasRect, 30000);
+      }
+      if (slideRect) {
+        // The colours browser-smoke.sh wrote into smoke_slide.tif.
+        const colours = [[200, 120, 160], [60, 40, 120]];
+        let shares = [];
+        for (let i = 0; i < 40 && !(shares.length && shares.every((s) => s > 0.05)); i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          const stats = pngColorStats(await slideTab.screenshotClip(await slideTab.eval(canvasRect) || slideRect));
+          shares = colours.map((c) => stats.share(c));
+        }
+        const seen = shares.map((s, i) => `rgb(${colours[i]}) ${(100 * s).toFixed(1)}%`).join(", ");
+        if (shares.every((s) => s > 0.05)) pass(`jupyter-islide drew smoke_slide.tif in its own colours (${seen})`);
+        else fail("jupyter-islide drew smoke_slide.tif in its own colours", seen);
+      } else {
+        fail("jupyter-islide showed smoke_slide.tif in a notebook",
+          await slideTab.eval(`document.querySelector('.jp-OutputArea')?.innerText.slice(-300) || 'no output'`));
+      }
+      await slideTab.close();
     }
 
     if (HAS_ECOLOGY) {
