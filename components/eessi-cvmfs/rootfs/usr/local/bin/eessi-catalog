@@ -186,6 +186,7 @@ add_module() {
 print_session_dirs() {
     local apps="$1" catalog="${2:-}" dir stack mod version gpu task f line categories=""
     local -A modules=()
+    local LC_ALL=C  # every name is ASCII, and bash matches and cuts bytes faster
     [ -d "${apps}" ] || return 0
     printf '%s\n' "${apps}"
     [ "${cmd}" = session-dirs ] || return 0

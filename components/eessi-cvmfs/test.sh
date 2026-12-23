@@ -663,7 +663,7 @@ large_modules="$(env EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_CACHE_DIR="${tmp}/
 [ "$(find "${large_modules}" -path '*/Tool*-EESSI/*.lua' | wc -l)" -eq 1200 ]
 # Names that together outgrow one command's arguments (128 KiB with this stack
 # limit) are all staged, and an entry with a malformed version costs only itself.
-jq '.tools |= ({odd: (.["tool.0"] | .apps[].software_version = ["1"])} + .)
+jq '.tools |= ({odd: (.["tool.0"] | .apps[] |= (.module = "Odd/1" | .software_version = ["1"]))} + .)
     | .tools[].apps[].module |= "\("x" * 120)\(.)"' "${tmp}/large.eessi.json" > "${tmp}/long.eessi.json"
 (
     export EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_CACHE_DIR="${tmp}/long-cache"
