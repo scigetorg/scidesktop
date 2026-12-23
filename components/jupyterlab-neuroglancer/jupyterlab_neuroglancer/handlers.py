@@ -1,12 +1,17 @@
 """Tornado handlers for serving the standalone Neuroglancer client."""
 
+import asyncio
+import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 
+from jupyter_core.paths import is_hidden
+from jupyter_core.utils import ensure_async
 from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import JupyterHandler
 from jupyter_server.utils import url_path_join
-from tornado.web import StaticFileHandler, authenticated
+from tornado.web import HTTPError, StaticFileHandler, authenticated
 
 HERE = os.path.dirname(__file__)
 STATIC_DIR = os.path.join(HERE, "static", "neuroglancer")
@@ -103,8 +108,51 @@ class NeuroglancerStaticHandler(JupyterHandler, StaticFileHandler):
         await self.get(path, include_body=False)
 
 
+class TiffHandler(JupyterHandler):
+    """A TIFF file of the user's as an OME-Zarr folder, decoded tile by tile:
+    neuroglancer-tiff/<path>/-/<file in the folder>."""
+
+    # At most this many tiles are decoded at once, whatever is asked for.
+    pool = ThreadPoolExecutor(4, thread_name_prefix="tiff")
+
+    def check_xsrf_cookie(self):
+        """Not needed to read a file, as for /files/."""
+
+    @authenticated
+    @authorized(action="read", resource="contents")
+    async def get(self, path, key):
+        from . import tiff  # a second to import, so not when the server starts
+
+        contents = self.contents_manager
+        if not await ensure_async(contents.file_exists(path)):
+            raise HTTPError(404)
+        # Unlike /files/, links out of the served folder are not followed.
+        root = os.path.realpath(contents.root_dir)
+        file = os.path.realpath(contents._get_os_path(path))
+        if os.path.commonpath([root, file]) != root or not os.path.isfile(file):
+            self.refuse(403, "It is a link to a file outside the folder JupyterLab shows.")
+            return
+        if not contents.allow_hidden and is_hidden(file, root):
+            raise HTTPError(404)
+        try:
+            body = await asyncio.get_running_loop().run_in_executor(self.pool, tiff.respond, file, key)
+        except tiff.Unreadable as error:
+            self.log.warning("Cannot show %s: %s", path, error)
+            self.refuse(422, str(error))
+            return
+        if body is None:
+            raise HTTPError(404)
+        self.set_header("Content-Type", "application/json" if key.endswith("json") else "application/octet-stream")
+        self.finish(body)
+
+    def refuse(self, status, message):
+        self.set_status(status)
+        self.set_header("Content-Type", "application/json")
+        self.finish(json.dumps({"message": message}))
+
+
 def setup_handlers(web_app):
-    """Register the /neuroglancer/ static file handler."""
+    """Register /neuroglancer/ (the client) and /neuroglancer-tiff/ (TIFF files)."""
     base_url = web_app.settings.get("base_url", "/")
     base_route = re.escape(url_path_join(base_url, "neuroglancer"))
     web_app.add_handlers(
@@ -116,5 +164,6 @@ def setup_handlers(web_app):
                 NeuroglancerStaticHandler,
                 {"path": STATIC_DIR, "default_filename": "index.html"},
             ),
+            (base_route + r"-tiff/(.+)/-/(zarr\.json|\d{1,3}/(?:zarr\.json|c(?:/\d{1,18})+))", TiffHandler),
         ],
     )

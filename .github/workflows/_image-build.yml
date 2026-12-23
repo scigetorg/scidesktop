@@ -696,6 +696,8 @@ jobs:
             scidesktop:ci:/opt/astra-viewer/lib
             scidesktop:ci:/opt/notebook-intelligence/lib
             scidesktop:ci:/opt/jupyterlab-slurm/lib
+            microdesktop:ci:/opt/jupyterlab-neuroglancer/lib
+            dermdesktop:ci:/opt/jupyterlab-neuroglancer/lib
             preclinicaldesktop:ci:/opt/jupyterlab-niivue/lib
             moleculardesktop:ci:/opt/jupyterlab-niivue/lib
             neurodesktop:ci:/opt/jupyterlab-niivue/lib

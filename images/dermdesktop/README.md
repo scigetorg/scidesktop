@@ -13,7 +13,7 @@ curation via DICOM Validator, DICOM tools, MEDE, DataLad, Globus, OpenRefine,
 and XNAT; plus registration and statistics via ANTs, Convert3D, Elastix,
 NiftyReg, Panoptica, RStudio, Jamovi, IRkernel, and LibreOffice), adds
 [Neuroglancer](../../docs/viewers.md) (`jupyterlab-neuroglancer`) for WebGL2
-multi-scale OME-Zarr whole-slide viewing, and ships a locked Python 3.13
+whole slides (`.svs`, `.ndpi`, `.tif` on double-click, and OME-Zarr), and ships a locked Python 3.13
 **Dermatology** Jupyter kernel (`/opt/dermatology-env`) with `scikit-image`,
 `tifffile`, `imagecodecs`, `zarr`, `ome-zarr`, `bioio`, `openslide`, `pydicom`,
 `colour-science`, `trimesh`, `scikit-learn`, `statsmodels`, `dask`, and
@@ -22,7 +22,7 @@ multi-scale OME-Zarr whole-slide viewing, and ships a locked Python 3.13
 | Component | What it adds |
 | --- | --- |
 | `sciget-dermatology` | narrows sciget to the dermatology catalog |
-| `jupyterlab-neuroglancer` | Neuroglancer WebGL2 viewer for OME-Zarr whole-slide images |
+| `jupyterlab-neuroglancer` | Neuroglancer WebGL2 viewer for whole-slide images and TIFF files |
 | `dermatology-env` | locked Python 3.13 dermatology kernel (`/opt/dermatology-env`) |
 
 ```sh

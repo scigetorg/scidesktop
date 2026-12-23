@@ -9,8 +9,10 @@ locked Python bioimaging kernel.
   **Applications** in JupyterLab or **Apps (sciget)** on the desktop taskbar to
   start a tool. See
   [Tool catalogs](../../docs/images.md#tool-catalogs).
-- **Viewers.** OME-Zarr, N5, Precomputed, NIfTI and mesh datasets open in
-  Neuroglancer from JupyterLab's file browser or launcher tile. See
+- **Viewers.** Double-click a TIFF image (`.tif`, `.ome.tif`) or a whole slide
+  (`.svs`, `.ndpi`) and it opens in Neuroglancer. OME-Zarr, N5, Precomputed,
+  NIfTI and mesh datasets open there from the file browser's menu or the
+  launcher tile. See
   [docs/viewers.md](../../docs/viewers.md). When `SCIDESKTOP_WEBKNOSSOS_URL` is
   configured by the operator, `microdesktop` also exposes a **WEBKNOSSOS**
   launcher tile (via `/etc/scidesktop/launcher-links.d/webknossos.json`).
@@ -63,7 +65,7 @@ Connect) plus the microscopy components:
 | Component | What it adds |
 | --- | --- |
 | `sciget-microscopy` | narrows sciget to the microscopy catalog |
-| `jupyterlab-neuroglancer` | Neuroglancer WebGL2 viewer for OME-Zarr, N5, Precomputed and microscopy volumes |
+| `jupyterlab-neuroglancer` | Neuroglancer WebGL2 viewer for TIFF, OME-Zarr, N5, Precomputed and microscopy volumes |
 | `microscopy-env` | locked Python 3.13 microscopy kernel (`/opt/microscopy-env`) |
 | `clowder` | Clowder v1/v2 data pull/push CLI (`/opt/clowder`) and optional `SCIDESKTOP_CLOWDER_URL` launcher tile |
 | `jupyterlab-clowder` | JupyterLab Clowder Data Sync panel (`/opt/jupyterlab-clowder`) wrapping `clowder` |

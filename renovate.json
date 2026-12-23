@@ -37,6 +37,7 @@
       "/^components/astra-viewer/requirements\\.in$/",
       "/^components/workflow-engines/requirements\\.in$/",
       "/^components/microscopy-env/requirements\\.in$/",
+      "/^components/jupyterlab-neuroglancer/requirements\\.in$/",
       "/^components/datascience-env/requirements\\.in$/",
       "/^components/dermatology-env/requirements\\.in$/",
       "/^components/preclinical-env/requirements\\.in$/",

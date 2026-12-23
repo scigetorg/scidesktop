@@ -77,6 +77,15 @@ def nifti():
     return gzip.compress(bytes(header) + bytes(4) + bytes(range(64)), mtime=0)
 
 
+def tiff():
+    """A 30x20 RGB TIFF, uncompressed: header, tags, then the pixels."""
+    pixels = bytes(i % 251 for i in range(30 * 20 * 3))
+    tags = [(256, 3, 30), (257, 3, 20), (258, 3, 8), (259, 3, 1), (262, 3, 2), (273, 4, 202), (277, 3, 3),
+            (278, 3, 20), (279, 4, len(pixels))]
+    directory = struct.pack("<H", len(tags)) + b"".join(struct.pack("<HHII", c, t, 1, v) for c, t, v in tags)
+    return b"II*\0" + struct.pack("<I", 8) + directory.ljust(194, b"\0") + pixels
+
+
 extension = EXTENSIONS[VIEWER]
 
 # JupyterLab loads the extensions its page names.
@@ -148,6 +157,28 @@ if VIEWER == "jupyterlab-neuroglancer":
     check(status in (302, 403), "Neuroglancer needs the notebook server's login", status)
     status, _, _ = fetch("neuroglancer/..%2F..%2F..%2F..%2Fetc%2Fpasswd")
     check(status in (403, 404), "Neuroglancer serves nothing outside its own files", status)
+
+    # A TIFF file is read as OME-Zarr at neuroglancer-tiff/<path>/-/.
+    whole = tiff()
+    for name, raw in (("smoke-rgb.tif", whole), ("smoke-cut.tif", whole[:-100])):
+        fetch("api/contents/" + name, method="PUT", data=json.dumps(
+            {"type": "file", "format": "base64", "content": base64.b64encode(raw).decode()}).encode())
+    status, _, body = fetch("neuroglancer-tiff/smoke-rgb.tif/-/zarr.json")
+    view = json.loads(body)["attributes"]["scidesktop"] if status == 200 else {}
+    check(view.get("shape") == [20, 30, 3] and view.get("rgb") is True, "a TIFF file's size and colours are read",
+          f"{status} {body[:200]}")
+    status, _, body = fetch("neuroglancer-tiff/smoke-rgb.tif/-/0/c/0/0/0")
+    check(status == 200 and body[:90] == whole[202:292] and body[1536:1626] == whole[292:382],
+          "its pixels are served unchanged", status)
+    status, _, body = fetch("neuroglancer-tiff/smoke-cut.tif/-/zarr.json")
+    check(status == 422 and b"incomplete" in body, "a TIFF file that is cut short is refused with a reason",
+          f"{status} {body[:200]}")
+    status, _, _ = fetch("neuroglancer-tiff/smoke-rgb.tif/-/zarr.json", authenticated=False)
+    check(status in (302, 403), "TIFF files need the notebook server's login", status)
+    status, _, _ = fetch("neuroglancer-tiff/..%2F..%2F..%2F..%2Fetc%2Fpasswd/-/zarr.json")
+    check(status in (403, 404), "no file outside the served folder is read as TIFF", status)
+    for name in ("smoke-rgb.tif", "smoke-cut.tif"):
+        fetch("api/contents/" + name, method="DELETE")
 
     # Verify a minimal OME-Zarr v0.4 store (including hidden .zgroup/.zattrs/.zarray
     # dotfiles and raw chunk bytes) is served cleanly via /files/ behind auth.
