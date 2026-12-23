@@ -1,0 +1,22 @@
+#!/bin/bash
+# Run a command that queries OSV, up to three times while it crashes.
+#
+#   osv-retry <command> [<arg>...]
+#
+# pip-audit and audit-conda-locks exit 1 both for an advisory and for a failed
+# request; only the failed request prints a traceback or a connection error.
+# Findings are never retried, and the last attempt's exit code is returned.
+set -uo pipefail
+
+log="$(mktemp)"
+trap 'rm -f "${log}"' EXIT
+for wait in 10 30 ""; do
+    "$@" 2>&1 | tee "${log}"
+    rc="${PIPESTATUS[0]}"
+    if [ "${rc}" -eq 0 ] || [ -z "${wait}" ] ||
+        ! grep -qE "^Traceback |Could not connect to OSV" "${log}"; then
+        exit "${rc}"
+    fi
+    echo "osv-retry: the request failed; trying again in ${wait} s"
+    sleep "${wait}"
+done
