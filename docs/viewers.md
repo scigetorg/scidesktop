@@ -8,9 +8,9 @@ in their own `/opt/<component>` folders outside `/opt/conda` (with
 | Component | Included in | What it is | Opens |
 | --- | --- | --- | --- |
 | `astra-viewer` | `scidesktop` (all images) | Read-only, universe-aware ASTRA provenance viewer (`neurodesk_astra_view` anywidget + Jupyter server extension + `scidesktop-astra-viewer` JupyterLab extension) | `astra.yaml` and `*.astra.yaml` on double-click (with universe picker and run-evidence refresh), plus `from neurodesk_astra_view import AstraView` in notebooks |
-| `jupyterlab-freebrowse` | `neurodesktop` | [FreeBrowse](https://github.com/neurodesk/freebrowse), built from Neurodesk's fork at a pinned commit | `.nvd` NiiVue documents on double-click; `.nii` and `.nii.gz` through **Open With** or **Open in FreeBrowse** |
+| `jupyterlab-freebrowse` | `neurodesktop` | [FreeBrowse](https://github.com/neurodesk/freebrowse), built from Neurodesk's fork at a pinned commit | `.nvd` NiiVue documents, `.nii` and `.nii.gz` through **Open With** or **Open in FreeBrowse** |
 | `jupyterlab-neuroglancer` | `microdesktop`, `dermdesktop` | [Google Neuroglancer](https://github.com/google/neuroglancer) standalone WebGL2 client at a pinned commit | **OME-Zarr** (Zarr v2 & v3), **N5**, and **Precomputed** folders via right-click → **Open in Neuroglancer** (or right-clicking `.zattrs`/`.zgroup`/`.zarray`/`zarr.json`/`attributes.json` → **Open Dataset in Neuroglancer**); `.ngstate` on double-click; `.nii`, `.nii.gz`, `.vtk`, `.obj`, `.swc` via **Open With**; blank viewer via the **Neuroglancer** launcher tile |
-| `jupyterlab-niivue` | `neurodesktop`, `preclinicaldesktop`, `moleculardesktop`, `mrseqdesktop` | [jupyterlab-niivue](https://github.com/niivue/niivue-vscode/tree/main/apps/jupyter), the NiiVue viewer: the wheel from PyPI, unmodified | `.nii` and `.nii.gz` on double-click |
+| `jupyterlab-niivue` | `neurodesktop`, `preclinicaldesktop`, `moleculardesktop`, `mrseqdesktop` | [jupyterlab-niivue](https://github.com/niivue/niivue-vscode/tree/main/apps/jupyter), the NiiVue viewer: the wheel from PyPI with a small patch | On double-click: images (`.nii`, `.nii.gz`, `.mgz`, `.dcm`, and others such as `.nrrd` and `.mif`); surfaces (`.gii`, `.pial`, `.inflated`); tractograms (`.trk`, `.tck`, `.trx`, `.tt.gz`); `.nvd` NiiVue documents. TIFF stacks through **Open With** |
 | `jupyterlab-seqeyes` | `mrseqdesktop` | [SeqEyes](https://github.com/bughht/seqeyes_plugin), a viewer for Pulseq MRI sequences: its web files from the PyPI wheel, unmodified, with a small opener written here | `.seq` on double-click |
 
 ## Using them
@@ -18,6 +18,25 @@ in their own `/opt/<component>` folders outside `/opt/conda` (with
 - On **`microdesktop`** and **`dermdesktop`**, right-click any `.ome.zarr`, `.zarr`, `.n5`, or Precomputed dataset folder in JupyterLab's file browser and choose **Open in Neuroglancer**, or click the **Neuroglancer** launcher tile to inspect remote or local datasets. Neuroglancer uses `type: "auto"` so multi-channel OME-Zarr microscopy and dermatopathology volumes (with OMERO metadata), segmentations, and meshes configure automatically.
 - On **`neurodesktop`**, **`preclinicaldesktop`**, **`moleculardesktop`**, and **`mrseqdesktop`**, double-click a `.nii` or `.nii.gz` file in JupyterLab's file browser to open it in NiiVue (and on **`neurodesktop`**, right-click and choose **Open in FreeBrowse**).
 - On **`mrseqdesktop`**, double-click a Pulseq `.seq` file to open it in SeqEyes: RF, gradient and ADC waveforms with zoom and values under the pointer, timing, and 3D k-space. **Open With** → **Editor** still shows the text. SeqEyes asks before it draws a very large sequence (more than 250,000 blocks or 50 MB). After writing the file again, **File** → **Reload Pulseq sequence from Disk** shows the new one. Binary `.bseq` files are not opened.
+
+In NiiVue:
+
+- **More than one file:** open the first, then use **Overlay** for a map on an image, a tractogram on an image, or a
+  `.annot` or `.curv` file on a surface. Those last two do not open on their own.
+- **A DICOM series:** a double-click shows that one slice. Use **Add Image > DICOM Folder** for the whole series. It reads the
+  files directly in the folder, not in its subfolders. For dynamic PET, **View > Multiplanar + Timeseries** adds the curve of one voxel.
+- **PET over CT:** convert both to NIfTI first. A DICOM file chosen under **Overlay** fails without a message.
+- **PET shows solid white:** the display range comes from the first frame, which is empty before the tracer arrives. Choose
+  **ColorScale > Volume > Auto** on a later frame.
+- **PET values are not SUV.** DICOM PET shows the units stored in the file. ECAT (`.v`) leaves out the calibration
+  factor, so its values are too small by that factor; `nibabel.ecat.load` applies it.
+- **CIFTI** (`.dscalar.nii`, `.dtseries.nii`, `.dlabel.nii`) is refused on a surface, because this viewer ignores which vertex each
+  value belongs to and would draw a scrambled map. In a notebook, `ipyniivue` draws it (`NiiVue().load_meshes` with `layers`).
+  Dropping such a file on a surface can open it as a separate, meaningless 1 x 1 x 1 volume.
+- **Large tractograms** need about 16 times their file size in graphics memory. One of 36 MB loaded in our test and one of
+  72 MB was refused with a message. Open one bundle, or fewer streamlines.
+- **TIFF** is under **Open With** because calibrated ImageJ stacks are drawn with the wrong voxel size: a 0.1 x 0.1 x 0.2 mm
+  stack is stretched along z.
 
 All viewers draw in the browser (NiiVue, FreeBrowse and Neuroglancer with
 WebGL2) and keep local data behind the notebook server's login.
@@ -65,14 +84,22 @@ port: the server extensions are handlers of the notebook server.
 
 **One default viewer.** FreeBrowse registers itself as the default for NIfTI
 files and so does NiiVue. The FreeBrowse build changes its registration to
-`.nvd` only, as neurodesktop does, so the two never compete. The build stops
-if upstream moves that line.
+`.nvd` only. The build stops if upstream moves that line. NiiVue claims `.nvd`
+as well, and in the image a double-click opens NiiVue; FreeBrowse is under
+**Open With**.
+
+**The NiiVue patch.** `components/jupyterlab-niivue/patch_niivue.py` changes the
+wheel's built JavaScript. It registers the tractography types, which upstream
+draws but does not tell JupyterLab about, and it replaces failures that showed wrong or
+no data with a message. Each edit says why. The build stops if upstream
+moves the text, so check on an update whether upstream has fixed the cause and
+drop the edits it no longer needs.
 
 ## Updating
 
 | What | Where | How |
 | --- | --- | --- |
-| jupyterlab-niivue | `JUPYTERLAB_NIIVUE_VERSION` in `docker-bake.hcl` | Renovate proposes the version. Update `JUPYTERLAB_NIIVUE_SHA256` from the wheel's SHA-256 on PyPI |
+| jupyterlab-niivue | `JUPYTERLAB_NIIVUE_VERSION` in `docker-bake.hcl` | Renovate proposes the version. Update `JUPYTERLAB_NIIVUE_SHA256` from the wheel's SHA-256 on PyPI, and review `patch_niivue.py` |
 | SeqEyes | `SEQEYES_VERSION` in `docker-bake.hcl` | Renovate proposes the version. Update `SEQEYES_SHA256` from the wheel's SHA-256 on PyPI and `SEQEYES_COMMIT` to that release's tag. `build-page.py` stops the build if the page changed in a way the opener relies on |
 | FreeBrowse | `FREEBROWSE_COMMIT` in `docker-bake.hcl` | Renovate proposes the fork's new commits |
 | Neuroglancer | `NEUROGLANCER_COMMIT` in `docker-bake.hcl` | Renovate tracks `google/neuroglancer` `master` |

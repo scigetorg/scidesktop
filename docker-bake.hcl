@@ -141,8 +141,8 @@ variable "VOXL_SHA256" { default = "03609cf33ddac066a399ff9b5bfc24530578c6f2f8d5
 # The NiiVue viewer for JupyterLab (components/jupyterlab-niivue): the wheel
 # on PyPI, one file for every architecture.
 # renovate: datasource=pypi depName=jupyterlab-niivue
-variable "JUPYTERLAB_NIIVUE_VERSION" { default = "0.3.0" }
-variable "JUPYTERLAB_NIIVUE_SHA256" { default = "5b97abbbf9608960629c80f22065735eac7e585e688f3f8729492cd14f3d5e69" }
+variable "JUPYTERLAB_NIIVUE_VERSION" { default = "0.4.0" }
+variable "JUPYTERLAB_NIIVUE_SHA256" { default = "52a824ffa0fa7fc6171349e40660ee7ceb37c73fdc231909c7d9e2b88193c9fe" }
 
 # The SeqEyes viewer for Pulseq files (components/jupyterlab-seqeyes): the
 # wheel on PyPI, one file for every architecture, and the commit of the same

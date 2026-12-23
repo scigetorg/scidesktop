@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
 # The NiiVue viewer for JupyterLab (jupyterlab-niivue, BSD-2-Clause) at
 # /opt/jupyterlab-niivue: double-clicking a NIfTI file in the file browser
-# opens it. The published wheel, unmodified. It holds a JupyterLab extension
-# and a small server extension that serves the viewer's files; both are
-# installed outside the Jupyter environment, so the component stays optional.
+# opens it, and so does a DICOM, FreeSurfer, GIFTI or tractography file. The
+# published wheel, with patch_niivue.py. It holds a JupyterLab extension and a
+# small server extension that serves the viewer's files; both are installed
+# outside the Jupyter environment, so the component stays optional.
 # Not part of the base image; domain images copy it (docs/images.md).
 
 # Versions and checksums come from docker-bake.hcl.
@@ -23,12 +24,14 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
 # needs jupyter-server, which the Jupyter environment has.
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
+    --mount=type=bind,source=patch_niivue.py,target=/tmp/patch_niivue.py \
     : "${JUPYTERLAB_NIIVUE_VERSION:?}" "${JUPYTERLAB_NIIVUE_SHA256:?}" \
     && wheel="jupyterlab_niivue-${JUPYTERLAB_NIIVUE_VERSION}-py3-none-any.whl" \
     && fetch "https://files.pythonhosted.org/packages/py3/j/jupyterlab_niivue/${wheel}" \
         "${JUPYTERLAB_NIIVUE_SHA256}" "/tmp/${wheel}" \
     && /opt/conda/bin/python -m pip install --no-deps --no-index --no-compile --no-cache-dir \
         --target /out/opt/jupyterlab-niivue/lib "/tmp/${wheel}" \
+    && /opt/conda/bin/python /tmp/patch_niivue.py /out/opt/jupyterlab-niivue/lib \
     && labextension=/out/opt/jupyterlab-niivue/lib/share/jupyter/labextensions/@niivue/jupyter \
     && test -f "${labextension}/package.json" \
     && test -d /out/opt/jupyterlab-niivue/lib/jupyterlab_niivue/labextension/static \

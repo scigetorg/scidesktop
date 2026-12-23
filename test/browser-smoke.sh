@@ -1,7 +1,7 @@
 #!/bin/bash
 # Real headless Chrome/Chromium + SwiftShader WebGL2 smoke check:
 #   - JupyterLab launcher tiles & WebGL2
-#   - NiiVue WebGL2 rendering of a synthetic 3D NIfTI volume
+#   - NiiVue WebGL2 rendering of a synthetic 3D NIfTI volume and tractogram
 #   - FreeBrowse WebGL canvas
 #   - SeqEyes with a PyPulseq sequence, and with hostile and broken files
 #   - Jupyter AI Chat UI & OpenCode/Codex/Claude personas
@@ -248,6 +248,25 @@ PY
     fi
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-niivue.json 2>/dev/null; then
+    # A TrackVis tractogram: 60 parallel streamlines of 20 points.
+    docker exec -i -u jovyan "${NAME}" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed smoke_tract.trk"; exit 1; }
+import struct
+
+header = bytearray(1000)
+header[0:6] = b"TRACK\x00"
+struct.pack_into("<3h", header, 6, 64, 64, 64)        # dim
+struct.pack_into("<3f", header, 12, 1.0, 1.0, 1.0)    # voxel_size
+struct.pack_into("<16f", header, 440, 1, 0, 0, -32, 0, 1, 0, -32, 0, 0, 1, -32, 0, 0, 0, 1)  # vox_to_ras
+header[948:951] = b"RAS"                              # voxel_order
+struct.pack_into("<3i", header, 988, 60, 2, 1000)     # n_count, version, hdr_size
+with open("/home/jovyan/smoke_tract.trk", "wb") as f:
+    f.write(header)
+    for i in range(60):
+        f.write(struct.pack("<i", 20))
+        for j in range(20):
+            f.write(struct.pack("<3f", 12 + 2 * j, 22 + 2 * (i % 10), 26 + 2 * (i // 10)))
+open("/home/jovyan/smoke_tract_<b>.trk", "wb").close()
+PY
     args+=("--has-niivue")
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-seqeyes.json 2>/dev/null; then
