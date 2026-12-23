@@ -63,6 +63,37 @@ export SELKIES_ENABLE_DUAL_MODE="${SELKIES_ENABLE_DUAL_MODE:-false}"
 # frame rate, so a still desktop costs little CPU. The sidebar can turn it on.
 export SELKIES_VIDEO_STREAMING_MODE="${SELKIES_VIDEO_STREAMING_MODE:-false}"
 
+# Honor container-level download restrictions (e.g. SciGet Cloud
+# jupyter.disableDownloadUI.enabled=true). Enforces server-side 403 on Selkies
+# file browse/download/archive and PDF print-to-browser endpoints.
+_scidesktop_truthy() {
+    case "${1,,}" in
+        1|true|yes|on) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+if _scidesktop_truthy "${SCIDESKTOP_DISABLE_DOWNLOADS:-}" || _scidesktop_truthy "${NEURODESKTOP_DISABLE_DOWNLOADS:-}"; then
+    # Strip any 'download' token from SELKIES_FILE_TRANSFERS (defaulting to
+    # 'none' so uploads stay disabled unless explicitly opted in via 'upload').
+    _raw_transfers="${SELKIES_FILE_TRANSFERS:-none}"
+    _filtered_transfers=""
+    IFS=',' read -r -a _transfer_parts <<< "${_raw_transfers}"
+    for _part in "${_transfer_parts[@]}"; do
+        _tok="${_part//[[:space:]]/}"
+        _tok="${_tok,,}"
+        if [ "${_tok}" = "upload" ]; then
+            _filtered_transfers="upload"
+        fi
+    done
+    export SELKIES_FILE_TRANSFERS="${_filtered_transfers:-none}"
+    export SELKIES_PRINTING_ENABLED="false|locked"
+    if [ "${SELKIES_FILE_TRANSFERS}" = "none" ]; then
+        export SELKIES_UI_SIDEBAR_SHOW_FILES="false|locked"
+    fi
+    unset _raw_transfers _filtered_transfers _transfer_parts _part _tok
+fi
+unset -f _scidesktop_truthy
+
 # jupyter-server-proxy starts this once and never again, even after it exits,
 # so it stays up and keeps the desktop serving: Selkies outlives a dead X
 # server, and a session whose X server dies (or a Selkies that exits) is
