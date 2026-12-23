@@ -1,8 +1,10 @@
 """What patch_ecoplots.py replaced, in the installed terndata.ecoplots.
-Runs without network: the vocabulary service is a local stand-in."""
+Runs without network: the vocabulary service is a local stand-in, and the
+download that importing ecoplots starts goes to a closed port."""
 import importlib.util
 import json
 import math
+import os
 import sqlite3
 import tempfile
 import time
@@ -11,6 +13,8 @@ from unittest import mock
 
 for name in ("orjson", "diskcache"):
     assert importlib.util.find_spec(name) is None, f"{name} is installed"
+
+os.environ["TERNDATA_ECOPLOTS_API_BASE_URL"] = "http://127.0.0.1:9"
 
 from terndata.ecoplots import EcoPlots
 from terndata.ecoplots import _scidesktop_json as fast_json

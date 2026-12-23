@@ -5,11 +5,15 @@
 
 Both have security advisories without a fixed release: orjson 3.13.0 writes
 past its output buffer and confuses object keys (CVE-2026-120506,
-CVE-2026-111182, CVE-2026-111186, CVE-2026-111189), and diskcache 5.6.3
+CVE-2026-111182, CVE-2026-111186, CVE-2026-111189), and diskcache
 unpickles whatever is in its folder (CVE-2025-69872), which ecoplots places at
 a predictable path in the shared /tmp. ecoplots only parses and writes plain
 JSON and keeps a few label dictionaries, so the standard library's json and
 sqlite3 do the same work (_scidesktop_json.py, _scidesktop_cache.py).
+
+A clean scan of diskcache 5.6.4 is not a fix: the advisory names 5.6.3 as the
+last affected version, but 5.6.4 changes only the version number and still
+calls pickle.load.
 
 The patch applies to one ecoplots version and fails on any other. Drop it when
 ecoplots no longer needs the two packages or both have fixed releases.

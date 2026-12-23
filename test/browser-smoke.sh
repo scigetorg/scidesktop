@@ -310,7 +310,8 @@ PY
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/ecology-env.json 2>/dev/null; then
     # Seed a notebook with an ipyleaflet map and ecoplots' sample image viewer on
-    # the ecology kernel. Neither needs TERN's servers.
+    # the ecology kernel. Neither needs TERN's servers: the label download that
+    # importing ecoplots starts goes to a closed port.
     docker exec -i -u jovyan "${NAME}" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed smoke_ecology.ipynb"; exit 1; }
 import nbformat
 
@@ -318,9 +319,10 @@ map_cell = """from ipyleaflet import CircleMarker, Map
 m = Map(center=(-27.5, 153.0), zoom=5)
 m.add(CircleMarker(location=(-27.5, 153.0)))
 m"""
-viewer_cell = """import base64, io
+viewer_cell = """import base64, io, os
 import pandas as pd
 from PIL import Image
+os.environ["TERNDATA_ECOPLOTS_API_BASE_URL"] = "http://127.0.0.1:9"
 from terndata.ecoplots._gui.sample_image_viewer import sample_image_viewer
 png = io.BytesIO()
 Image.new("RGB", (8, 8), "green").save(png, "PNG")

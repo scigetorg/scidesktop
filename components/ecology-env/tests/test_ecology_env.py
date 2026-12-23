@@ -2,7 +2,8 @@
 
 The ecology kernel: a vector and raster roundtrip, zonal statistics, a NetCDF
 time series, a regression, a cartopy map, web maps, and TERN's two clients
-loaded without a query (their servers are not contacted). The map widget's
+loaded without a query (the label download that importing ecoplots starts goes
+to a closed port, so their servers are not contacted). The map widget's
 JupyterLab extension is offered by the server, the default python3 kernel stays
 on /opt/conda, and the launcher has TERN's links.
 """
@@ -12,7 +13,8 @@ from harness.envs import eessi_applications, run_kernels, terminal_launchers_wit
 from harness.probes import http
 
 KERNEL_CODE = """
-import pathlib, site, sys, tempfile
+import os, pathlib, site, sys, tempfile
+os.environ["TERNDATA_ECOPLOTS_API_BASE_URL"] = "http://127.0.0.1:9"
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
