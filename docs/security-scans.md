@@ -9,8 +9,8 @@ has expired, or a scan that could not finish. The log says which.
 |---|---|---|---|
 | **Quality** (`Security audit` steps) | The Python, conda and npm locks | Python: any advisory. npm: moderate and above. `jupyterlab-myst`: critical. For conda locks, a pull request fails only on what it adds | Images still publish |
 | **Dependency review** | What a pull request adds | High and critical | Only that pull request is affected |
-| **Image** (`Vulnerability scan` step) | The ten built images | Trivy: high and critical, with or without a fix. Python: any advisory | **Nothing from main is published.** `latest` stays on the last good build |
-| **Published image scan** (daily, 17:17 UTC) | The ten `latest` images | The same as **Image** | Published images stay up |
+| **Image** (`Vulnerability scan` step) | The eleven built images | Trivy: high and critical, with or without a fix. Python: any advisory | **Nothing from main is published.** `latest` stays on the last good build |
+| **Published image scan** (daily, 17:17 UTC) | The eleven `latest` images | The same as **Image** | Published images stay up |
 
 An advisory published today can turn a check red on a pull request that did not
 cause it. Look at main or another pull request: if they fail the same way, fix it

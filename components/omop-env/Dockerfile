@@ -18,13 +18,15 @@ RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/ch
     check-lock /src/environment.yml /src/linux-*.lock \
     && check-lock /src/requirements.in /src/requirements.lock
 COPY --from=micromamba /usr/local/bin/micromamba /usr/local/bin/micromamba
-COPY linux-*.lock requirements.lock /tmp/
+COPY linux-*.lock requirements.lock patch_pyomop_mcp.py /tmp/
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
     --mount=type=bind,from=components,source=trim-python-env,target=/usr/local/bin/trim-python-env \
     micromamba create --yes --root-prefix /tmp/mamba-root --prefix /opt/omop-env \
         --file "/tmp/$(target-arch conda).lock" \
     && /opt/omop-env/bin/python -m pip install --no-cache-dir --no-deps --require-hashes \
         --only-binary :all: --no-compile -r /tmp/requirements.lock \
+    && pyomop_dir="$(/opt/omop-env/bin/python -c 'import importlib.util; print(importlib.util.find_spec("pyomop").submodule_search_locations[0])')" \
+    && /opt/omop-env/bin/python /tmp/patch_pyomop_mcp.py "${pyomop_dir}" \
     && /opt/omop-env/bin/python -m ipykernel install --prefix /opt/omop-env \
         --name omop \
         --display-name "OMOP (Python $(/opt/omop-env/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])'))" \
@@ -55,3 +57,5 @@ USER ${NB_UID}
 RUN PLOOMBER_STATS_ENABLED=false /opt/omop-env/bin/python -c 'import json, os, numpy, scipy, pandas, polars, pyarrow, duckdb, duckdb_engine, sqlalchemy, psycopg, sql, pyomop, sqlglot, statsmodels, sklearn, matplotlib, seaborn, plotly, altair, httpx, requests, openpyxl, tabulate, yaml, watermark, ploomber_core.telemetry.telemetry as pt; assert pt.check_telemetry_enabled() is False; spec = json.load(open("/usr/local/share/jupyter/kernels/omop/kernel.json")); assert os.access(spec["argv"][0], os.X_OK), spec["argv"]; assert spec["env"].get("PYTHONNOUSERSITE") == "1", spec["env"]; assert spec["env"].get("PLOOMBER_STATS_ENABLED") == "false", spec["env"]; con = duckdb.connect(); assert con.execute("SELECT 42").fetchone()[0] == 42; eng = sqlalchemy.create_engine("duckdb:///:memory:"); assert eng.connect().execute(sqlalchemy.text("SELECT 1")).scalar() == 1; transpiled = sqlglot.transpile("SELECT person_id FROM cdm.person LIMIT 10", read="postgres", write="duckdb")[0]; assert "person_id" in transpiled, transpiled; print("omop-env ok:", spec["display_name"])' \
     && /opt/omop-env/bin/python -m pip check \
     && test -r /opt/scidesktop/manifest.d/omop-env.json
+RUN --network=none --mount=type=bind,source=check_pyomop_mcp.py,target=/tmp/check_pyomop_mcp.py \
+    /opt/omop-env/bin/python /tmp/check_pyomop_mcp.py

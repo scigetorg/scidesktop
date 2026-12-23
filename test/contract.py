@@ -63,6 +63,7 @@ NOT_RENOVATED = {
     "MICRODESKTOP_IMAGE": "output tag",
     "DATADESKTOP_IMAGE": "output tag",
     "DERMDESKTOP_IMAGE": "output tag",
+    "ECODESKTOP_IMAGE": "output tag",
     "PRECLINICALDESKTOP_IMAGE": "output tag",
     "MOLECULARDESKTOP_IMAGE": "output tag",
     "GENOMICSDESKTOP_IMAGE": "output tag",

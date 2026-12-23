@@ -371,6 +371,32 @@ for z in range(nz):
 PY
     args+=("--has-neuroglancer")
 fi
+if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/ecology-env.json 2>/dev/null; then
+    # Seed a notebook with an ipyleaflet map and ecoplots' sample image viewer on
+    # the ecology kernel. Neither needs TERN's servers: the label download that
+    # importing ecoplots starts goes to a closed port.
+    docker exec -i -u jovyan "${NAME}" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed smoke_ecology.ipynb"; exit 1; }
+import nbformat
+
+map_cell = """from ipyleaflet import CircleMarker, Map
+m = Map(center=(-27.5, 153.0), zoom=5)
+m.add(CircleMarker(location=(-27.5, 153.0)))
+m"""
+viewer_cell = """import base64, io, os
+import pandas as pd
+from PIL import Image
+os.environ["TERNDATA_ECOPLOTS_API_BASE_URL"] = "http://127.0.0.1:9"
+from terndata.ecoplots._gui.sample_image_viewer import sample_image_viewer
+png = io.BytesIO()
+Image.new("RGB", (8, 8), "green").save(png, "PNG")
+url = "data:image/png;base64," + base64.b64encode(png.getvalue()).decode()
+sample_image_viewer(pd.DataFrame({"sample_images": [[url]], "sample_id": ["S1"]}))"""
+cells = [nbformat.v4.new_code_cell(map_cell), nbformat.v4.new_code_cell(viewer_cell)]
+kernel = {"display_name": "Ecology (Python 3.13)", "language": "python", "name": "ecology"}
+nbformat.write(nbformat.v4.new_notebook(cells=cells, metadata={"kernelspec": kernel}), "/home/jovyan/smoke_ecology.ipynb")
+PY
+    args+=("--has-ecology")
+fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/neuroimaging-env.json 2>/dev/null; then
     # Seed a notebook with two ipyniivue.NiiVue() widgets on the neuroimaging kernel.
     docker exec -i -u jovyan "${NAME}" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed smoke_ipyniivue.ipynb"; exit 1; }

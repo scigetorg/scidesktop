@@ -5,6 +5,8 @@ The omop kernel: DuckDB (+ duckdb-engine, JupySQL), SQLAlchemy, psycopg
 statsmodels, scikit-learn, Plotly, Altair, httpx, requests, and watermark.
 The default python3 kernel stays on /opt/conda, and Applications includes R + CRAN.
 """
+from pathlib import Path
+
 from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
 
 KERNEL_CODE = """
@@ -69,6 +71,14 @@ def test_omop_kernel(eessi_session):
     )
     assert "OMOP_ENV_OK 3 2" in out, out
     assert base.startswith("/opt/conda/"), base
+
+
+def test_pyomop_mcp_stdio(eessi_session):
+    """Both ways to start pyomop's MCP server complete initialize, tools/list and tool calls."""
+    check = Path(__file__).resolve().parents[1] / "check_pyomop_mcp.py"
+    run = eessi_session.exec("/opt/omop-env/bin/python", "-", input=check.read_text())
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout.count("PYOMOP_MCP_OK") == 2, run.stdout
 
 
 def test_eessi_launcher_registers(eessi_session):
