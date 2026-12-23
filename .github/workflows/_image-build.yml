@@ -26,8 +26,8 @@ env:
   CACHE_REPO: ghcr.io/${{ github.repository_owner }}/scidesktop-cache
   # This run's images before they are published: <candidate>-<arch>.
   CANDIDATE: run-${{ github.run_id }}
-  # A step's `if` cannot read secrets.
-  DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+  # A step's `if` cannot read secrets, so this only says whether both are set.
+  DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
 
 # Permissions are intentionally omitted here so each caller job in image.yml
 # controls its own token scope (packages: read for PRs, packages: write for main).
@@ -92,7 +92,7 @@ jobs:
       # login the build still runs, with that limit.
       - &docker-hub-login
         name: Log in to Docker Hub
-        if: matrix.runner == 'ibm-arm-scidesktop' && env.DOCKERHUB_USERNAME != ''
+        if: matrix.runner == 'ibm-arm-scidesktop' && env.DOCKERHUB_LOGIN == 'true'
         continue-on-error: true
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
