@@ -2002,7 +2002,8 @@ async function main() {
       const plotTab = await openTab(cdp);
       const outside = await blockOutsideHosts(cdp, plotTab);
       const notebook = `smoke_plotly_${kernel}.ipynb`;
-      await plotTab.goto(`${BASE_URL}/lab/tree/${notebook}?token=${encodeURIComponent(TOKEN)}`);
+      // reset: do not reopen the notebooks of earlier checks beside this one.
+      await plotTab.goto(`${BASE_URL}/lab/tree/${notebook}?reset&token=${encodeURIComponent(TOKEN)}`);
       if (await plotTab.waitFor(`document.querySelectorAll('.jp-Notebook .jp-CodeCell').length === 1`, 60000)) {
         const ran = await runAllCells(plotTab, notebook);
         // The two bars of px.bar(x=["a", "b"], y=[1, 3]), at their real heights.
