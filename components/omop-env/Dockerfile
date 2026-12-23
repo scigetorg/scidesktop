@@ -18,7 +18,7 @@ RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/ch
     check-lock /src/environment.yml /src/linux-*.lock \
     && check-lock /src/requirements.in /src/requirements.lock
 COPY --from=micromamba /usr/local/bin/micromamba /usr/local/bin/micromamba
-COPY linux-*.lock requirements.lock patch_pyomop_mcp.py /tmp/
+COPY linux-*.lock requirements.lock patch_pyomop_mcp.py ipython_kernel_config.py /tmp/
 # JupyterLab runs from /opt/conda, so Plotly's extension is linked into the shared
 # labextensions folder; without it Plotly charts are not drawn.
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
@@ -35,6 +35,7 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
         --env PATH '/opt/omop-env/bin:${PATH}' \
         --env PYTHONNOUSERSITE 1 \
         --env PLOOMBER_STATS_ENABLED false \
+    && install -D -m 0644 /tmp/ipython_kernel_config.py /opt/omop-env/etc/ipython/ipython_kernel_config.py \
     && install -d -m 0755 /out/usr/local/share/jupyter/kernels /out/usr/local/share/jupyter/labextensions \
         /out/opt/scidesktop/manifest.d \
     && mv /opt/omop-env/share/jupyter/kernels/omop /out/usr/local/share/jupyter/kernels/omop \
