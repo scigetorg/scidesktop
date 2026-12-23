@@ -839,8 +839,9 @@ target "jupyterlab-freebrowse-test" {
   output   = ["type=cacheonly"]
 }
 
-# Optional: Neuroglancer viewer for OME-Zarr, N5, Precomputed, NIfTI and mesh
-# datasets. Copied by microdesktop.
+# Optional: Neuroglancer viewer for TIFF, OME-Zarr, N5, Precomputed, NIfTI and
+# mesh datasets. Copied by microdesktop and dermdesktop. The versions of its
+# Python packages are in components/jupyterlab-neuroglancer/requirements.in.
 target "jupyterlab-neuroglancer" {
   inherits = ["_component"]
   context  = "components/jupyterlab-neuroglancer"

@@ -1079,6 +1079,33 @@ async function main() {
         const items = await lab.eval(`[...document.querySelectorAll('.jp-DirListing-itemText')].map(n => n.textContent.trim())`);
         fail("smoke_micro.ome.zarr appeared in JupyterLab file browser", JSON.stringify(items));
       }
+
+      // A double-click opens a colour TIFF as one colour layer, and says why a broken file cannot be shown.
+      const openByName = async (name) => {
+        const pt = await lab.waitFor(`(() => {
+          const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+            .find(n => (n.textContent || '').trim() === '${name}');
+          if (!node) return null;
+          node.scrollIntoView({ block: 'center' });
+          const r = node.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+        })()`, 30000);
+        if (pt) await lab.clickAt(pt.x, pt.y, 2);
+      };
+      await openByName("smoke_rgb.tif");
+      const tiffRect = await lab.waitFor(`(() => {
+        const el = [...document.querySelectorAll('.jp-NeuroglancerWidget iframe')]
+          .find(n => n.src.includes('/neuroglancer-tiff/smoke_rgb.tif') || decodeURIComponent(n.src).includes('/neuroglancer-tiff/smoke_rgb.tif'));
+        if (!el || !decodeURIComponent(el.src).includes('"c^"')) return null;
+        const r = el.getBoundingClientRect();
+        return r.width > 150 && r.height > 150 ? { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) } : null;
+      })()`, 30000);
+      if (tiffRect) await pollRenderedPixels(lab, tiffRect, "Neuroglancer rendered a TIFF on double-click");
+      else fail("Neuroglancer opened smoke_rgb.tif on double-click");
+      await openByName("smoke_cut.svs");
+      const message = await lab.waitFor(`document.querySelector('.jp-NeuroglancerWidget-message')?.textContent`, 30000);
+      if (message?.includes("incomplete")) pass(`Neuroglancer explains a broken slide ("${message}")`);
+      else fail("Neuroglancer explained why smoke_cut.svs cannot be shown", JSON.stringify(message));
     }
 
     if (HAS_DICOM_PHOTO) {

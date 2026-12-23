@@ -16,3 +16,12 @@
   border: none;
   display: block;
 }
+
+.jp-NeuroglancerWidget-message {
+  margin: auto;
+  max-width: 40em;
+  padding: 1em;
+  color: #fff;
+  font-size: 1.2em;
+  overflow-wrap: anywhere;
+}

@@ -1,13 +1,14 @@
 # syntax=docker/dockerfile:1
 # Neuroglancer for JupyterLab at /opt/jupyterlab-neuroglancer: an interactive
-# WebGL2 viewer for OME-Zarr (Zarr v2/v3), N5, Precomputed, NIfTI and mesh
-# datasets, opened from the JupyterLab launcher or file browser context menu.
+# WebGL2 viewer for TIFF images and whole slides, OME-Zarr (Zarr v2/v3), N5,
+# Precomputed, NIfTI and mesh datasets, opened from the JupyterLab launcher or file browser context menu.
 # Builds the official standalone Google Neuroglancer client (Apache-2.0) from
 # a pinned commit and packages a JupyterLab federated extension plus an
 # authenticated server extension outside /opt/conda so the component stays
 # optional (copied by microdesktop; see docs/viewers.md).
 
-# Versions come from docker-bake.hcl.
+# Versions come from docker-bake.hcl, those of the Python packages from
+# requirements.in.
 ARG NODE_VERSION
 ARG UBUNTU_IMAGE
 
@@ -55,6 +56,30 @@ RUN --network=none --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/
     && printf '{"neuroglancer": "%s"}\n' "${NEUROGLANCER_COMMIT}" \
         > /out/opt/scidesktop/manifest.d/jupyterlab-neuroglancer.json
 
+# The packages that read TIFF: wheels only, one per architecture.
+FROM ${UBUNTU_IMAGE} AS packages
+ARG TARGETARCH
+ARG APT_CACHE_ID
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
+    --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
+    apt-get update && apt-get install --no-install-recommends -y ca-certificates
+# A pin changed without ./lock fails here rather than installing the old lock.
+RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
+    --mount=type=bind,source=.,target=/src \
+    check-lock /src/requirements.in /src/requirements.lock
+RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
+    --mount=type=bind,source=.,target=/src \
+    lib=/out/opt/jupyterlab-neuroglancer/lib \
+    && /opt/conda/bin/python -m pip install --no-deps --require-hashes --only-binary :all: --no-compile --no-cache-dir \
+        --target "${lib}" -r /src/requirements.lock \
+    && rm -rf "${lib:?}/bin" \
+    # Together with the Jupyter environment nothing is missing or conflicts,
+    # and no package is in both, where /opt/conda's would win.
+    && PYTHONPATH="${lib}" /opt/conda/bin/python -m pip check \
+    && /opt/conda/bin/python -c 'import importlib.metadata as m, sys; ours = {d.name.lower() for d in m.distributions(path=[sys.argv[1]])}; both = ours & {d.name.lower() for d in m.distributions()}; sys.exit(f"also in /opt/conda: {both}" if both or not ours else 0)' "${lib}" \
+    && chmod -R a+rX,go-w /out
+
 # Integration files from rootfs/ at their image paths, readable and without
 # group or other write permission whatever the checkout's umask.
 FROM ${UBUNTU_IMAGE} AS rootfs
@@ -63,6 +88,7 @@ RUN chmod -R a+rX,go-w /rootfs
 
 FROM scratch AS component
 COPY --from=rootfs /rootfs/ /
+COPY --from=packages /out/ /
 COPY --from=build /out/ /
 
 # The viewer is served by the notebook server, so the test borrows the

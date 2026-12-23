@@ -355,6 +355,17 @@ for z in range(nz):
             buf[off] = int(255.0 * (1.0 - d2 / r2)) if d2 < r2 else 0
             off += 1
 (root / "0" / "0.0.0").write_bytes(buf)
+
+# An RGB TIFF with a red, a green and a blue band, and the same file cut short.
+import struct
+side = 240
+pixels = b"".join(bytes(255 if c == x * 3 // side else 0 for x in range(side) for c in range(3)) for _ in range(side))
+tags = [(256, 3, side), (257, 3, side), (258, 3, 8), (259, 3, 1), (262, 3, 2), (273, 4, 202), (277, 3, 3),
+        (278, 3, side), (279, 4, len(pixels))]
+directory = struct.pack("<H", len(tags)) + b"".join(struct.pack("<HHII", c, t, 1, v) for c, t, v in tags)
+tiff = b"II*\0" + struct.pack("<I", 8) + directory.ljust(194, b"\0") + pixels
+(root.parent / "smoke_rgb.tif").write_bytes(tiff)
+(root.parent / "smoke_cut.svs").write_bytes(tiff[:-1000])
 PY
     args+=("--has-neuroglancer")
 fi
