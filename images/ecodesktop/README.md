@@ -31,11 +31,14 @@ import terndata.flux as flux
 
 ec = EcoPlots()
 ec.select(site_id="TCFTNS0002")
-plots = ec.get_data()       # GeoDataFrame
-towers = flux.get_sites()   # GeoDataFrame
+plots = ec.get_data()  # GeoDataFrame
+version = flux.get_versions("AdelaideRiver")[-1]
+tower = flux.get_dataset("AdelaideRiver", version, "L3")  # xarray Dataset
 ```
 
-Both clients query TERN's servers, so they need internet access. The map and
+Both clients query TERN's servers, so they need internet access.
+`flux.get_sites()` opens a dataset for every tower, which is slow and heavy on
+TERN's server; ask for the towers you need. The map and
 image widgets of `terndata.ecoplots` (`select_spatial`, `view_sample_images`,
 `view_sample_igsn`) work in JupyterLab.
 

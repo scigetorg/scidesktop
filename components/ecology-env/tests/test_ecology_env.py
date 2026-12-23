@@ -59,10 +59,11 @@ RandomForestRegressor(n_estimators=5, random_state=0).fit(x[:, None], x)
 
 # 5. Static and web maps
 ax = plt.figure().add_subplot(projection=ccrs.PlateCarree())
-plots.plot(ax=ax)
+plots.plot(ax=ax, color="red")
 ax.gridlines()
 plt.savefig(work / "map.png")
-assert (work / "map.png").stat().st_size > 5000
+pixels = plt.imread(work / "map.png")[..., :3]
+assert (pixels == [1, 0, 0]).all(axis=-1).sum() > 20, "no plots on the map"
 assert "leaflet" in plots.explore().get_root().render()
 ipyleaflet.Map(center=(-30, 150)).add(ipyleaflet.GeoData(geo_dataframe=plots))
 
