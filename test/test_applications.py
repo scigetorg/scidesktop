@@ -161,15 +161,15 @@ class ApplicationsTest(unittest.TestCase):
             check.return_value.returncode = 1
             cmd = apps.launch_command(argv)
             titled = apps.launch_command(argv, title="Viewer\n\x1b[31m(2)")
-        self.assertEqual(cmd[:5], [
+        self.assertEqual(cmd[:4], [
             "xfce4-terminal", "--disable-server",
-            f"--role={apps.LAUNCH_TERMINAL_ROLE}", "--geometry=84x16", "-x",
+            f"--role={apps.LAUNCH_TERMINAL_ROLE}", "-x",
         ])
         self.assertIn("--mode=gui", cmd)
         self.assertEqual(cmd[-len(argv):], argv)
-        self.assertEqual(titled[:6], [
+        self.assertEqual(titled[:5], [
             "xfce4-terminal", "--disable-server",
-            f"--role={apps.LAUNCH_TERMINAL_ROLE}", "--geometry=84x16",
+            f"--role={apps.LAUNCH_TERMINAL_ROLE}",
             "--title=Viewer [31m(2)", "-x",
         ])
         self.assertEqual(titled[-len(argv):], argv)
@@ -854,6 +854,7 @@ class ApplicationsTest(unittest.TestCase):
              patch.object(da.xdisplay, "Display", return_value=disp_gui), \
              patch.object(da, "client_list", side_effect=lambda d: d.next_windows()), \
              patch.object(da, "window_role", side_effect=lambda _d, wid: da.LAUNCH_TERMINAL_ROLE if wid == 200 else ""), \
+             patch.object(da, "window_class", return_value=()), \
              patch.object(da, "is_ours", return_value=True), \
              patch.object(da, "is_main_window", side_effect=lambda d, wid: wid == 201), \
              patch.object(da, "activate", side_effect=lambda d, wid: activated.append(wid)), \
@@ -865,7 +866,7 @@ class ApplicationsTest(unittest.TestCase):
         self.assertEqual(seen_state_at_wait, ["running"])
         self.assertEqual(gui_launch.wrapper_wid, 200)
         self.assertEqual(gui_launch.windows, [201])
-        self.assertEqual(maximised, [201])
+        self.assertEqual(maximised, [200, 201])
         self.assertEqual(iconified, [200])
         self.assertEqual(launch_status.read_launch_event(gui_prog), ("GUI_OPEN", ""))
 
@@ -946,6 +947,115 @@ class ApplicationsTest(unittest.TestCase):
         self.assertEqual(da.get_launch_status(ok_launch.launch_id)["status"], "idle")
         self.assertFalse(ok_log.exists())
         self.assertFalse(ok_prog.exists())
+
+        # 7) is_internal_window recognizes Tk status/error cards via WM_CLASS (including
+        #    concurrent "#2" instances) and window_class survives COMPOUND_TEXT TypeError.
+        with patch.object(da, "window_role", return_value=""), \
+             patch.object(da, "window_class", return_value=("scidesktop-launch-status", "scidesktop-launch-status")):
+            self.assertTrue(da.is_internal_window(FakeDisplay([]), 77))
+        with patch.object(da, "window_role", return_value=""), \
+             patch.object(da, "window_class", return_value=("scidesktop-launch-status #2", "scidesktop-launch-status")):
+            self.assertTrue(da.is_internal_window(FakeDisplay([]), 79))
+        with patch.object(da, "window_role", return_value=""), \
+             patch.object(da, "window_class", return_value=("octave-gui", "octave-gui")):
+            self.assertFalse(da.is_internal_window(FakeDisplay([]), 78))
+
+        class BrokenClassDisplay:
+            def create_resource_object(self, _kind, _wid):
+                class BrokenWin:
+                    def get_wm_class(self):
+                        raise TypeError("a bytes-like object is required, not 'str'")
+                return BrokenWin()
+
+        self.assertEqual(da.window_class(BrokenClassDisplay(), 80), ())
+
+        spawn_cmds = []
+        with patch.object(da, "session_env", return_value={"DISPLAY": ":20"}), \
+             patch.object(da.subprocess, "Popen", side_effect=lambda args, **kw: spawn_cmds.append(args) or FakeProc(1)):
+            da._spawn_status_window(launch, mode="spinner")
+            da._spawn_status_window(launch, mode="error", exit_code=2)
+        self.assertEqual(spawn_cmds[0][:3], ["/opt/selkies/bin/python", da.LAUNCH_STATUS, "gui-spinner"])
+        self.assertEqual(spawn_cmds[1][:3], ["/opt/selkies/bin/python", da.LAUNCH_STATUS, "gui-error"])
+
+    def test_tiny_terminal_spinner_clamps_width_and_height(self):
+        import io
+        import shutil as _shutil
+
+        # Verify CLI spinner never exceeds narrow terminal width or scrolls off a short terminal.
+        log_path = self.root / "tiny.log"
+        log_path.write_text("[eessi] Loading module Octave/11.1.0...\n")
+        buf = io.StringIO()
+        calls = {"n": 0}
+
+        def stop_after_one(_secs):
+            calls["n"] += 1
+            if calls["n"] >= 1:
+                raise KeyboardInterrupt
+
+        with patch.object(launch_status.shutil, "get_terminal_size",
+                          return_value=_shutil.os.terminal_size((30, 5))), \
+             patch.object(launch_status.sys, "stdout", buf), \
+             patch.object(launch_status.time, "sleep", side_effect=stop_after_one):
+            try:
+                launch_status._run_spinner("GNU Octave (11.1.0, EESSI/2025.06)", str(log_path), 0, 0, True)
+            except KeyboardInterrupt:
+                pass
+        rendered = buf.getvalue()
+        self.assertIn("Starting GNU Octave", rendered)
+        # Strip CSI sequences and confirm every line fits in 29 cols and <= 5 lines.
+        clean = launch_status.ANSI_RE.sub("", rendered)
+        lines = clean.split("\n")
+        self.assertLessEqual(len(lines), 5)
+        for line in lines:
+            self.assertLessEqual(len(line), 29)
+
+    def test_launch_ui_cards_render_and_clamp_to_viewport(self):
+        try:
+            import launch_ui
+        except ImportError:
+            self.skipTest("Pillow is not installed in this Python environment")
+
+        w96, s96 = launch_ui.compute_card_width(1280, 96, launch_ui.SPINNER_LOGICAL_WIDTH, screen_h=720, logical_height=230)
+        w192, s192 = launch_ui.compute_card_width(2560, 192, launch_ui.SPINNER_LOGICAL_WIDTH, screen_h=1600, logical_height=230)
+        self.assertEqual(w96, 520)
+        self.assertAlmostEqual(s96, 1.0, places=2)
+        self.assertEqual(w192, 1040)
+        self.assertAlmostEqual(s192, 2.0, places=2)
+
+        img, boxes = launch_ui.render_spinner_card(
+            "GNU Octave (11.1.0, EESSI/2025.06)",
+            "Loading module Octave/11.1.0-foss-2025b...",
+            "142.3 MB loaded (18.4 MB/s)",
+            "0:24",
+            phase=0.35,
+            width=w96,
+            scale=s96,
+        )
+        self.assertEqual(img.size[0], w96)
+        self.assertGreater(img.size[1], 160)
+        cx0, cy0, cx1, cy1 = boxes["close"]
+        self.assertTrue(0 <= cx0 < cx1 <= img.size[0] and 0 <= cy0 < cy1 <= img.size[1])
+        self.assertIn("bar", boxes)
+
+        # Full 14-line error log on a short 1280x720 screen at 192 DPI must stay
+        # cleanly above the IceWM taskbar (Close button fully visible).
+        w_clamp, s_clamp = launch_ui.compute_card_width(
+            1280, 192, launch_ui.ERROR_LOGICAL_WIDTH, screen_h=720, logical_height=420,
+        )
+        max_card_h = 720 - round(48 * 2.0) - round(24 * s_clamp)
+        long_log = [f"ERROR line {i}: CVMFS mount or module resolution failed with detailed path /cvmfs/software.eessi.io" for i in range(14)]
+        err_img, err_boxes = launch_ui.render_error_card(
+            "GNU Octave (11.1.0, EESSI/2025.06)",
+            "1",
+            long_log,
+            width=w_clamp,
+            scale=s_clamp,
+            max_height=max_card_h,
+        )
+        self.assertLessEqual(err_img.size[1], max_card_h)
+        bx0, by0, bx1, by1 = err_boxes["button"]
+        self.assertTrue(0 <= bx0 < bx1 <= err_img.size[0] and 0 <= by0 < by1 <= err_img.size[1])
+        self.assertIn("close", err_boxes)
 
 
 if __name__ == "__main__":

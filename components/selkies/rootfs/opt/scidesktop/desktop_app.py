@@ -213,8 +213,22 @@ def window_role(d, wid):
     return raw.rstrip("\x00")
 
 
+def window_class(d, wid):
+    try:
+        cls = d.create_resource_object("window", wid).get_wm_class()
+    except Exception:
+        # python-xlib raises TypeError on COMPOUND_TEXT WM_CLASS properties in
+        # addition to XError for vanished windows; never kill the watcher thread.
+        return ()
+    if not cls:
+        return ()
+    return tuple(str(part).lower() for part in cls if part)
+
+
 def is_internal_window(d, wid):
-    return window_role(d, wid) in INTERNAL_WINDOW_ROLES
+    if window_role(d, wid) in INTERNAL_WINDOW_ROLES:
+        return True
+    return any(part in INTERNAL_WINDOW_ROLES for part in window_class(d, wid))
 
 
 def is_main_window(d, wid):
@@ -335,18 +349,14 @@ def _close_status_window(launch):
 
 
 def _spawn_status_window(launch, mode="spinner", exit_code=None):
-    """Show a compact progress or error window on the desktop.
-    Spinners use STATUS_WINDOW_ROLE (noFocusOnMap, ignoreTaskBar, layer OnTop);
-    errors use ERROR_WINDOW_ROLE so they take focus and appear in the taskbar."""
-    role = ERROR_WINDOW_ROLE if mode == "error" else STATUS_WINDOW_ROLE
+    """Show a centered, HiDPI-aware progress or error card on the desktop.
+    Spinners use STATUS_WINDOW_ROLE (noFocusOnMap, ignoreTaskBar, layer OnTop,
+    borderless); errors use ERROR_WINDOW_ROLE so they take focus and appear in
+    the taskbar."""
+    ui_mode = "gui-error" if mode == "error" else "gui-spinner"
     args = [
-        "xfce4-terminal", "--disable-server",
-        "--hide-menubar", "--hide-toolbar", "--hide-scrollbar",
-        f"--role={role}",
-        "--geometry=72x12" if mode == "error" else "--geometry=72x10",
-        f"--title={'Could not start ' if mode == 'error' else 'Starting '}{launch.label}",
-        "-x", "/opt/selkies/bin/python", LAUNCH_STATUS,
-        mode, launch.label,
+        "/opt/selkies/bin/python", LAUNCH_STATUS,
+        ui_mode, launch.label,
     ]
     if mode == "error":
         args.append(str(exit_code))
@@ -461,14 +471,16 @@ def watch_for_window(before, launch):
                 )
                 if runner_marker.startswith("Waiting for download") or runner_marker.startswith("Downloading"):
                     end += tick_dt
-            # For terminal-wrapped GUI launches, bring the prompt/progress terminal
-            # forward once when it maps, and keep watching for the real GUI window.
+            # For terminal-wrapped GUI launches, maximise and bring the
+            # prompt/progress terminal forward once when it maps, and keep
+            # watching for the real GUI window.
             if launch.expects_gui and launch.has_runner and launch.wrapper_wid is None:
                 wid = _find_wrapper_window(d, before, launch)
                 if wid is not None:
                     with lock:
                         launch.wrapper_wid = wid
                     try:
+                        maximise(d, wid)
                         activate(d, wid)
                         d.flush()
                     except xerror.XError:

@@ -1,7 +1,24 @@
 # Window options for app mode. Replaces /usr/share/icewm/winoptions, whose
 # example rules hide some X11 tools (xeyes) from the taskbar.
-# Keep the transient launch-progress window visible above normal windows
-# without stealing focus or cluttering the taskbar while a slow GUI app loads.
+# Keep the transient launch-progress card centered, borderless, and visible
+# above normal windows without stealing focus or cluttering the taskbar while
+# a slow GUI app loads. Match both the lowercase instance and capitalised Tk
+# class name so concurrent cards (whose instance name gets a "#2" suffix) keep
+# every rule.
 scidesktop-launch-status.noFocusOnMap: 1
 scidesktop-launch-status.ignoreTaskBar: 1
 scidesktop-launch-status.layer: OnTop
+scidesktop-launch-status.dTitleBar: 0
+scidesktop-launch-status.dBorder: 0
+Scidesktop-launch-status.noFocusOnMap: 1
+Scidesktop-launch-status.ignoreTaskBar: 1
+Scidesktop-launch-status.layer: OnTop
+Scidesktop-launch-status.dTitleBar: 0
+Scidesktop-launch-status.dBorder: 0
+
+# Keep the launch-error card borderless (it renders its own header and Close
+# button) while remaining focusable and visible in the taskbar.
+scidesktop-launch-error.dTitleBar: 0
+scidesktop-launch-error.dBorder: 0
+Scidesktop-launch-error.dTitleBar: 0
+Scidesktop-launch-error.dBorder: 0
