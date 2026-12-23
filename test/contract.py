@@ -604,6 +604,11 @@ def static():
         if (job.get("runs-on") != build_job.get("runs-on") or defaults != expected or
                 any(row.get("runner") != expected.get(row.get("arch")) for row in rows)):
             fail("S7", f"{rel(CI_BUILD)}: jobs.{name} must select the same runners as jobs.build on every architecture, with the smoke label for smoke jobs")
+        # A step shared through a YAML anchor would silently skip on the other pool.
+        other = "ibm-arm-scidesktop" if name == "smoke" else "ibm-arm-sci-smoke"
+        for step in job.get("steps") or []:
+            if other in f"{step.get('if')} {step.get('run')}":
+                fail("S7", f"{rel(CI_BUILD)}: jobs.{name} step {step.get('name')!r} names {other}, which never runs this job")
 
     # PR build job must hold read-only package permissions and never write cache or candidates.
     pr_job = jobs.get("build-pr") or {}
