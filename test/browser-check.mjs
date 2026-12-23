@@ -2593,6 +2593,7 @@ async function main() {
     // 12. Altair in the omop kernel, outside hosts blocked: a chart as the last
     // value of a cell, chart.show(), and an interactive chart that zooms. The
     // charts are still there when the saved notebook is opened without its kernel.
+    // Their title is "</script>", which must not end the script that draws them.
     if (HAS_OFFLINE_ALTAIR) {
       const altTab = await openTab(cdp);
       const outside = await blockOutsideHosts(cdp, altTab);
@@ -2607,7 +2608,7 @@ async function main() {
       const drawn = () => altTab.waitFor(`(() => {
         const ratios = [...document.querySelectorAll('.jp-OutputArea .vega-embed svg.marks')].map(svg => {
           const r = [...svg.querySelectorAll('.mark-rect.role-mark path')].map(p => p.getBoundingClientRect());
-          return r.length === 2 && r.every(b => b.width > 5 && b.height > 20) ? r[1].height / r[0].height : 0;
+          return svg.textContent.includes('</script>') && r.length === 2 && r.every(b => b.width > 5 && b.height > 20) ? r[1].height / r[0].height : 0;
         });
         return ratios.length === 3 && ratios.every(n => Math.abs(n - 3) < 0.1) ? ratios.map(n => n.toFixed(2)).join(', ') : null;
       })()`, 90000, 400);
@@ -2622,6 +2623,10 @@ async function main() {
       await report("omop kernel drew default, .show() and interactive Altair charts without outside hosts", charts, `ran=${ran} bar ratios=${charts}`);
 
       if (charts) {
+        const menus = await altTab.eval(`[...document.querySelectorAll('.jp-OutputArea .vega-embed .vega-actions')].map(m => m.textContent)`);
+        await report("Altair chart menus save an image and do not offer the online Vega Editor",
+          menus.length === 3 && menus.every((m) => /Save as PNG/.test(m) && !/Editor/i.test(m)), `menus=${JSON.stringify(menus)}`);
+
         const savePt = await altTab.waitFor(`(() => {
           const r = document.querySelector('.jp-NotebookPanel-toolbar [data-jp-item-name="save"]')?.getBoundingClientRect();
           return r?.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
@@ -2646,9 +2651,10 @@ async function main() {
         await report("interactive Altair chart zooms with the wheel", zoomed, `zoomed=${zoomed}`);
 
         const session = (await (await api("sessions")).json()).find((s) => s.path.endsWith(notebook));
-        if (session) await api(`sessions/${session.id}`, { method: "DELETE" });
-        const redrawn = saved && (await openNotebook()) && (await drawn());
-        await report("saved Altair charts are drawn again when the notebook is reopened", redrawn, `saved=${saved} bar ratios=${redrawn}`);
+        const stopped = session && (await api(`sessions/${session.id}`, { method: "DELETE" })).ok
+          && (await api(`kernels/${session.kernel.id}`)).status === 404;
+        const redrawn = saved && stopped && (await openNotebook()) && (await drawn());
+        await report("saved Altair charts are drawn again when the notebook is reopened", redrawn, `saved=${saved} kernel stopped=${stopped} bar ratios=${redrawn}`);
       }
       await altTab.close();
     }

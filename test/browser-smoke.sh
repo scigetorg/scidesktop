@@ -662,7 +662,7 @@ import nbformat
 cells = [
     'import altair as alt\nimport pandas as pd\n'
     'data = pd.DataFrame({"x": ["a", "b"], "y": [1, 3]})\n'
-    'chart = alt.Chart(data, height=120).mark_bar().encode(x="x", y="y")\nchart',
+    'chart = alt.Chart(data, height=120, title="</script>").mark_bar().encode(x="x", y="y")\nchart',
     "chart.show()",
     "chart.interactive()",
 ]

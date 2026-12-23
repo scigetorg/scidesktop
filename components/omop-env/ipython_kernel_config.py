@@ -11,11 +11,16 @@ import functools
 
 # Altair's own "inline" template declares its scripts' names globally, so only the
 # first chart in a notebook is drawn. The function around them here prevents that.
-TEMPLATE = """
+# "<" is escaped so that "</script>" in a label or in the data does not end the script.
+# The chart menu has no "Open in Vega Editor" unless the user asks for it, because it
+# sends the chart and its data to vega.github.io.
+TEMPLATE = r"""
 <div id="{{ output_div }}"></div>
 <script>(() => {
 {{ vega_scripts }}
-vegaEmbed("#{{ output_div }}", {{ spec }}, {{ embed_options }}).catch(console.error);
+const options = {{ embed_options | replace("<", "\\u003c") }};
+if (options.actions !== false) options.actions = { editor: false, ...options.actions };
+vegaEmbed("#{{ output_div }}", {{ spec | replace("<", "\\u003c") }}, options).catch(console.error);
 })();</script>
 """
 
