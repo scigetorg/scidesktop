@@ -65,9 +65,13 @@ export SELKIES_VIDEO_STREAMING_MODE="${SELKIES_VIDEO_STREAMING_MODE:-false}"
 
 # Honor container-level download restrictions (e.g. SciGet Cloud
 # jupyter.disableDownloadUI.enabled=true). Enforces server-side 403 on Selkies
-# file browse/download/archive and PDF print-to-browser endpoints.
+# file browse/download/archive and PDF print-to-browser endpoints, and locks
+# binary clipboard off to block file:// URI binary exfiltration.
 _scidesktop_truthy() {
-    case "${1,,}" in
+    local _v="${1:-}"
+    _v="${_v#"${_v%%[![:space:]]*}"}"
+    _v="${_v%"${_v##*[![:space:]]}"}"
+    case "${_v,,}" in
         1|true|yes|on) return 0 ;;
         *) return 1 ;;
     esac
@@ -87,6 +91,7 @@ if _scidesktop_truthy "${SCIDESKTOP_DISABLE_DOWNLOADS:-}" || _scidesktop_truthy 
     done
     export SELKIES_FILE_TRANSFERS="${_filtered_transfers:-none}"
     export SELKIES_PRINTING_ENABLED="false|locked"
+    export SELKIES_ENABLE_BINARY_CLIPBOARD="false|locked"
     if [ "${SELKIES_FILE_TRANSFERS}" = "none" ]; then
         export SELKIES_UI_SIDEBAR_SHOW_FILES="false|locked"
     fi

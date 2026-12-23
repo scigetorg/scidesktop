@@ -35,6 +35,7 @@ def test_selkies_honors_disable_downloads_env(new_session):
     )
     assert "SELKIES_FILE_TRANSFERS=none" in env_lines, env_lines
     assert "SELKIES_PRINTING_ENABLED=false|locked" in env_lines, env_lines
+    assert "SELKIES_ENABLE_BINARY_CLIPBOARD=false|locked" in env_lines, env_lines
     assert "SELKIES_UI_SIDEBAR_SHOW_FILES=false|locked" in env_lines, env_lines
 
     for path in (
@@ -44,4 +45,6 @@ def test_selkies_honors_disable_downloads_env(new_session):
         "/desktop/api/print/test.pdf",
     ):
         rc, resp = http(s, path, timeout=30, user=None)
-        assert rc == "403", f"Expected HTTP 403 for {path} with downloads disabled, got {rc}: {resp[:200]}"
+        assert rc == "403" and "disabled" in resp.lower(), (
+            f"Expected HTTP 403 disabled for {path} with downloads disabled, got {rc}: {resp[:200]}"
+        )
