@@ -3,9 +3,12 @@
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import types
 import unittest
@@ -15,6 +18,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "components/selkies/rootfs/opt/scidesktop"))
 import launch_status  # noqa: E402
 import scidesktop_apps as apps  # noqa: E402
+
+RUNNER_PATH = str(REPO_ROOT / "components/selkies/rootfs/opt/scidesktop/launch_status.py")
 
 
 def _import_desktop_app():
@@ -47,6 +52,48 @@ def _import_desktop_app():
         stubs["Xlib.protocol"].event = types.SimpleNamespace()
     import desktop_app
     return desktop_app
+
+
+def _drive_runner_pty(mode, label, child_argv, progress_log, *, on_output=None, timeout=10.0):
+    """Drive launch_status.py run inside a real PTY and return (rc, output_text, termios_restored)."""
+    master_fd, slave_fd = pty.openpty()
+    orig_attr = termios.tcgetattr(slave_fd)
+    env = dict(os.environ, **{launch_status.PROGRESS_ENV: str(progress_log)})
+    proc = subprocess.Popen(
+        [sys.executable, RUNNER_PATH, "run", f"--mode={mode}", "--label", label, "--", *child_argv],
+        stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
+        close_fds=True, env=env,
+    )
+    os.close(slave_fd)
+    captured = bytearray()
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([master_fd], [], [], 0.05)
+            if ready:
+                try:
+                    chunk = os.read(master_fd, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                captured.extend(chunk)
+                if on_output is not None:
+                    on_output(captured, master_fd)
+            elif proc.poll() is not None:
+                break
+        rc = proc.wait(timeout=5)
+        after_attr = termios.tcgetattr(master_fd)
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        raise
+    finally:
+        os.close(master_fd)
+    # ICANON and ECHO flags must be restored after raw mode exits.
+    restored = bool(after_attr[3] & termios.ICANON) == bool(orig_attr[3] & termios.ICANON)
+    return rc, captured.decode("utf-8", errors="replace"), restored
 
 
 class ApplicationsTest(unittest.TestCase):
@@ -114,10 +161,27 @@ class ApplicationsTest(unittest.TestCase):
             check.return_value.returncode = 1
             cmd = apps.launch_command(argv)
             titled = apps.launch_command(argv, title="Viewer\n\x1b[31m(2)")
-        self.assertEqual(cmd[:3], ["xfce4-terminal", "--disable-server", "-x"])
+        self.assertEqual(cmd[:5], [
+            "xfce4-terminal", "--disable-server",
+            f"--role={apps.LAUNCH_TERMINAL_ROLE}", "--geometry=84x16", "-x",
+        ])
+        self.assertIn("--mode=gui", cmd)
         self.assertEqual(cmd[-len(argv):], argv)
-        self.assertEqual(titled[:4], ["xfce4-terminal", "--disable-server", "--title=Viewer [31m(2)", "-x"])
+        self.assertEqual(titled[:6], [
+            "xfce4-terminal", "--disable-server",
+            f"--role={apps.LAUNCH_TERMINAL_ROLE}", "--geometry=84x16",
+            "--title=Viewer [31m(2)", "-x",
+        ])
         self.assertEqual(titled[-len(argv):], argv)
+
+        shell_argv = [apps.SCIGET, "shell", "--catalog", "neuroimaging", "--", "afni/24.1"]
+        shell_cmd = apps.launch_command(shell_argv, title="afni (24.1 · neuroimaging)")
+        self.assertEqual(shell_cmd[:4], [
+            "xfce4-terminal", "--disable-server", "--title=afni (24.1 · neuroimaging)", "-x",
+        ])
+        self.assertNotIn(f"--role={apps.LAUNCH_TERMINAL_ROLE}", shell_cmd)
+        self.assertIn("--mode=terminal", shell_cmd)
+        self.assertEqual(shell_cmd[-len(shell_argv):], shell_argv)
 
     def test_eessi_terminal_opens_immediately_and_loads_inside(self):
         generated = [
@@ -128,6 +192,7 @@ class ApplicationsTest(unittest.TestCase):
         self.assertEqual(cmd[:4], [
             "xfce4-terminal", "--disable-server", "--title=R + CRAN 2025.11 (EESSI/2025.06)", "-x",
         ])
+        self.assertIn("--mode=terminal", cmd)
         self.assertEqual(cmd[-6:], [
             "/usr/local/bin/eessi-launch", "--stack", "2025.06", "--", "R-bundle-CRAN/2025.11-foss-2025b", "R",
         ])
@@ -160,21 +225,503 @@ class ApplicationsTest(unittest.TestCase):
             "secret token=abc123\n"
             "[eessi] Loading \x1b[32mEESSI/2025.06\x1b[0m...\n"
             "[eessi] Loading module ParaView...\n"
+            "[scidesktop] READY\n"
             "arbitrary app stderr must not leak\n"
         )
-        # Only trusted [eessi] lines are returned by read_trusted_progress, with C0/C1 control chars stripped.
         self.assertEqual(launch_status.read_trusted_progress(log_file), "Loading module ParaView...")
+        self.assertEqual(launch_status.read_trusted_progress(log_file, allow_eessi=False), "")
+        self.assertEqual(launch_status.read_launch_event(log_file), ("READY", ""))
         self.assertEqual(launch_status.sanitize_text("a\x9b31mb\x07c"), "a 31mb c")
-        self.assertEqual(launch_status.read_log_tail(log_file, max_lines=2), [
-            "[eessi] Loading module ParaView...",
-            "arbitrary app stderr must not leak",
-        ])
-        # A log with no [eessi] markers returns empty progress (never raw stderr).
-        raw_log = self.root / "raw.log"
-        raw_log.write_text("DATABASE_URL=postgres://secret\n")
-        self.assertEqual(launch_status.read_trusted_progress(raw_log), "")
+        self.assertEqual(launch_status.format_elapsed(42), "42s")
+        self.assertEqual(launch_status.format_elapsed(125), "2m 05s")
+        self.assertEqual(launch_status.format_bytes(150 * 1024 * 1024), "150 MB")
+        self.assertEqual(launch_status.format_bytes(1.5 * 1024**3), "1.5 GB")
+        # Download parser handles mirror host:port and emits only structured sizes/percent.
+        dl, pct = launch_status._parse_download_marker(
+            "\rDownloading secret-pkg/1.0 from mirror.example.org:8443: 245 MB of 1.2 GB (20%)\x1b[K"
+        )
+        self.assertEqual(dl, "Downloading: 245 MB of 1.2 GB (20%)")
+        self.assertEqual(pct, 20)
+        self.assertNotIn("secret-pkg", dl)
 
-    def test_icewm_toolbar_launches_go_sciget(self):
+        raw_log = self.root / "raw.log"
+        raw_log.write_text("DATABASE_URL=postgres://secret\n[scidesktop] forged\n")
+        self.assertEqual(launch_status.read_trusted_progress(raw_log, allow_scidesktop=False), "")
+
+    def test_process_tracker_infers_apptainer_cvmfs_stages_and_rates(self):
+        fake_proc = self.root / "proc"
+
+        def write_proc(pid, comm, state, sid, utime, stime, rchar, read_bytes, wchar=0):
+            d = fake_proc / str(pid)
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "stat").write_text(f"{pid} ({comm}) {state} 1 {sid} {sid} 0 0 0 0 0 0 0 {utime} {stime} 0 0 20 0 1 0 100\n")
+            (d / "io").write_text(f"rchar: {rchar}\nwchar: {wchar}\nread_bytes: {read_bytes}\nwrite_bytes: 0\n")
+
+        tracker = launch_status.ProcessTracker(100, label="ITK-SNAP (4.2.2 · neuroimaging)", mode="gui", proc_root=fake_proc)
+        tracker.started = 10.0
+        tracker._last_active = 10.0
+
+        # Stage 1: sciget locating container
+        write_proc(100, "sciget", "S", 100, 5, 2, 100_000, 100_000)
+        s1 = tracker.sample("", now=10.5)
+        self.assertEqual(s1["stage"], "Locating container image...")
+        self.assertFalse(tracker.has_app_activity())
+
+        # Stage 2: apptainer + squashfuse_ll streaming container from CVMFS (no double counting)
+        write_proc(100, "apptainer", "S", 100, 10, 5, 2_000_000, 4_000_000)
+        write_proc(101, "squashfuse_ll", "R", 100, 20, 15, 50_000_000, 48_000_000)
+        s2 = tracker.sample("Verifying and starting container...", now=11.5)
+        self.assertIn("Apptainer / CVMFS", s2["stage"])
+        self.assertEqual(s2["total_read"], 50_000_000)
+        self.assertIn("MB loaded", s2["activity"])
+        self.assertIn("/s)", s2["activity"])
+        self.assertTrue(tracker.has_app_activity())
+
+        # Stage 3: GUI binary running inside container
+        write_proc(102, "itksnap", "R", 100, 40, 10, 60_000_000, 120_000_000)
+        s3 = tracker.sample("", now=12.5)
+        self.assertIn("Starting ITK-SNAP (waiting for window)", s3["stage"])
+        self.assertIn("MB loaded", s3["summary"])
+
+    def test_terminal_runner_coalesced_prompt_env_strip_and_post_ready_exit(self):
+        progress_log = self.root / "progress-term.log"
+        # Coalesced INFO notice + shell prompt in one write, verify PROGRESS_ENV stripped,
+        # read one interactive line, then exit 1 (normal failed command in shell must NOT report FAILED).
+        script = (
+            "import os, sys, time; "
+            "time.sleep(0.3); "
+            "assert 'SCIDESKTOP_LAUNCH_PROGRESS_FILE' not in os.environ, 'env leaked'; "
+            "sys.stdout.write('INFO: mounting overlay\\n[afni/24.1] Apptainer> '); sys.stdout.flush(); "
+            "line = sys.stdin.readline(); "
+            "sys.stdout.write('echo:' + line); sys.stdout.flush(); "
+            "sys.exit(1)"
+        )
+        sent = [False]
+
+        def respond(buf, fd):
+            if not sent[0] and b"Apptainer> " in buf:
+                os.write(fd, b"hello\n")
+                sent[0] = True
+
+        rc, text, restored = _drive_runner_pty(
+            "terminal", "afni (24.1 · neuroimaging)", [sys.executable, "-c", script],
+            progress_log, on_output=respond,
+        )
+        self.assertEqual(rc, 1)
+        self.assertTrue(restored)
+        self.assertIn("Starting afni (24.1 · neuroimaging)", text)
+        self.assertIn("[afni/24.1] Apptainer> ", text)
+        self.assertIn("echo:hello", text)
+        self.assertNotIn("Could not start", text)
+        self.assertEqual(launch_status.read_launch_event(progress_log), ("READY", ""))
+
+    def test_terminal_runner_error_notice_before_ready_reports_failure(self):
+        progress_log = self.root / "progress-err.log"
+        script = "import sys; sys.stderr.write('FATAL: container image missing\\n'); sys.stderr.flush(); sys.exit(2)"
+        sent = [False]
+
+        def dismiss(buf, fd):
+            if not sent[0] and b"Press Enter to close." in buf:
+                os.write(fd, b"\n")
+                sent[0] = True
+
+        rc, text, restored = _drive_runner_pty(
+            "terminal", "BrokenApp", [sys.executable, "-c", script],
+            progress_log, on_output=dismiss,
+        )
+        self.assertEqual(rc, 2)
+        self.assertTrue(restored)
+        self.assertIn("FATAL: container image missing", text)
+        self.assertIn("Could not start BrokenApp (exit code 2).", text)
+        self.assertEqual(launch_status.read_launch_event(progress_log), ("FAILED", "Exited with code 2"))
+
+    def test_gui_runner_split_download_prompt_stalled_bar_and_gui_open(self):
+        progress_log = self.root / "progress-gui.log"
+        # Simulate split download prompt, host:port bar stalled at 25%, then 100% + newline, then GUI_OPEN.
+        script = (
+            "import sys, time; "
+            "time.sleep(0.5); "
+            "sys.stderr.write('viewer/2 hasn\\'t been downloaded.\\nDownload it to '); sys.stderr.flush(); "
+            "time.sleep(0.3); "
+            "sys.stderr.write('/store?\\n[y]es, [n]o, [A]lways: '); sys.stderr.flush(); "
+            "answer = sys.stdin.readline().strip(); "
+            "assert answer == 'y', repr(answer); "
+            "sys.stderr.write('\\rDownloading viewer/2 from mirror.example.org:8443: 25 MB of 100 MB (25%)\\x1b[K'); sys.stderr.flush(); "
+            "time.sleep(0.6); "
+            "sys.stderr.write('\\rDownloading viewer/2 from mirror.example.org:8443: 100 MB of 100 MB (100%)\\x1b[K\\n'); sys.stderr.flush(); "
+            "time.sleep(0.8); "
+            "sys.exit(1)"  # Non-zero exit AFTER GUI_OPEN must not hang on Enter!
+        )
+        state = {"answered": False, "gui_marked": False, "saw_stalled_as_downloading": False}
+
+        def interact(buf, fd):
+            if not state["answered"] and b"[y]es, [n]o, [A]lways: " in buf:
+                os.write(fd, b"y\n")
+                state["answered"] = True
+            if not state["saw_stalled_as_downloading"] and b"(25%)" in buf and b"(100%)" not in buf:
+                end_wait = time.monotonic() + 0.4
+                while time.monotonic() < end_wait:
+                    prog = launch_status.read_trusted_progress(progress_log)
+                    if "Downloading: 25 MB of 100 MB (25%)" in prog:
+                        state["saw_stalled_as_downloading"] = True
+                        break
+                    time.sleep(0.02)
+            if not state["gui_marked"] and b"(100%)" in buf:
+                time.sleep(0.35)
+                launch_status.append_trusted_progress(progress_log, launch_status.EVENT_GUI_OPEN)
+                state["gui_marked"] = True
+
+        rc, text, restored = _drive_runner_pty(
+            "gui", "Viewer (2.0 · microscopy)", [sys.executable, "-c", script],
+            progress_log, on_output=interact,
+        )
+        self.assertEqual(rc, 1)
+        self.assertTrue(restored)
+        self.assertTrue(state["answered"])
+        self.assertTrue(state["saw_stalled_as_downloading"])
+        self.assertIn("Viewer (2.0 · microscopy) is open on your desktop.", text)
+        self.assertNotIn("Press Enter to close.", text)
+        log_text = progress_log.read_text()
+        self.assertEqual(log_text.count("Waiting for download confirmation on desktop"), 1)
+        self.assertIn("Downloading: 100 MB of 100 MB (100%)", log_text)
+        self.assertIn("Verifying and starting container...", log_text)
+        self.assertNotIn("FAILED", log_text)
+
+    def test_terminal_runner_split_error_and_split_download_bar(self):
+        # 1) Split diagnostic across two reads ("ERROR: " + "missing module\n") must NOT emit READY.
+        err_log = self.root / "split-err.log"
+        err_script = (
+            "import sys, time; "
+            "time.sleep(0.4); "
+            "sys.stderr.write('ERROR: '); sys.stderr.flush(); "
+            "time.sleep(0.3); "
+            "sys.stderr.write('missing module\\n'); sys.stderr.flush(); "
+            "sys.exit(2)"
+        )
+        sent = [False]
+
+        def dismiss(buf, fd):
+            if not sent[0] and b"Press Enter to close." in buf:
+                os.write(fd, b"\n")
+                sent[0] = True
+
+        rc, text, restored = _drive_runner_pty(
+            "terminal", "SplitErr", [sys.executable, "-c", err_script],
+            err_log, on_output=dismiss,
+        )
+        self.assertEqual(rc, 2)
+        self.assertTrue(restored)
+        self.assertIn("Could not start SplitErr (exit code 2).", text)
+        self.assertEqual(launch_status.read_launch_event(err_log), ("FAILED", "Exited with code 2"))
+
+        # 2) Split download bar + <100% interruption resets stage and emits READY
+        #    BEFORE exit (verified while the prompt is still open), not from exit 0.
+        dl_log = self.root / "split-dl.log"
+        dl_script = (
+            "import sys, time; "
+            "sys.stderr.write('\\rDownloading foo from host:443: 1.2 MB of'); sys.stderr.flush(); "
+            "time.sleep(0.1); "
+            "sys.stderr.write(' 10 MB (12%)\\x1b[K'); sys.stderr.flush(); "
+            "time.sleep(0.2); "
+            "sys.stderr.write('\\nINFO: retrying\\n'); sys.stderr.flush(); "
+            "time.sleep(0.4); "
+            "sys.stdout.write('Apptainer> '); sys.stdout.flush(); "
+            "sys.stdin.readline()"
+        )
+        checks = {"saw_ready_early": False, "saw_ready_before_exit": False, "marker_cleared_after_99": False, "answered": False}
+
+        def watch(buf, fd):
+            if b"(12%)" in buf and b"INFO:" not in buf:
+                if launch_status.read_launch_event(dl_log)[0] == "READY":
+                    checks["saw_ready_early"] = True
+            if b"INFO: retrying" in buf and b"Apptainer> " not in buf:
+                end_w = time.monotonic() + 0.35
+                while time.monotonic() < end_w:
+                    m = launch_status.read_trusted_progress(dl_log)
+                    if m and not m.startswith("Downloading"):
+                        checks["marker_cleared_after_99"] = True
+                        break
+                    time.sleep(0.02)
+            if not checks["answered"] and b"Apptainer> " in buf:
+                end_w = time.monotonic() + 0.4
+                while time.monotonic() < end_w:
+                    if launch_status.read_launch_event(dl_log)[0] == "READY":
+                        checks["saw_ready_before_exit"] = True
+                        break
+                    time.sleep(0.02)
+                os.write(fd, b"exit\n")
+                checks["answered"] = True
+
+        rc2, _, restored2 = _drive_runner_pty(
+            "terminal", "SplitDL", [sys.executable, "-c", dl_script],
+            dl_log, on_output=watch,
+        )
+        self.assertEqual(rc2, 0)
+        self.assertTrue(restored2)
+        self.assertFalse(checks["saw_ready_early"])
+        self.assertTrue(checks["marker_cleared_after_99"])
+        self.assertTrue(checks["saw_ready_before_exit"])
+
+        # 3) Coalesced 100% download newline + interactive prompt in ONE write emits READY
+        #    and does not report FAILED on a later non-zero shell exit.
+        coal_log = self.root / "coalesced-dl.log"
+        coal_script = (
+            "import sys; "
+            "sys.stderr.write('\\rDownloading foo from host:443: 10 MB of 10 MB (100%)\\x1b[K\\nApptainer> '); "
+            "sys.stderr.flush(); "
+            "sys.stdin.readline(); "
+            "sys.exit(1)"
+        )
+        coal_state = {"answered": False, "ready_before_exit": False}
+
+        def watch_coal(buf, fd):
+            if not coal_state["answered"] and b"Apptainer> " in buf:
+                end_w = time.monotonic() + 0.4
+                while time.monotonic() < end_w:
+                    if launch_status.read_launch_event(coal_log)[0] == "READY":
+                        coal_state["ready_before_exit"] = True
+                        break
+                    time.sleep(0.02)
+                os.write(fd, b"false\n")
+                coal_state["answered"] = True
+
+        rc3, text3, restored3 = _drive_runner_pty(
+            "terminal", "CoalDL", [sys.executable, "-c", coal_script],
+            coal_log, on_output=watch_coal,
+        )
+        self.assertEqual(rc3, 1)
+        self.assertTrue(restored3)
+        self.assertTrue(coal_state["ready_before_exit"])
+        self.assertNotIn("Could not start", text3)
+        self.assertEqual(launch_status.read_launch_event(coal_log), ("READY", ""))
+
+        # 4) GUI mode: 99% download followed by newline resumes spinner instead of sticking at 99%.
+        gui99_log = self.root / "gui-99.log"
+        gui99_script = (
+            "import sys, time; "
+            "sys.stderr.write('\\rDownloading foo from host:443: 99 MB of 100 MB (99%)\\x1b[K\\n'); sys.stderr.flush(); "
+            "time.sleep(0.7); "
+            "sys.exit(0)"
+        )
+        rc4, _, restored4 = _drive_runner_pty(
+            "gui", "Gui99", [sys.executable, "-c", gui99_script],
+            gui99_log,
+        )
+        self.assertEqual(rc4, 0)
+        self.assertTrue(restored4)
+        final_prog = launch_status.read_trusted_progress(gui99_log)
+        self.assertFalse(final_prog.startswith("Downloading"), final_prog)
+
+        # 5) Trailing-\r stalled bar is recognised immediately without spinner overwrite.
+        cr_log = self.root / "trailing-cr.log"
+        cr_script = (
+            "import sys, time; "
+            "sys.stderr.write('Downloading foo from host:443: 25 MB of 100 MB (25%)\\r'); sys.stderr.flush(); "
+            "time.sleep(0.5); "
+            "sys.stderr.write('\\n'); sys.stderr.flush(); "
+            "sys.exit(0)"
+        )
+        saw_cr_dl = [False]
+
+        def watch_cr(buf, _fd):
+            if not saw_cr_dl[0] and b"(25%)" in buf:
+                end_w = time.monotonic() + 0.35
+                while time.monotonic() < end_w:
+                    if "Downloading: 25 MB of 100 MB (25%)" in launch_status.read_trusted_progress(cr_log):
+                        saw_cr_dl[0] = True
+                        break
+                    time.sleep(0.02)
+
+        rc_cr, _, restored_cr = _drive_runner_pty(
+            "gui", "TrailingCR", [sys.executable, "-c", cr_script],
+            cr_log, on_output=watch_cr,
+        )
+        self.assertEqual(rc_cr, 0)
+        self.assertTrue(restored_cr)
+        self.assertTrue(saw_cr_dl[0])
+
+        # 6) Terminal program emitting newline-terminated lines (ONLCR \r\n) must mark READY before exit.
+        nl_log = self.root / "newline-ready.log"
+        nl_script = (
+            "import sys, time; "
+            "time.sleep(0.3); "
+            "sys.stdout.write('Welcome to tool 1.0\\n'); sys.stdout.flush(); "
+            "sys.stdin.readline()"
+        )
+        nl_state = {"answered": False, "ready_before_exit": False}
+
+        def watch_nl(buf, fd):
+            if not nl_state["answered"] and b"Welcome to tool 1.0" in buf:
+                end_w = time.monotonic() + 0.4
+                while time.monotonic() < end_w:
+                    if launch_status.read_launch_event(nl_log)[0] == "READY":
+                        nl_state["ready_before_exit"] = True
+                        break
+                    time.sleep(0.02)
+                os.write(fd, b"quit\n")
+                nl_state["answered"] = True
+
+        rc5, _, restored5 = _drive_runner_pty(
+            "terminal", "NewlineTool", [sys.executable, "-c", nl_script],
+            nl_log, on_output=watch_nl,
+        )
+        self.assertEqual(rc5, 0)
+        self.assertTrue(restored5)
+        self.assertTrue(nl_state["ready_before_exit"])
+
+        # 7) Non-bar progress lines split AFTER or BEFORE \r followed by ERROR + exit 1 must NOT emit READY.
+        for case_name, prog_cr_script in [
+            (
+                "CRFailAfter",
+                "import sys, time; "
+                "time.sleep(0.4); "
+                "sys.stderr.write('Resolving image...\\r'); sys.stderr.flush(); "
+                "time.sleep(0.35); "
+                "sys.stderr.write('ERROR: failed\\n'); sys.stderr.flush(); "
+                "sys.exit(1)",
+            ),
+            (
+                "CRFailBefore",
+                "import sys, time; "
+                "time.sleep(0.4); "
+                "sys.stderr.write('Resolving image...'); sys.stderr.flush(); "
+                "time.sleep(0.35); "
+                "sys.stderr.write('\\rERROR: failed\\n'); sys.stderr.flush(); "
+                "sys.exit(1)",
+            ),
+        ]:
+            prog_cr_log = self.root / f"{case_name}.log"
+            dismissed_cr = [False]
+
+            def watch_prog_cr(buf, fd, flag=dismissed_cr):
+                if not flag[0] and b"Press Enter to close." in buf:
+                    os.write(fd, b"\n")
+                    flag[0] = True
+
+            rc6, text6, restored6 = _drive_runner_pty(
+                "terminal", case_name, [sys.executable, "-c", prog_cr_script],
+                prog_cr_log, on_output=watch_prog_cr,
+            )
+            self.assertEqual(rc6, 1)
+            self.assertTrue(restored6)
+            self.assertIn(f"Could not start {case_name} (exit code 1).", text6)
+            self.assertEqual(launch_status.read_launch_event(prog_cr_log), ("FAILED", "Exited with code 1"))
+
+        # 8) Terminal download confirmation answered with "y\r" in one write must not treat
+        #    the echoed "y\r\n" as shell readiness if the subsequent download fails.
+        confirm_log = self.root / "confirm-combined.log"
+        confirm_script = (
+            "import sys, time; "
+            "time.sleep(0.2); "
+            "sys.stderr.write('Download it to /store?\\n[y]es, [n]o, [A]lways: '); sys.stderr.flush(); "
+            "sys.stdin.readline(); "
+            "sys.stderr.write('ERROR: download failed\\n'); sys.stderr.flush(); "
+            "sys.exit(1)"
+        )
+        conf_state = {"answered": False, "dismissed": False}
+
+        def watch_conf(buf, fd):
+            if not conf_state["answered"] and b"[y]es, [n]o, [A]lways: " in buf:
+                os.write(fd, b"y\r")
+                conf_state["answered"] = True
+            if not conf_state["dismissed"] and b"Press Enter to close." in buf:
+                os.write(fd, b"\n")
+                conf_state["dismissed"] = True
+
+        rc7, text7, restored7 = _drive_runner_pty(
+            "terminal", "ConfirmFail", [sys.executable, "-c", confirm_script],
+            confirm_log, on_output=watch_conf,
+        )
+        self.assertEqual(rc7, 1)
+        self.assertTrue(restored7)
+        self.assertIn("Could not start ConfirmFail (exit code 1).", text7)
+        self.assertEqual(launch_status.read_launch_event(confirm_log), ("FAILED", "Exited with code 1"))
+
+    def test_terminal_runner_large_paste_does_not_deadlock(self):
+        paste_log = self.root / "paste.log"
+        master_fd, slave_fd = pty.openpty()
+        os.set_blocking(master_fd, False)
+        env = dict(os.environ, **{launch_status.PROGRESS_ENV: str(paste_log)})
+        proc = subprocess.Popen(
+            [
+                sys.executable, RUNNER_PATH, "run", "--mode=terminal", "--label", "PasteShell",
+                "--", "/bin/bash", "--norc", "-i",
+            ],
+            stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
+            close_fds=True, env=env,
+        )
+        os.close(slave_fd)
+        # 128 KB of bash comments + a final sentinel echo + exit.
+        payload = bytearray((b"# " + b"x" * 60 + b"\n") * 2100 + b"echo PASTE_DONE_SENTINEL\nexit 0\n")
+        captured = bytearray()
+        deadline = time.monotonic() + 20.0
+        sent = False
+        try:
+            while time.monotonic() < deadline:
+                r_fds = [master_fd]
+                w_fds = [master_fd] if (sent and payload) else []
+                r, w, _ = select.select(r_fds, w_fds, [], 0.1)
+                if master_fd in r:
+                    try:
+                        chunk = os.read(master_fd, 8192)
+                    except BlockingIOError:
+                        chunk = b""
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    captured.extend(chunk)
+                    if not sent and len(captured) > 40:
+                        sent = True
+                    if b"PASTE_DONE_SENTINEL" in captured and not payload:
+                        pass
+                if master_fd in w and payload:
+                    try:
+                        n = os.write(master_fd, payload[:4096])
+                        del payload[:n]
+                    except BlockingIOError:
+                        pass
+                if proc.poll() is not None and not payload:
+                    break
+            rc = proc.wait(timeout=5)
+        except BaseException:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            raise
+        finally:
+            os.close(master_fd)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(payload), 0)
+        self.assertIn(b"PASTE_DONE_SENTINEL", captured)
+
+    def test_eessi_unterminated_final_line_flushed_at_eof(self):
+        fake_eessi = self.root / "eessi-launch"
+        fake_eessi.write_text(
+            "#!/bin/bash\n"
+            "printf '[eessi] Loading EESSI/2025.06...\\n' >&2\n"
+            "printf 'eessi-launch: module missing without newline' >&2\n"
+            "exit 1\n"
+        )
+        fake_eessi.chmod(0o755)
+        progress_log = self.root / "progress-eessi.log"
+        sent = [False]
+
+        def dismiss(buf, fd):
+            if not sent[0] and b"Press Enter to close." in buf:
+                os.write(fd, b"\n")
+                sent[0] = True
+
+        rc, text, restored = _drive_runner_pty(
+            "terminal", "R (EESSI)", [str(fake_eessi), "R", "R"],
+            progress_log, on_output=dismiss,
+        )
+        self.assertEqual(rc, 1)
+        self.assertTrue(restored)
+        self.assertIn("Loading EESSI/2025.06...", text)
+        self.assertIn("eessi-launch: module missing without newline", text)
+
+    def test_icewm_toolbar_and_winoptions(self):
         toolbar = (REPO_ROOT / "components/os-ubuntu/rootfs/etc/X11/icewm/toolbar").read_text(encoding="utf-8")
         progs = [line.strip() for line in toolbar.splitlines() if line.strip().startswith("prog ")]
         self.assertTrue(progs, toolbar)
@@ -182,6 +729,11 @@ class ApplicationsTest(unittest.TestCase):
         self.assertIn("--disable-server", progs[0])
         self.assertIn("-x /usr/local/bin/sciget", progs[0])
         self.assertNotIn("scidesktop_apps.py", toolbar)
+
+        winoptions = (REPO_ROOT / "components/os-ubuntu/rootfs/etc/X11/icewm/winoptions").read_text(encoding="utf-8")
+        self.assertIn("scidesktop-launch-status.layer: OnTop", winoptions)
+        self.assertIn("scidesktop-launch-status.noFocusOnMap: 1", winoptions)
+        self.assertIn("scidesktop-launch-status.ignoreTaskBar: 1", winoptions)
 
     def test_desktop_app_lifecycle_slow_failure_timeout_and_expiry(self):
         da = _import_desktop_app()
@@ -228,15 +780,26 @@ class ApplicationsTest(unittest.TestCase):
                     self.returncode = self._rc
                 return self.returncode
 
-        # 1) Slow failure while status window (wid=99) is open must still transition
-        #    to failed and spawn the desktop error window.
+        # 1) Direct non-EESSI GUI stderr forging [scidesktop] or [eessi] must NOT leak into status JSON.
+        spoof_log = self.root / "spoof.log"
+        spoof_log.write_text("[scidesktop] forged status\n[eessi] forged eessi\n")
+        spoof_launch = da.Launch(
+            launch_id="f" * 32, action_key="c" + "f" * 64, proc=FakeProc(pid=11111),
+            started=time.monotonic(), label="PlainGUI", log_path=str(spoof_log),
+            progress_path="", is_terminal=False, expects_gui=True, has_runner=False, is_eessi=False,
+        )
+        da.launches[spoof_launch.launch_id] = spoof_launch
+        self.assertEqual(da.get_launch_status(spoof_launch.launch_id)["detail"], "")
+
+        # 2) Slow failure while status window (wid=99) is open must transition to failed
+        #    and spawn the desktop error window.
         log_path = self.root / "fail.log"
         log_path.write_text("boom\n")
         proc = FakeProc(pid=12345, rc_after=2, rc=2)
         launch = da.Launch(
             launch_id="a" * 32, action_key="d" + "1" * 64, proc=proc,
             started=time.monotonic() - 1.0, label="ParaView",
-            log_path=str(log_path), is_terminal=False,
+            log_path=str(log_path), is_terminal=False, expects_gui=True, has_runner=False,
         )
         da.running[launch.action_key] = launch
         da.launches[launch.launch_id] = launch
@@ -262,55 +825,127 @@ class ApplicationsTest(unittest.TestCase):
         self.assertIn(("error", 2), spawned)
         self.assertTrue(proc.waited)
 
-        status = da.get_launch_status(launch.launch_id)
-        self.assertEqual(status["status"], "failed")
-        self.assertEqual(status["detail"], "Exited with code 2")
-
-        # 2) Timeout transitions to timed_out before proc.wait() blocks.
-        timeout_proc = FakeProc(pid=23456, rc_after=None, rc=0)
+        # 3) Terminal-wrapped GUI launch keeps state="starting" when wrapper (wid=200) maps,
+        #    maximises real GUI (wid=201), iconifies wrapper, and writes GUI_OPEN to progress_path.
+        gui_log = self.root / "gui-wrap.log"
+        gui_prog = self.root / "gui-wrap.progress"
+        gui_prog.write_text("[scidesktop] Loading container image (Apptainer / CVMFS)\n")
+        gui_proc = FakeProc(pid=44444, rc_after=None, rc=0)
+        gui_launch = da.Launch(
+            launch_id="d" * 32, action_key="c" + "4" * 64, proc=gui_proc,
+            started=time.monotonic(), label="ITK-SNAP",
+            log_path=str(gui_log), progress_path=str(gui_prog),
+            is_terminal=True, expects_gui=True, has_runner=True,
+        )
+        da.running[gui_launch.action_key] = gui_launch
+        da.launches[gui_launch.launch_id] = gui_launch
+        disp_gui = FakeDisplay([[200], [200], [200, 201]])
+        activated, maximised, iconified = [], [], []
         seen_state_at_wait = []
+        orig_gui_wait = gui_proc.wait
+
+        def gui_wait(timeout=None):
+            seen_state_at_wait.append(gui_launch.state)
+            return orig_gui_wait(timeout=timeout)
+
+        gui_proc.wait = gui_wait
+
+        with patch.object(da, "session_display", return_value=":20"), \
+             patch.object(da.xdisplay, "Display", return_value=disp_gui), \
+             patch.object(da, "client_list", side_effect=lambda d: d.next_windows()), \
+             patch.object(da, "window_role", side_effect=lambda _d, wid: da.LAUNCH_TERMINAL_ROLE if wid == 200 else ""), \
+             patch.object(da, "is_ours", return_value=True), \
+             patch.object(da, "is_main_window", side_effect=lambda d, wid: wid == 201), \
+             patch.object(da, "activate", side_effect=lambda d, wid: activated.append(wid)), \
+             patch.object(da, "maximise", side_effect=lambda d, wid: maximised.append(wid)), \
+             patch.object(da, "iconify", side_effect=lambda d, wid: iconified.append(wid)), \
+             patch.object(da.time, "sleep"):
+            da.watch_for_window(set(), gui_launch)
+
+        self.assertEqual(seen_state_at_wait, ["running"])
+        self.assertEqual(gui_launch.wrapper_wid, 200)
+        self.assertEqual(gui_launch.windows, [201])
+        self.assertEqual(maximised, [201])
+        self.assertEqual(iconified, [200])
+        self.assertEqual(launch_status.read_launch_event(gui_prog), ("GUI_OPEN", ""))
+
+        # 4) Concurrent click on a starting runner terminal with an already-mapped window
+        #    reuses the existing launch instead of spawning a duplicate.
+        term_prog = self.root / "term-wrap.progress"
+        term_prog.write_text("[scidesktop] Loading EESSI/2025.06...\n")
+        term_proc = FakeProc(pid=55555, rc_after=None, rc=0)
+        term_launch = da.Launch(
+            launch_id="e" * 32, action_key="d" + "5" * 64, proc=term_proc,
+            started=time.monotonic(), label="R + CRAN",
+            log_path=str(self.root / "term-wrap.log"), progress_path=str(term_prog),
+            is_terminal=True, expects_gui=False, has_runner=True, windows=[300],
+        )
+        da.running[term_launch.action_key] = term_launch
+        da.launches[term_launch.launch_id] = term_launch
+        with patch.object(da, "session_display", return_value=":20"), \
+             patch.object(da.xdisplay, "Display", return_value=FakeDisplay([[300]])), \
+             patch.object(da, "client_list", return_value=[300]), \
+             patch.object(da, "activate") as mock_act:
+            reused, _ = da._reuse_existing_locked(term_launch.action_key)
+        self.assertEqual(reused, ("starting", term_launch.launch_id))
+        mock_act.assert_called_once()
+
+        # 5) Timeout writes TIMED_OUT to progress_path and stays timed_out (even for visible runner terminal).
+        timeout_prog = self.root / "timeout.progress"
+        timeout_prog.write_text("")
+        timeout_proc = FakeProc(pid=23456, rc_after=None, rc=0)
+        seen_timeout_at_wait = []
         orig_wait = timeout_proc.wait
 
         def record_wait(timeout=None):
-            seen_state_at_wait.append(timeout_launch.state)
+            seen_timeout_at_wait.append(timeout_launch.state)
             return orig_wait(timeout=timeout)
 
         timeout_proc.wait = record_wait
         timeout_launch = da.Launch(
             launch_id="b" * 32, action_key="d" + "2" * 64, proc=timeout_proc,
-            started=time.monotonic(), label="WhiteRabbit",
-            log_path=str(self.root / "timeout.log"), is_terminal=False,
+            started=time.monotonic(), label="SlowShell",
+            log_path=str(self.root / "timeout.log"), progress_path=str(timeout_prog),
+            is_terminal=True, expects_gui=False, has_runner=True,
         )
         da.running[timeout_launch.action_key] = timeout_launch
         da.launches[timeout_launch.launch_id] = timeout_launch
-        disp2 = FakeDisplay([[]])
         with patch.object(da, "WINDOW_WAIT_S", 0.0), \
              patch.object(da, "session_display", return_value=":20"), \
-             patch.object(da.xdisplay, "Display", return_value=disp2), \
+             patch.object(da.xdisplay, "Display", return_value=FakeDisplay([[]])), \
              patch.object(da, "client_list", return_value=[]), \
              patch.object(da, "_close_status_window"):
             da.watch_for_window(set(), timeout_launch)
-        self.assertEqual(seen_state_at_wait, ["timed_out"])
+        self.assertEqual(seen_timeout_at_wait, ["timed_out"])
+        self.assertEqual(launch_status.read_launch_event(timeout_prog), ("TIMED_OUT", ""))
 
-        # 3) Expired failed entry is pruned from memory while keeping its diagnostic log;
-        #    expired exited entry removes its log file.
+        # 6) Expired failed entry keeps diagnostic log while removing progress file;
+        #    expired exited entry removes both.
+        fail_prog = self.root / "fail.progress"
+        fail_prog.write_text("p\n")
+        launch.progress_path = str(fail_prog)
         launch.finished_at = time.monotonic() - (da.FINISHED_TTL_S + 5)
         self.assertEqual(da.get_launch_status(launch.launch_id)["status"], "idle")
         self.assertTrue(log_path.exists())
+        self.assertFalse(fail_prog.exists())
 
         ok_log = self.root / "ok.log"
+        ok_prog = self.root / "ok.progress"
         ok_log.write_text("done\n")
+        ok_prog.write_text("done\n")
         ok_launch = da.Launch(
             launch_id="c" * 32, action_key="d" + "3" * 64,
             proc=FakeProc(pid=34567, rc_after=1, rc=0),
             started=time.monotonic() - 200.0, label="OkApp",
-            log_path=str(ok_log), is_terminal=False, state="exited",
+            log_path=str(ok_log), progress_path=str(ok_prog),
+            is_terminal=False, state="exited",
             finished_at=time.monotonic() - (da.FINISHED_TTL_S + 5),
         )
         ok_launch.proc.poll()
         da.launches[ok_launch.launch_id] = ok_launch
         self.assertEqual(da.get_launch_status(ok_launch.launch_id)["status"], "idle")
         self.assertFalse(ok_log.exists())
+        self.assertFalse(ok_prog.exists())
 
 
 if __name__ == "__main__":

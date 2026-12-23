@@ -77,9 +77,17 @@ function renderDesktopPlaceholder(tab, appName) {
   const h1 = doc.createElement("h1");
   h1.textContent = "Starting " + appName + "…";
   const p = doc.createElement("p");
-  p.textContent = "Preparing your desktop session. First launch may take a minute.";
+  p.textContent = "Preparing your desktop session. First launch from CVMFS may take a few minutes.";
   box.append(spin, h1, p);
   doc.body.replaceChildren(box);
+}
+
+function formatElapsed(seconds) {
+  const secs = Math.max(0, Math.round(seconds || 0));
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  return `${mins}m ${String(rem).padStart(2, "0")}s`;
 }
 
 function desktopUrl() {
@@ -145,7 +153,7 @@ class Applications extends Widget {
     const header = el("div", "sd-apps-header");
     this.refresh = button("Refresh", () => this.load());
     header.append(el("h2", "", "Applications"), this.refresh);
-    const help = el("p", "sd-apps-help", "Apps and terminals open on your desktop. First launch may take a minute or prompt to download a container.");
+    const help = el("p", "sd-apps-help", "Apps and terminals open on your desktop. First launch from CVMFS may take a few minutes or prompt to download a container.");
     const filters = el("div", "sd-apps-filters");
     this.search = el("input");
     this.search.type = "search";
@@ -373,7 +381,7 @@ class Applications extends Widget {
   }
 
   pollLaunch(appName, statusId, token) {
-    const deadline = Date.now() + 180000;
+    let deadline = Date.now() + 600000;
     let consecutiveErrors = 0;
     const tick = async () => {
       if (this.isDisposed || token !== this.pollToken) return;
@@ -410,16 +418,20 @@ class Applications extends Widget {
             return;
           }
           if (info.status === "starting") {
+            const detail = info.detail || "";
+            if (detail.startsWith("Waiting for download") || detail.startsWith("Downloading")) {
+              deadline = Math.max(deadline, Date.now() + 600000);
+            }
             const secs = Math.max(0, Math.round(info.elapsed || 0));
-            const msg = info.detail
-              ? `Starting ${appName} — ${info.detail}`
+            const msg = detail
+              ? `Starting ${appName} — ${detail}`
               : secs >= 3
-                ? `Starting ${appName} on your desktop (first launch may take a minute)…`
+                ? `Starting ${appName} on your desktop (first launch from CVMFS may take a few minutes)…`
                 : `Starting ${appName} on your desktop…`;
             this.setFeedback(msg, {
               busy: true,
               showDesktopLink: true,
-              elapsed: secs >= 1 ? `${secs}s` : "",
+              elapsed: secs >= 1 ? formatElapsed(secs) : "",
             });
           }
         }
@@ -437,7 +449,7 @@ class Applications extends Widget {
         this.setFeedback(appName + " is still starting; check your desktop.", { showDesktopLink: true });
       }
     };
-    this.pollTimer = window.setTimeout(tick, 1500);
+    this.pollTimer = window.setTimeout(tick, 500);
   }
 
   async start(app, action, button) {
@@ -466,7 +478,7 @@ class Applications extends Widget {
         this.setFeedback(app.name + " is already open on your desktop.", { showDesktopLink: true });
       } else {
         this.setFeedback(
-          "Starting " + app.name + " on your desktop (first launch may take a minute)…",
+          "Starting " + app.name + " on your desktop…",
           { busy: true, showDesktopLink: true }
         );
         this.pollLaunch(app.name, result.launchId || action.id, token);

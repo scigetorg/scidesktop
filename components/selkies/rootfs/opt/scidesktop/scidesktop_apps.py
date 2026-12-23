@@ -201,15 +201,14 @@ def _split_eessi_terminal(argv):
     return None
 
 
-TERMINAL_WRAPPER = (
-    'printf "Starting %s...\\n" "$1"; shift; "$@"; rc=$?; '
-    '[ "$rc" -eq 0 ] || read -rp "Press Enter to close."; exit "$rc"'
-)
+LAUNCH_PYTHON = "/opt/selkies/bin/python"
+LAUNCH_STATUS = "/opt/scidesktop/launch_status.py"
+LAUNCH_TERMINAL_ROLE = "scidesktop-launch-terminal"
 
 
 def launch_command(argv, title=""):
-    """Run ready GUIs directly. Open terminals immediately with startup feedback
-    and keep download prompts and errors visible."""
+    """Run ready GUIs directly. Open terminals immediately with live startup
+    progress and keep download prompts and errors visible."""
     safe_title = _clean_label(title)
     eessi_term = _split_eessi_terminal(argv)
     if eessi_term is not None:
@@ -219,10 +218,14 @@ def launch_command(argv, title=""):
         banner = safe_title or _clean_label(
             next((a.split("=", 1)[1] for a in term_opts if a.startswith("--title=")), "application")
         ) or "application"
-        return [*term_opts, "-x", "bash", "-c", TERMINAL_WRAPPER, "eessi-launch", banner, *eessi_prefix, *inner]
+        return [
+            *term_opts, "-x", LAUNCH_PYTHON, LAUNCH_STATUS,
+            "run", "--mode=terminal", "--label", banner, "--", *eessi_prefix, *inner,
+        ]
     if argv[0] != SCIGET or len(argv) < 2:
         return argv
-    if argv[1] == "exec":
+    is_gui = argv[1] == "exec"
+    if is_gui:
         try:
             check = subprocess.run([SCIGET, "exec", "--dry-run", *argv[2:]],
                                    capture_output=True, timeout=5)
@@ -230,10 +233,17 @@ def launch_command(argv, title=""):
                 return argv
         except subprocess.TimeoutExpired:
             pass
-    # sciget prompts before pulling a missing image. Leave a failed command's
-    # diagnostic visible until dismissed. All catalog values stay in argv.
+    # sciget prompts before pulling a missing image, or may take minutes to
+    # mount/stream on cold CVMFS. Wrap with launch_status.py run so progress,
+    # prompts, and errors stay visible. All catalog values stay in argv.
     term = ["xfce4-terminal", "--disable-server"]
+    if is_gui:
+        term.extend([f"--role={LAUNCH_TERMINAL_ROLE}", "--geometry=84x16"])
     if safe_title:
         term.append(f"--title={safe_title}")
     banner = safe_title or _clean_label(argv[-1]) or "application"
-    return [*term, "-x", "bash", "-c", TERMINAL_WRAPPER, "sciget", banner, *argv]
+    run_mode = "gui" if is_gui else "terminal"
+    return [
+        *term, "-x", LAUNCH_PYTHON, LAUNCH_STATUS,
+        "run", f"--mode={run_mode}", "--label", banner, "--", *argv,
+    ]
