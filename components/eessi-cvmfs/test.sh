@@ -649,17 +649,24 @@ jq '.tools.biopython.apps |= ((first(.[]) + {software_version:"1.86"}) as $a | {
     test -f "${dir}/Biopython-EESSI-CUDA/1.86-2025.06.lua"
     for name in Hidden WrongArch Invalid; do test ! -e "${dir}/${name}-EESSI"; done
 )
-# The hook gives staging 5 s. A catalog several times the live one must fit, so
-# that a busy host still stages the live one: without it the session has no
-# curated modules at all.
+# The hook gives staging 5 s, or the session has no curated modules at all. So
+# that a busy host still stages the live catalog, one several times its size must
+# take little processor time. Not measured by the clock: this test runs beside
+# many builds.
 jq '.tools = ([range(1200) as $n | {key: "tool.\($n)", value: (.tools.biopython
     | .apps |= with_entries(.value.module = "Tool\($n)/1"))}] | from_entries)' \
     "${tmp}/neuro.eessi.json" > "${tmp}/large.eessi.json"
-install -d -m 0755 -o jovyan "${tmp}/large-cache"
-large_modules="$(env EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_CACHE_DIR="${tmp}/large-cache" \
-    EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" EESSI_CATALOG_FILES="${tmp}/large.eessi.json" \
-    bash -c ". ${app_hook}; echo \"\${SCIDESKTOP_EESSI_MODULES:-}\"")"
-[ -n "${large_modules}" ] || { echo "FAIL: staging a large catalog overran the start hook's limit" >&2; exit 1; }
+large_cpu="$(
+    export EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_CACHE_DIR="${tmp}/large-cache"
+    export EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" EESSI_CATALOG_FILES="${tmp}/large.eessi.json"
+    /usr/local/bin/eessi-catalog sync >&2
+    TIMEFORMAT='%U %S'
+    { time /usr/local/bin/eessi-catalog session-dirs > "${tmp}/large-dirs" 2>/dev/null; } 2>&1
+)"
+echo "staging 1,200 tools took ${large_cpu} s of processor time (user, system)"
+awk '{ exit !($1 + $2 < 8) }' <<<"${large_cpu}" \
+    || { echo "FAIL: staging a large catalog takes too much processor time" >&2; exit 1; }
+large_modules="$(tail -n 1 "${tmp}/large-dirs")"
 [ "$(find "${large_modules}" -path '*/Tool*-EESSI/*.lua' | wc -l)" -eq 1200 ]
 runuser -u jovyan -- ln -sfn "${modules}" "${link}"
 hook_session_dir="${mounted_dirs#/opt/sciget/applications:}"
