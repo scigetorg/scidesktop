@@ -1,0 +1,5 @@
+# Components this one needs in the same image at runtime
+# (test/contract.py S9).
+jupyter-env     # its kernel and map widget extension are served by JupyterLab
+eessi-cvmfs     # its EESSI launcher and catalog drop-ins
+launcher-links  # its TERN launcher tiles

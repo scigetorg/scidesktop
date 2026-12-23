@@ -248,6 +248,7 @@ variable "IMAGE" { default = "scidesktop:latest" }
 variable "MICRODESKTOP_IMAGE" { default = "microdesktop:latest" }
 variable "DATADESKTOP_IMAGE" { default = "datadesktop:latest" }
 variable "DERMDESKTOP_IMAGE" { default = "dermdesktop:latest" }
+variable "ECODESKTOP_IMAGE" { default = "ecodesktop:latest" }
 variable "PRECLINICALDESKTOP_IMAGE" { default = "preclinicaldesktop:latest" }
 variable "MOLECULARDESKTOP_IMAGE" { default = "moleculardesktop:latest" }
 variable "GENOMICSDESKTOP_IMAGE" { default = "genomicsdesktop:latest" }
@@ -324,7 +325,7 @@ variable "MRTOGETHERTHON_SRC" { default = "https://github.com/MatrixWoo/mritoget
 
 # Every image in images/; building one builds the images it is FROM.
 group "default" {
-  targets = ["scidesktop", "microdesktop", "datadesktop", "dermdesktop", "preclinicaldesktop", "moleculardesktop", "genomicsdesktop", "omopdesktop", "neurodesktop", "mrseqdesktop"]
+  targets = ["scidesktop", "microdesktop", "datadesktop", "dermdesktop", "ecodesktop", "preclinicaldesktop", "moleculardesktop", "genomicsdesktop", "omopdesktop", "neurodesktop", "mrseqdesktop"]
 }
 
 group "test" {
@@ -344,6 +345,7 @@ group "test" {
     "sciget-microscopy-test",
     "sciget-datascience-test",
     "sciget-dermatology-test",
+    "sciget-ecology-test",
     "sciget-preclinical-test",
     "sciget-molecular-imaging-test",
     "sciget-genomics-test",
@@ -384,6 +386,7 @@ group "test" {
     "jupyterlab-clowder-test",
     "datascience-env-test",
     "dermatology-env-test",
+    "ecology-env-test",
     "preclinical-env-test",
     "molecular-imaging-env-test",
     "genomics-env-test",
@@ -684,6 +687,19 @@ target "sciget-dermatology" {
 
 target "sciget-dermatology-test" {
   inherits = ["sciget-dermatology"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+target "sciget-ecology" {
+  inherits = ["_component"]
+  context  = "components/sciget-ecology"
+  target   = "component"
+  contexts = { sciget = "target:sciget" }
+}
+
+target "sciget-ecology-test" {
+  inherits = ["sciget-ecology"]
   target   = "test"
   output   = ["type=cacheonly"]
 }
@@ -1519,6 +1535,21 @@ target "dermatology-env-test" {
   output   = ["type=cacheonly"]
 }
 
+# Optional: ecology Python analysis kernel (terndata.ecoplots, terndata.flux,
+# geopandas, rasterio, rioxarray, xarray, netcdf4, cartopy, folium, ipyleaflet,
+# scikit-learn, statsmodels) and TERN launcher tiles. Copied by ecodesktop.
+target "ecology-env" {
+  inherits = ["_component"]
+  context  = "components/ecology-env"
+  target   = "component"
+}
+
+target "ecology-env-test" {
+  inherits = ["ecology-env"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 # Optional: preclinical imaging Python analysis kernel (numpy, scipy,
 # scikit-image, scikit-learn, statsmodels, tifffile, zarr, pydicom, SimpleITK,
 # nibabel, nilearn, ipyniivue, brkraw, dask, xarray). Copied by preclinicaldesktop.
@@ -1859,6 +1890,18 @@ target "dermdesktop" {
     dermatology-env         = "target:dermatology-env"
   }
   tags   = [DERMDESKTOP_IMAGE]
+  output = ["type=docker"]
+}
+
+target "ecodesktop" {
+  inherits = ["_common"]
+  context  = "images/ecodesktop"
+  contexts = {
+    scidesktop-base = "target:scidesktop"
+    sciget-ecology  = "target:sciget-ecology"
+    ecology-env     = "target:ecology-env"
+  }
+  tags   = [ECODESKTOP_IMAGE]
   output = ["type=docker"]
 }
 

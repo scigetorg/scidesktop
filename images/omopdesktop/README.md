@@ -68,6 +68,23 @@ all detected mounts, sanitized service origins, and Apptainer bind paths.
 `/etc/sciget/catalogs.json`, so both `sciget` and `eessi-catalog` automatically
 sync `omop` (`omop/apps.json` and `omop/eessi.json`) alongside `datascience`.
 
+## HADES in R
+
+HADES comes from the `ohdsihades` NeuroContainer. Run it from a JupyterLab
+terminal, in the folder that holds the study code:
+
+```sh
+sciget refresh                               # once in a new home folder
+sciget exec ohdsihades/1.23.0 R              # interactive R with HADES
+sciget exec ohdsihades/1.23.0 Rscript study.R
+```
+
+The `rstudio` NeuroContainer and EESSI's RStudio Server bring their own R and
+do not contain HADES. Use them to edit files in the home folder, and run the
+code with the commands above. The container includes a synthetic dataset that
+needs no download:
+`Eunomia::getDatabaseFile("GiBleed", cdmVersion = "5.5", overwrite = FALSE)`.
+
 ## Agentic OMOP workflows (opt-in)
 
 Automatic MCP configuration for **Groundworkers** and **OHDSI Study Agent** is
@@ -79,6 +96,19 @@ session API key env vars (`OMOP_GROUNDWORKERS_API_KEY`,
 disk. Note that `OMOP_AGENTS_ENABLE` controls automatic agent wiring only;
 governance enforcement relies on network egress controls and endpoint
 authentication. Run `omop-mcp-status` to check status.
+
+`pyomop` also includes an MCP server, `/opt/omop-env/bin/pyomop-mcp-server`
+(stdio only). No agent is configured to use it, with or without
+`OMOP_AGENTS_ENABLE`. A user who adds it to an agent should know that:
+
+- `run_sql` runs any statement, including writes, on the database it is given.
+  Use it only with synthetic data.
+- `create_eunomia` and `example_query` download from GitHub. The other tools
+  work offline.
+- `get_table_columns`, `get_single_table_info` and `get_usable_table_names`
+  need `pyomop[llm]`, which the image leaves out. Query the database's own
+  catalog with `run_sql` instead.
+- `pyomop-mcp-server-http` does not work, and has no authentication.
 
 ```sh
 docker buildx bake omopdesktop
