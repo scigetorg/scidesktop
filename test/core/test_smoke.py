@@ -10,7 +10,7 @@ kill its X server. CVMFS modes, JupyterHub spawn, application launches and Appta
 under relaxed security each start their own containers.
 
 SMOKE_APPTAINER=0 skips the Apptainer run, which pulls SMOKE_ALPINE
-(default alpine:3.22) from Docker Hub; SMOKE_BUILD=1 also builds a container
+(default alpine:3.22, from a Docker Hub mirror); SMOKE_BUILD=1 also builds a container
 in a privileged one.
 """
 import json
@@ -26,7 +26,8 @@ from harness.probes import external_ports, http
 from harness.session import NB_USER, Session, docker
 
 # Pinned alpine:3.22 multi-arch digest (Apptainer rejects tag+digest together).
-ALPINE = os.environ.get("SMOKE_ALPINE") or "alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
+# From a mirror: Docker Hub rate-limits the ARM runners, which pull anonymously.
+ALPINE = os.environ.get("SMOKE_ALPINE") or "mirror.gcr.io/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
 WARNING = "/tmp/.scidesktop-containers-unavailable"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 

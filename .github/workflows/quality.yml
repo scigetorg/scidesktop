@@ -62,6 +62,9 @@ jobs:
       - name: jupyterlab-myst patch unit tests
         run: python3 test/test_jupyterlab_myst_patch.py
 
+      - name: jupyterlmod patch unit tests
+        run: python3 test/test_jupyterlmod_patch.py
+
       - name: code-server readiness launcher unit tests
         run: python3 test/test_code_server_ready.py
 
