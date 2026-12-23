@@ -465,7 +465,9 @@ def _run_spinner(label: str, log_path: str, offset: int, root_pid: int = 0, allo
         while True:
             if root_pid > 0 and not _pid_alive(root_pid):
                 break
-            cols = max(32, shutil.get_terminal_size((72, 10)).columns - 2)
+            term_size = shutil.get_terminal_size((72, 10))
+            cols = max(1, term_size.columns - 1)
+            rows = max(1, term_size.lines)
             marker = (
                 read_trusted_progress(log_path, offset=offset, allow_eessi=True, allow_scidesktop=False)
                 if allow_eessi and not tracker.has_app_activity()
@@ -475,18 +477,27 @@ def _run_spinner(label: str, log_path: str, offset: int, root_pid: int = 0, allo
             spin = SPINNER[frame % len(SPINNER)]
             frame += 1
             elapsed_str = format_elapsed(snap["elapsed"])
-            lines = [
-                "",
-                f"  [{spin}] Starting {safe_label}"[:cols],
-                "",
-                f"  Stage:    {snap['stage']}"[:cols],
-                f"  Activity: {snap['activity']}"[:cols],
-                f"  Elapsed:  {elapsed_str}"[:cols],
-                "",
-                "  First launch streams from CVMFS and may take a few minutes."[:cols],
-                "  Subsequent launches are cached and start much faster."[:cols],
-            ]
-            sys.stdout.write("\x1b[H" + "".join(f"{line}\x1b[K\n" for line in lines))
+            if rows >= 9:
+                lines = [
+                    "",
+                    f"  [{spin}] Starting {safe_label}"[:cols],
+                    "",
+                    f"  Stage:    {snap['stage']}"[:cols],
+                    f"  Activity: {snap['activity']}"[:cols],
+                    f"  Elapsed:  {elapsed_str}"[:cols],
+                    "",
+                    "  First launch streams from CVMFS and may take a few minutes."[:cols],
+                    "  Subsequent launches are cached and start much faster."[:cols],
+                ]
+            else:
+                lines = [
+                    f"  [{spin}] Starting {safe_label}"[:cols],
+                    f"  {snap['stage']}"[:cols],
+                    f"  {snap['activity']} · {elapsed_str}"[:cols],
+                ]
+            visible = lines[:rows]
+            body = "\n".join(f"{line}\x1b[K" for line in visible)
+            sys.stdout.write("\x1b[H" + body + "\x1b[J")
             sys.stdout.flush()
             time.sleep(0.25)
     finally:
@@ -803,7 +814,7 @@ def _run_in_terminal(mode: str, label: str, argv: list[str]) -> int:
         if not force and now - last_spin_ts < 0.25:
             return
         last_spin_ts = now
-        cols = max(32, shutil.get_terminal_size((80, 24)).columns - 1)
+        cols = max(1, shutil.get_terminal_size((80, 24)).columns - 1)
         snap = tracker.sample(last_marker, now=now)
         spin = SPINNER[frame % len(SPINNER)]
         frame += 1
@@ -1093,6 +1104,18 @@ def main() -> int:
     if len(sys.argv) < 2:
         return 2
     mode = sys.argv[1]
+    if mode == "gui-spinner" and len(sys.argv) >= 4:
+        from launch_ui import run_gui_spinner
+
+        offset = int(sys.argv[4]) if len(sys.argv) >= 5 else 0
+        root_pid = int(sys.argv[5]) if len(sys.argv) >= 6 else 0
+        allow_eessi = (sys.argv[6] != "0") if len(sys.argv) >= 7 else True
+        return run_gui_spinner(sys.argv[2], sys.argv[3], offset, root_pid, allow_eessi)
+    if mode == "gui-error" and len(sys.argv) >= 5:
+        from launch_ui import run_gui_error
+
+        offset = int(sys.argv[5]) if len(sys.argv) >= 6 else 0
+        return run_gui_error(sys.argv[2], sys.argv[3], sys.argv[4], offset)
     if mode == "spinner" and len(sys.argv) >= 4:
         offset = int(sys.argv[4]) if len(sys.argv) >= 5 else 0
         root_pid = int(sys.argv[5]) if len(sys.argv) >= 6 else 0

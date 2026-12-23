@@ -238,7 +238,7 @@ def launch_command(argv, title=""):
     # prompts, and errors stay visible. All catalog values stay in argv.
     term = ["xfce4-terminal", "--disable-server"]
     if is_gui:
-        term.extend([f"--role={LAUNCH_TERMINAL_ROLE}", "--geometry=84x16"])
+        term.append(f"--role={LAUNCH_TERMINAL_ROLE}")
     if safe_title:
         term.append(f"--title={safe_title}")
     banner = safe_title or _clean_label(argv[-1]) or "application"

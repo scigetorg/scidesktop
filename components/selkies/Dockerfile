@@ -81,4 +81,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert data["apps"][0]["variants"][0]["categories"] == ["image analysis"]
     assert data["apps"][1]["variants"][0]["version"] == "1.2"
     assert len(actions) == 2
+
+import tkinter
+from PIL import ImageTk
+import launch_ui
+img, boxes = launch_ui.render_spinner_card(
+    "GNU Octave (11.1.0)", "Loading module...", "12 MB loaded", "0:05",
+    phase=0.25, width=520, scale=1.0,
+)
+assert img.size[0] == 520 and "close" in boxes
+err, eboxes = launch_ui.render_error_card(
+    "GNU Octave", "1", ["ERROR: failed"], width=580, scale=1.0,
+)
+assert err.size[0] == 580 and "button" in eboxes
+assert tkinter.TkVersion >= 8.6 and hasattr(ImageTk, "PhotoImage")
 PY
