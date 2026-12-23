@@ -1,4 +1,4 @@
-# Viewers: ASTRA, FreeBrowse, Neuroglancer and NiiVue in JupyterLab
+# Viewers: ASTRA, FreeBrowse, Neuroglancer, NiiVue and SeqEyes in JupyterLab
 
 File and provenance viewers are standalone components in `components/` built
 in their own `/opt/<component>` folders outside `/opt/conda` (with
@@ -11,14 +11,16 @@ in their own `/opt/<component>` folders outside `/opt/conda` (with
 | `jupyterlab-freebrowse` | `neurodesktop` | [FreeBrowse](https://github.com/neurodesk/freebrowse), built from Neurodesk's fork at a pinned commit | `.nvd` NiiVue documents on double-click; `.nii` and `.nii.gz` through **Open With** or **Open in FreeBrowse** |
 | `jupyterlab-neuroglancer` | `microdesktop`, `dermdesktop` | [Google Neuroglancer](https://github.com/google/neuroglancer) standalone WebGL2 client at a pinned commit | **OME-Zarr** (Zarr v2 & v3), **N5**, and **Precomputed** folders via right-click → **Open in Neuroglancer** (or right-clicking `.zattrs`/`.zgroup`/`.zarray`/`zarr.json`/`attributes.json` → **Open Dataset in Neuroglancer**); `.ngstate` on double-click; `.nii`, `.nii.gz`, `.vtk`, `.obj`, `.swc` via **Open With**; blank viewer via the **Neuroglancer** launcher tile |
 | `jupyterlab-niivue` | `neurodesktop`, `preclinicaldesktop`, `moleculardesktop`, `mrseqdesktop` | [jupyterlab-niivue](https://github.com/niivue/niivue-vscode/tree/main/apps/jupyter), the NiiVue viewer: the wheel from PyPI, unmodified | `.nii` and `.nii.gz` on double-click |
+| `jupyterlab-seqeyes` | `mrseqdesktop` | [SeqEyes](https://github.com/bughht/seqeyes_plugin), a viewer for Pulseq MRI sequences: its web files from the PyPI wheel, unmodified, with a small opener written here | `.seq` on double-click |
 
 ## Using them
 
 - On **`microdesktop`** and **`dermdesktop`**, right-click any `.ome.zarr`, `.zarr`, `.n5`, or Precomputed dataset folder in JupyterLab's file browser and choose **Open in Neuroglancer**, or click the **Neuroglancer** launcher tile to inspect remote or local datasets. Neuroglancer uses `type: "auto"` so multi-channel OME-Zarr microscopy and dermatopathology volumes (with OMERO metadata), segmentations, and meshes configure automatically.
 - On **`neurodesktop`**, **`preclinicaldesktop`**, **`moleculardesktop`**, and **`mrseqdesktop`**, double-click a `.nii` or `.nii.gz` file in JupyterLab's file browser to open it in NiiVue (and on **`neurodesktop`**, right-click and choose **Open in FreeBrowse**).
+- On **`mrseqdesktop`**, double-click a Pulseq `.seq` file to open it in SeqEyes: RF, gradient and ADC waveforms with zoom and values under the pointer, timing, and 3D k-space. **Open With** → **Editor** still shows the text. SeqEyes asks before it draws a very large sequence (more than 250,000 blocks or 50 MB). After writing the file again, **File** → **Reload from Disk** shows the new one. Binary `.bseq` files are not opened.
 
-All viewers draw in the browser with WebGL2 and keep local data behind the
-notebook server's login (`/files/`).
+All viewers draw in the browser (NiiVue, FreeBrowse and Neuroglancer with
+WebGL2) and keep local data behind the notebook server's login.
 
 ## How they are installed
 
@@ -53,6 +55,13 @@ port: the server extensions are handlers of the notebook server.
   behind the notebook server's login. It serves only its packaged files and
   loads local OME-Zarr / N5 / Precomputed / NIfTI / mesh datasets from
   same-origin `<session URL>/files/`.
+- **SeqEyes** has no server part. Its page is static code from PyPI, served
+  like NiiVue's. JupyterLab reads the sequence through the notebook server's
+  login and puts it into the page as escaped JSON. The page runs in a sandboxed
+  frame without `allow-same-origin`: a hostile `.seq` file that got code into
+  it would have no login, no cookies and no access to JupyterLab or other
+  files, and the page's Content-Security-Policy lets it fetch only the example
+  brains SeqEyes' simulation offers, from GitHub, when the user picks one.
 
 **One default viewer.** FreeBrowse registers itself as the default for NIfTI
 files and so does NiiVue. The FreeBrowse build changes its registration to
@@ -64,6 +73,7 @@ if upstream moves that line.
 | What | Where | How |
 | --- | --- | --- |
 | jupyterlab-niivue | `JUPYTERLAB_NIIVUE_VERSION` in `docker-bake.hcl` | Renovate proposes the version. Update `JUPYTERLAB_NIIVUE_SHA256` from the wheel's SHA-256 on PyPI |
+| SeqEyes | `SEQEYES_VERSION` in `docker-bake.hcl` | Renovate proposes the version. Update `SEQEYES_SHA256` from the wheel's SHA-256 on PyPI and `SEQEYES_COMMIT` to that release's tag. `build-page.py` stops the build if the page changed in a way the opener relies on |
 | FreeBrowse | `FREEBROWSE_COMMIT` in `docker-bake.hcl` | Renovate proposes the fork's new commits |
 | Neuroglancer | `NEUROGLANCER_COMMIT` in `docker-bake.hcl` | Renovate tracks `google/neuroglancer` `master` |
 | Node.js for the viewer builds | `NODE_VERSION` (shared with `acp-adapters`) | Renovate |
@@ -75,10 +85,11 @@ installs exact lock files for Neuroglancer and its JupyterLab extension.
 ## Checks
 
 ```sh
-docker buildx bake astra-viewer-test jupyterlab-niivue-test jupyterlab-freebrowse-test jupyterlab-neuroglancer-test
+docker buildx bake astra-viewer-test jupyterlab-niivue-test jupyterlab-seqeyes-test jupyterlab-freebrowse-test jupyterlab-neuroglancer-test
 python3 -m pytest components --ref scidesktop --component astra-viewer
 python3 -m pytest components --ref neurodesktop --component jupyterlab-niivue --component jupyterlab-freebrowse
 python3 -m pytest components --ref microdesktop --component jupyterlab-neuroglancer
+python3 -m pytest components --ref mrseqdesktop --component jupyterlab-seqeyes
 ```
 
 The build tests and the image tests run the same checks, `test/viewer-check.py`;
@@ -87,7 +98,7 @@ Content-Security-Policy. The checks cover what JupyterLab needs to open a file o
 extension is offered to the page, its code and application assets are served,
 and a NIfTI file (plus an OME-Zarr v0.4 store with `.zattrs`/`.zgroup`/`.zarray`
 dotfiles for Neuroglancer) comes back unchanged behind the login. End-to-end
-WebGL2 rendering is verified in headless Chrome by `./test/browser-smoke.sh`.
+rendering, and SeqEyes with hostile and broken files, is verified in headless Chrome by `./test/browser-smoke.sh`.
 
 ## Licences
 
@@ -95,5 +106,6 @@ WebGL2 rendering is verified in headless Chrome by `./test/browser-smoke.sh`.
 | --- | --- | --- |
 | ASTRA Viewer (`astra-viewer`) | MIT, ported from `neurodesk/neurodesktop` | `/opt/astra-viewer/LICENSE` |
 | jupyterlab-niivue | BSD-2-Clause | `/opt/jupyterlab-niivue/lib/jupyterlab_niivue-*.dist-info/licenses/LICENSE` |
+| SeqEyes | MIT; its PNS prediction is BSD-3-Clause | `/opt/jupyterlab-seqeyes/licenses/` |
 | FreeBrowse | BSD-2-Clause (Martinos Center, MGH); its Jupyter extension declares MIT | `/opt/jupyterlab-freebrowse/LICENSE` |
 | Neuroglancer | Apache-2.0 (Google LLC) | `/opt/jupyterlab-neuroglancer/LICENSE` |

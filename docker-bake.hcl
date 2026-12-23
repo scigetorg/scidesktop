@@ -144,6 +144,15 @@ variable "VOXL_SHA256" { default = "03609cf33ddac066a399ff9b5bfc24530578c6f2f8d5
 variable "JUPYTERLAB_NIIVUE_VERSION" { default = "0.3.0" }
 variable "JUPYTERLAB_NIIVUE_SHA256" { default = "5b97abbbf9608960629c80f22065735eac7e585e688f3f8729492cd14f3d5e69" }
 
+# The SeqEyes viewer for Pulseq files (components/jupyterlab-seqeyes): the
+# wheel on PyPI, one file for every architecture, and the commit of the same
+# release's source, for the licence files the wheel leaves out.
+# renovate: datasource=pypi depName=seqeyes-python
+variable "SEQEYES_VERSION" { default = "0.4.4" }
+variable "SEQEYES_SHA256" { default = "74d27eb23f43c2fc6390975ea551c8d8fe3a4ab65f151881a0c7919c088996d7" }
+variable "SEQEYES_COMMIT" { default = "4d0bfca0ce4b61a4b78bfa8059dd0d93c4679cd7" }
+variable "SEQEYES_SRC" { default = "https://github.com/bughht/seqeyes_plugin.git#${SEQEYES_COMMIT}" }
+
 # Preinstalled VS Code extensions (components/vscode-core, vscode-niivue,
 # vscode-coding-agents), from Open VSX. Three are published per
 # platform and have a checksum per architecture; the others are one file.
@@ -350,6 +359,7 @@ group "test" {
     "sciget-omop-test",
     "eessi-cvmfs-test",
     "jupyterlab-niivue-test",
+    "jupyterlab-seqeyes-test",
     "jupyterlab-freebrowse-test",
     "jupyterlab-neuroglancer-test",
     "micromamba-test",
@@ -793,6 +803,26 @@ target "jupyterlab-niivue" {
 
 target "jupyterlab-niivue-test" {
   inherits = ["jupyterlab-niivue"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+target "jupyterlab-seqeyes" {
+  inherits = ["_component"]
+  context  = "components/jupyterlab-seqeyes"
+  target   = "component"
+  contexts = {
+    jupyter-env = "target:jupyter-env"
+    seqeyes-src = SEQEYES_SRC
+  }
+  args = {
+    SEQEYES_VERSION = SEQEYES_VERSION
+    SEQEYES_SHA256  = SEQEYES_SHA256
+  }
+}
+
+target "jupyterlab-seqeyes-test" {
+  inherits = ["jupyterlab-seqeyes"]
   target   = "test"
   output   = ["type=cacheonly"]
 }
@@ -1917,17 +1947,18 @@ target "neurodesktop" {
 }
 
 # scidesktop for MR sequence development: Pulseq, MRzero, KomaMRI (Julia),
-# BART, SigPy, FINUFFT, DIPY, ED_MRI/TADRED and NiiVue viewers.
+# BART, SigPy, FINUFFT, DIPY, ED_MRI/TADRED and the NiiVue and SeqEyes viewers.
 target "mrseqdesktop" {
   inherits = ["_common"]
   context  = "images/mrseqdesktop"
   contexts = {
-    scidesktop-base   = "target:scidesktop"
-    vscode-niivue     = "target:vscode-niivue"
-    jupyterlab-niivue = "target:jupyterlab-niivue"
-    bart              = "target:bart"
-    julia             = "target:julia"
-    mrseq-env         = "target:mrseq-env"
+    scidesktop-base    = "target:scidesktop"
+    vscode-niivue      = "target:vscode-niivue"
+    jupyterlab-niivue  = "target:jupyterlab-niivue"
+    jupyterlab-seqeyes = "target:jupyterlab-seqeyes"
+    bart               = "target:bart"
+    julia              = "target:julia"
+    mrseq-env          = "target:mrseq-env"
   }
   tags   = [MRSEQDESKTOP_IMAGE]
   output = ["type=docker"]

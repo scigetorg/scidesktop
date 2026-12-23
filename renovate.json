@@ -289,6 +289,16 @@
       ]
     },
     {
+      "description": "Component jupyterlab-seqeyes: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/jupyterlab-seqeyes/**"
+      ],
+      "groupName": "component jupyterlab-seqeyes",
+      "addLabels": [
+        "component:jupyterlab-seqeyes"
+      ]
+    },
+    {
       "description": "Component jupyterlab-freebrowse: package.json is upstream's at FREEBROWSE_COMMIT, written by ./lock, and the build checks it, so its ranges are not updated here.",
       "matchFileNames": [
         "components/jupyterlab-freebrowse/package.json"
@@ -480,6 +490,19 @@
       "groupName": "component jupyterlab-niivue",
       "addLabels": [
         "component:jupyterlab-niivue"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-seqeyes: a bump needs SEQEYES_SHA256 and SEQEYES_COMMIT updated.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "seqeyes-python"
+      ],
+      "groupName": "component jupyterlab-seqeyes",
+      "addLabels": [
+        "component:jupyterlab-seqeyes"
       ]
     },
     {

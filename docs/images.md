@@ -38,7 +38,7 @@ images/
                    jupyterlab-freebrowse, neurodesk-agents, neuroimaging-env
                    and neurodesk-compat: neuroimaging
   mrseqdesktop/    FROM scidesktop, plus vscode-niivue, jupyterlab-niivue,
-                   bart, julia and mrseq-env: MR sequence development
+                   jupyterlab-seqeyes, bart, julia and mrseq-env: MR sequence development
 ```
 
 | Component | scidesktop | microdesktop | datadesktop | dermdesktop | preclinicaldesktop | moleculardesktop | genomicsdesktop | omopdesktop | neurodesktop | mrseqdesktop |
@@ -65,7 +65,7 @@ images/
 | `ai-ready` ([ai-ready.md](ai-ready.md)) | no | no | yes | no | no | no | no | no | no | no |
 | `jupyterlab-freebrowse`, `neuroimaging-env`, `neurodesk-compat` ([viewers.md](viewers.md), [neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | no | yes | no |
 | `neurodesk-agents` ([neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | no | yes | no |
-| `bart`, `julia`, `mrseq-env` | no | no | no | no | no | no | no | no | no | yes |
+| `jupyterlab-seqeyes` ([viewers.md](viewers.md)), `bart`, `julia`, `mrseq-env` | no | no | no | no | no | no | no | no | no | yes |
 
 ## How a domain image gets the base
 

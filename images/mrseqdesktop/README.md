@@ -10,6 +10,7 @@ image inspection (including the
 | --- | --- |
 | `vscode-niivue` | NiiVue VS Code extension for NIfTI and medical images |
 | `jupyterlab-niivue` | NiiVue JupyterLab viewer (default for `.nii` / `.nii.gz`) |
+| `jupyterlab-seqeyes` | [SeqEyes](../../docs/viewers.md) JupyterLab viewer (default for Pulseq `.seq` files): RF, gradient and ADC waveforms, k-space and sequence timing |
 | `bart` | Berkeley Advanced Reconstruction Toolbox (BART) CLI at `/opt/bart` (linked into `/usr/local/bin/bart`) and its Python helpers (`bart.py`, `cfl.py`, `wslsupport.py`) |
 | `julia` | Julia 1.14 + precompiled KomaMRI & IJulia environment (`/opt/julia/env`, `/opt/julia/depot`), the **Julia 1.14** notebook kernel, and an on-demand **KomaUI** JupyterLab launcher tile |
 | `mrseq-env` | Locked Python 3.12 **MR Sequence Development** kernel (`/opt/mrseq-env`) with `pypulseq`, `MRzeroCore`, CPU-only `torch`/`torchvision`/`torchaudio`, `sigpy`, `finufft`, `mri-nufft`, `ismrmrd`, `nibabel`, `pydicom`, `dipy`, `SimpleITK`, `voxelmorph`, `neurite`, `medutils-mri`, `merlinpy-mri`, `merlinth-mri`, `pytorch-lightning`, `torchmetrics`, `optuna`, `jax`, `hydra-core`, `omegaconf`, `ED_MRI` (`edmri-optimise`, `edmri-apply`), `TADRED`, `espirit`, `ipyniivue`, `ipympl`, `jupytext`, `nbstripout`, and `git-lfs`, plus the MRI TogetherThon example notebooks seeded into `~/mritogetherthon-pipeline/` |
