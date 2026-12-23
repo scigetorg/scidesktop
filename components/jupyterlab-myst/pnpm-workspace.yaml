@@ -9,7 +9,7 @@ overrides:
   lib0: 0.2.111
   webpack: 5.106.0
   vscode-jsonrpc: ^6.0.0
-  katex: ^0.16.22
+  katex: ^0.19.0
   linkify-it@^4: ^5.0.2
   minimatch@^9: ^11.0.8
   nanoid@^4: ^5.1.16
