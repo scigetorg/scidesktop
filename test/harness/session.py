@@ -8,6 +8,7 @@ Every action is a `docker` command, so a test reads like the shell a person
 would type to check the same thing.
 """
 import contextlib
+import os
 import signal
 import subprocess
 import sys
@@ -124,6 +125,15 @@ class Session:
         self.name = f"sdtest-{uuid.uuid4().hex[:8]}"
         self.user = user
         self.env = {"JUPYTER_TOKEN": TOKEN, **(env or {})}
+        # Fusion's nested Docker containers see the sidecar's cgroup. Supply
+        # the session size as KubeSpawner does, retaining Docker's flags too.
+        if os.environ.get("SMOKE_SPAWNER_LIMITS") == "1":
+            if cpus:
+                self.env.setdefault("CPU_LIMIT", str(cpus))
+            if memory:
+                if not memory.endswith("g") or not memory[:-1].isdigit():
+                    raise ValueError(f"expected a whole GiB memory size such as 2g, got {memory!r}")
+                self.env.setdefault("MEM_LIMIT", str(int(memory[:-1]) * 1024**3))
         self.cpus = cpus
         self.memory = memory
         self.shm_size = shm_size

@@ -952,6 +952,20 @@ jobs:
           "${RUNNER_TEMP}/test-venv/bin/pip" install --quiet --require-hashes -r test/requirements.txt
           echo "${RUNNER_TEMP}/test-venv/bin" >> "${GITHUB_PATH}"
 
+      # Fusion's rootless daemon shares the sidecar cgroup with its children.
+      # Exercise automatic detection separately from KubeSpawner-style limits.
+      - name: Check resource detection against the Fusion cgroup
+        if: matrix.runner == 'ibm-arm-scidesktop' && matrix.image == 'scidesktop'
+        run: |
+          docker run --rm --entrypoint bash "${IMAGE}:ci" -euc '
+            read -r quota period < /sys/fs/cgroup/cpu.max
+            read -r memory < /sys/fs/cgroup/memory.max
+            limits=$(env -u CPU_LIMIT -u MEM_LIMIT /opt/scidesktop/resource-limits)
+            echo "$limits"
+            grep -Fx "CPU_LIMIT=$(( (quota + period - 1) / period ))" <<< "$limits"
+            grep -Fx "MEM_LIMIT=$memory" <<< "$limits"
+          '
+
       # GitHub-hosted runners restrict unprivileged user namespaces through AppArmor,
       # which refuses Apptainer's user mapping. Lifting it matches the
       # clusters, whose `notebook` AppArmor profile allows user namespaces.
@@ -967,6 +981,7 @@ jobs:
               # Docker runs in a sidecar. Only the workspace is shared, so
               # temporary bind mounts must live there, not in the pod's /tmp.
               export TMPDIR="${RUNNER_TEMP}"
+              export SMOKE_SPAWNER_LIMITS=1
           elif [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
               sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi

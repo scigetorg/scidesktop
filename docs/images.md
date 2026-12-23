@@ -268,6 +268,14 @@ is set. To run some of them alone:
 python3 -m pytest test/core/test_common.py test/core/test_smoke.py --ref scidesktop
 ```
 
+On Fusion, rootless Docker exposes the sidecar's cgroup to nested containers.
+The smoke job sets `SMOKE_SPAWNER_LIMITS=1` so sessions also receive their
+requested CPU count and memory in bytes through KubeSpawner's `CPU_LIMIT`
+and `MEM_LIMIT`. These tell applications how to size the session. The kernel
+enforces the sidecar's aggregate limits. The base image job separately checks
+automatic detection against the live cgroup without those variables.
+GitHub-hosted runners exercise Docker's per-container limits directly.
+
 The tests in one worker share one running session (the `session` fixture in
 `conftest.py`), and
 a test that stops, restarts or starts the image differently gets a container
