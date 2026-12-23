@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1
 # The ecology tools for sciget: narrows /etc/sciget/catalogs.json to the
-# ecology catalog only (overriding the base's sciget-all), disabled until
-# apps-catalog's domains.json publishes its apps. Configuration only; sciget
-# itself and the CVMFS modulepath hook are in the base.
+# ecology catalog only (overriding the base's sciget-all). Configuration
+# only; sciget itself and the CVMFS modulepath hook are in the base.
 
 ARG UBUNTU_IMAGE
 
@@ -28,5 +27,5 @@ FROM os AS test
 COPY --from=sciget / /
 COPY --from=component / /
 USER ${NB_UID}
-RUN [ "$(sciget catalog list | cut -f 1-3)" = "$(printf 'ecology\t-\tsystem')" ] \
+RUN [ "$(sciget catalog list | cut -f 1-3)" = "$(printf 'ecology\t1\tsystem')" ] \
     && [ "$(stat -c '%a %u' /etc/sciget /etc/sciget/catalogs.json)" = "$(printf '755 0\n644 0')" ]

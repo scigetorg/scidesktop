@@ -7,7 +7,7 @@ statistics libraries.
 
 | Component | What it adds |
 | --- | --- |
-| `sciget-ecology` | narrows sciget to the ecology catalog, which is disabled until apps-catalog publishes its apps |
+| `sciget-ecology` | narrows sciget to the ecology catalog, which has no apps until apps-catalog publishes them |
 | `ecology-env` | locked Python 3.13 ecology kernel (`/opt/ecology-env`) and launcher tiles for TERN's [EcoPlots](https://ecoplots.tern.org.au) portal and [data tutorials](https://github.com/ternaustralia/TERN-Data-Skills) |
 
 ```sh

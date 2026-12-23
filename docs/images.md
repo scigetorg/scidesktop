@@ -168,7 +168,7 @@ over `/etc/sciget/catalogs.json`:
 | `sciget-microscopy` | `microscopy` | |
 | `sciget-datascience` | `datascience` | |
 | `sciget-dermatology` | `dermatology` | |
-| `sciget-ecology` | `ecology` (pre-registered, disabled until published) | |
+| `sciget-ecology` | `ecology` (no apps until apps-catalog publishes them) | |
 | `sciget-preclinical` | `preclinical` | |
 | `sciget-molecular-imaging` | `molecular-imaging` | |
 | `sciget-genomics` | `genomics` | |
