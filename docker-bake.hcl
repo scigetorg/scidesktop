@@ -1872,6 +1872,7 @@ target "dermdesktop" {
     scidesktop-base         = "target:scidesktop"
     sciget-dermatology      = "target:sciget-dermatology"
     jupyterlab-neuroglancer = "target:jupyterlab-neuroglancer"
+    jupyterlab-niivue       = "target:jupyterlab-niivue"
     dermatology-env         = "target:dermatology-env"
   }
   tags   = [DERMDESKTOP_IMAGE]
