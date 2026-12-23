@@ -16,8 +16,24 @@ from jupyter_server.base.handlers import APIHandler
 from jupyter_server.utils import url_path_join
 from tornado import web
 
-from launch_status import read_trusted_progress, sanitize_text
-from scidesktop_apps import action_titles, applications, launch_command
+from launch_status import (
+    EVENT_GUI_OPEN,
+    EVENT_READY,
+    EVENT_TIMED_OUT,
+    PROGRESS_ENV,
+    ProcessTracker,
+    append_trusted_progress,
+    read_launch_event,
+    read_trusted_progress,
+    sanitize_text,
+)
+from scidesktop_apps import (
+    LAUNCH_STATUS,
+    LAUNCH_TERMINAL_ROLE,
+    action_titles,
+    applications,
+    launch_command,
+)
 from Xlib import X, display as xdisplay, error as xerror
 from Xlib.protocol import event as xevent
 
@@ -29,14 +45,14 @@ SESSION_ENV = os.path.join(RUNTIME_DIR, "desktop.env")
 # In the runtime folder: in a /tmp shared with other users, a log file of
 # theirs cannot be opened.
 DESKTOP_LOG = os.path.join(RUNTIME_DIR, "scidesktop-desktop.log")
-WINDOW_WAIT_S = 180
+WINDOW_WAIT_S = 600
 STATUS_DELAY_S = 0.5
 EARLY_EXIT_WAIT_S = 0.4
 EXIT_GRACE_S = 0.5
 FINISHED_TTL_S = 120
 STATUS_WINDOW_ROLE = "scidesktop-launch-status"
 ERROR_WINDOW_ROLE = "scidesktop-launch-error"
-INTERNAL_WINDOW_ROLES = {STATUS_WINDOW_ROLE, ERROR_WINDOW_ROLE}
+INTERNAL_WINDOW_ROLES = {STATUS_WINDOW_ROLE, ERROR_WINDOW_ROLE, LAUNCH_TERMINAL_ROLE}
 KEY_RE = re.compile(r"[cd][a-f0-9]{64}")
 LAUNCH_ID_RE = re.compile(r"[a-f0-9]{32}")
 VALID_STATES = {"starting", "running", "failed", "exited", "timed_out"}
@@ -51,11 +67,18 @@ class Launch:
     label: str
     log_path: str
     is_terminal: bool
+    progress_path: str = ""
+    expects_gui: bool = True
+    has_runner: bool = False
+    is_eessi: bool = False
     windows: list = field(default_factory=list)
+    wrapper_wid: int | None = None
     state: str = "starting"
     detail: str = ""
     finished_at: float | None = None
     status_proc: subprocess.Popen | None = None
+    status_spawned: bool = False
+    tracker: ProcessTracker | None = None
     reported_early: bool = False
     detached: bool = False
 
@@ -172,6 +195,12 @@ def maximise(d, wid):
                        d.intern_atom("_NET_WM_STATE_MAXIMIZED_HORZ"), 2])
 
 
+def iconify(d, wid):
+    # ICCCM IconicState (3): minimize a launch wrapper terminal without
+    # closing or signalling the GUI application running beneath it.
+    send_root_message(d, d.create_resource_object("window", wid), "WM_CHANGE_STATE", [3])
+
+
 def window_role(d, wid):
     try:
         w = d.create_resource_object("window", wid)
@@ -203,12 +232,34 @@ def is_main_window(d, wid):
     return not types or d.intern_atom("_NET_WM_WINDOW_TYPE_NORMAL") in types.value
 
 
-def session_of(pid):
+def _stat_ppid_sid(pid):
     try:
         with open(f"/proc/{pid}/stat") as f:
-            return int(f.read().rsplit(")", 1)[1].split()[3])
+            fields = f.read().rsplit(")", 1)[1].split()
+            return int(fields[1]), int(fields[3])
     except (OSError, IndexError, ValueError):
-        return None
+        return None, None
+
+
+def session_of(pid):
+    return _stat_ppid_sid(pid)[1]
+
+
+def is_descendant(pid, ancestor_pid, max_depth=32):
+    """Return True if pid is ancestor_pid, in its session, or descends from it."""
+    cur = pid
+    seen = set()
+    for _ in range(max_depth):
+        if cur is None or cur <= 1 or cur in seen:
+            return False
+        if cur == ancestor_pid:
+            return True
+        seen.add(cur)
+        ppid, sid = _stat_ppid_sid(cur)
+        if sid == ancestor_pid:
+            return True
+        cur = ppid
+    return False
 
 
 def window_pid(d, wid):
@@ -222,12 +273,12 @@ def window_pid(d, wid):
 
 def is_ours(d, wid, proc, *, allow_pidless=True):
     """The window belongs to the launched process: its _NET_WM_PID is in the
-    session the launch started. PID-less windows are accepted only when
-    unambiguous."""
+    session or process tree the launch started. PID-less windows are accepted
+    only when unambiguous."""
     pid = window_pid(d, wid)
     if pid is None:
         return allow_pidless
-    return session_of(pid) == proc.pid
+    return session_of(pid) == proc.pid or is_descendant(pid, proc.pid)
 
 
 def _set_state(launch, state, detail=""):
@@ -246,7 +297,13 @@ def _prune_expired_locked(now):
             del launches[lid]
             if running.get(item.action_key) is item:
                 del running[item.action_key]
-            # Keep failed-launch logs so "See <path>" diagnostics remain readable.
+            # Always remove the dedicated progress file; keep failed-launch logs
+            # so "See <path>" diagnostics remain readable.
+            if item.progress_path:
+                try:
+                    os.remove(item.progress_path)
+                except OSError:
+                    pass
             if item.state != "failed":
                 try:
                     os.remove(item.log_path)
@@ -279,21 +336,23 @@ def _close_status_window(launch):
 
 def _spawn_status_window(launch, mode="spinner", exit_code=None):
     """Show a compact progress or error window on the desktop.
-    Spinners use STATUS_WINDOW_ROLE (noFocusOnMap, ignoreTaskBar); errors use
-    ERROR_WINDOW_ROLE so they take focus and appear in the taskbar."""
+    Spinners use STATUS_WINDOW_ROLE (noFocusOnMap, ignoreTaskBar, layer OnTop);
+    errors use ERROR_WINDOW_ROLE so they take focus and appear in the taskbar."""
     role = ERROR_WINDOW_ROLE if mode == "error" else STATUS_WINDOW_ROLE
     args = [
         "xfce4-terminal", "--disable-server",
         "--hide-menubar", "--hide-toolbar", "--hide-scrollbar",
         f"--role={role}",
-        "--geometry=68x10" if mode == "error" else "--geometry=64x8",
+        "--geometry=72x12" if mode == "error" else "--geometry=72x10",
         f"--title={'Could not start ' if mode == 'error' else 'Starting '}{launch.label}",
-        "-x", "/opt/selkies/bin/python", "/opt/scidesktop/launch_status.py",
+        "-x", "/opt/selkies/bin/python", LAUNCH_STATUS,
         mode, launch.label,
     ]
     if mode == "error":
         args.append(str(exit_code))
-    args.extend([launch.log_path, "0"])
+        args.extend([launch.log_path, "0"])
+    else:
+        args.extend([launch.log_path, "0", str(launch.proc.pid), "1" if launch.is_eessi else "0"])
     try:
         return subprocess.Popen(
             args,
@@ -313,18 +372,58 @@ def _competing_starts(launch):
         )
 
 
+def _find_wrapper_window(d, before, launch):
+    """Locate the launch-wrapper terminal window for terminal-wrapped GUI launches."""
+    for w in client_list(d):
+        if w in before:
+            continue
+        if window_role(d, w) == LAUNCH_TERMINAL_ROLE and is_ours(d, w, launch.proc, allow_pidless=False):
+            return w
+    return None
+
+
+def _is_ambiguous_pid_candidate(d, wid):
+    """True when a window has no _NET_WM_PID or reports a container-namespaced
+    PID (PID 1 or absent from the outer /proc)."""
+    pid = window_pid(d, wid)
+    if pid is None or pid == 1:
+        return True
+    return session_of(pid) is None
+
+
+def _allow_ambiguous_fallback(launch):
+    """Require corroborating activity before accepting PID-less/namespaced
+    windows, so an unrelated desktop app opened mid-download is not stolen."""
+    if _competing_starts(launch):
+        return False
+    if launch.has_runner:
+        if not launch.progress_path:
+            return False
+        marker = read_trusted_progress(launch.progress_path, allow_eessi=False, allow_scidesktop=True)
+        if not marker or marker.startswith("Waiting for download") or marker.startswith("Downloading"):
+            return False
+        return (
+            "Apptainer" in marker
+            or marker.startswith("Starting ")
+            or marker.startswith("Verifying ")
+        )
+    if launch.tracker is not None and not launch.tracker.has_app_activity():
+        return False
+    return True
+
+
 def _find_owned_windows(d, before, launch):
     """Return (main_windows, any_owned_windows) newly mapped by launch,
-    excluding our own feedback windows and handling disappearing X11 windows."""
+    excluding our own feedback/wrapper windows and handling disappearing X11 windows."""
     new = [w for w in client_list(d) if w not in before and not is_internal_window(d, w)]
     owned_any = [w for w in new if is_ours(d, w, launch.proc, allow_pidless=False)]
     owned_main = [w for w in owned_any if is_main_window(d, w)]
     if owned_main or owned_any:
         return owned_main, owned_any
     main_candidates = [w for w in new if is_main_window(d, w)]
-    pidless = [w for w in main_candidates if window_pid(d, w) is None]
-    if len(pidless) == 1 and not _competing_starts(launch):
-        return pidless, pidless
+    unmatched_pid = [w for w in main_candidates if _is_ambiguous_pid_candidate(d, w)]
+    if len(unmatched_pid) == 1 and _allow_ambiguous_fallback(launch):
+        return unmatched_pid, unmatched_pid
     return [], []
 
 
@@ -344,27 +443,92 @@ def watch_for_window(before, launch):
 
         end = time.monotonic() + WINDOW_WAIT_S
         exited_at = None
+        terminal_maximised = False
+        last_sample_ts = 0.0
+        last_tick_ts = time.monotonic()
         while time.monotonic() < end:
+            tick_now = time.monotonic()
+            tick_dt = max(0.0, tick_now - last_tick_ts)
+            last_tick_ts = tick_now
+            if launch.tracker is not None and tick_now - last_sample_ts >= 1.0:
+                last_sample_ts = tick_now
+                launch.tracker.sample()
+            # Do not count download prompt / container pull time against the
+            # window-wait deadline.
+            if launch.has_runner and launch.progress_path:
+                runner_marker = read_trusted_progress(
+                    launch.progress_path, allow_eessi=False, allow_scidesktop=True,
+                )
+                if runner_marker.startswith("Waiting for download") or runner_marker.startswith("Downloading"):
+                    end += tick_dt
+            # For terminal-wrapped GUI launches, bring the prompt/progress terminal
+            # forward once when it maps, and keep watching for the real GUI window.
+            if launch.expects_gui and launch.has_runner and launch.wrapper_wid is None:
+                wid = _find_wrapper_window(d, before, launch)
+                if wid is not None:
+                    with lock:
+                        launch.wrapper_wid = wid
+                    try:
+                        activate(d, wid)
+                        d.flush()
+                    except xerror.XError:
+                        pass
+
+            # Surface runner-reported lifecycle events (terminal READY or early FAILED
+            # while the terminal is still waiting on "Press Enter to close.").
+            if launch.has_runner and launch.progress_path:
+                ev, ev_detail = read_launch_event(launch.progress_path)
+                if ev == "FAILED":
+                    _close_status_window(launch)
+                    _set_state(launch, "failed", ev_detail or "Application failed to start")
+                    log(f"runner reported failure: {ev_detail}")
+                    return
+                if not launch.expects_gui and ev == EVENT_READY and terminal_maximised:
+                    _set_state(launch, "running")
+                    log("terminal launch ready")
+                    return
+
             main, any_owned = _find_owned_windows(d, before, launch)
             if any_owned and launch.status_proc is not None:
                 # Dismiss the spinner as soon as any owned window (e.g. a startup dialog) opens.
                 _close_status_window(launch)
+
             if main:
                 wid = main[0]
-                try:
-                    maximise(d, wid)
-                    activate(d, wid)
-                    d.flush()
-                except xerror.XError:
-                    pass
-                with lock:
-                    launch.windows.extend(main)
-                    if launch.proc.poll() == 0:
-                        launch.detached = True
-                _set_state(launch, "running")
-                _close_status_window(launch)
-                log(f"window 0x{wid:x} maximised")
-                return
+                if not terminal_maximised:
+                    try:
+                        maximise(d, wid)
+                        activate(d, wid)
+                        d.flush()
+                    except xerror.XError:
+                        pass
+                    with lock:
+                        if wid not in launch.windows:
+                            launch.windows.extend(main)
+                        if launch.proc.poll() == 0:
+                            launch.detached = True
+                if launch.expects_gui:
+                    if launch.has_runner and launch.progress_path:
+                        append_trusted_progress(launch.progress_path, EVENT_GUI_OPEN)
+                        if launch.wrapper_wid is not None:
+                            try:
+                                iconify(d, launch.wrapper_wid)
+                                d.flush()
+                            except xerror.XError:
+                                pass
+                    _set_state(launch, "running")
+                    _close_status_window(launch)
+                    log(f"window 0x{wid:x} maximised")
+                    return
+                if not launch.has_runner:
+                    _set_state(launch, "running")
+                    log(f"window 0x{wid:x} maximised")
+                    return
+                # Runner-wrapped terminal is now visible and maximised; keep watching
+                # until launch_status.py reports READY (or FAILED / exit).
+                if not terminal_maximised:
+                    terminal_maximised = True
+                    log(f"window 0x{wid:x} maximised")
 
             rc = launch.proc.poll()
             if rc is not None:
@@ -374,8 +538,11 @@ def watch_for_window(before, launch):
                     log(f"exited with {rc} before showing a window")
                     with lock:
                         already_reported = launch.reported_early
-                    # If POST already returned to the browser, show the failure on the desktop too.
-                    if not launch.is_terminal and not already_reported and time.monotonic() - launch.started >= EARLY_EXIT_WAIT_S:
+                    # If POST already returned to the browser, show the failure on the desktop too
+                    # (runner-wrapped terminals already keep the error open in their own terminal).
+                    if (not launch.is_terminal and not launch.has_runner
+                            and not already_reported
+                            and time.monotonic() - launch.started >= EARLY_EXIT_WAIT_S):
                         error_proc = _spawn_status_window(launch, mode="error", exit_code=rc)
                     return
                 if exited_at is None:
@@ -393,13 +560,17 @@ def watch_for_window(before, launch):
                     log("exited with 0 before showing a window")
                     return
 
-            if (not launch.is_terminal and launch.status_proc is None
+            if (launch.expects_gui and not launch.is_terminal and not launch.has_runner
+                    and not launch.status_spawned
                     and not any_owned and rc is None
                     and time.monotonic() - launch.started >= STATUS_DELAY_S):
+                launch.status_spawned = True
                 launch.status_proc = _spawn_status_window(launch, mode="spinner")
             time.sleep(0.1)
 
         _close_status_window(launch)
+        if launch.has_runner and launch.progress_path:
+            append_trusted_progress(launch.progress_path, EVENT_TIMED_OUT)
         _set_state(launch, "timed_out", "Still starting; check your desktop.")
         log(f"no window within {WINDOW_WAIT_S} s")
     finally:
@@ -439,84 +610,156 @@ def get_launch_status(identifier):
         elapsed = round(max(0.0, (launch.finished_at or now) - launch.started), 1)
         detail = launch.detail
         log_path = launch.log_path
+        progress_path = launch.progress_path
+        has_runner = launch.has_runner
+        is_eessi = launch.is_eessi
+        tracker = launch.tracker
     if state == "starting":
-        detail = read_trusted_progress(log_path)
+        if has_runner:
+            marker = (
+                read_trusted_progress(progress_path, allow_eessi=False, allow_scidesktop=True)
+                if progress_path
+                else ""
+            )
+            detail = marker or "Starting on your desktop..."
+        else:
+            # Stop trusting [eessi] lines from the shared app log once the target
+            # application binary has started (after eessi-launch exec's).
+            eessi_still_loading = is_eessi and (tracker is None or not tracker.has_app_activity())
+            marker = (
+                read_trusted_progress(log_path, allow_eessi=True, allow_scidesktop=False)
+                if eessi_still_loading
+                else ""
+            )
+            if tracker is not None:
+                snap = tracker.sample(marker, now=now)
+                detail = snap["summary"] or marker
+            else:
+                detail = marker
     return {"status": state, "elapsed": elapsed, "detail": detail}
+
+
+def _has_launch_runner(cmd):
+    return LAUNCH_STATUS in cmd
+
+
+def _reuse_existing_locked(key):
+    """Inspect any active launch for key under lock. Returns (result_tuple, stale_launch)."""
+    existing = running.get(key)
+    if existing is None:
+        return None, None
+    if existing.proc.poll() is not None:
+        del running[key]
+        return None, existing
+    if existing.state == "running" and existing.windows:
+        d = xdisplay.Display(session_display())
+        try:
+            current = set(client_list(d))
+            for wid in existing.windows:
+                if wid in current and is_ours(d, wid, existing.proc):
+                    activate(d, wid)
+                    d.flush()
+                    return ("raised", existing.launch_id), None
+        finally:
+            d.close()
+    elif existing.state == "starting" or (existing.state == "timed_out" and existing.has_runner):
+        focus_wid = existing.wrapper_wid or (existing.windows[0] if existing.windows else None)
+        if focus_wid is not None:
+            d = xdisplay.Display(session_display())
+            try:
+                if focus_wid in set(client_list(d)):
+                    activate(d, focus_wid)
+                    d.flush()
+            except xerror.XError:
+                pass
+            finally:
+                d.close()
+        return ("starting", existing.launch_id), None
+    # For timed_out launches whose window was never matched, allow a fresh launch.
+    return None, None
 
 
 def launch_or_raise(key, argv, label=""):
     """Serialize cold starts, and track each action/version independently."""
     ensure_session()
-    stale = None
     with lock:
         _prune_expired_locked(time.monotonic())
-        existing = running.get(key)
-        if existing is not None:
-            if existing.proc.poll() is None:
-                if existing.windows:
-                    d = xdisplay.Display(session_display())
-                    try:
-                        current = set(client_list(d))
-                        for wid in existing.windows:
-                            if wid in current and is_ours(d, wid, existing.proc):
-                                activate(d, wid)
-                                d.flush()
-                                return "raised", existing.launch_id
-                    finally:
-                        d.close()
-                elif existing.state == "starting":
-                    return "starting", existing.launch_id
-                # For timed_out launches whose window was never matched, allow a fresh launch.
-            else:
-                stale = existing
-                del running[key]
+        reused, stale = _reuse_existing_locked(key)
     if stale is not None:
         _close_status_window(stale)
+    if reused is not None:
+        return reused
 
     # Prepare command outside the lock (sciget --dry-run can take up to 5s).
     safe_label = sanitize_text(label, max_len=80)
     cmd = launch_command(argv, title=safe_label)
     is_terminal = bool(cmd) and Path(cmd[0]).name == "xfce4-terminal"
+    has_runner = _has_launch_runner(cmd)
+    expects_gui = (not is_terminal) or (f"--role={LAUNCH_TERMINAL_ROLE}" in cmd)
+    is_eessi = bool(argv) and Path(argv[0]).name == "eessi-launch"
     env = session_env()
     env["EESSI_LAUNCH_VERBOSE"] = "1"
 
+    stale2 = None
     with lock:
-        # Re-check after command preparation in case a concurrent click won.
-        existing = running.get(key)
-        if existing is not None and existing.proc.poll() is None and not existing.windows and existing.state == "starting":
-            return "starting", existing.launch_id
-
-        d = xdisplay.Display(session_display())
-        try:
-            before = set(client_list(d))
-        finally:
-            d.close()
-
-        launch_id = uuid.uuid4().hex
-        path = os.path.join(RUNTIME_DIR, f"desktop-app-{launch_id}.log")
-        fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
-        try:
-            with os.fdopen(fd, "wb") as out:
-                proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                                        start_new_session=True, cwd=os.path.expanduser("~"), env=env)
-        except Exception:
+        # Re-apply the full existing-launch check after command preparation.
+        reused, stale2 = _reuse_existing_locked(key)
+        if reused is not None:
+            result = reused
+        else:
+            result = None
+            d = xdisplay.Display(session_display())
             try:
-                os.remove(path)
-            except OSError:
-                pass
-            raise
-        launch = Launch(
-            launch_id=launch_id,
-            action_key=key,
-            proc=proc,
-            started=time.monotonic(),
-            label=safe_label or sanitize_text(argv[-1] if argv else "application", max_len=80),
-            log_path=path,
-            is_terminal=is_terminal,
-        )
-        running[key] = launch
-        launches[launch_id] = launch
-        threading.Thread(target=watch_for_window, args=(before, launch), daemon=True).start()
+                before = set(client_list(d))
+            finally:
+                d.close()
+
+            launch_id = uuid.uuid4().hex
+            path = os.path.join(RUNTIME_DIR, f"desktop-app-{launch_id}.log")
+            progress_path = ""
+            try:
+                if has_runner:
+                    progress_path = os.path.join(RUNTIME_DIR, f"desktop-app-{launch_id}.progress")
+                    pfd = os.open(progress_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+                    os.close(pfd)
+                    env[PROGRESS_ENV] = progress_path
+                fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as out:
+                    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                            start_new_session=True, cwd=os.path.expanduser("~"), env=env)
+            except Exception:
+                for p in (path, progress_path):
+                    if p:
+                        try:
+                            os.remove(p)
+                        except OSError:
+                            pass
+                raise
+            display_label = safe_label or sanitize_text(argv[-1] if argv else "application", max_len=80)
+            tracker = None if has_runner else ProcessTracker(
+                proc.pid, label=display_label, mode="gui" if expects_gui else "terminal",
+            )
+            launch = Launch(
+                launch_id=launch_id,
+                action_key=key,
+                proc=proc,
+                started=time.monotonic(),
+                label=display_label,
+                log_path=path,
+                progress_path=progress_path,
+                is_terminal=is_terminal,
+                expects_gui=expects_gui,
+                has_runner=has_runner,
+                is_eessi=is_eessi,
+                tracker=tracker,
+            )
+            running[key] = launch
+            launches[launch_id] = launch
+            threading.Thread(target=watch_for_window, args=(before, launch), daemon=True).start()
+    if stale2 is not None:
+        _close_status_window(stale2)
+    if result is not None:
+        return result
 
     # Catch early failures such as a missing module without waiting for slow GUIs.
     try:
