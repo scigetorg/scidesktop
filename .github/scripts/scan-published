@@ -7,7 +7,8 @@ Reads the `latest` tag of every image in image.yml's PUBLISH from the registry,
 without pulling it into dockerd. scan-gate judges Trivy's reports against
 .github/scan-exceptions.txt, and the images' Python packages are looked up in
 OSV against .github/pip-audit-ignore.txt. Findings go to the SARIF file; the
-log has only their number. Needs crane and trivy, with its database, on PATH.
+log has only their number. An incomplete scan writes no SARIF file, which would
+close the alerts it did not look for. Needs crane and trivy, with its database, on PATH.
 """
 import contextlib
 from datetime import datetime, timezone
@@ -130,12 +131,16 @@ def main(registry, arch, output):
     with tempfile.TemporaryDirectory() as tmp:
         scan(registry, arch, images, Path(tmp))
         found = judge(Path(tmp), images, load("scan-gate"), load("audit-conda-locks"))
-    Path(output).write_text(json.dumps(sarif(found), indent=1), encoding="utf-8")
+    # Errors about lines of the exceptions file name no image.
+    complete = not any(advisory is None and where & {*images, "nextflow"} for (advisory, _), where in found.items())
+    if complete:
+        Path(output).write_text(json.dumps(sarif(found), indent=1), encoding="utf-8")
     for advisory, text in sorted(found, key=str):
         if not advisory:
             print(f"  [FAIL] {text}")
     advisories = sum(1 for advisory, _ in found if advisory)
-    print(f"scan-published: {len(images)} {arch} images, {advisories} findings, listed under Security > Code scanning")
+    listed = "listed under Security > Code scanning" if complete else "not listed: the scan is incomplete"
+    print(f"scan-published: {len(images)} {arch} images, {advisories} findings, {listed}")
     return 1 if found else 0
 
 

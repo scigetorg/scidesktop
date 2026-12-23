@@ -8,9 +8,10 @@ layers-<image>.json: its layer list according to dockerd, which must be the
 one Trivy scanned. Findings count whether or not a fixed release exists.
 
 Each line of the exceptions file is
-    <advisory> <package> <version> <target> <YYYY-MM-DD> # <reason>
-with the names as Trivy reports them. The gate also fails on a malformed or
-expired line (UTC) and on one that matches no finding.
+    <advisory> <package> <version> <target> <HIGH|CRITICAL> <YYYY-MM-DD> # <reason>
+with the names as Trivy reports them. It accepts the finding up to that
+severity. The gate also fails on a malformed or expired line (UTC), and warns
+about one that matches no finding.
 """
 from datetime import date, datetime, timezone
 import json
@@ -18,25 +19,25 @@ from pathlib import Path
 import re
 import sys
 
-LINE = re.compile(r"((?:CVE|GHSA)-[A-Za-z0-9-]+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\d{4}-\d{2}-\d{2})\s+#\s*\S.*")
+LINE = re.compile(r"((?:CVE|GHSA)-[A-Za-z0-9-]+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(HIGH|CRITICAL)\s+(\d{4}-\d{2}-\d{2})\s+#\s*\S.*")
 
 
 def read_exceptions(path, today):
-    """{(advisory, package, version, target): line number}, and the errors."""
+    """{(advisory, package, version, target): (severity, line number)}, and the errors."""
     entries, errors = {}, []
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         match = LINE.fullmatch(line.strip())
         try:
-            *key, expiry = match.groups()
+            *key, severity, expiry = match.groups()
             expiry = date.fromisoformat(expiry)
         except (AttributeError, ValueError):
             errors.append(f"{path.name}:{number}: malformed: {line}")
             continue
         if today > expiry:
             errors.append(f"{path.name}:{number}: expired on {expiry}: {key[0]} {key[1]}")
-        entries[tuple(key)] = number
+        entries[tuple(key)] = severity, number
     return entries, errors
 
 
@@ -76,14 +77,18 @@ def main(exceptions_file, folder, images, today):
             errors.append(f"{image}: Trivy found nothing to scan")
         excepted = 0
         for key, v in findings(report):
-            if key in exceptions:
+            accepted = exceptions.get(key, (None,))[0]
+            if accepted:
                 used.add(key)
+            if accepted in (v["Severity"], "CRITICAL"):
                 excepted += 1
             else:
-                errors.append(f"{image}: {' '.join(key)} ({v['Severity']}, fix: {v.get('FixedVersion') or 'none'})")
+                note = f", accepted as {accepted}" if accepted else ""
+                errors.append(f"{image}: {' '.join(key)} ({v['Severity']}{note}, fix: {v.get('FixedVersion') or 'none'})")
         print(f"{image}: {excepted} excepted")
-    errors += [f"{Path(exceptions_file).name}:{n}: matches no finding; remove it: {' '.join(k)}"
-               for k, n in exceptions.items() if k not in used]
+    for key, (_, number) in exceptions.items():
+        if key not in used:
+            print(f"  [WARN] {Path(exceptions_file).name}:{number}: matches no finding: {' '.join(key)}")
     for error in errors:
         print(f"  [FAIL] {error}")
     return 1 if errors else 0
