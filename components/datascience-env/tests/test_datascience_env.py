@@ -1,7 +1,7 @@
 """The datascience-env component, in a session with EESSI mounted.
 
-The datascience kernel: Polars, PyArrow, DuckDB (with SQLAlchemy and duckdb-
-engine), scikit-learn, XGBoost, statsmodels, SHAP, Optuna, Plotly,
+The datascience kernel: pandas (with openpyxl for .xlsx files), Polars, PyArrow,
+DuckDB (with SQLAlchemy and duckdb-engine), scikit-learn, XGBoost, statsmodels, SHAP, Optuna, Plotly,
 Altair and JupySQL. The default python3 kernel stays on /opt/conda, and Applications includes R + CRAN.
 """
 from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
@@ -30,6 +30,18 @@ assert total == 20.0, total
 eng = sqlalchemy.create_engine("duckdb:///:memory:")
 with eng.connect() as conn:
     assert conn.execute(sqlalchemy.text("SELECT 42")).scalar() == 42
+
+# Excel workbook with two sheets
+book = work / "book.xlsx"
+visits = pd.DataFrame({"id": [1, 2], "ward": ["A", "B"]})
+doses = pd.DataFrame({"id": [1, 1, 2], "mg": [0.5, 1.5, 2.0]})
+with pd.ExcelWriter(book) as writer:
+    visits.to_excel(writer, sheet_name="visits", index=False)
+    doses.to_excel(writer, sheet_name="doses", index=False)
+sheets = pd.read_excel(book, sheet_name=None)
+assert list(sheets) == ["visits", "doses"], list(sheets)
+pd.testing.assert_frame_equal(sheets["visits"], visits, check_dtype=False)
+pd.testing.assert_frame_equal(sheets["doses"], doses)
 
 # Fit quick models with scikit-learn and XGBoost
 X = np.array([[1.0, 0.0], [2.0, 1.0], [3.0, 0.0], [4.0, 1.0]])

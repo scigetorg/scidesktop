@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Data Science Python analysis kernel at /opt/datascience-env:
-# numpy, scipy, pandas, polars, pyarrow, duckdb (+ duckdb-engine, jupysql),
+# numpy, scipy, pandas (+ openpyxl), polars, pyarrow, duckdb (+ duckdb-engine, jupysql),
 # scikit-learn, statsmodels, xgboost, optuna, shap, matplotlib,
 # seaborn, plotly, altair, sqlalchemy, and watermark. Installed in its own
 # prefix and registered as a Jupyter kernel under /usr/local/share/jupyter/kernels
@@ -55,7 +55,7 @@ COPY --from=build /out/ /
 FROM os AS test
 COPY --from=component / /
 USER ${NB_UID}
-RUN /opt/datascience-env/bin/python -c 'import json, os, numpy, scipy, pandas, polars, pyarrow, duckdb, duckdb_engine, sklearn, statsmodels, xgboost, optuna, shap, matplotlib, seaborn, plotly, altair, sqlalchemy, sql, watermark; spec = json.load(open("/usr/local/share/jupyter/kernels/datascience/kernel.json")); assert os.access(spec["argv"][0], os.X_OK), spec["argv"]; assert spec["env"].get("PYTHONNOUSERSITE") == "1", spec["env"]; om = json.load(open("/etc/scidesktop/launcher-links.d/openmetadata.json")); assert om["env"] == "SCIDESKTOP_OPENMETADATA_URL" and om["id"] == "openmetadata" and om["icon"] == "openmetadata", om; print("datascience-env ok:", spec["display_name"])' \
+RUN /opt/datascience-env/bin/python -c 'import json, os, numpy, scipy, pandas, openpyxl, polars, pyarrow, duckdb, duckdb_engine, sklearn, statsmodels, xgboost, optuna, shap, matplotlib, seaborn, plotly, altair, sqlalchemy, sql, watermark; spec = json.load(open("/usr/local/share/jupyter/kernels/datascience/kernel.json")); assert os.access(spec["argv"][0], os.X_OK), spec["argv"]; assert spec["env"].get("PYTHONNOUSERSITE") == "1", spec["env"]; om = json.load(open("/etc/scidesktop/launcher-links.d/openmetadata.json")); assert om["env"] == "SCIDESKTOP_OPENMETADATA_URL" and om["id"] == "openmetadata" and om["icon"] == "openmetadata", om; print("datascience-env ok:", spec["display_name"])' \
     && /opt/datascience-env/bin/python -m pip check \
     && jq -er '.jupyterlab._build.load' /usr/local/share/jupyter/labextensions/jupyterlab-plotly/package.json \
     && test -r /opt/scidesktop/manifest.d/datascience-env.json
