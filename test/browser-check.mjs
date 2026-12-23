@@ -173,6 +173,12 @@ async function attachTab(cdp, targetId) {
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const errors = [];
   const server5xx = [];
+  const proxyActivations = [];
+  cdp.on("Network.requestWillBeSent", (params, sid) => {
+    if (sid === sessionId && !params.redirectResponse && /\/server-proxy\/servers-info(\?|$)/.test(params.request.url)) {
+      proxyActivations.push(params.request.url);
+    }
+  });
   cdp.on("Runtime.exceptionThrown", (params, sid) => {
     if (sid !== sessionId) return;
     const d = params.exceptionDetails || {};
@@ -195,6 +201,7 @@ async function attachTab(cdp, targetId) {
     sessionId,
     errors,
     server5xx,
+    proxyActivations,
     async goto(url) {
       await cdp.send("Page.navigate", { url }, sessionId);
     },
@@ -1001,6 +1008,69 @@ async function main() {
       }
     }
 
+    // Upstream's extension does not register tractograms, and lays CIFTI data out
+    // wrongly on a surface (components/jupyterlab-niivue/patch_niivue.py).
+    if (HAS_NIIVUE) {
+      const tractPt = await lab.waitFor(`(() => {
+        const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+          .find(n => (n.textContent || '').trim() === 'smoke_tract.trk');
+        if (!node) return null;
+        node.scrollIntoView({ block: 'center' });
+        const r = node.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return null;
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+      })()`, 30000);
+      if (tractPt) await lab.clickAt(tractPt.x, tractPt.y, 2);
+      const tractFrame = `[...document.querySelectorAll('.jp-NiivueWidget iframe')].find(f => f.getBoundingClientRect().width > 150
+        && /smoke_tract\\.trk/i.test(f.contentDocument?.body?.innerText || ''))`;
+      const tractRect = tractPt && await lab.waitFor(`(() => {
+        const el = ${tractFrame};
+        if (!el || !/Number of Points: [1-9]/.test(el.contentDocument.body.innerText)) return null;
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+      })()`, 30000);
+      if (tractRect) {
+        await pollRenderedPixels(lab, tractRect, "NiiVue rendered tractogram pixels");
+        // The smallest dscalar file: a NIfTI-2 header with intent 3006, and 60 float32 values.
+        await lab.eval(`(() => {
+          const data = new ArrayBuffer(544 + 240), h = new DataView(data);
+          h.setInt32(0, 540, true);
+          new Uint8Array(data).set([110, 43, 50, 0, 13, 10, 26, 10], 4);
+          h.setInt16(12, 16, true);
+          h.setInt16(14, 32, true);
+          [6, 1, 1, 1, 1, 1, 60, 1].forEach((n, i) => { h.setBigInt64(16 + 8 * i, BigInt(n), true); h.setFloat64(104 + 8 * i, 1, true); });
+          h.setBigInt64(168, 544n, true);
+          h.setInt32(504, 3006, true);
+          ${tractFrame}.contentWindow.postMessage({ type: 'addMeshOverlay', body: { index: 0, uri: 'smoke.dscalar.nii', data } }, '*');
+        })()`);
+        const refused = await lab.waitFor(`/cannot place CIFTI/.test(${tractFrame}?.contentDocument.body.innerText || '') || null`, 10000);
+        if (refused) pass("NiiVue refuses CIFTI data on a surface");
+        else fail("NiiVue refuses CIFTI data on a surface", await lab.eval(`${tractFrame}?.contentDocument.body.innerText || ''`));
+        // The page that says a file could not be read shows its name as text.
+        cdp.on("Fetch.requestPaused", ({ requestId }, sid) => {
+          cdp.send("Fetch.fulfillRequest", { requestId, responseCode: 404 }, sid).catch(() => {});
+        });
+        await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/files/smoke_tract_*" }] }, lab.sessionId);
+        const namePt = await lab.waitFor(`(() => {
+          const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+            .find(n => (n.textContent || '').trim() === 'smoke_tract_<b>.trk');
+          if (!node) return null;
+          node.scrollIntoView({ block: 'center' });
+          const r = node.getBoundingClientRect();
+          return r.width && r.height ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+        })()`, 10000);
+        if (namePt) await lab.clickAt(namePt.x, namePt.y, 2);
+        const shown = namePt && await lab.waitFor(`document.querySelector('.jp-NiivueWidget-error p')?.innerHTML || null`, 15000);
+        if (shown?.includes('smoke_tract_&lt;b&gt;.trk')) pass("NiiVue escapes file names");
+        else fail("NiiVue escapes file names", shown || "no error page");
+        await cdp.send("Fetch.disable", {}, lab.sessionId);
+      } else {
+        const dialog = await lab.eval(`document.querySelector('.jp-Dialog')?.innerText || ''`);
+        fail("NiiVue opened smoke_tract.trk on double-click", dialog);
+        await lab.eval(`document.querySelector('.jp-Dialog button')?.click()`);
+      }
+    }
+
     if (HAS_NEUROGLANCER) {
       await lab.eval(`(() => {
         const tab = document.querySelector('.jp-SideBar [data-id="filebrowser"]');
@@ -1128,6 +1198,17 @@ async function main() {
     } else {
       fail("Chat launcher card clickable");
     }
+
+    // jupyterlmod bundles a second server-proxy plugin, which must stay inactive
+    // (components/jupyter-env/patches/jupyterlmod_single_server_proxy.py).
+    if (await lab.waitFor(`!!document.querySelector('#module-jupyterlab')`, 15000)) {
+      pass("Lmod module browser is in the sidebar");
+    } else {
+      fail("Lmod module browser is in the sidebar");
+    }
+    // Each activation of the plugin asks for the server list once.
+    if (lab.proxyActivations.length === 1) pass("jupyter-server-proxy activated once");
+    else fail("jupyter-server-proxy activated once", `activations: ${lab.proxyActivations.length}`);
 
     if (lab.server5xx.length === 0) pass("JupyterLab + viewers + Chat had zero HTTP 5xx responses");
     else fail("JupyterLab + viewers + Chat had zero HTTP 5xx responses", lab.server5xx.join("\n"));

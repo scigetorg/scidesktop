@@ -23,7 +23,7 @@ inherited from base `scidesktop` so every field desktop can mount
 | --- | --- | --- |
 | `sciget-neuroimaging` | narrows sciget to the `neuroimaging` catalog ([images.md](images.md#tool-catalogs)) | `/etc/sciget/catalogs.json` |
 | `vscode-niivue` | `korbinianeckstein.niivue` VS Code extension for NIfTI and medical images | `/usr/local/share/code-server/extensions` |
-| `jupyterlab-niivue` | NiiVue JupyterLab viewer (default for `.nii`/`.nii.gz`; [viewers.md](viewers.md)) | `/opt/jupyterlab-niivue` |
+| `jupyterlab-niivue` | NiiVue JupyterLab viewer (default for NIfTI, MGH, DICOM, surface and tractography files; [viewers.md](viewers.md)) | `/opt/jupyterlab-niivue` |
 | `jupyterlab-freebrowse` | FreeBrowse JupyterLab viewer (`.nvd` and NIfTI via Open With; [viewers.md](viewers.md)) | `/opt/jupyterlab-freebrowse` |
 | `neurodesk-agents` | Neurodesk's defaults for the base's coding agents: instructions for working with Neurodesk tools, and the Neurodesk model provider for OpenCode | `/opt/neurodesk-agents` |
 | `neuroimaging-env` | the `neuroimaging` Jupyter kernel (`nibabel`, `nipype`, `niwrap`, `pydra`, `nipoppy`, `ipyniivue` with shared JupyterLab bundle — requires JupyterLab, not standalone VS Code notebooks/static HTML, `datalad`, `datalad-osf`, `osfclient`, `xnat`, `watermark`, `nf-core`) and neuroimaging CLIs (`nf-core`, `nipoppy`, `bosh`, `nipypecli`) | `/opt/neuroimaging-env`, `/usr/local/share/jupyter/kernels/neuroimaging`, `/usr/local/bin` |
@@ -271,7 +271,7 @@ earlier review of what belongs in the base is in
 | CVMFS configuration and public key for `neurodesk.ardc.edu.au` | `neurodesk-cvmfs` |
 | The VS Code extensions installed into each home at start | `vscode-core`, `vscode-niivue`, `vscode-coding-agents`: the same eight, split for reuse and installed at build time for every user |
 | The `neurodesk` command, the kernel wrapper and the Lmod site package behind `neurodesk cite` | `scigethelpers-cli`: `scigethelpers cite`, `kernel`, `check` and `info`, generalized for any sciget catalog |
-| The NiiVue viewer (`jupyterlab-niivue`) and FreeBrowse, with NiiVue the default for NIfTI files | `jupyterlab-niivue`, `jupyterlab-freebrowse` ([viewers.md](viewers.md)); generic, added after the first port |
+| The NiiVue viewer (`jupyterlab-niivue`) and FreeBrowse, with NiiVue the default viewer | `jupyterlab-niivue`, `jupyterlab-freebrowse` ([viewers.md](viewers.md)); generic, added after the first port |
 | `AGENTS.md` for the agents; the Neurodesk LLM provider for OpenCode | `neurodesk-agents`. The instructions are written for this image, not copied: neurodesktop's describe ASTRA, neurocommand and wrapper scripts this image does not have |
 
 **(d) Deliberately not ported**
