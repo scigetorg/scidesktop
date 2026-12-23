@@ -19,6 +19,10 @@ multi-scale OME-Zarr whole-slide viewing, and ships a locked Python 3.13
 `colour-science`, `trimesh`, `scikit-learn`, `statsmodels`, `dask`, and
 `xarray`.
 
+In that kernel, `jupyter-islide` shows a whole-slide image in a notebook. You
+can outline a region, read its pixels and lay a heatmap over the slide
+([how to use it](../../docs/viewers.md#slides-in-a-notebook)).
+
 | Component | What it adds |
 | --- | --- |
 | `sciget-dermatology` | narrows sciget to the dermatology catalog |

@@ -352,6 +352,33 @@ PY
     args+=("--has-neuroimaging")
 fi
 
+if [ "${flavour}" = "dermdesktop" ]; then
+    # A pyramidal slide in two flat colours, and a notebook that shows it.
+    docker exec -i -u jovyan "${NAME}" /opt/dermatology-env/bin/python - <<'PY' || { echo "  FAIL  could not seed smoke_islide.ipynb"; exit 1; }
+import json
+
+import numpy as np
+import tifffile
+
+with tifffile.TiffWriter("/home/jovyan/smoke_slide.tif") as tif:
+    for level, side in enumerate((4096, 1024)):
+        slide = np.full((side, side, 3), (200, 120, 160), np.uint8)
+        slide[:, side // 2:] = (60, 40, 120)
+        tif.write(slide, tile=(256, 256), photometric="rgb", compression="zlib", subfiletype=int(level > 0))
+nb = {
+    "cells": [{
+        "cell_type": "code", "execution_count": None, "id": "slide", "metadata": {}, "outputs": [],
+        "source": "from islide import SlideViewer\nSlideViewer('smoke_slide.tif', canvas_h=300)",
+    }],
+    "metadata": {"kernelspec": {"display_name": "Dermatology (Python 3.13)", "language": "python", "name": "dermatology"}},
+    "nbformat": 4, "nbformat_minor": 5,
+}
+with open("/home/jovyan/smoke_islide.ipynb", "w") as f:
+    json.dump(nb, f)
+PY
+    args+=("--has-islide")
+fi
+
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/ai-ready.json 2>/dev/null; then
     args+=("--has-ai-ready")
 fi

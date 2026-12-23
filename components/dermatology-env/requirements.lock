@@ -582,6 +582,9 @@ kerchunk==0.2.10 \
     --hash=sha256:7fdaa77dae25c75d3ec9402c49208f37ae51d346ab082724e3e32608438f8c66 \
     --hash=sha256:aae63c0fe4ca2e97025f026578a0577545011fe6679751392c815e0d1d6bf954
     # via tifffile
+jupyter-islide==0.7.7 \
+    --hash=sha256:ad290a8f6251dc7b6d623628c1ea3dfdddef382950cbc886338e7bcae8c77864
+    # via -r requirements.in
 lazy-importer==0.1.0 ; python_full_version < '3.15' \
     --hash=sha256:b2e296716ce015c0cd80e57b940e52727c5b934b34b8656d5ce06bdd0ee5fbdd \
     --hash=sha256:bd93fab7bef18e842eea02b839410954d37889140dc64ca4d9680aec6880c739

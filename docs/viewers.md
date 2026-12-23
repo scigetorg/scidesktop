@@ -20,6 +20,46 @@ in their own `/opt/<component>` folders outside `/opt/conda` (with
 All viewers draw in the browser with WebGL2 and keep local data behind the
 notebook server's login (`/files/`).
 
+## Slides in a notebook
+
+On **`dermdesktop`**, the Dermatology kernel has
+[jupyter-islide](https://github.com/rvalieris/jupyter-islide), a viewer for
+whole-slide images that OpenSlide reads, such as SVS and NDPI:
+
+```python
+from islide import SlideViewer
+
+v = SlideViewer("slide.svs")
+v                      # drag to pan, scroll to zoom, "annotate" to outline a region
+```
+
+```python
+outline = v.annotations["features"][0]["geometry"]["coordinates"][0]   # full-size slide pixels
+xs, ys = zip(*outline)
+box = (min(xs), min(ys), max(xs), max(ys))
+region = v.read_crop(box)                       # PIL image, equal to OpenSlide's
+coarse = v.read_crop(box, level=1)              # the same region, lower resolution
+v.set_overlay(heatmap, alpha=0.4)               # an image with the slide's proportions
+
+import json
+json.dump(v.annotations, open("slide.geojson", "w"))   # keep the outlines
+v.set_annotations("slide.geojson")                     # and load them again
+```
+
+- **Outlines are not saved with the notebook.** They live in the kernel. Save
+  them to a file as above.
+- **Large reads are refused.** One read returns at most 100 million pixels,
+  400 MB. Zoom in, or pass a higher `level`. Raise `islide.backend.MAX_READ_PIXELS` if the
+  session has the memory.
+- **A heatmap is stretched over the whole slide.** It is placed to within one of its own pixels.
+- **OME-TIFF** is read at full size, without its pyramid. Above 100 million
+  pixels it does not open. Convert it, or use OME-Zarr in Neuroglancer.
+- **Some DICOM slides fail:** OpenSlide does not read every colour encoding.
+
+`components/dermatology-env/patch_islide.py` adds the limit and corrects the size of
+lower-level reads. The build stops if upstream moves the code it changes. The project is young and has
+one author, so read a new version before raising the pin.
+
 ## How they are installed
 
 A JupyterLab extension normally lives in the Jupyter environment
@@ -97,3 +137,4 @@ WebGL2 rendering is verified in headless Chrome by `./test/browser-smoke.sh`.
 | jupyterlab-niivue | BSD-2-Clause | `/opt/jupyterlab-niivue/lib/jupyterlab_niivue-*.dist-info/licenses/LICENSE` |
 | FreeBrowse | BSD-2-Clause (Martinos Center, MGH); its Jupyter extension declares MIT | `/opt/jupyterlab-freebrowse/LICENSE` |
 | Neuroglancer | Apache-2.0 (Google LLC) | `/opt/jupyterlab-neuroglancer/LICENSE` |
+| jupyter-islide | MIT | `/opt/dermatology-env/lib/python3.*/site-packages/jupyter_islide-*.dist-info/licenses/LICENSE` |
