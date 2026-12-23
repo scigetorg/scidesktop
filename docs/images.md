@@ -44,7 +44,7 @@ images/
 | Component | scidesktop | microdesktop | datadesktop | dermdesktop | preclinicaldesktop | moleculardesktop | genomicsdesktop | omopdesktop | neurodesktop | mrseqdesktop |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | core base (`startup`, `lmod`, `apptainer`, `selkies`, `voxl`, `jupyter-env`, `sciget`, `slurm`, `jupyterlab-myst`, `jupyterlab-slurm`) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| `neurodesk-cvmfs`, `eessi-cvmfs` (`neurodesk.ardc.edu.au` and EESSI `software.eessi.io` CVMFS configs, Lmod hooks, `eessi-launch`, `eessi-catalog` syncing `<domain>/eessi.json`, curated shortcuts in **Applications**) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| `neurodesk-cvmfs`, `eessi-cvmfs`, `neurocontainer-icons` (`neurodesk.ardc.edu.au` and EESSI `software.eessi.io` CVMFS configs, Lmod hooks, `eessi-launch`, `eessi-catalog` syncing `<domain>/eessi.json`, curated shortcuts and NeuroContainers recipe icons in **Applications**) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `virtualgl`, `datalad`, `sciget-jobs`, `workflow-engines`, `lightcone`, `astra-viewer`, `scigethelpers-cli`, `jupyterlab-scigethelpers` | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `rclone`, `gh`, `aria2`, `tcsh` (data transfer, GitHub CLI and C shell) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `code-server`, `vscode-core`, `vscode-coding-agents` ([neurodesktop.md](neurodesktop.md#vs-code)) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |

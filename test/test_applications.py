@@ -41,7 +41,11 @@ def _import_desktop_app():
     if "jupyter_server.utils" in stubs:
         stubs["jupyter_server.utils"].url_path_join = lambda *p: "/".join(p)
     if "tornado" in stubs:
-        stubs["tornado"].web = types.SimpleNamespace(authenticated=lambda f: f, HTTPError=RuntimeError)
+        class _HTTPError(Exception):
+            def __init__(self, status_code=500, log_message=None, *args):
+                super().__init__(log_message or str(status_code))
+                self.status_code = status_code
+        stubs["tornado"].web = types.SimpleNamespace(authenticated=lambda f: f, HTTPError=_HTTPError)
     if "Xlib" in stubs:
         class _XError(Exception):
             pass
@@ -1056,6 +1060,221 @@ class ApplicationsTest(unittest.TestCase):
         bx0, by0, bx1, by1 = err_boxes["button"]
         self.assertTrue(0 <= bx0 < bx1 <= err_img.size[0] and 0 <= by0 < by1 <= err_img.size[1])
         self.assertIn("close", err_boxes)
+
+
+class NeurocontainerIconsTest(unittest.TestCase):
+    @staticmethod
+    def _png_bytes(width: int, height: int) -> bytes:
+        import struct
+        import zlib
+        ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        ihdr_chunk = struct.pack(">I", len(ihdr)) + b"IHDR" + ihdr + struct.pack(">I", zlib.crc32(b"IHDR" + ihdr) & 0xFFFFFFFF)
+        iend_chunk = struct.pack(">I", 0) + b"IEND" + struct.pack(">I", zlib.crc32(b"IEND") & 0xFFFFFFFF)
+        return b"\x89PNG\r\n\x1a\n" + ihdr_chunk + iend_chunk
+
+    def test_extract_icons_and_lookup_and_handler(self):
+        import base64
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "extract_icons",
+            REPO_ROOT / "components/neurocontainer-icons/extract_icons.py",
+        )
+        extract_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(extract_mod)
+
+        png_32 = self._png_bytes(32, 32)
+        png_other = self._png_bytes(48, 48)
+        png_template = self._png_bytes(64, 64)
+        png_1x1 = self._png_bytes(1, 1)
+        png_bad_crc = bytearray(png_32)
+        png_bad_crc[-1] ^= 0xFF
+        png_truncated = png_32[:-4]
+        svg_bytes = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "src"
+            out = tmp_path / "icons"
+            manifest = tmp_path / "manifest.json"
+
+            # Template recipe placeholder should skip itself and identical copies.
+            (src / "recipes/template").mkdir(parents=True)
+            (src / "recipes/template/build.yaml").write_text(
+                "name: template\n"
+                f'icon: "data:image/png;base64,{base64.b64encode(png_template).decode()}"\n',
+                encoding="utf-8",
+            )
+            (src / "recipes/genericcopy").mkdir(parents=True)
+            (src / "recipes/genericcopy/build.yaml").write_text(
+                "name: genericcopy\n"
+                f'icon: "data:image/png;base64,{base64.b64encode(png_template).decode()}"\n',
+                encoding="utf-8",
+            )
+            # Valid PNG recipe with variants (including one matching another exact recipe!).
+            (src / "recipes/datalad").mkdir(parents=True)
+            (src / "recipes/datalad/build.yaml").write_text(
+                "name: DataLad\n"
+                f'icon: "data:image/png;base64,{base64.b64encode(png_32).decode()}" # trailing comment\n'
+                "variants:\n"
+                "  gpu:\n"
+                "    version: 1.0\n"
+                "  own:\n"
+                "    version: 1.0\n",
+                encoding="utf-8",
+            )
+            # Exact recipe whose name collides with datalad's `own` variant must keep its own icon.
+            (src / "recipes/datalad_own").mkdir(parents=True)
+            (src / "recipes/datalad_own/build.yaml").write_text(
+                "name: datalad_own\n"
+                f'icon: "data:image/png;base64,{base64.b64encode(png_other).decode()}"\n',
+                encoding="utf-8",
+            )
+            # Valid SVG recipe.
+            (src / "recipes/neurovue").mkdir(parents=True)
+            (src / "recipes/neurovue/build.yaml").write_text(
+                "name: neurovue\n"
+                f'icon: "data:image/svg+xml;base64,{base64.b64encode(svg_bytes).decode()}"\n',
+                encoding="utf-8",
+            )
+            # Dummy 1x1 PNG, bad CRC PNG, truncated PNG, and invalid base64 should all be skipped.
+            (src / "recipes/dummy1x1").mkdir(parents=True)
+            (src / "recipes/dummy1x1/build.yaml").write_text(
+                "name: dummy1x1\n"
+                f'icon: "data:image/png;base64,{base64.b64encode(png_1x1).decode()}"\n',
+                encoding="utf-8",
+            )
+            (src / "recipes/badcrc").mkdir(parents=True)
+            (src / "recipes/badcrc/build.yaml").write_text(
+                "name: badcrc\n"
+                f'icon: "data:image/png;base64,{base64.b64encode(bytes(png_bad_crc)).decode()}"\n',
+                encoding="utf-8",
+            )
+            (src / "recipes/truncated").mkdir(parents=True)
+            (src / "recipes/truncated/build.yaml").write_text(
+                "name: truncated\n"
+                f'icon: "data:image/png;base64,{base64.b64encode(png_truncated).decode()}"\n',
+                encoding="utf-8",
+            )
+            (src / "recipes/broken").mkdir(parents=True)
+            (src / "recipes/broken/build.yaml").write_text(
+                'name: broken\nicon: "data:image/png;base64,bm90LWEtcG5n"\n',
+                encoding="utf-8",
+            )
+            # Release mapping another tool name to datalad recipe, plus a non-object JSON release file.
+            (src / "releases/datalad_custom").mkdir(parents=True)
+            (src / "releases/datalad_custom/1.0.json").write_text(
+                json.dumps({"recipe": "datalad"}), encoding="utf-8",
+            )
+            (src / "releases/nonobject").mkdir(parents=True)
+            (src / "releases/nonobject/1.0.json").write_text("[]", encoding="utf-8")
+
+            summary = extract_mod.extract_icons(
+                src, out, commit="a" * 40, manifest_path=manifest,
+            )
+            self.assertEqual(summary["recipe_count"], 9)
+            self.assertEqual(summary["icon_count"], 3)
+            self.assertEqual(summary["skipped_count"], 6)
+            self.assertTrue(manifest.is_file())
+
+            index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual(index["datalad"], "datalad.png")
+            self.assertEqual(index["datalad_gpu"], "datalad.png")
+            self.assertEqual(index["datalad_own"], "datalad_own.png")
+            self.assertEqual(index["datalad_custom"], "datalad.png")
+            self.assertEqual(index["neurovue"], "neurovue.svg")
+            for skipped_name in ("template", "genericcopy", "dummy1x1", "badcrc", "truncated", "broken"):
+                self.assertNotIn(skipped_name, index)
+
+            # Symlink inside icon dir must be refused by resolve_icon_file.
+            secret = tmp_path / "secret.png"
+            secret.write_bytes(png_32)
+            (out / "evil.png").symlink_to(secret)
+
+            eessi_dir = tmp_path / "eessi-icons"
+            eessi_dir.mkdir()
+            (eessi_dir / "datalad.svg").write_bytes(svg_bytes)
+            desktop_dir = tmp_path / "desktop"
+            desktop_dir.mkdir()
+            (desktop_dir / "datalad.desktop").write_text(
+                "[Desktop Entry]\nType=Application\nName=datalad\nExec=true\n",
+                encoding="utf-8",
+            )
+            (desktop_dir / "neurovue.desktop").write_text(
+                "[Desktop Entry]\nType=Application\nName=neurovue\nExec=true\n",
+                encoding="utf-8",
+            )
+
+            with patch.object(apps, "NEUROCONTAINER_ICONS", out), \
+                 patch.object(apps, "ICONS", eessi_dir), \
+                 patch.object(apps, "_icon_index_cache", (None, None, {})), \
+                 patch.dict(os.environ, SCIDESKTOP_APP_DIRS=str(desktop_dir)):
+                self.assertEqual(apps.neurocontainer_icon("datalad"), "scidesktop/applications/icons/datalad.png")
+                self.assertEqual(apps.neurocontainer_icon("DataLad_arm64"), "scidesktop/applications/icons/datalad.png")
+                self.assertEqual(apps.neurocontainer_icon("datalad_custom"), "scidesktop/applications/icons/datalad.png")
+                self.assertEqual(apps.neurocontainer_icon("neurovue"), "scidesktop/applications/icons/neurovue.svg")
+                self.assertEqual(apps.neurocontainer_icon("dummy1x1"), "")
+
+                self.assertIsNone(apps.resolve_icon_file("../secret.png"))
+                self.assertIsNone(apps.resolve_icon_file("index.json"))
+                self.assertIsNone(apps.resolve_icon_file("evil.png"))
+                self.assertEqual(apps.resolve_icon_file("datalad.png"), (out / "datalad.png", "image/png"))
+                self.assertEqual(apps.resolve_icon_file("neurovue.svg"), (out / "neurovue.svg", "image/svg+xml"))
+
+                # Catalog fills in icon for neurovue (shortcut had no EESSI SVG),
+                # while datalad keeps its EESSI SVG icon from shortcuts().
+                catalog = [
+                    dict(name="datalad/1.0", tool="datalad", version="1.0", catalog="datascience",
+                         categories=["data"], description="DataLad", shadowed=False, launchers=[]),
+                    dict(name="neurovue/1.0", tool="neurovue", version="1.0", catalog="neuroimaging",
+                         categories=["viz"], description="NeuroVue", shadowed=False, launchers=[]),
+                    dict(name="dbt/1.12", tool="dbt", version="1.12", catalog="omop",
+                         categories=["etl"], description="dbt", shadowed=False, launchers=[]),
+                ]
+                with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(catalog))):
+                    data, _ = apps.applications()
+                by_name = {a["name"]: a for a in data["apps"]}
+                self.assertTrue(by_name["datalad"]["icon"].startswith("data:image/svg+xml;base64,"))
+                self.assertEqual(by_name["neurovue"]["icon"], "scidesktop/applications/icons/neurovue.svg")
+                self.assertEqual(by_name["dbt"]["icon"], "")
+
+                # ApplicationIconHandler headers and 404 checks.
+                # Match jupyter_server APIHandler.finish, which resets Content-Type to
+                # application/json unless set_content_type is explicitly passed.
+                da = _import_desktop_app()
+
+                class FakeIconHandler(da.ApplicationIconHandler):
+                    def __init__(self):
+                        self.headers = {}
+                        self.body = None
+
+                    def set_header(self, name, value):
+                        self.headers[name] = value
+
+                    def finish(self, chunk=None, set_content_type="application/json"):
+                        if set_content_type is not None:
+                            self.headers["Content-Type"] = set_content_type
+                        self.body = chunk
+
+                png_h = FakeIconHandler()
+                png_h.get("datalad.png")
+                self.assertEqual(png_h.headers["Content-Type"], "image/png")
+                self.assertEqual(png_h.headers["X-Content-Type-Options"], "nosniff")
+                self.assertNotIn("Content-Security-Policy", png_h.headers)
+                self.assertEqual(png_h.body, png_32)
+
+                svg_h = FakeIconHandler()
+                svg_h.get("neurovue.svg")
+                self.assertEqual(svg_h.headers["Content-Type"], "image/svg+xml")
+                self.assertEqual(svg_h.headers["Content-Security-Policy"], "default-src 'none'; sandbox")
+                self.assertEqual(svg_h.body, svg_bytes)
+
+                with self.assertRaises(da.web.HTTPError) as ctx:
+                    FakeIconHandler().get("evil.png")
+                self.assertEqual(ctx.exception.status_code, 404)
+                with self.assertRaises(da.web.HTTPError) as ctx:
+                    FakeIconHandler().get("../secret.png")
+                self.assertEqual(ctx.exception.status_code, 404)
 
 
 if __name__ == "__main__":

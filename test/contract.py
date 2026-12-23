@@ -72,6 +72,8 @@ NOT_RENOVATED = {
     "SLURM_TAG": "tracked by its own Renovate rule (github-tags, regex versioning)",
     "SCIGET_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
     "SCIGET_SRC": "built from SCIGET_COMMIT",
+    "NEUROCONTAINERS_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
+    "NEUROCONTAINERS_SRC": "built from NEUROCONTAINERS_COMMIT",
     "AI_READY_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
     "AI_READY_SRC": "built from AI_READY_COMMIT",
     "FREEBROWSE_COMMIT": "tracked by its own Renovate rule (git-refs on main)",

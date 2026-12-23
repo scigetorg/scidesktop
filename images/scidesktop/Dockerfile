@@ -42,6 +42,7 @@ COPY --link --from=astra-viewer / /
 COPY --link --from=sciget-all / /
 COPY --link --from=neurodesk-cvmfs / /
 COPY --link --from=eessi-cvmfs / /
+COPY --link --from=neurocontainer-icons / /
 COPY --link --from=coding-agents / /
 COPY --link --from=acp-adapters / /
 COPY --link --from=antigravity-acp / /
