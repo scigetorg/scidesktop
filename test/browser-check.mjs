@@ -896,7 +896,7 @@ async function main() {
       }
 
       // A double-click opens a colour TIFF as one colour layer, and says why a broken file cannot be shown.
-      const doubleClick = async (name) => {
+      const openByName = async (name) => {
         const pt = await lab.waitFor(`(() => {
           const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
             .find(n => (n.textContent || '').trim() === '${name}');
@@ -907,7 +907,7 @@ async function main() {
         })()`, 30000);
         if (pt) await lab.clickAt(pt.x, pt.y, 2);
       };
-      await doubleClick("smoke_rgb.tif");
+      await openByName("smoke_rgb.tif");
       const tiffRect = await lab.waitFor(`(() => {
         const el = [...document.querySelectorAll('.jp-NeuroglancerWidget iframe')]
           .find(n => n.src.includes('/neuroglancer-tiff/smoke_rgb.tif') || decodeURIComponent(n.src).includes('/neuroglancer-tiff/smoke_rgb.tif'));
@@ -917,7 +917,7 @@ async function main() {
       })()`, 30000);
       if (tiffRect) await pollRenderedPixels(lab, tiffRect, "Neuroglancer rendered a TIFF on double-click");
       else fail("Neuroglancer opened smoke_rgb.tif on double-click");
-      await doubleClick("smoke_cut.svs");
+      await openByName("smoke_cut.svs");
       const message = await lab.waitFor(`document.querySelector('.jp-NeuroglancerWidget-message')?.textContent`, 30000);
       if (message?.includes("incomplete")) pass(`Neuroglancer explains a broken slide ("${message}")`);
       else fail("Neuroglancer explained why smoke_cut.svs cannot be shown", JSON.stringify(message));
