@@ -7,3 +7,5 @@ brkraw==0.5.7
 watermark==2.6.0
 # conda-forge's build of ipycanvas also requires orjson; PyPI's does not.
 ipycanvas==0.14.3
+# %matplotlib widget: draw a region on a slice and read it back in Python.
+ipympl==0.10.0

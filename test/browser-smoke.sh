@@ -4,6 +4,7 @@
 #   - NiiVue WebGL2 rendering of a synthetic 3D NIfTI volume
 #   - FreeBrowse WebGL canvas
 #   - Jupyter AI Chat UI & OpenCode/Codex/Claude personas
+#   - A region drawn in an ipympl figure (preclinicaldesktop)
 #   - T3 Code SPA behind the base-path proxy
 #   - VS Code (code-server) workbench when present in the image
 #
@@ -350,6 +351,36 @@ with open("/home/jovyan/smoke_ipyniivue.ipynb", "w") as f:
     json.dump(nb, f)
 PY
     args+=("--has-neuroimaging")
+fi
+
+if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/preclinical-env.json 2>/dev/null; then
+    # Seed a notebook that shows a slice in an ipympl figure and reports the
+    # pixels inside a polygon drawn on it. The image fills the 640x480 figure,
+    # so browser-check.mjs knows which screen point is which pixel corner.
+    docker exec -i -u jovyan "${NAME}" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed smoke_roi.ipynb"; exit 1; }
+import nbformat
+
+cell = """%matplotlib widget
+import numpy as np, matplotlib.pyplot as plt
+from ipywidgets import Label
+from matplotlib.path import Path
+from matplotlib.widgets import PolygonSelector
+rows, cols = np.mgrid[:48, :64]
+slice_ = 100 * rows + cols
+fig = plt.figure(figsize=(6.4, 4.8), dpi=100)
+ax = fig.add_axes([0, 0, 1, 1])
+ax.imshow(slice_, extent=(0, 64, 48, 0), aspect="auto")
+label = Label()
+def measure(corners):
+    centres = np.c_[cols.ravel() + 0.5, rows.ravel() + 0.5]
+    inside = Path(corners).contains_points(centres).reshape(slice_.shape)
+    label.value = f"ROI {inside.sum()} {slice_[inside].mean():.2f}"
+selector = PolygonSelector(ax, measure)
+display(label)"""
+kernel = {"display_name": "Preclinical (Python 3.13)", "language": "python", "name": "preclinical"}
+nbformat.write(nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell(cell)], metadata={"kernelspec": kernel}), "/home/jovyan/smoke_roi.ipynb")
+PY
+    args+=("--has-preclinical")
 fi
 
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/ai-ready.json 2>/dev/null; then

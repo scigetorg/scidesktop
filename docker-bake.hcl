@@ -1501,7 +1501,7 @@ target "dermatology-env-test" {
 
 # Optional: preclinical imaging Python analysis kernel (numpy, scipy,
 # scikit-image, scikit-learn, statsmodels, tifffile, zarr, pydicom, SimpleITK,
-# nibabel, nilearn, ipyniivue, brkraw, dask, xarray). Copied by preclinicaldesktop.
+# nibabel, nilearn, ipyniivue, ipympl, brkraw, dask, xarray). Copied by preclinicaldesktop.
 target "preclinical-env" {
   inherits = ["_component"]
   context  = "components/preclinical-env"
