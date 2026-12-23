@@ -15,7 +15,7 @@ on:
 
 env:
   # Must match env.PUBLISH in .github/workflows/image.yml (enforced by test/contract.py S6).
-  PUBLISH: scidesktop microdesktop datadesktop dermdesktop preclinicaldesktop moleculardesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop
+  PUBLISH: scidesktop microdesktop datadesktop dermdesktop ecodesktop preclinicaldesktop moleculardesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop
   # Shared BuildKit registry cache package (lowercased in .github/scripts/bake-args).
   CACHE_REPO: ghcr.io/${{ github.repository_owner }}/scidesktop-cache
   # This run's images before they are published: <candidate>-<arch>.
@@ -144,7 +144,7 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/registry"
           cid="$(docker run -d --publish 127.0.0.1::5000 \
               --volume "${RUNNER_TEMP}/registry:/var/lib/registry" \
-              registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
+              mirror.gcr.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
           echo "LOCAL_REGISTRY_CID=${cid}" >> "${GITHUB_ENV}"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           port="${addr##*:}"
@@ -288,6 +288,16 @@ jobs:
         with:
           name: images-${{ matrix.arch }}-dermdesktop
           path: ${{ runner.temp }}/artifacts/dermdesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (ecodesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-ecodesktop
+          path: ${{ runner.temp }}/artifacts/ecodesktop
           compression-level: 0
           retention-days: 1
           overwrite: true
@@ -654,7 +664,7 @@ jobs:
           set -euo pipefail
           cid="$(docker run -d --publish 127.0.0.1::5000 \
               --volume "${RUNNER_TEMP}/registry:/var/lib/registry" \
-              registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
+              mirror.gcr.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
           echo "LOCAL_REGISTRY_CID=${cid}" >> "${GITHUB_ENV}"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           registry="127.0.0.1:${addr##*:}"
@@ -682,6 +692,7 @@ jobs:
             microdesktop:ci:/opt/microscopy-env/bin/python
             datadesktop:ci:/opt/datascience-env/bin/python
             dermdesktop:ci:/opt/dermatology-env/bin/python
+            ecodesktop:ci:/opt/ecology-env/bin/python
             preclinicaldesktop:ci:/opt/preclinical-env/bin/python
             moleculardesktop:ci:/opt/molecular-imaging-env/bin/python
             genomicsdesktop:ci:/opt/genomics-env/bin/python
@@ -886,7 +897,7 @@ jobs:
       fail-fast: false
       matrix:
         # test/contract.py (S6) keeps this list equal to the folders in images/.
-        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop]
+        image: [scidesktop, microdesktop, datadesktop, dermdesktop, ecodesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop]
         arch: [amd64, arm64]
         part: [all]
         exclude:
@@ -932,7 +943,7 @@ jobs:
           set -euo pipefail
           cid="$(docker run -d --publish 127.0.0.1::5000 \
               --volume "${RUNNER_TEMP}/registry:/var/lib/registry" \
-              registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
+              mirror.gcr.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           registry="127.0.0.1:${addr##*:}"
           for _ in $(seq 1 30); do
