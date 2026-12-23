@@ -37,7 +37,11 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     # build has no network.
     && npm install --ignore-scripts --no-audit --no-fund -g "pnpm@${MYST_PNPM_VERSION}" \
     && cd /src \
-    && CI=true pnpm install --frozen-lockfile --ignore-scripts --store-dir /root/.local/share/pnpm/store
+    && CI=true pnpm install --frozen-lockfile --ignore-scripts --store-dir /root/.local/share/pnpm/store \
+    # Both packages import this file by the name it has in markdown-it 13.
+    && sed -i "s#markdown-it/lib/common/utils\.js#markdown-it/lib/common/utils.mjs#" \
+        node_modules/.pnpm/myst-to-html@*/node_modules/myst-to-html/dist/utils.js \
+        node_modules/.pnpm/markdown-it-dollarmath@*/node_modules/markdown-it-dollarmath/dist/index.js
 RUN --network=none --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     export PATH="${PATH}:/opt/conda/bin" \
     && cd /src \
@@ -89,4 +93,4 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
 # The renderer's bundled libraries are at or above the releases that fix
 # their published advisories.
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
-    /opt/conda/bin/python -c 'import json, re; minimum = {"katex": "0.16.21", "linkify-it": "5.0.2", "nanoid": "5.1.16"}; v = lambda s: tuple(int(n) for n in re.findall(r"\d+", s)[:3]); bundled = json.load(open("/usr/local/share/jupyter/labextensions/jupyterlab-myst/static/third-party-licenses.json"))["packages"]; old = [(p["name"], p["versionInfo"]) for p in bundled if p["name"] in minimum and v(p["versionInfo"]) < v(minimum[p["name"]])]; assert not old, old; assert minimum.keys() <= {p["name"] for p in bundled}'
+    /opt/conda/bin/python -c 'import json, re; minimum = {"csv-parse": "7.0.2", "katex": "0.16.21", "linkify-it": "5.0.2", "markdown-it": "14.3.3", "nanoid": "5.1.16"}; v = lambda s: tuple(int(n) for n in re.findall(r"\d+", s)[:3]); bundled = json.load(open("/usr/local/share/jupyter/labextensions/jupyterlab-myst/static/third-party-licenses.json"))["packages"]; old = [(p["name"], p["versionInfo"]) for p in bundled if p["name"] in minimum and v(p["versionInfo"]) < v(minimum[p["name"]])]; assert not old, old; assert minimum.keys() <= {p["name"] for p in bundled}'
