@@ -21,6 +21,7 @@ MAX_SQLITE_CELLS = 5_000_000
 MAX_XLSX_CELLS = 1_000_000
 XLSX_ROWS = 1_048_576
 PARQUET_BATCH_ROWS = 65_536
+PARQUET_PIECE_BYTES = 16 * 1024**2
 
 
 def too_large(what):
@@ -77,14 +78,14 @@ def read_parquet(path, served_type, json_text):
 
     A file holds a text that repeats only once, and pyarrow would copy it into
     every row of a batch before anything could be counted. Read as dictionaries,
-    text stays as the file holds it until its size is checked."""
+    text stays as the file holds it until its size is checked. Each row group has
+    its own dictionary, and pyarrow cannot put two into one batch of nested text,
+    so no batch spans row groups."""
     def served(table):
         for index, field in enumerate(table.schema):
             column = table.column(index)
             if pa.types.is_nested(field.type):
-                # A few rows at a time: as Python objects they take several times the space.
-                values = (v for i in range(0, len(column), 1024) for v in column.slice(i, 1024).to_pylist())
-                column = pa.array([None if v is None else json_text(v) for v in values], pa.string())
+                column = pa.array([None if v is None else json_text(v) for v in column.to_pylist()], pa.string())
             elif served_type(field.type) != field.type:
                 column = column.cast(served_type(field.type))
             else:
@@ -97,11 +98,20 @@ def read_parquet(path, served_type, json_text):
         schema = pq.read_schema(path)
         tables, size = [served(schema.empty_table())], 0
         try:
-            for batch in file.iter_batches(PARQUET_BATCH_ROWS):
-                check_bytes(size + sum(map(decoded_size, batch.columns)))
-                tables.append(served(pa.Table.from_batches([batch]).cast(schema)))
-                size += tables[-1].nbytes
-                check_bytes(size)
+            for group in range(file.num_row_groups):
+                for batch in file.iter_batches(PARQUET_BATCH_ROWS, row_groups=[group]):
+                    decoded = sum(map(decoded_size, batch.columns))
+                    check_bytes(size + decoded)
+                    # A piece at a time: nested rows take several times their size while they become text.
+                    rows = max(1, batch.num_rows * PARQUET_PIECE_BYTES // max(decoded, PARQUET_PIECE_BYTES))
+                    for start in range(0, batch.num_rows, rows):
+                        piece = pa.Table.from_batches([batch.slice(start, rows)])
+                        tables.append(served(piece.cast(schema)))
+                        size += tables[-1].nbytes
+                        if rows < batch.num_rows:
+                            # Or the copies each piece leaves behind add up to hundreds of MB.
+                            pa.default_memory_pool().release_unused()
+                        check_bytes(size)
         except ValueError:
             # Without this the server keeps what a refused table took.
             tables.clear()

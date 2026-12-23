@@ -38,6 +38,12 @@ values = pa.table({{
 }})
 pq.write_table(values, "values.parquet")
 pq.write_table(values, "/tmp/tabular-outside/values.parquet")
+cities = ["Perth", None, "Zürich", "Perth", "Cairns"]
+pq.write_table(pa.table({{
+    "list": [[c, "x"] for c in cities],
+    "struct": [{{"city": c, "n": i}} for i, c in enumerate(cities)],
+    "map": pa.array([[("city", c)] for c in cities], pa.map_(pa.string(), pa.string())),
+}}), "row-groups.parquet", row_group_size=2)
 open("broken.parquet", "wb").write(open("values.parquet", "rb").read()[:900])
 open("broken.xlsx", "wb").write(b"not a workbook")
 open("broken.sqlite", "wb").write(b"SQLite format 3\\0" + b"x" * 5000)
@@ -52,6 +58,8 @@ long = pa.repeat(pa.scalar("x" * 500_000), 4096)
 pq.write_table(pa.table({{"t": long}}), "over-long-text.parquet")
 pq.write_table(pa.table({{"t": pa.ListArray.from_arrays(pa.array(range(4097), pa.int32()), long)}}),
                "over-nested-text.parquet")
+pq.write_table(pa.table({{"t": pa.MapArray.from_arrays(pa.array(range(4097), pa.int32()), pa.repeat(pa.scalar("k"), 4096),
+                                                    long)}}), "over-row-groups.parquet", row_group_size=256)
 
 numbers = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)"
 for name, rows in (("under", 500_000), ("over", 500_001)):
@@ -165,6 +173,13 @@ class TestJupyterlabTabularViewer(ViewerChecks):
              "tags": None, "units": None},
         ]
 
+    def test_nested_text_in_several_row_groups(self, tables):
+        [(status, body)] = ask(tables, (PREFIX + "data", {"path": "tabular/row-groups.parquet"}))
+        assert status == 200, body[-500:]
+        assert [[json.loads(row[name]) for name in ("list", "struct", "map")] for row in json.loads(body)["data"]] == [
+            [[city, "x"], {"city": city, "n": i}, [["city", city]]]
+            for i, city in enumerate(["Perth", None, "Zürich", "Perth", "Cairns"])]
+
     @pytest.mark.parametrize("name, rows", [
         ("under.parquet", 66_000_000), ("under.sqlite", 500_000), ("under-text.sqlite", 268),
         ("under.xlsx", 99_999), ("formatted-to-the-end.xlsx", 2)])
@@ -180,7 +195,8 @@ class TestJupyterlabTabularViewer(ViewerChecks):
         for status, body in open_table(tables, name):
             assert status == 400 and "too large to preview" in body and limit in body, (status, body[:500])
 
-    @pytest.mark.parametrize("name", ["over-text.parquet", "over-long-text.parquet", "over-nested-text.parquet"])
+    @pytest.mark.parametrize("name", ["over-text.parquet", "over-long-text.parquet", "over-nested-text.parquet",
+                                      "over-row-groups.parquet"])
     def test_refuses_text_that_grows_when_read(self, tables, name):
         """The Parquet file's own sizes do not show it, so the columns are listed
         first. The server never holds much more than the 512 MB it allows."""
