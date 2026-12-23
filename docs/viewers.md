@@ -30,6 +30,7 @@ screen, so a slide of many gigabytes opens as fast as a small image.
 - **Colour images and slides** open as one layer in their own colours, on white, with the whole image in view.
 - **Several images in one file**: the largest is shown. Slide labels, macro images and further positions are not.
 - **A file that cannot be shown** gives a message with the reason.
+- **Tiles that stay black**: Neuroglancer asks for each tile once. If the network drops or changes while an image loads, close the tab and open the file again. This holds for OME-Zarr too.
 - To use JupyterLab's image viewer instead, right-click and choose **Open With** > **Image**, or change `defaultViewers` in **Settings** > **Document Manager**.
 
 Not supported:

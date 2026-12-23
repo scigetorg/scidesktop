@@ -86,7 +86,7 @@ class TiffImage:
         if len(tif.pages) > MAX_PAGES:
             raise Unreadable(f"It has more than {MAX_PAGES} pages.")
         if not tif.series:
-            raise Unreadable("It holds no image.")
+            raise Unreadable("It holds no image, or the file is incomplete.")
         self.series = max(tif.series, key=lambda series: series.size)
         if (tif.is_ome or tif.is_imagej) and self.series.kind == "generic":
             raise Unreadable("Its description does not match the images in it: "
@@ -175,7 +175,7 @@ class Level:
         planes, depth, self.height, self.width, self.samples = page.shaped
         self.channels = planes * self.samples
         if page.dtype is None or not series.size:
-            raise Unreadable("It holds no image.")
+            raise Unreadable("It holds no image, or the file is incomplete.")
         if depth > 1:
             raise Unreadable("Its tiles are three-dimensional.")
         if page.compression not in CODECS:
