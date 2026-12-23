@@ -280,6 +280,16 @@
       ]
     },
     {
+      "description": "Component jupyterlab-geojson: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/jupyterlab-geojson/**"
+      ],
+      "groupName": "component jupyterlab-geojson",
+      "addLabels": [
+        "component:jupyterlab-geojson"
+      ]
+    },
+    {
       "description": "Component jupyterlab-niivue: its updates arrive together and run its own test.",
       "matchFileNames": [
         "components/jupyterlab-niivue/**"
@@ -468,6 +478,19 @@
       "groupName": "component code-server",
       "addLabels": [
         "component:code-server"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-geojson: a bump needs JUPYTERLAB_GEOJSON_SHA256 updated.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "jupyterlab-geojson"
+      ],
+      "groupName": "component jupyterlab-geojson",
+      "addLabels": [
+        "component:jupyterlab-geojson"
       ]
     },
     {
