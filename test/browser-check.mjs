@@ -607,7 +607,7 @@ async function checkSeqEyes(cdp) {
   }
 
   const text = await openTab(cdp);
-  await text.goto(`${BASE_URL}/lab/tree/smoke_seq?reset&token=${encodeURIComponent(TOKEN)}`);
+  await text.goto(`${BASE_URL}/lab/workspaces/seq-${text.targetId}/tree/smoke_seq?token=${encodeURIComponent(TOKEN)}`);
   for (const [selector, label, button] of [
     [".jp-DirListing-itemText", "gre.seq", "right"], [".lm-Menu-itemLabel", "Open With", "left"], [".lm-Menu-itemLabel", "Editor", "left"],
   ]) {
