@@ -140,11 +140,12 @@ jobs:
       - name: Start local registry
         run: |
           set -euo pipefail
-          # Stored on the runner so the smoke jobs get it as an artifact.
+          # Stored on the runner so the smoke jobs get it as an artifact. From a
+          # mirror: Docker Hub rate-limits the ARM runners, which pull anonymously.
           mkdir -p "${RUNNER_TEMP}/registry"
           cid="$(docker run -d --publish 127.0.0.1::5000 \
               --volume "${RUNNER_TEMP}/registry:/var/lib/registry" \
-              registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
+              mirror.gcr.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
           echo "LOCAL_REGISTRY_CID=${cid}" >> "${GITHUB_ENV}"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           port="${addr##*:}"
@@ -654,7 +655,7 @@ jobs:
           set -euo pipefail
           cid="$(docker run -d --publish 127.0.0.1::5000 \
               --volume "${RUNNER_TEMP}/registry:/var/lib/registry" \
-              registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
+              mirror.gcr.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
           echo "LOCAL_REGISTRY_CID=${cid}" >> "${GITHUB_ENV}"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           registry="127.0.0.1:${addr##*:}"
@@ -931,7 +932,7 @@ jobs:
           set -euo pipefail
           cid="$(docker run -d --publish 127.0.0.1::5000 \
               --volume "${RUNNER_TEMP}/registry:/var/lib/registry" \
-              registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
+              mirror.gcr.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           registry="127.0.0.1:${addr##*:}"
           for _ in $(seq 1 30); do
