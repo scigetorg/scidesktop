@@ -10,8 +10,9 @@
 # launcher tiles and checks; changes to them belong in components/, where
 # other images can copy them too (docs/images.md).
 #
-#   sciget-ecology  narrows sciget to the ecology catalog only
-#   ecology-env     locked Python 3.13 ecology kernel (terndata.ecoplots, terndata.flux, geopandas, rasterio, xarray, cartopy, ipyleaflet) and launcher tiles for TERN's EcoPlots portal and tutorials
+#   sciget-ecology      narrows sciget to the ecology catalog only
+#   jupyterlab-geojson  GeoJSON JupyterLab viewer (map on double-click)
+#   ecology-env         locked Python 3.13 ecology kernel (terndata.ecoplots, terndata.flux, geopandas, rasterio, xarray, cartopy, ipyleaflet) and launcher tiles for TERN's EcoPlots portal and tutorials
 #
 # Slurm (+ jupyterlab-slurm), VS Code (+ core extensions), DataLad,
 # workflow engines (Nextflow, nf-test, Snakemake), VirtualGL, scigethelpers,
@@ -21,6 +22,7 @@
 FROM scidesktop-base
 
 COPY --link --from=sciget-ecology / /
+COPY --link --from=jupyterlab-geojson / /
 COPY --link --from=ecology-env / /
 
 ENV SCIDESKTOP_FLAVOUR=ecodesktop

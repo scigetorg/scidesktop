@@ -7,7 +7,7 @@ tests (components/viewer-test) and image tests (test/harness/viewer.py).
 
 Standard library only. It checks what JupyterLab needs to open a file in the
 viewer: the extension is offered to the page, its code and the viewer's own
-files are served, and a NIfTI file saved in the home comes back byte for byte,
+files are served, and a sample file saved in the home comes back byte for byte,
 behind the login, from the address the viewer downloads it from. (NiiVue's
 server extension serves its packaged JavaScript without a login, as upstream
 wrote it; that is code anyone can download from PyPI, never a user's file.) It does not
@@ -30,6 +30,7 @@ BASE, TOKEN, VIEWER = sys.argv[1:4]
 BASE_PATH = urlsplit(BASE).path
 # The JupyterLab extension each component ships.
 EXTENSIONS = {
+    "jupyterlab-geojson": "@jupyterlab/geojson-extension",
     "jupyterlab-niivue": "@niivue/jupyter",
     "jupyterlab-seqeyes": "jupyterlab-seqeyes",
     "jupyterlab-freebrowse": "jupyterlab-freebrowse",
@@ -90,6 +91,15 @@ def tiff():
     return b"II*\0" + struct.pack("<I", 8) + directory.ljust(194, b"\0") + pixels
 
 
+def geojson():
+    return json.dumps({"type": "Feature", "properties": {"site": "Karawatha"},
+                       "geometry": {"type": "Point", "coordinates": [153.09, -27.63]}}).encode()
+
+
+# The file each viewer is checked with: its kind, extension and content.
+SAMPLES = {
+    "jupyterlab-geojson": ("GeoJSON", ".geojson", geojson),
+}
 extension = EXTENSIONS[VIEWER]
 
 # JupyterLab loads the extensions its page names.
@@ -260,11 +270,12 @@ if VIEWER == "jupyterlab-seqeyes":
     sys.exit(1 if FAILED else 0)
 
 # The viewer opens a file by downloading it from the notebook server.
-name = f"{VIEWER}-smoke.nii.gz"
-volume = nifti()
+kind, suffix, sample = SAMPLES.get(VIEWER, ("NIfTI", ".nii.gz", nifti))
+name = f"{VIEWER}-smoke{suffix}"
+volume = sample()
 status, _, body = fetch("api/contents/" + quote(name), method="PUT", data=json.dumps(
     {"type": "file", "format": "base64", "content": base64.b64encode(volume).decode()}).encode())
-if check(status in (200, 201), "a NIfTI file is saved in the home", f"{status} {body[:200]}"):
+if check(status in (200, 201), f"a {kind} file is saved in the home", f"{status} {body[:200]}"):
     status, _, body = fetch("files/" + quote(name))
     check(status == 200 and body == volume, "the viewer's download of the file returns it unchanged", status)
     status, _, _ = fetch("files/" + quote(name), authenticated=False)

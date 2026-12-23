@@ -5,6 +5,7 @@
 #   - FreeBrowse WebGL canvas
 #   - the tabular viewer showing a Parquet file
 #   - SeqEyes with a PyPulseq sequence, and with hostile and broken files
+#   - GeoJSON map
 #   - Jupyter AI Chat UI & OpenCode/Codex/Claude personas
 #   - A region drawn in an ipympl figure (preclinicaldesktop)
 #   - T3 Code SPA behind the base-path proxy
@@ -451,6 +452,16 @@ import pyarrow as pa, pyarrow.parquet as pq
 pq.write_table(pa.table({"id": [2**53 + 1], "site": ["Karawatha"]}), "/home/jovyan/smoke_table.parquet")
 PY
     args+=("--has-tabular-viewer")
+fi
+if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-geojson.json 2>/dev/null; then
+    docker exec -i -u jovyan "${NAME}" tee /home/jovyan/smoke_sites.geojson >/dev/null <<'JSON' || { echo "  FAIL  could not seed smoke_sites.geojson"; exit 1; }
+{"type": "FeatureCollection", "features": [
+  {"type": "Feature", "properties": {"site": "Karawatha"}, "geometry": {"type": "Point", "coordinates": [153.09, -27.63]}},
+  {"type": "Feature", "properties": {"site": "Reserve"}, "geometry": {"type": "Polygon",
+    "coordinates": [[[152.8, -27.6], [153.2, -27.6], [153.2, -27.3], [152.8, -27.3], [152.8, -27.6]]]}}
+]}
+JSON
+    args+=("--has-geojson")
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/ecology-env.json 2>/dev/null; then
     # Seed a notebook with an ipyleaflet map and ecoplots' sample image viewer on

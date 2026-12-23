@@ -172,7 +172,7 @@ sciget's settings and catalog for every user are its system layer in
 `/etc/sciget/`, read on every run beneath each user's own files: a user's
 settings win and their catalogs come first, and `sciget doctor` names a user
 file that hides a system one. `scidesktop` ships all published catalogs
-(`neuroimaging`, `microscopy`, `datascience`, `dermatology`, `preclinical`, `molecular-imaging`, `genomics` and `omop` via `sciget-all`); domain images
+(`neuroimaging`, `microscopy`, `datascience`, `dermatology`, `preclinical`, `molecular-imaging`, `genomics`, `omop` and `ecology` via `sciget-all`); domain images
 narrow that file to their community (`neuroimaging` in `neurodesktop`,
 `microscopy` in `microdesktop`, `datascience` in `datadesktop`,
 `genomics` in `genomicsdesktop`, `omop` + `datascience` in `omopdesktop`,
