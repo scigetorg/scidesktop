@@ -33,7 +33,8 @@ values = pa.table({{
     "at": pa.array([dt.datetime(2024, 1, 1, 10, tzinfo=brisbane), None], pa.timestamp("us", "Australia/Brisbane")),
     "ns": ns,
     "city": pa.array(["Zürich", None]).dictionary_encode(),
-    "tags": [[1, 2], None],
+    "tags": [["a", "b"], None],
+    "units": pa.array([[("price", ["AUD"])], None], pa.map_(pa.string(), pa.list_(pa.string()))),
 }})
 pq.write_table(values, "values.parquet")
 pq.write_table(values, "/tmp/tabular-outside/values.parquet")
@@ -47,6 +48,10 @@ open("broken.sqlite", "wb").write(b"SQLite format 3\\0" + b"x" * 5000)
 for name, rows in (("under", 66_000_000), ("over", 67_200_000)):
     pq.write_table(pa.table({{"n": pa.repeat(pa.scalar(1), rows)}}), name + ".parquet")
 pq.write_table(pa.table({{"t": pa.repeat(pa.scalar("x" * 1000), 600_000)}}), "over-text.parquet")
+long = pa.repeat(pa.scalar("x" * 500_000), 4096)
+pq.write_table(pa.table({{"t": long}}), "over-long-text.parquet")
+pq.write_table(pa.table({{"t": pa.ListArray.from_arrays(pa.array(range(4097), pa.int32()), long)}}),
+               "over-nested-text.parquet")
 
 numbers = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)"
 for name, rows in (("under", 500_000), ("over", 500_001)):
@@ -125,6 +130,18 @@ def open_table(session, name):
     return ask(session, (PREFIX + "metadata", body), (PREFIX + "data", body))
 
 
+def server_memory(session, reset=False):
+    """The most MB the notebook server has held since the last reset."""
+    run = session.exec("/opt/conda/bin/python", "-c", f"""
+import psutil, re
+pid = next(c.pid for c in psutil.net_connections() if c.laddr and c.laddr.port == 8888 and c.status == "LISTEN")
+if {reset}:
+    open(f"/proc/{{pid}}/clear_refs", "w").write("5")
+print(int(re.search(r"VmHWM:\\s+(\\d+)", open(f"/proc/{{pid}}/status").read())[1]) // 1024)""")
+    assert run.returncode == 0, run.stderr
+    return int(run.stdout)
+
+
 @pytest.fixture(scope="module")
 def tables(viewer_session):
     run = viewer_session.exec("bash", "-c", PYTHON, input=SEED)
@@ -143,9 +160,9 @@ class TestJupyterlabTabularViewer(ViewerChecks):
         assert json.loads(body)["data"] == [
             {"__row_index__": 1, "id": "9007199254740993", "price": "12345678901234567.89", "day": "2024-02-29",
              "at": "2024-01-01T10:00:00+10:00", "ns": "2024-01-01T00:00:00.123456789", "city": "Zürich",
-             "tags": "[1, 2]"},
+             "tags": '["a", "b"]', "units": '[["price", ["AUD"]]]'},
             {"__row_index__": 2, "id": 7, "price": 12.5, "day": "1850-01-01", "at": None, "ns": None, "city": None,
-             "tags": None},
+             "tags": None, "units": None},
         ]
 
     @pytest.mark.parametrize("name, rows", [
@@ -163,10 +180,15 @@ class TestJupyterlabTabularViewer(ViewerChecks):
         for status, body in open_table(tables, name):
             assert status == 400 and "too large to preview" in body and limit in body, (status, body[:500])
 
-    def test_refuses_text_that_grows_when_read(self, tables):
-        """The Parquet file's own sizes do not show it, so the columns are listed first."""
-        _, (status, body) = open_table(tables, "over-text.parquet")
+    @pytest.mark.parametrize("name", ["over-text.parquet", "over-long-text.parquet", "over-nested-text.parquet"])
+    def test_refuses_text_that_grows_when_read(self, tables, name):
+        """The Parquet file's own sizes do not show it, so the columns are listed
+        first. The server never holds much more than the 512 MB it allows."""
+        ask(tables, (PREFIX + "data", {"path": "tabular/values.parquet"}))  # loads the readers
+        before = server_memory(tables, reset=True)
+        _, (status, body) = open_table(tables, name)
         assert status == 400 and "too large to preview" in body, (status, body[:500])
+        assert server_memory(tables) - before < 700
 
     @pytest.mark.parametrize("name", ["broken.parquet", "broken.xlsx", "broken.sqlite"])
     def test_says_a_file_is_broken(self, tables, name):

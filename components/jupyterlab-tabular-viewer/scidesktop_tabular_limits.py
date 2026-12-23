@@ -11,6 +11,7 @@ import zipfile
 
 import openpyxl
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 MAX_BYTES = 512 * 1024**2
@@ -19,8 +20,7 @@ MAX_SQLITE_XLSX_BYTES = 256 * 1024**2
 MAX_SQLITE_CELLS = 5_000_000
 MAX_XLSX_CELLS = 1_000_000
 XLSX_ROWS = 1_048_576
-# Few enough that a batch of long texts stays small before it is counted.
-PARQUET_BATCH_ROWS = 4096
+PARQUET_BATCH_ROWS = 65_536
 
 
 def too_large(what):
@@ -53,13 +53,38 @@ def check_parquet(file):
     check_bytes(size)
 
 
+def text_columns(metadata):
+    columns = map(metadata.schema.column, range(metadata.num_columns))
+    return [c.path for c in columns if c.physical_type == "BYTE_ARRAY" and c.logical_type.type != "DECIMAL"]
+
+
+def decoded_size(array):
+    """The bytes a column takes once each row has its own copy of its text."""
+    if pa.types.is_dictionary(array.type):
+        return pc.sum(pc.binary_length(array.dictionary).take(array.indices)).as_py() or 0
+    if pa.types.is_map(array.type):
+        first, last = array.offsets[0].as_py(), array.offsets[-1].as_py()
+        return sum(decoded_size(part.slice(first, last - first)) for part in (array.keys, array.items))
+    if pa.types.is_struct(array.type):
+        return sum(map(decoded_size, array.flatten()))
+    if pa.types.is_nested(array.type):
+        return decoded_size(array.flatten())
+    return array.nbytes
+
+
 def read_parquet(path, served_type, json_text):
-    """The table as upstream serves it, converted and counted batch by batch."""
+    """The table as upstream serves it, converted and counted batch by batch.
+
+    A file holds a text that repeats only once, and pyarrow would copy it into
+    every row of a batch before anything could be counted. Read as dictionaries,
+    text stays as the file holds it until its size is checked."""
     def served(table):
         for index, field in enumerate(table.schema):
             column = table.column(index)
             if pa.types.is_nested(field.type):
-                column = pa.array([None if v is None else json_text(v) for v in column.to_pylist()], pa.string())
+                # A few rows at a time: as Python objects they take several times the space.
+                values = (v for i in range(0, len(column), 1024) for v in column.slice(i, 1024).to_pylist())
+                column = pa.array([None if v is None else json_text(v) for v in values], pa.string())
             elif served_type(field.type) != field.type:
                 column = column.cast(served_type(field.type))
             else:
@@ -67,12 +92,14 @@ def read_parquet(path, served_type, json_text):
             table = table.set_column(index, field.name, column)
         return table
 
-    with pq.ParquetFile(path) as file:
+    with pq.ParquetFile(path, read_dictionary=text_columns(pq.read_metadata(path))) as file:
         check_parquet(file)
-        tables, size = [served(file.schema_arrow.empty_table())], 0
+        schema = pq.read_schema(path)
+        tables, size = [served(schema.empty_table())], 0
         try:
             for batch in file.iter_batches(PARQUET_BATCH_ROWS):
-                tables.append(served(pa.Table.from_batches([batch])))
+                check_bytes(size + sum(map(decoded_size, batch.columns)))
+                tables.append(served(pa.Table.from_batches([batch]).cast(schema)))
                 size += tables[-1].nbytes
                 check_bytes(size)
         except ValueError:
