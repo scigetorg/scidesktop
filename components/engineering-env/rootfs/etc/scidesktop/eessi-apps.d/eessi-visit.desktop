@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=VisIt (EESSI)
+Comment=Visualization and analysis of simulation meshes and fields via EESSI
+Exec=/usr/local/bin/eessi-launch Visit visit
+Terminal=false
+X-Scidesktop-Category=visualization
+Categories=Science;Engineering;

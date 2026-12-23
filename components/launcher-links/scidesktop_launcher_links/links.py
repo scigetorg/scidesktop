@@ -30,8 +30,9 @@ DEFAULT_WEBAPPS = (
     "Open SciGet Webapps in a new browser tab",
 )
 # Authoritative catalogues listed at https://webapps.sciget.org/.
-# Images without a dedicated subdomain (scidesktop, moleculardesktop,
-# mrseqdesktop, or future flavours) fall back to DEFAULT_WEBAPPS.
+# Images without a dedicated subdomain (scidesktop, molecularimagingdesktop,
+# mrseqdesktop, molecularmodelingdesktop, engineeringdesktop, astronomydesktop, or
+# future flavours) fall back to DEFAULT_WEBAPPS.
 FLAVOUR_WEBAPPS: dict[str, tuple[str, str]] = {
     "scidesktop": DEFAULT_WEBAPPS,
     "neurodesktop": (
@@ -62,8 +63,11 @@ FLAVOUR_WEBAPPS: dict[str, tuple[str, str]] = {
         "https://omopapps.sciget.org/",
         "Open OMOP Webapps in a new browser tab",
     ),
-    "moleculardesktop": DEFAULT_WEBAPPS,
+    "molecularimagingdesktop": DEFAULT_WEBAPPS,
     "mrseqdesktop": DEFAULT_WEBAPPS,
+    "molecularmodelingdesktop": DEFAULT_WEBAPPS,
+    "engineeringdesktop": DEFAULT_WEBAPPS,
+    "astronomydesktop": DEFAULT_WEBAPPS,
 }
 
 PROBE_TIMEOUT_SECONDS = 3.0

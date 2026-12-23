@@ -64,11 +64,14 @@ NOT_RENOVATED = {
     "DATADESKTOP_IMAGE": "output tag",
     "DERMDESKTOP_IMAGE": "output tag",
     "PRECLINICALDESKTOP_IMAGE": "output tag",
-    "MOLECULARDESKTOP_IMAGE": "output tag",
+    "MOLECULARIMAGINGDESKTOP_IMAGE": "output tag",
     "GENOMICSDESKTOP_IMAGE": "output tag",
     "OMOPDESKTOP_IMAGE": "output tag",
     "NEURODESKTOP_IMAGE": "output tag",
     "MRSEQDESKTOP_IMAGE": "output tag",
+    "MOLECULARMODELINGDESKTOP_IMAGE": "output tag",
+    "ENGINEERINGDESKTOP_IMAGE": "output tag",
+    "ASTRONOMYDESKTOP_IMAGE": "output tag",
     "SLURM_TAG": "tracked by its own Renovate rule (github-tags, regex versioning)",
     "SCIGET_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
     "SCIGET_SRC": "built from SCIGET_COMMIT",
@@ -682,13 +685,19 @@ def static():
         if not isinstance(build_publish_raw, str) or build_publish_raw.split() != pub_imgs:
             fail("S6", f"{rel(CI_BUILD)}: env.PUBLISH ({build_publish_raw!r}) does not match {rel(CI)} ({publish_raw!r})")
 
-        # Attestation and Quay mirror matrices must both match PUBLISH with no duplicates.
-        for job_name in ("attest", "mirror-quay"):
+        # An alias is a former name of a published image: not a folder in images/.
+        aliases = dict(p.partition("=")[::2] for p in str((ci_doc.get("env") or {}).get("PUBLISH_ALIASES") or "").split())
+        for old, image in aliases.items():
+            if image not in pub_imgs or old in pub_imgs or (ROOT / "images" / old).exists():
+                fail("S6", f"{rel(CI)}: PUBLISH_ALIASES entry {old}={image} must map a name no image has to an image in PUBLISH")
+
+        # Attestations cover a digest, which an alias shares; Quay mirrors each name.
+        for job_name, expected in (("attest", pub_imgs), ("mirror-quay", pub_imgs + list(aliases))):
             mat_imgs = (((jobs.get(job_name) or {}).get("strategy") or {}).get("matrix") or {}).get("image")
             if not isinstance(mat_imgs, list) or not mat_imgs:
                 fail("S6", f"{rel(CI)}: jobs.{job_name}.strategy.matrix.image is missing or empty")
-            elif sorted(pub_imgs) != sorted(str(x) for x in mat_imgs):
-                fail("S6", f"{rel(CI)}: PUBLISH ({', '.join(pub_imgs)}) does not match {job_name} matrix ({', '.join(map(str, mat_imgs))})")
+            elif sorted(expected) != sorted(str(x) for x in mat_imgs):
+                fail("S6", f"{rel(CI)}: {job_name} matrix must list {', '.join(expected)} ({', '.join(map(str, mat_imgs))})")
 
         # One smoke job (image smoke and browser smoke) per folder in images/.
         smoke_imgs = (((build_jobs.get("smoke") or {}).get("strategy") or {}).get("matrix") or {}).get("image")

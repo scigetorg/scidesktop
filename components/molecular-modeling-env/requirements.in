@@ -1,0 +1,4 @@
+# PyPI packages for /opt/molecular-modeling-env. Run ./lock after changing a pin.
+# Mol* widgets. MolViewSpec carries its frontend in the wheel; PDBeMolstar
+# loads its plugin from cdn.jsdelivr.net.
+ipymolstar==0.1.0

@@ -1,0 +1,3 @@
+# PyPI packages for /opt/engineering-env. Run ./lock after changing a pin.
+# conda-forge has no linux-aarch64 build of CoolProp; PyPI has wheels for both.
+CoolProp==8.1.0

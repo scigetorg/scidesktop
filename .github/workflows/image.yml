@@ -28,7 +28,11 @@ env:
   # when the QUAY_ORG repository variable is set. Every folder in images/ is
   # built and smoke-tested on every architecture; add a name here to publish
   # it too. Kept equal to _image-build.yml by test/contract.py (S6).
-  PUBLISH: scidesktop microdesktop datadesktop dermdesktop preclinicaldesktop moleculardesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop
+  PUBLISH: scidesktop microdesktop datadesktop dermdesktop preclinicaldesktop molecularimagingdesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop molecularmodelingdesktop engineeringdesktop astronomydesktop
+  # Former names, <old name>=<image>: the image is published under both, with the
+  # same digest, so people who still pull the old name keep getting updates.
+  # Remove an entry, here and in the mirror-quay matrix, when nothing pulls it.
+  PUBLISH_ALIASES: moleculardesktop=molecularimagingdesktop
   # This run's images before they are published: <candidate>-<arch>.
   CANDIDATE: run-${{ github.run_id }}
   # Optional Quay.io mirror namespace (also the on/off switch, matching neurodesktop).
@@ -125,12 +129,14 @@ jobs:
             fi
             echo ""
             echo "Images: \`${PUBLISH}\`"
+            echo "Aliases: \`${PUBLISH_ALIASES}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
   # Quay.io is a mirror of the multi-arch images published to GHCR, fanned out
   # one runner per image in parallel with attest. Gated on the QUAY_ORG
   # repository variable (matching neurodesktop) so forks without it simply skip.
-  # test/contract.py (S6) keeps this matrix equal to PUBLISH.
+  # test/contract.py (S6) keeps this matrix equal to PUBLISH plus the old names
+  # in PUBLISH_ALIASES.
   # Budget: 3 copy attempts * 10m + 1.5m backoff (31.5m) + 3 metadata ops *
   # (3 * 1m + 1.5m = 4.5m -> 13.5m) + setup/branch lookups (~6m) <= 60m.
   mirror-quay:
@@ -142,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop]
+        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, molecularimagingdesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop, molecularmodelingdesktop, engineeringdesktop, astronomydesktop, moleculardesktop]
     permissions:
       contents: read
       packages: read
@@ -195,7 +201,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop]
+        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, molecularimagingdesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop, molecularmodelingdesktop, engineeringdesktop, astronomydesktop]
     permissions:
       contents: read
       packages: write

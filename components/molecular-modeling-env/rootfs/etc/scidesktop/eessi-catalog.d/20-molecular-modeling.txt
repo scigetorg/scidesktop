@@ -1,0 +1,4 @@
+  [molecular-modeling (EESSI/2025.06, amd64 + arm64)]
+    Molecular dynamics:   GROMACS, LAMMPS, OpenMM, AmberTools, ESPResSo, PLUMED
+    Electronic structure: QuantumESPRESSO, Siesta, xtb, tblite, MOPAC, Dalton, BAGEL
+    Analysis & chem:      RDKit, MDAnalysis, MDTraj, ASE

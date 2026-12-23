@@ -76,8 +76,11 @@ class TestFlavourWebappsMapping(unittest.TestCase):
             "genomicsdesktop": "https://genomicsapps.sciget.org/",
             "preclinicaldesktop": "https://preclinicalapps.sciget.org/",
             "scidesktop": "https://webapps.sciget.org/",
-            "moleculardesktop": "https://webapps.sciget.org/",
+            "molecularimagingdesktop": "https://webapps.sciget.org/",
             "mrseqdesktop": "https://webapps.sciget.org/",
+            "molecularmodelingdesktop": "https://webapps.sciget.org/",
+            "engineeringdesktop": "https://webapps.sciget.org/",
+            "astronomydesktop": "https://webapps.sciget.org/",
         }
         for flavour, url in expected.items():
             links = collect_links(
