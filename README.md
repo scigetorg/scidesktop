@@ -38,7 +38,7 @@ The desktop session starts on first use, so a session that only ever uses notebo
 pays for it.
 
 **Tools** come from sciget's catalogs. `scidesktop` ships all sciget domains
-(`neuroimaging`, `microscopy`, `datascience`, `dermatology`, `preclinical`, `molecular-imaging`, `genomics` and `omop`) out of the box; domain images narrow the
+(`neuroimaging`, `microscopy`, `datascience`, `dermatology`, `preclinical`, `molecular-imaging`, `genomics`, `omop` and `ecology`) out of the box; domain images narrow the
 offered catalog to their own community (and users can add more with
 `sciget catalog add <name> <url>`).
 
