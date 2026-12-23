@@ -18,8 +18,7 @@ RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/ch
     check-lock /src/environment.yml /src/linux-*.lock \
     && check-lock /src/requirements.in /src/requirements.lock
 COPY --from=micromamba /usr/local/bin/micromamba /usr/local/bin/micromamba
-COPY linux-*.lock requirements.lock /tmp/
-COPY ipython_kernel_config.py /tmp/
+COPY linux-*.lock requirements.lock patch_pyomop_mcp.py ipython_kernel_config.py /tmp/
 # JupyterLab runs from /opt/conda, so Plotly's extension is linked into the shared
 # labextensions folder; without it Plotly charts are not drawn.
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
@@ -28,6 +27,8 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
         --file "/tmp/$(target-arch conda).lock" \
     && /opt/omop-env/bin/python -m pip install --no-cache-dir --no-deps --require-hashes \
         --only-binary :all: --no-compile -r /tmp/requirements.lock \
+    && pyomop_dir="$(/opt/omop-env/bin/python -c 'import importlib.util; print(importlib.util.find_spec("pyomop").submodule_search_locations[0])')" \
+    && /opt/omop-env/bin/python /tmp/patch_pyomop_mcp.py "${pyomop_dir}" \
     && /opt/omop-env/bin/python -m ipykernel install --prefix /opt/omop-env \
         --name omop \
         --display-name "OMOP (Python $(/opt/omop-env/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])'))" \
@@ -63,3 +64,5 @@ RUN PLOOMBER_STATS_ENABLED=false /opt/omop-env/bin/python -c 'import json, os, n
     && /opt/omop-env/bin/python -m pip check \
     && jq -er '.jupyterlab._build.load' /usr/local/share/jupyter/labextensions/jupyterlab-plotly/package.json \
     && test -r /opt/scidesktop/manifest.d/omop-env.json
+RUN --network=none --mount=type=bind,source=check_pyomop_mcp.py,target=/tmp/check_pyomop_mcp.py \
+    /opt/omop-env/bin/python /tmp/check_pyomop_mcp.py
