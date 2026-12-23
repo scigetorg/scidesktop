@@ -1,0 +1,4 @@
+  [ecology (EESSI/2025.06, amd64 + arm64)]
+    R & statistics:       R, R-bundle-CRAN, RStudio-Server, statsmodels, scikit-learn
+    Geospatial:           GDAL, PROJ, GEOS, GRASS, geopandas, Cartopy
+    Climate & flux data:  netCDF, netcdf4-python, xarray, CDO, NCO

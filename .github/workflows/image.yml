@@ -28,7 +28,7 @@ env:
   # when the QUAY_ORG repository variable is set. Every folder in images/ is
   # built and smoke-tested on every architecture; add a name here to publish
   # it too. Kept equal to _image-build.yml by test/contract.py (S6).
-  PUBLISH: scidesktop microdesktop datadesktop dermdesktop preclinicaldesktop moleculardesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop
+  PUBLISH: scidesktop microdesktop datadesktop dermdesktop ecodesktop preclinicaldesktop moleculardesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop
   # This run's images before they are published: <candidate>-<arch>.
   CANDIDATE: run-${{ github.run_id }}
   # Optional Quay.io mirror namespace (also the on/off switch, matching neurodesktop).
@@ -142,7 +142,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop]
+        image: [scidesktop, microdesktop, datadesktop, dermdesktop, ecodesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop]
     permissions:
       contents: read
       packages: read
@@ -195,7 +195,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop]
+        image: [scidesktop, microdesktop, datadesktop, dermdesktop, ecodesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop]
     permissions:
       contents: read
       packages: write
