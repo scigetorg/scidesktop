@@ -1,0 +1,26 @@
+#!/bin/bash
+# Install the pinned native Trivy binary for the candidate and published scans.
+set -euo pipefail
+dest="${1:?usage: install-trivy <dest-dir>}"
+ver="0.76.2"
+case "$(uname -m)" in
+    aarch64|arm64)
+        arch="ARM64"
+        sha="ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3"
+        ;;
+    x86_64|amd64)
+        arch="64bit"
+        sha="bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
+        ;;
+    *)
+        echo "install-trivy: unsupported architecture $(uname -m)" >&2
+        exit 1
+        ;;
+esac
+archive="$(mktemp)"
+trap 'rm -f "${archive}"' EXIT
+curl -fsSL --retry 5 -o "${archive}" \
+    "https://github.com/aquasecurity/trivy/releases/download/v${ver}/trivy_${ver}_Linux-${arch}.tar.gz"
+printf '%s  %s\n' "${sha}" "${archive}" | sha256sum -c -
+mkdir -p "${dest}"
+tar -xzf "${archive}" -C "${dest}" trivy
