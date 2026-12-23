@@ -259,6 +259,11 @@ variable "MRSEQDESKTOP_IMAGE" { default = "mrseqdesktop:latest" }
 # working copy instead: SCIGET_SRC=../sciget docker buildx bake --allow=fs.read=..
 variable "SCIGET_COMMIT" { default = "1f8b97f9a43d3c19ba8a98f5d2ddaac9ec82e219" }
 variable "SCIGET_SRC" { default = "https://github.com/scigetorg/sciget.git#${SCIGET_COMMIT}" }
+# NeuroDesk/neurocontainers recipe icons extracted at build time for the
+# JupyterLab Applications tab (Renovate tracks its main branch). For local
+# icon development: NEUROCONTAINERS_SRC=../neurocontainers docker buildx bake --allow=fs.read=..
+variable "NEUROCONTAINERS_COMMIT" { default = "662006a1f2ce627cb6ee19b2c9fd24ee9aae32b7" }
+variable "NEUROCONTAINERS_SRC" { default = "https://github.com/neurodesk/neurocontainers.git#${NEUROCONTAINERS_COMMIT}" }
 # Intersect Australia's AI Ready workshop (Apache-2.0): its notebooks, DAGs and
 # requirements are taken from this commit (Renovate tracks its main branch).
 # After changing it, run components/ai-ready/lock.
@@ -332,6 +337,7 @@ group "test" {
     "apptainer-test",
     "lmod-test",
     "sciget-test",
+    "neurocontainer-icons-test",
     "slurm-test",
     "sciget-all-test",
     "sciget-neuroimaging-test",
@@ -748,6 +754,26 @@ target "eessi-cvmfs" {
 target "eessi-cvmfs-test" {
   inherits = ["eessi-cvmfs"]
   target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+target "neurocontainer-icons" {
+  inherits = ["_component"]
+  context  = "components/neurocontainer-icons"
+  target   = "component"
+  contexts = { neurocontainers-src = NEUROCONTAINERS_SRC }
+  args = {
+    NEUROCONTAINERS_COMMIT = NEUROCONTAINERS_COMMIT
+  }
+}
+
+target "neurocontainer-icons-test" {
+  inherits = ["neurocontainer-icons"]
+  target   = "test"
+  contexts = {
+    neurocontainers-src = NEUROCONTAINERS_SRC
+    selkies             = "target:selkies"
+  }
   output   = ["type=cacheonly"]
 }
 
@@ -1752,6 +1778,7 @@ target "scidesktop" {
     sciget-all               = "target:sciget-all"
     neurodesk-cvmfs          = "target:neurodesk-cvmfs"
     eessi-cvmfs              = "target:eessi-cvmfs"
+    neurocontainer-icons     = "target:neurocontainer-icons"
     coding-agents            = "target:coding-agents"
     acp-adapters             = "target:acp-adapters"
     antigravity-acp          = "target:antigravity-acp"

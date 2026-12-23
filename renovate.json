@@ -893,6 +893,29 @@
       ]
     },
     {
+      "description": "Component neurocontainer-icons: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/neurocontainer-icons/**"
+      ],
+      "groupName": "component neurocontainer-icons",
+      "addLabels": [
+        "component:neurocontainer-icons"
+      ]
+    },
+    {
+      "description": "Component neurocontainer-icons: its versions in docker-bake.hcl join the component's group.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "neurocontainers"
+      ],
+      "groupName": "component neurocontainer-icons",
+      "addLabels": [
+        "component:neurocontainer-icons"
+      ]
+    },
+    {
       "description": "Component neurodesk-compat: its updates arrive together and run its own test.",
       "matchFileNames": [
         "components/neurodesk-compat/**"
@@ -1100,6 +1123,20 @@
       ],
       "depNameTemplate": "sciget",
       "packageNameTemplate": "https://github.com/scigetorg/sciget",
+      "datasourceTemplate": "git-refs",
+      "currentValueTemplate": "main"
+    },
+    {
+      "description": "NeuroDesk/neurocontainers commit whose recipe icons are bundled in neurocontainer-icons.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^docker-bake\\.hcl$/"
+      ],
+      "matchStrings": [
+        "variable \"NEUROCONTAINERS_COMMIT\" \\{ default = \"(?<currentDigest>[0-9a-f]{40})\" \\}"
+      ],
+      "depNameTemplate": "neurocontainers",
+      "packageNameTemplate": "https://github.com/neurodesk/neurocontainers",
       "datasourceTemplate": "git-refs",
       "currentValueTemplate": "main"
     },

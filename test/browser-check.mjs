@@ -1001,6 +1001,25 @@ async function main() {
     })()`, 15000);
     if (application) pass("Applications searches and offers a direct ParaView launch");
     else fail("Applications searches the desktop catalog");
+    const appIcons = await apps.eval(`(async () => {
+      const base = ${JSON.stringify(BASE_URL)};
+      const loadImg = (path) => new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve({ ok: true, w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = () => resolve({ ok: false, w: 0, h: 0 });
+        img.src = base + "/" + path;
+      });
+      return {
+        png: await loadImg("scidesktop/applications/icons/datalad.png"),
+        svg: await loadImg("scidesktop/applications/icons/napari.svg"),
+        missing: await loadImg("scidesktop/applications/icons/does-not-exist.png"),
+      };
+    })()`);
+    if (appIcons?.png?.ok && appIcons.png.w > 0 && appIcons?.svg?.ok && appIcons.svg.w > 0 && !appIcons?.missing?.ok) {
+      pass(`Applications PNG (${appIcons.png.w}x${appIcons.png.h}) and SVG (${appIcons.svg.w}x${appIcons.svg.h}) icons load in Chromium`);
+    } else {
+      fail("Applications PNG and SVG icons load in Chromium", JSON.stringify(appIcons));
+    }
     await apps.close();
 
     // 3b. Open scigent.ai inside JupyterLab's iframe from a clean Launcher

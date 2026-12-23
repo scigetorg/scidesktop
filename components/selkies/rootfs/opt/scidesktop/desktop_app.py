@@ -33,6 +33,7 @@ from scidesktop_apps import (
     action_titles,
     applications,
     launch_command,
+    resolve_icon_file,
 )
 from Xlib import X, display as xdisplay, error as xerror
 from Xlib.protocol import event as xevent
@@ -821,6 +822,25 @@ class ApplicationsHandler(APIHandler):
         self.finish({"status": status, "launchId": launch_id})
 
 
+class ApplicationIconHandler(APIHandler):
+    @web.authenticated
+    @authorized(action="read", resource="terminals")
+    def get(self, filename):
+        resolved = resolve_icon_file(filename)
+        if resolved is None:
+            raise web.HTTPError(404, "Icon not found")
+        path, content_type = resolved
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            raise web.HTTPError(404, "Icon not found") from exc
+        self.set_header("X-Content-Type-Options", "nosniff")
+        self.set_header("Cache-Control", "private, max-age=3600")
+        if content_type == "image/svg+xml":
+            self.set_header("Content-Security-Policy", "default-src 'none'; sandbox")
+        self.finish(data, set_content_type=content_type)
+
+
 def _jupyter_server_extension_points():
     return [{"module": "desktop_app"}]
 
@@ -828,4 +848,8 @@ def _jupyter_server_extension_points():
 def _load_jupyter_server_extension(server_app):
     app = server_app.web_app
     path = url_path_join(app.settings["base_url"], "scidesktop", "applications")
-    app.add_handlers(".*", [(re.escape(path) + "$", ApplicationsHandler)])
+    icons_path = url_path_join(path, "icons")
+    app.add_handlers(".*", [
+        (re.escape(path) + "$", ApplicationsHandler),
+        (re.escape(icons_path) + r"/(?P<filename>[^/]+)$", ApplicationIconHandler),
+    ])
