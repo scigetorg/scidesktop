@@ -19,6 +19,8 @@ dependencies:
   - matplotlib-base==3.11.2
   - seaborn==0.13.2
   - plotly==7.1.0
+  # plotly does not draw a figure in a notebook without nbformat.
+  - nbformat==5.11.1
   - altair==6.3.0
   - sqlalchemy==2.1.9
   # Held on 6.31.0 (matching neuroimaging-env) to keep widget comms off

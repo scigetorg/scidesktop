@@ -6,6 +6,7 @@
 #   - Jupyter AI Chat UI & OpenCode/Codex/Claude personas
 #   - T3 Code SPA behind the base-path proxy
 #   - VS Code (code-server) workbench when present in the image
+#   - a Plotly chart in each kernel that has Plotly (datadesktop, omopdesktop, genomicsdesktop)
 #
 #   ./test/browser-smoke.sh [image]
 #
@@ -354,6 +355,31 @@ fi
 
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/ai-ready.json 2>/dev/null; then
     args+=("--has-ai-ready")
+fi
+
+# Seed a notebook with a default Plotly chart for each kernel whose image links
+# Plotly's JupyterLab extension. AI Ready's older Plotly draws through the same
+# link, which only datadesktop has.
+plotly_kernels=()
+case "${flavour}" in
+    datadesktop) plotly_kernels=(datascience ai-ready) ;;
+    omopdesktop) plotly_kernels=(omop) ;;
+    genomicsdesktop) plotly_kernels=(genomics) ;;
+esac
+for kernel in "${plotly_kernels[@]}"; do
+    docker exec -i -u jovyan "${NAME}" /opt/conda/bin/python3 - "${kernel}" <<'PY' || { echo "  FAIL  could not seed smoke_plotly_${kernel}.ipynb"; exit 1; }
+import sys
+
+import nbformat
+
+kernel = sys.argv[1]
+cell = nbformat.v4.new_code_cell('import plotly.express as px\npx.bar(x=["a", "b"], y=[1, 3])')
+nb = nbformat.v4.new_notebook(cells=[cell], metadata={"kernelspec": {"display_name": kernel, "language": "python", "name": kernel}})
+nbformat.write(nb, f"/home/jovyan/smoke_plotly_{kernel}.ipynb")
+PY
+done
+if [ "${#plotly_kernels[@]}" -gt 0 ]; then
+    args+=("--plotly-kernels=$(IFS=,; echo "${plotly_kernels[*]}")")
 fi
 
 node_flags=()

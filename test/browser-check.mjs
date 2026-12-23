@@ -22,6 +22,7 @@ const HAS_NIIVUE = process.argv.includes("--has-niivue");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
+const PLOTLY_KERNELS = (process.argv.find((a) => a.startsWith("--plotly-kernels=")) || "=").split("=")[1].split(",").filter(Boolean);
 const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
 const HAS_OPENMETADATA = process.argv.includes("--has-openmetadata");
@@ -30,7 +31,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--plotly-kernels=<name,...>] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -264,6 +265,101 @@ async function attachTab(cdp, targetId) {
 async function openTab(cdp) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   return attachTab(cdp, targetId);
+}
+
+// Fails every request `tab` makes to a host other than the server's; returns
+// the hosts it asked for, filled in as they are blocked.
+async function blockOutsideHosts(cdp, tab) {
+  const own = new URL(BASE_URL).host;
+  const blocked = new Set();
+  cdp.on("Fetch.requestPaused", ({ requestId, request }, sid) => {
+    if (sid !== tab.sessionId) return;
+    const { protocol, host } = new URL(request.url);
+    const outside = /^https?:$/.test(protocol) && host !== own;
+    if (outside) blocked.add(host);
+    const [method, params] = outside
+      ? ["Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }]
+      : ["Fetch.continueRequest", { requestId }];
+    cdp.send(method, params, sid).catch(() => { /* the request or its tab is gone */ });
+  });
+  await cdp.send("Fetch.enable", {}, tab.sessionId);
+  return blocked;
+}
+
+// Runs every cell of the notebook open in `tab`; true once a cell has started.
+async function runAllCells(tab, notebook) {
+  // .jp-Toolbar-kernelName renders immediately from notebook metadata before
+  // the kernel finishes booting and the frontend WebSocket attaches; wait
+  // until the server reports the notebook session's kernel is idle and
+  // connected before triggering execution.
+  const waitForNotebookKernelIdle = async (timeoutMs = 60000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const resp = await fetch(`${BASE_URL}/api/sessions?token=${encodeURIComponent(TOKEN)}`);
+        if (resp.ok) {
+          const sessions = await resp.json();
+          const s = sessions.find((item) => (item.path || "").endsWith(notebook));
+          if (s?.kernel && s.kernel.execution_state === "idle" && (s.kernel.connections ?? 0) > 0) {
+            return s.kernel;
+          }
+        }
+      } catch { /* transient */ }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return null;
+  };
+  const clickRunAllOnce = async () => {
+    // Focus the first code cell so the notebook panel is active and
+    // Run -> Run All Cells is enabled.
+    const cellPt = await tab.waitFor(`(() => {
+      const c = document.querySelector('.jp-Notebook .jp-CodeCell .jp-Cell-inputArea, .jp-Notebook .jp-CodeCell');
+      if (!c) return null;
+      const r = c.getBoundingClientRect();
+      return r.width > 0 ? { x: Math.round(r.x + Math.min(40, r.width / 2)), y: Math.round(r.y + Math.min(16, r.height / 2)) } : null;
+    })()`, 15000);
+    if (cellPt) await tab.clickAt(cellPt.x, cellPt.y, 1);
+    const runMenuPt = await tab.waitFor(`(() => {
+      const item = [...document.querySelectorAll('.lm-MenuBar-itemLabel')].find(n => n.textContent.trim() === 'Run');
+      if (!item) return null;
+      const r = item.getBoundingClientRect();
+      return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+    })()`, 15000);
+    if (!runMenuPt) return false;
+    await tab.clickAt(runMenuPt.x, runMenuPt.y, 1);
+    const runAllPt = await tab.waitFor(`(() => {
+      const item = [...document.querySelectorAll('.lm-Menu-itemLabel')].find(
+        n => n.textContent.trim() === 'Run All Cells' && !n.closest('.lm-mod-disabled')
+      );
+      if (!item) return null;
+      const r = item.getBoundingClientRect();
+      return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+    })()`, 10000);
+    if (!runAllPt) {
+      await tab.pressKey("Escape", "Escape", 27);
+      return false;
+    }
+    await tab.clickAt(runAllPt.x, runAllPt.y, 1);
+    return true;
+  };
+  await waitForNotebookKernelIdle(60000);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const clicked = await clickRunAllOnce();
+    if (clicked) {
+      const started = await tab.waitFor(`(() => {
+        const prompts = [...document.querySelectorAll('.jp-Notebook .jp-CodeCell .jp-InputArea-prompt')]
+          .map(n => (n.textContent || '').trim());
+        if (prompts.some(p => /\\[\\s*(\\*|\\d+)\\s*\\]/.test(p))) return prompts;
+        if (document.querySelectorAll('.jp-OutputArea canvas').length > 0) return ['canvas'];
+        return null;
+      })()`, 6000, 200);
+      if (started) return true;
+    }
+    // Dismiss any open menu before retrying in case cold-start focus churn swallowed the click.
+    await tab.pressKey("Escape", "Escape", 27);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return false;
 }
 
 // Click a T3 Connect button in `sourceTab`, wait strictly for a new tab at
@@ -1808,85 +1904,11 @@ async function main() {
         const kname = (document.querySelector('.jp-Toolbar-kernelName')?.textContent || '').trim();
         return (nb && cells.length >= 2 && /neuroimaging/i.test(kname)) ? { cells: cells.length, kname } : null;
       })()`, 60000);
-      // .jp-Toolbar-kernelName renders immediately from notebook metadata before
-      // the kernel finishes booting and the frontend WebSocket attaches; wait
-      // until the server reports the notebook session's kernel is idle and
-      // connected before triggering execution.
-      const waitForNotebookKernelIdle = async (timeoutMs = 60000) => {
-        const deadline = Date.now() + timeoutMs;
-        while (Date.now() < deadline) {
-          try {
-            const resp = await fetch(`${BASE_URL}/api/sessions?token=${encodeURIComponent(TOKEN)}`);
-            if (resp.ok) {
-              const sessions = await resp.json();
-              const s = sessions.find((item) => (item.path || "").endsWith("smoke_ipyniivue.ipynb"));
-              if (s?.kernel && s.kernel.execution_state === "idle" && (s.kernel.connections ?? 0) > 0) {
-                return s.kernel;
-              }
-            }
-          } catch { /* transient */ }
-          await new Promise((r) => setTimeout(r, 250));
-        }
-        return null;
-      };
       if (nbReady) {
         // Ignore pre-existing JupyterLab shell boot messages (e.g., server-proxy
         // command re-registration); track all exceptions from widget execution,
         // tab disposal, reopen, and re-render onward.
         const widgetErrStart = nvTab.errors.length;
-        const clickRunAllOnce = async () => {
-          // Focus the first code cell so the notebook panel is active and
-          // Run -> Run All Cells is enabled.
-          const cellPt = await nvTab.waitFor(`(() => {
-            const c = document.querySelector('.jp-Notebook .jp-CodeCell .jp-Cell-inputArea, .jp-Notebook .jp-CodeCell');
-            if (!c) return null;
-            const r = c.getBoundingClientRect();
-            return r.width > 0 ? { x: Math.round(r.x + Math.min(40, r.width / 2)), y: Math.round(r.y + Math.min(16, r.height / 2)) } : null;
-          })()`, 15000);
-          if (cellPt) await nvTab.clickAt(cellPt.x, cellPt.y, 1);
-          const runMenuPt = await nvTab.waitFor(`(() => {
-            const item = [...document.querySelectorAll('.lm-MenuBar-itemLabel')].find(n => n.textContent.trim() === 'Run');
-            if (!item) return null;
-            const r = item.getBoundingClientRect();
-            return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
-          })()`, 15000);
-          if (!runMenuPt) return false;
-          await nvTab.clickAt(runMenuPt.x, runMenuPt.y, 1);
-          const runAllPt = await nvTab.waitFor(`(() => {
-            const item = [...document.querySelectorAll('.lm-Menu-itemLabel')].find(
-              n => n.textContent.trim() === 'Run All Cells' && !n.closest('.lm-mod-disabled')
-            );
-            if (!item) return null;
-            const r = item.getBoundingClientRect();
-            return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
-          })()`, 10000);
-          if (!runAllPt) {
-            await nvTab.pressKey("Escape", "Escape", 27);
-            return false;
-          }
-          await nvTab.clickAt(runAllPt.x, runAllPt.y, 1);
-          return true;
-        };
-        const runAllCells = async () => {
-          await waitForNotebookKernelIdle(60000);
-          for (let attempt = 1; attempt <= 3; attempt++) {
-            const clicked = await clickRunAllOnce();
-            if (clicked) {
-              const started = await nvTab.waitFor(`(() => {
-                const prompts = [...document.querySelectorAll('.jp-Notebook .jp-CodeCell .jp-InputArea-prompt')]
-                  .map(n => (n.textContent || '').trim());
-                if (prompts.some(p => /\\[\\s*(\\*|\\d+)\\s*\\]/.test(p))) return prompts;
-                if (document.querySelectorAll('.jp-OutputArea canvas').length > 0) return ['canvas'];
-                return null;
-              })()`, 6000, 200);
-              if (started) return true;
-            }
-            // Dismiss any open menu before retrying in case cold-start focus churn swallowed the click.
-            await nvTab.pressKey("Escape", "Escape", 27);
-            await new Promise((r) => setTimeout(r, 300));
-          }
-          return false;
-        };
         const waitForTwoWidgets = () => nvTab.waitFor(`(() => {
           const canvases = [...document.querySelectorAll('.jp-OutputArea canvas')]
             .map(c => c.getBoundingClientRect())
@@ -1894,7 +1916,7 @@ async function main() {
           return canvases.length >= 2 ? { count: canvases.length, w: Math.round(canvases[0].width), h: Math.round(canvases[0].height) } : null;
         })()`, 60000, 400);
 
-        const ranFirst = await runAllCells();
+        const ranFirst = await runAllCells(nvTab, "smoke_ipyniivue.ipynb");
         const widgets = await waitForTwoWidgets();
 
         if (widgets && sharedAssetStatus === 200) {
@@ -1941,7 +1963,7 @@ async function main() {
               return (cells >= 2 && /neuroimaging/i.test(kname)) ? true : null;
             })()`, 30000);
             if (reopened) {
-              const ranSecond = await runAllCells();
+              const ranSecond = await runAllCells(nvTab, "smoke_ipyniivue.ipynb");
               const widgets2 = await waitForTwoWidgets();
               if (widgets2) pass(`ipyniivue notebook closed, reopened in-SPA, and re-rendered ${widgets2.count} WebGL2 widgets`);
               else {
@@ -1970,6 +1992,34 @@ async function main() {
         fail("smoke_ipyniivue.ipynb opened in JupyterLab");
       }
       await nvTab.close();
+    }
+
+    // 9. A default Plotly chart in each kernel that has Plotly. Outside hosts are
+    // blocked, so a chart that needs a CDN is not drawn.
+    for (const kernel of PLOTLY_KERNELS) {
+      const label = `${kernel} kernel drew a default Plotly chart without outside hosts`;
+      const plotTab = await openTab(cdp);
+      const outside = await blockOutsideHosts(cdp, plotTab);
+      const notebook = `smoke_plotly_${kernel}.ipynb`;
+      await plotTab.goto(`${BASE_URL}/lab/tree/${notebook}?token=${encodeURIComponent(TOKEN)}`);
+      if (await plotTab.waitFor(`document.querySelectorAll('.jp-Notebook .jp-CodeCell').length === 1`, 60000)) {
+        const ran = await runAllCells(plotTab, notebook);
+        // The two bars of px.bar(x=["a", "b"], y=[1, 3]), at their real heights.
+        const bars = await plotTab.waitFor(`(() => {
+          const r = [...document.querySelectorAll('.jp-OutputArea .js-plotly-plot .barlayer .point path')].map(p => p.getBoundingClientRect());
+          return r.length === 2 && r.every(b => b.width > 20 && b.height > 20) && Math.abs(r[1].height / r[0].height - 3) < 0.1
+            ? r.map(b => Math.round(b.width) + 'x' + Math.round(b.height)).join(', ') : null;
+        })()`, 90000, 400);
+        if (bars && outside.size === 0) {
+          pass(`${label} (bars ${bars})`);
+        } else {
+          const dom = await plotTab.eval(`[...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim()).join(' ').slice(0, 300)`);
+          fail(label, `ran=${ran} bars=${bars} outside=${[...outside].join(", ")} output=${dom}`);
+        }
+      } else {
+        fail(label, `${notebook} did not open`);
+      }
+      await plotTab.close();
     }
 
     if (HAS_AI_READY) {
