@@ -167,6 +167,18 @@ port: the server extensions are handlers of the notebook server.
   it would have no login, no cookies and no access to JupyterLab or other
   files, and the page's Content-Security-Policy lets it fetch nothing. SeqEyes'
   simulation is not available: SeqEyes turns it off in its Python version, which this is.
+- **The table viewer** reads files on the notebook server, below
+  `<session URL>/jupyterlab-tabular-data-viewer-extension/` and behind its
+  login, and opens what the notebook server's file browser opens. It borrows
+  `polars`, `pyarrow` and `pandas` from the image's data kernel
+  (`/opt/datascience-env` or `/opt/omop-env`) instead of adding 383 MB of
+  copies, and imports them when the first table opens, so sessions start as
+  fast as without it. `scidesktop_tabular_viewer.py` looks in the kernel's
+  folder for the notebook server's Python version: after a kernel moves to
+  another version the viewer says it is not available, and the component's
+  build test and image tests fail. `patch_tabular_viewer.py` adds the limits
+  above, exports times with a time zone to Excel as text, and shows long
+  decimals unrounded.
 
 **One default viewer.** JupyterLab's image viewer claims TIFF files, and the
 last viewer to claim a type is its default. The Neuroglancer extension waits
@@ -182,19 +194,6 @@ draws but does not tell JupyterLab about, and it replaces failures that showed w
 no data with a message. Each edit says why. The build stops if upstream
 moves the text, so check on an update whether upstream has fixed the cause and
 drop the edits it no longer needs.
-
-- **The table viewer** reads files on the notebook server, below
-  `<session URL>/jupyterlab-tabular-data-viewer-extension/` and behind its
-  login, and opens what the notebook server's file browser opens. It borrows
-  `polars`, `pyarrow` and `pandas` from the image's data kernel
-  (`/opt/datascience-env` or `/opt/omop-env`) instead of adding 383 MB of
-  copies, and imports them when the first table opens, so sessions start as
-  fast as without it. `scidesktop_tabular_viewer.py` looks in the kernel's
-  folder for the notebook server's Python version: after a kernel moves to
-  another version the viewer says it is not available, and the component's
-  build test and image tests fail. `patch_tabular_viewer.py` adds the limits
-  above, exports times with a time zone to Excel as text, and shows long
-  decimals unrounded.
 
 ## Updating
 
