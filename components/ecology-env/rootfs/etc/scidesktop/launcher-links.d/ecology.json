@@ -1,0 +1,20 @@
+[
+  {
+    "url": "https://ecoplots.tern.org.au",
+    "id": "ecoplots",
+    "title": "EcoPlots",
+    "caption": "Open TERN's EcoPlots portal to search and download ecological plot data",
+    "category": "Scidesktop",
+    "icon": "external",
+    "rank": 20
+  },
+  {
+    "url": "https://github.com/ternaustralia/TERN-Data-Skills",
+    "id": "tern-data-skills",
+    "title": "TERN Data Skills",
+    "caption": "Open TERN's data access and analysis tutorials on GitHub",
+    "category": "Scidesktop",
+    "icon": "external",
+    "rank": 21
+  }
+]
