@@ -29,11 +29,13 @@ TOKEN="browser-smoke"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 cleanup() {
-    local rc=$?
-    if [ "${rc}" -ne 0 ] && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "${NAME}"; then
-        echo "--- container logs (${NAME}, last 80 lines) ---" >&2
-        docker logs --tail 80 "${NAME}" >&2 || true
-    fi
+    local rc=$? name
+    for name in "${NAME}" "${NAME}-hub"; do
+        if [ "${rc}" -ne 0 ] && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "${name}"; then
+            echo "--- container logs (${name}, last 80 lines) ---" >&2
+            docker logs --tail 80 "${name}" >&2 || true
+        fi
+    done
     docker rm -f "${NAME}" "${NAME}-hub" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
