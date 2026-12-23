@@ -40,6 +40,7 @@
       "/^components/jupyterlab-neuroglancer/requirements\\.in$/",
       "/^components/datascience-env/requirements\\.in$/",
       "/^components/dermatology-env/requirements\\.in$/",
+      "/^components/ecology-env/requirements\\.in$/",
       "/^components/preclinical-env/requirements\\.in$/",
       "/^components/molecular-imaging-env/requirements\\.in$/",
       "/^components/genomics-env/requirements\\.in$/",
@@ -791,6 +792,16 @@
       "groupName": "component dermatology-env",
       "addLabels": [
         "component:dermatology-env"
+      ]
+    },
+    {
+      "description": "Component ecology-env: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/ecology-env/**"
+      ],
+      "groupName": "component ecology-env",
+      "addLabels": [
+        "component:ecology-env"
       ]
     },
     {
