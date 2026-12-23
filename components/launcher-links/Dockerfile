@@ -34,7 +34,7 @@ RUN --network=none --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/
     && ln -s /opt/launcher-links/lib/share/jupyter/labextensions/scidesktop-launcher-links \
         /out/usr/local/share/jupyter/labextensions/scidesktop-launcher-links \
     && chmod -R a+rX,go-w /out \
-    && sha="$(cat /src/scidesktop_launcher_links/handlers.py /src/labextension/lib/*.js /src/labextension/style/index.css | sha256sum | cut -d ' ' -f 1)" \
+    && sha="$(cat /src/scidesktop_launcher_links/*.py /src/labextension/lib/*.js /src/labextension/style/index.css | sha256sum | cut -d ' ' -f 1)" \
     && printf '{"launcher-links": "0.1.0", "sha256": "%s"}\n' "${sha}" \
         > /out/opt/scidesktop/manifest.d/launcher-links.json
 
@@ -220,6 +220,45 @@ with tempfile.TemporaryDirectory() as tmp:
     assert got_wk[2]["icon"] == "webknossos"
     assert got_wk[3]["url"] == "https://openmetadata.example.org"
     assert got_wk[3]["icon"] == "openmetadata"
+
+# Domain Webapps mapping + offline gating + explicit override/opt-out.
+for flavour, expected_url in [
+    ("omopdesktop", "https://omopapps.sciget.org/"),
+    ("neurodesktop", "https://webapps.neurodesk.org/"),
+    ("microdesktop", "https://microscopyapps.sciget.org/"),
+    ("datadesktop", "https://datascienceapps.sciget.org/"),
+    ("dermdesktop", "https://dermatologyapps.sciget.org/"),
+    ("genomicsdesktop", "https://genomicsapps.sciget.org/"),
+    ("preclinicaldesktop", "https://preclinicalapps.sciget.org/"),
+    ("scidesktop", "https://webapps.sciget.org/"),
+    ("moleculardesktop", "https://webapps.sciget.org/"),
+    ("mrseqdesktop", "https://webapps.sciget.org/"),
+]:
+    online = collect_links(
+        environ={"SCIDESKTOP_FLAVOUR": flavour},
+        links_dir=None,
+        connectivity_check=lambda url: True,
+    )
+    assert len(online) == 1 and online[0]["id"] == "webapps" and online[0]["title"] == "Webapps", online
+    assert online[0]["url"] == expected_url and online[0]["icon"] == "webapps", online
+    offline = collect_links(
+        environ={"SCIDESKTOP_FLAVOUR": flavour},
+        links_dir=None,
+        connectivity_check=lambda url: False,
+    )
+    assert offline == [], (flavour, offline)
+
+assert collect_links(
+    environ={"SCIDESKTOP_FLAVOUR": "omopdesktop", "SCIDESKTOP_WEBAPPS_URL": "no"},
+    links_dir=None,
+    connectivity_check=lambda url: True,
+) == []
+override = collect_links(
+    environ={"SCIDESKTOP_FLAVOUR": "omopdesktop", "SCIDESKTOP_WEBAPPS_URL": "https://mirror.example.org/apps"},
+    links_dir=None,
+    connectivity_check=lambda url: False,
+)
+assert len(override) == 1 and override[0]["url"] == "https://mirror.example.org/apps", override
 PY
 test -r /opt/scidesktop/manifest.d/launcher-links.json
 test -d /etc/scidesktop/launcher-links.d

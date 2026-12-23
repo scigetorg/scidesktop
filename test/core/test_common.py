@@ -8,6 +8,7 @@ import json
 import re
 
 from harness.probes import http, jupyter_pid_has_no_new_privs
+from harness.session import run_once
 
 
 JUPYTER_AI_SERVER = re.compile(
@@ -210,6 +211,73 @@ else:
     assert links == [], f"unexpected OMOP launcher links in {flavour}: {links}"
 """, flavour)
     assert run.returncode == 0, f"omop launcher flavour gating ({flavour}): {run.stdout}{run.stderr}"
+
+
+def test_webapps_launcher_link_mapping_and_offline_gating(session, ref):
+    """Every image maps its SCIDESKTOP_FLAVOUR to its SciGet/Neurodesk Webapps
+    catalogue when online, and hides the tile when the container has no internet."""
+    flavour = session.exec("printenv", "SCIDESKTOP_FLAVOUR").stdout.strip()
+    run = session.exec("/opt/conda/bin/python", "-c", """
+import sys
+sys.path.append("/opt/launcher-links/lib")
+from scidesktop_launcher_links.handlers import collect_links
+
+expected = {
+    "omopdesktop": "https://omopapps.sciget.org/",
+    "neurodesktop": "https://webapps.neurodesk.org/",
+    "microdesktop": "https://microscopyapps.sciget.org/",
+    "datadesktop": "https://datascienceapps.sciget.org/",
+    "dermdesktop": "https://dermatologyapps.sciget.org/",
+    "genomicsdesktop": "https://genomicsapps.sciget.org/",
+    "preclinicaldesktop": "https://preclinicalapps.sciget.org/",
+    "scidesktop": "https://webapps.sciget.org/",
+    "moleculardesktop": "https://webapps.sciget.org/",
+    "mrseqdesktop": "https://webapps.sciget.org/",
+}
+flavour = sys.argv[1]
+want_url = expected.get(flavour, "https://webapps.sciget.org/")
+
+online = [
+    l for l in collect_links(
+        environ={"SCIDESKTOP_FLAVOUR": flavour},
+        connectivity_check=lambda _u: True,
+    )
+    if l["id"] == "webapps"
+]
+assert len(online) == 1, online
+assert online[0]["title"] == "Webapps", online
+assert online[0]["url"] == want_url, (flavour, online)
+assert online[0]["icon"] == "webapps", online
+assert online[0]["category"] == "Scidesktop", online
+
+offline = [
+    l for l in collect_links(
+        environ={"SCIDESKTOP_FLAVOUR": flavour},
+        connectivity_check=lambda _u: False,
+    )
+    if l["id"] == "webapps"
+]
+assert offline == [], (flavour, offline)
+""", flavour)
+    assert run.returncode == 0, f"webapps launcher mapping ({flavour}): {run.stdout}{run.stderr}"
+
+    # Verify the real connectivity probe hides the Webapps tile with --network=none.
+    offline_run = run_once(
+        ref,
+        """/opt/conda/bin/python - <<'PY'
+import sys
+sys.path.append("/opt/launcher-links/lib")
+from scidesktop_launcher_links.handlers import collect_links
+
+links = [l for l in collect_links() if l["id"] == "webapps"]
+assert links == [], f"expected webapps tile hidden without network, got {links}"
+print("WEBAPPS_OFFLINE_OK")
+PY""",
+        options=["--network", "none", "-e", "SCIDESKTOP_SLURM=no", "-e", "SCIDESKTOP_SCIGET_REFRESH=no"],
+    )
+    assert offline_run.returncode == 0 and "WEBAPPS_OFFLINE_OK" in offline_run.stdout, (
+        f"webapps offline probe ({flavour}): {offline_run.stdout}{offline_run.stderr}"
+    )
 
 
 def test_getting_started_notebook(session):

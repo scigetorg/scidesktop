@@ -26,6 +26,8 @@ const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
 const HAS_OPENMETADATA = process.argv.includes("--has-openmetadata");
 const HAS_OMOP_SERVICES = process.argv.includes("--has-omop-services");
+const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-webapps-url="));
+const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
   console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
@@ -603,6 +605,23 @@ async function main() {
           pass("launcher omits OHDSI service tiles outside omopdesktop");
         } else {
           fail("launcher omits OHDSI service tiles outside omopdesktop", JSON.stringify({ leakedOmop, apiLinkIds }));
+        }
+      }
+      if (EXPECTED_WEBAPPS_URL) {
+        const webappsLink = (linksResp?.body?.links || []).find((l) => l.id === "webapps");
+        const hasWebappsCard = launcher.cards.some((c) => c.toLowerCase().includes("webapps"));
+        if (
+          linksResp?.ok &&
+          webappsLink?.url === EXPECTED_WEBAPPS_URL &&
+          webappsLink?.icon === "webapps" &&
+          hasWebappsCard
+        ) {
+          pass(`launcher offers "Webapps" tile -> ${EXPECTED_WEBAPPS_URL}`);
+        } else {
+          fail(
+            `launcher offers "Webapps" tile -> ${EXPECTED_WEBAPPS_URL}`,
+            JSON.stringify({ webappsLink, cards: launcher.cards })
+          );
         }
       }
 

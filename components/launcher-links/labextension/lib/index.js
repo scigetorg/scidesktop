@@ -42,6 +42,13 @@ const EESSI_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" w
   <circle cx="17.5" cy="12" r="1.7" fill="#facc15"/>
 </svg>`;
 
+const WEBAPPS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <rect x="2" y="2" width="20" height="20" rx="4" fill="#132238" stroke="#38bdf8" stroke-width="1.5"/>
+  <circle cx="12" cy="12" r="6.2" fill="none" stroke="#38bdf8" stroke-width="1.5"/>
+  <ellipse cx="12" cy="12" rx="2.9" ry="6.2" fill="none" stroke="#818cf8" stroke-width="1.4"/>
+  <path d="M5.9 10h12.2M5.9 14h12.2" fill="none" stroke="#93c5fd" stroke-width="1.3"/>
+</svg>`;
+
 const ICONS = {
   webknossos: new LabIcon({
     name: "scidesktop-launcher-links:webknossos",
@@ -50,6 +57,10 @@ const ICONS = {
   openmetadata: new LabIcon({
     name: "scidesktop-launcher-links:openmetadata",
     svgstr: OPENMETADATA_SVG,
+  }),
+  webapps: new LabIcon({
+    name: "scidesktop-launcher-links:webapps",
+    svgstr: WEBAPPS_SVG,
   }),
   external: new LabIcon({
     name: "scidesktop-launcher-links:external",
