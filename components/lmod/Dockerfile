@@ -160,6 +160,27 @@ RUN work="$(mktemp -d)" \
     && rm -f /etc/scidesktop/modulepath.d/98-cvmfs-test \
     && chmod 0755 "${work}/home-ro" \
     && rm -rf "${work}"
+# A catalog folder that another process fills during the build is in the cache.
+# The provider stands in for that process: it fills "late" once a build has begun.
+RUN work="$(mktemp -d)" \
+    && mkdir -p "${work}/cvmfs-modules/x86_64/early/toolA" "${work}/cvmfs-modules/x86_64/late" "${work}/home" \
+    && printf 'whatis("A")\n' > "${work}/cvmfs-modules/x86_64/early/toolA/1.0.lua" \
+    && printf '%s\n' '#!/bin/bash' 'cd "$(dirname "$0")/cvmfs-modules/x86_64" || exit 1' \
+        'if compgen -G "../../home/.cache/lmod/.scidesktop-warmup/.stage.*" >/dev/null; then mkdir -p late/toolL; echo "whatis(\"L\")" > late/toolL/1.0.lua; fi' \
+        'printf "%s\n" "${PWD}/early" "${PWD}/late"' > "${work}/provider" \
+    && chmod 0755 "${work}/provider" \
+    && chown -R "${NB_UID}:${NB_GID}" "${work}" \
+    && setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home" SCIDESKTOP_LMOD_CVMFS_PROVIDER="${work}/provider" /opt/scidesktop/warm-lmod-cache \
+    && grep -q 'late/toolL/1\.0' "${work}"/home/.cache/lmod/spiderT.*.lua \
+    # A second warm-up waits for the one that holds the lock, then does its work.
+    && rm "${work}"/home/.cache/lmod/spiderT.* \
+    && { flock "${work}/home/.cache/lmod/.scidesktop-warmup/.warm.lock" sh -c "touch '${work}/held'; sleep 3" & } \
+    && until [ -e "${work}/held" ]; do sleep 0.1; done \
+    && setpriv --reuid "${NB_UID}" --regid "${NB_GID}" --init-groups -- \
+        env HOME="${work}/home" SCIDESKTOP_LMOD_CVMFS_PROVIDER="${work}/provider" /opt/scidesktop/warm-lmod-cache \
+    && grep -q 'late/toolL/1\.0' "${work}"/home/.cache/lmod/spiderT.*.lua \
+    && rm -rf "${work}"
 # csh and tcsh: login shells add the components' module folders, every shell
 # has the module alias, and its helper runs under /bin/csh.
 RUN mkdir -p /tmp/mods/csh-test /etc/scidesktop/modulepath.d \

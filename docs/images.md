@@ -22,6 +22,9 @@ images/
                    and the AI Ready workshop
   dermdesktop/     FROM scidesktop, plus sciget-dermatology,
                    jupyterlab-neuroglancer and dermatology-env: dermatology
+  ecodesktop/      FROM scidesktop, plus sciget-ecology,
+                   jupyterlab-geojson and ecology-env:
+                   ecology
   preclinicaldesktop/
                    FROM scidesktop, plus sciget-preclinical, vscode-niivue,
                    jupyterlab-niivue and preclinical-env: preclinical imaging
@@ -41,31 +44,33 @@ images/
                    bart, julia and mrseq-env: MR sequence development
 ```
 
-| Component | scidesktop | microdesktop | datadesktop | dermdesktop | preclinicaldesktop | moleculardesktop | genomicsdesktop | omopdesktop | neurodesktop | mrseqdesktop |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| core base (`startup`, `lmod`, `apptainer`, `selkies`, `voxl`, `jupyter-env`, `sciget`, `slurm`, `jupyterlab-myst`, `jupyterlab-slurm`) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| `neurodesk-cvmfs`, `eessi-cvmfs`, `neurocontainer-icons` (`neurodesk.ardc.edu.au` and EESSI `software.eessi.io` CVMFS configs, Lmod hooks, `eessi-launch`, `eessi-catalog` syncing `<domain>/eessi.json`, curated shortcuts and NeuroContainers recipe icons in **Applications**) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| `virtualgl`, `datalad`, `sciget-jobs`, `workflow-engines`, `lightcone`, `astra-viewer`, `scigethelpers-cli`, `jupyterlab-scigethelpers` | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| `rclone`, `gh`, `aria2`, `tcsh` (data transfer, GitHub CLI and C shell) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| `code-server`, `vscode-core`, `vscode-coding-agents` ([neurodesktop.md](neurodesktop.md#vs-code)) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| `sciget-all` ([tool catalogs](#tool-catalogs)) | yes | narrowed | narrowed | narrowed | narrowed | narrowed | narrowed | narrowed | narrowed | yes |
-| `coding-agents`, `t3-code`, `antigravity-acp` ([coding-agents.md](coding-agents.md)), `t3-connect` ([t3-connect.md](t3-connect.md)), `notebook-intelligence` | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| `acp-adapters` ([jupyter-ai.md](jupyter-ai.md#the-adapters-for-codex-and-claude-code)) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| `sciget-neuroimaging` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | no | yes | no |
-| `sciget-microscopy`, `microscopy-env`, `clowder`, `jupyterlab-clowder` ([tool catalogs](#tool-catalogs)) | no | yes | no | no | no | no | no | no | no | no |
-| `jupyterlab-neuroglancer` ([viewers.md](viewers.md)) | no | yes | no | yes | no | no | no | no | no | no |
-| `sciget-datascience` ([tool catalogs](#tool-catalogs)) | no | no | yes | no | no | no | no | no | no | no |
-| `datascience-env` | no | no | yes | no | no | no | no | no | no | no |
-| `sciget-dermatology`, `dermatology-env` ([tool catalogs](#tool-catalogs)) | no | no | no | yes | no | no | no | no | no | no |
-| `sciget-preclinical`, `preclinical-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | yes | no | no | no | no | no |
-| `sciget-molecular-imaging`, `molecular-imaging-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | yes | no | no | no | no |
-| `sciget-genomics`, `viash-hub`, `genomics-env`, `genomics-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | yes | no | no | no |
-| `sciget-omop`, `omop-env`, `omop-runtime`, `omop-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | yes | no | no |
-| `jupyterlab-niivue`, `vscode-niivue` ([viewers.md](viewers.md)) | no | no | no | no | yes | yes | no | no | yes | yes |
-| `ai-ready` ([ai-ready.md](ai-ready.md)) | no | no | yes | no | no | no | no | no | no | no |
-| `jupyterlab-freebrowse`, `neuroimaging-env`, `neurodesk-compat` ([viewers.md](viewers.md), [neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | no | yes | no |
-| `neurodesk-agents` ([neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | no | yes | no |
-| `bart`, `julia`, `mrseq-env` | no | no | no | no | no | no | no | no | no | yes |
+| Component | scidesktop | microdesktop | datadesktop | dermdesktop | ecodesktop | preclinicaldesktop | moleculardesktop | genomicsdesktop | omopdesktop | neurodesktop | mrseqdesktop |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| core base (`startup`, `lmod`, `apptainer`, `selkies`, `voxl`, `jupyter-env`, `sciget`, `slurm`, `jupyterlab-myst`, `jupyterlab-slurm`) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| `neurodesk-cvmfs`, `eessi-cvmfs`, `neurocontainer-icons` (`neurodesk.ardc.edu.au` and EESSI `software.eessi.io` CVMFS configs, Lmod hooks, `eessi-launch`, `eessi-catalog` syncing `<domain>/eessi.json`, curated shortcuts and NeuroContainers recipe icons in **Applications**) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| `virtualgl`, `datalad`, `sciget-jobs`, `workflow-engines`, `lightcone`, `astra-viewer`, `scigethelpers-cli`, `jupyterlab-scigethelpers` | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| `rclone`, `gh`, `aria2`, `tcsh` (data transfer, GitHub CLI and C shell) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| `code-server`, `vscode-core`, `vscode-coding-agents` ([neurodesktop.md](neurodesktop.md#vs-code)) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| `sciget-all` ([tool catalogs](#tool-catalogs)) | yes | narrowed | narrowed | narrowed | narrowed | narrowed | narrowed | narrowed | narrowed | narrowed | yes |
+| `coding-agents`, `t3-code`, `antigravity-acp` ([coding-agents.md](coding-agents.md)), `t3-connect` ([t3-connect.md](t3-connect.md)), `notebook-intelligence` | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| `acp-adapters` ([jupyter-ai.md](jupyter-ai.md#the-adapters-for-codex-and-claude-code)) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| `sciget-neuroimaging` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | no | no | yes | no |
+| `sciget-microscopy`, `microscopy-env`, `clowder`, `jupyterlab-clowder` ([tool catalogs](#tool-catalogs)) | no | yes | no | no | no | no | no | no | no | no | no |
+| `jupyterlab-neuroglancer` ([viewers.md](viewers.md)) | no | yes | no | yes | no | no | no | no | no | no | no |
+| `sciget-datascience` ([tool catalogs](#tool-catalogs)) | no | no | yes | no | no | no | no | no | no | no | no |
+| `datascience-env` | no | no | yes | no | no | no | no | no | no | no | no |
+| `sciget-dermatology`, `dermatology-env` ([tool catalogs](#tool-catalogs)) | no | no | no | yes | no | no | no | no | no | no | no |
+| `sciget-ecology`, `ecology-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | yes | no | no | no | no | no | no |
+| `jupyterlab-geojson` ([viewers.md](viewers.md)) | no | no | no | no | yes | no | no | no | no | no | no |
+| `sciget-preclinical`, `preclinical-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | yes | no | no | no | no | no |
+| `sciget-molecular-imaging`, `molecular-imaging-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | yes | no | no | no | no |
+| `sciget-genomics`, `viash-hub`, `genomics-env`, `genomics-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | yes | no | no | no |
+| `sciget-omop`, `omop-env`, `omop-runtime`, `omop-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | no | yes | no | no |
+| `jupyterlab-niivue`, `vscode-niivue` ([viewers.md](viewers.md)) | no | no | no | no | no | yes | yes | no | no | yes | yes |
+| `ai-ready` ([ai-ready.md](ai-ready.md)) | no | no | yes | no | no | no | no | no | no | no | no |
+| `jupyterlab-freebrowse`, `neuroimaging-env`, `neurodesk-compat` ([viewers.md](viewers.md), [neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | no | no | yes | no |
+| `neurodesk-agents` ([neurodesktop.md](neurodesktop.md)) | no | no | no | no | no | no | no | no | no | yes | no |
+| `bart`, `julia`, `mrseq-env` | no | no | no | no | no | no | no | no | no | no | yes |
 
 ## How a domain image gets the base
 
@@ -160,17 +165,18 @@ over `/etc/sciget/catalogs.json`:
 
 | Component | Catalogs | Also |
 | --- | --- | --- |
-| `sciget-all` (in `scidesktop`) | `neuroimaging`, `microscopy`, `datascience`, `dermatology`, `preclinical`, `molecular-imaging`, `genomics`, `omop` | the module folders of containers on the Neurodesk CVMFS repository |
+| `sciget-all` (in `scidesktop`) | `neuroimaging`, `microscopy`, `datascience`, `dermatology`, `preclinical`, `molecular-imaging`, `genomics`, `omop`, `ecology` | the module folders of containers on the Neurodesk CVMFS repository |
 | `sciget-neuroimaging` | `neuroimaging` | |
 | `sciget-microscopy` | `microscopy` | |
 | `sciget-datascience` | `datascience` | |
 | `sciget-dermatology` | `dermatology` | |
+| `sciget-ecology` | `ecology` | |
 | `sciget-preclinical` | `preclinical` | |
 | `sciget-molecular-imaging` | `molecular-imaging` | |
 | `sciget-genomics` | `genomics` | |
 | `sciget-omop` | `omop` (priority 1) + `datascience` (priority 2) | |
 
-`scidesktop` therefore offers neuroimaging, microscopy, datascience, dermatology, preclinical, molecular-imaging, genomics and omop tools out
+`scidesktop` therefore offers neuroimaging, microscopy, datascience, dermatology, preclinical, molecular-imaging, genomics, omop and ecology tools out
 of the box (`components/sciget-all/tests/`). An image with `sciget-microscopy`
 overrides `/etc/sciget/catalogs.json` so only the `microscopy` catalog is
 configured and every offered tool comes from it; each `sciget-<domain>`
@@ -360,7 +366,7 @@ that list equal to the folders.
   (`test/publish-manifests-test.sh`). The candidate tags stay in the registry: the multi-arch
   image points at them.
 
-`PUBLISH` lists `scidesktop`, `microdesktop`, `datadesktop`, `dermdesktop`, `preclinicaldesktop`, `moleculardesktop`, `genomicsdesktop`, `omopdesktop`, `neurodesktop` and `mrseqdesktop`. A published
+`PUBLISH` lists `scidesktop`, `microdesktop`, `datadesktop`, `dermdesktop`, `ecodesktop`, `preclinicaldesktop`, `moleculardesktop`, `genomicsdesktop`, `omopdesktop`, `neurodesktop` and `mrseqdesktop`. A published
 domain image gets its own package, `ghcr.io/<owner>/<name>`.
 
 ### Mirroring to Quay.io

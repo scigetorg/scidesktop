@@ -39,6 +39,7 @@
       "/^components/microscopy-env/requirements\\.in$/",
       "/^components/datascience-env/requirements\\.in$/",
       "/^components/dermatology-env/requirements\\.in$/",
+      "/^components/ecology-env/requirements\\.in$/",
       "/^components/preclinical-env/requirements\\.in$/",
       "/^components/molecular-imaging-env/requirements\\.in$/",
       "/^components/genomics-env/requirements\\.in$/",
@@ -279,6 +280,16 @@
       ]
     },
     {
+      "description": "Component jupyterlab-geojson: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/jupyterlab-geojson/**"
+      ],
+      "groupName": "component jupyterlab-geojson",
+      "addLabels": [
+        "component:jupyterlab-geojson"
+      ]
+    },
+    {
       "description": "Component jupyterlab-niivue: its updates arrive together and run its own test.",
       "matchFileNames": [
         "components/jupyterlab-niivue/**"
@@ -467,6 +478,19 @@
       "groupName": "component code-server",
       "addLabels": [
         "component:code-server"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-geojson: a bump needs JUPYTERLAB_GEOJSON_SHA256 updated.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "jupyterlab-geojson"
+      ],
+      "groupName": "component jupyterlab-geojson",
+      "addLabels": [
+        "component:jupyterlab-geojson"
       ]
     },
     {
@@ -790,6 +814,16 @@
       "groupName": "component dermatology-env",
       "addLabels": [
         "component:dermatology-env"
+      ]
+    },
+    {
+      "description": "Component ecology-env: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/ecology-env/**"
+      ],
+      "groupName": "component ecology-env",
+      "addLabels": [
+        "component:ecology-env"
       ]
     },
     {

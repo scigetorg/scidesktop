@@ -19,9 +19,11 @@ const HAS_VSCODE = process.argv.includes("--has-vscode");
 const HAS_MYST = process.argv.includes("--has-myst");
 const HAS_MYST_FULL = process.argv.includes("--has-myst-full");
 const HAS_NIIVUE = process.argv.includes("--has-niivue");
+const HAS_GEOJSON = process.argv.includes("--has-geojson");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
+const HAS_ECOLOGY = process.argv.includes("--has-ecology");
 const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
 const HAS_OPENMETADATA = process.argv.includes("--has-openmetadata");
@@ -30,7 +32,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-geojson] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ecology] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -170,6 +172,12 @@ async function attachTab(cdp, targetId) {
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const errors = [];
   const server5xx = [];
+  const proxyActivations = [];
+  cdp.on("Network.requestWillBeSent", (params, sid) => {
+    if (sid === sessionId && !params.redirectResponse && /\/server-proxy\/servers-info(\?|$)/.test(params.request.url)) {
+      proxyActivations.push(params.request.url);
+    }
+  });
   cdp.on("Runtime.exceptionThrown", (params, sid) => {
     if (sid !== sessionId) return;
     const d = params.exceptionDetails || {};
@@ -192,6 +200,7 @@ async function attachTab(cdp, targetId) {
     sessionId,
     errors,
     server5xx,
+    proxyActivations,
     async goto(url) {
       await cdp.send("Page.navigate", { url }, sessionId);
     },
@@ -264,6 +273,82 @@ async function attachTab(cdp, targetId) {
 async function openTab(cdp) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   return attachTab(cdp, targetId);
+}
+
+// Runs every cell of the notebook open in `tab`; true once a cell has started.
+async function runAllCells(tab, notebook) {
+  // .jp-Toolbar-kernelName renders immediately from notebook metadata before
+  // the kernel finishes booting and the frontend WebSocket attaches; wait
+  // until the server reports the notebook session's kernel is idle and
+  // connected before triggering execution.
+  const waitForNotebookKernelIdle = async (timeoutMs = 60000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const resp = await fetch(`${BASE_URL}/api/sessions?token=${encodeURIComponent(TOKEN)}`);
+        if (resp.ok) {
+          const sessions = await resp.json();
+          const s = sessions.find((item) => (item.path || "").endsWith(notebook));
+          if (s?.kernel && s.kernel.execution_state === "idle" && (s.kernel.connections ?? 0) > 0) {
+            return s.kernel;
+          }
+        }
+      } catch { /* transient */ }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return null;
+  };
+  const clickRunAllOnce = async () => {
+    // Focus the first code cell so the notebook panel is active and
+    // Run -> Run All Cells is enabled.
+    const cellPt = await tab.waitFor(`(() => {
+      const c = document.querySelector('.jp-Notebook .jp-CodeCell .jp-Cell-inputArea, .jp-Notebook .jp-CodeCell');
+      if (!c) return null;
+      const r = c.getBoundingClientRect();
+      return r.width > 0 ? { x: Math.round(r.x + Math.min(40, r.width / 2)), y: Math.round(r.y + Math.min(16, r.height / 2)) } : null;
+    })()`, 15000);
+    if (cellPt) await tab.clickAt(cellPt.x, cellPt.y, 1);
+    const runMenuPt = await tab.waitFor(`(() => {
+      const item = [...document.querySelectorAll('.lm-MenuBar-itemLabel')].find(n => n.textContent.trim() === 'Run');
+      if (!item) return null;
+      const r = item.getBoundingClientRect();
+      return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+    })()`, 15000);
+    if (!runMenuPt) return false;
+    await tab.clickAt(runMenuPt.x, runMenuPt.y, 1);
+    const runAllPt = await tab.waitFor(`(() => {
+      const item = [...document.querySelectorAll('.lm-Menu-itemLabel')].find(
+        n => n.textContent.trim() === 'Run All Cells' && !n.closest('.lm-mod-disabled')
+      );
+      if (!item) return null;
+      const r = item.getBoundingClientRect();
+      return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+    })()`, 10000);
+    if (!runAllPt) {
+      await tab.pressKey("Escape", "Escape", 27);
+      return false;
+    }
+    await tab.clickAt(runAllPt.x, runAllPt.y, 1);
+    return true;
+  };
+  await waitForNotebookKernelIdle(60000);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const clicked = await clickRunAllOnce();
+    if (clicked) {
+      const started = await tab.waitFor(`(() => {
+        const prompts = [...document.querySelectorAll('.jp-Notebook .jp-CodeCell .jp-InputArea-prompt')]
+          .map(n => (n.textContent || '').trim());
+        if (prompts.some(p => /\\[\\s*(\\*|\\d+)\\s*\\]/.test(p))) return prompts;
+        if (document.querySelectorAll('.jp-OutputArea canvas').length > 0) return ['canvas'];
+        return null;
+      })()`, 6000, 200);
+      if (started) return true;
+    }
+    // Dismiss any open menu before retrying in case cold-start focus churn swallowed the click.
+    await tab.pressKey("Escape", "Escape", 27);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return false;
 }
 
 // Click a T3 Connect button in `sourceTab`, wait strictly for a new tab at
@@ -508,6 +593,29 @@ async function pollRenderedPixels(tab, rect, label) {
   return false;
 }
 
+// Double-clicks `name` in JupyterLab's file browser; false if it is not listed.
+async function openFromFileBrowser(tab, name) {
+  await tab.eval(`(() => {
+    const t = document.querySelector('.jp-SideBar [data-id="filebrowser"]');
+    if (t && !t.classList.contains('lm-mod-current')) t.click();
+  })()`);
+  const pt = await tab.waitFor(`(() => {
+    const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+      .find(n => (n.textContent || '').trim() === ${JSON.stringify(name)});
+    if (!node) return null;
+    node.scrollIntoView({ block: 'center' });
+    const r = node.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+  })()`, 30000);
+  if (!pt) {
+    const items = await tab.eval(`[...document.querySelectorAll('.jp-DirListing-itemText')].map(n => n.textContent.trim())`);
+    fail(`${name} appeared in JupyterLab file browser`, JSON.stringify(items));
+    return false;
+  }
+  await tab.clickAt(pt.x, pt.y, 2);
+  return true;
+}
+
 async function main() {
   const browserBin = findBrowser();
   if (!browserBin) {
@@ -606,6 +714,12 @@ async function main() {
         } else {
           fail("launcher omits OHDSI service tiles outside omopdesktop", JSON.stringify({ leakedOmop, apiLinkIds }));
         }
+      }
+      const ternIds = ["ecoplots", "tern-data-skills"].filter((id) => apiLinkIds.includes(id));
+      if (linksResp?.ok && ternIds.length === (HAS_ECOLOGY ? 2 : 0)) {
+        pass(`launcher-links API ${HAS_ECOLOGY ? "serves TERN tiles in" : "omits TERN tiles outside"} ecodesktop`);
+      } else {
+        fail("launcher-links API serves TERN tiles only in ecodesktop", JSON.stringify({ ternIds, linksResp }));
       }
       if (EXPECTED_WEBAPPS_URL) {
         const webappsLink = (linksResp?.body?.links || []).find((l) => l.id === "webapps");
@@ -848,6 +962,81 @@ async function main() {
       }
     }
 
+    // Upstream's extension does not register tractograms, and lays CIFTI data out
+    // wrongly on a surface (components/jupyterlab-niivue/patch_niivue.py).
+    if (HAS_NIIVUE) {
+      const tractPt = await lab.waitFor(`(() => {
+        const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+          .find(n => (n.textContent || '').trim() === 'smoke_tract.trk');
+        if (!node) return null;
+        node.scrollIntoView({ block: 'center' });
+        const r = node.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return null;
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+      })()`, 30000);
+      if (tractPt) await lab.clickAt(tractPt.x, tractPt.y, 2);
+      const tractFrame = `[...document.querySelectorAll('.jp-NiivueWidget iframe')].find(f => f.getBoundingClientRect().width > 150
+        && /smoke_tract\\.trk/i.test(f.contentDocument?.body?.innerText || ''))`;
+      const tractRect = tractPt && await lab.waitFor(`(() => {
+        const el = ${tractFrame};
+        if (!el || !/Number of Points: [1-9]/.test(el.contentDocument.body.innerText)) return null;
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+      })()`, 30000);
+      if (tractRect) {
+        await pollRenderedPixels(lab, tractRect, "NiiVue rendered tractogram pixels");
+        // The smallest dscalar file: a NIfTI-2 header with intent 3006, and 60 float32 values.
+        await lab.eval(`(() => {
+          const data = new ArrayBuffer(544 + 240), h = new DataView(data);
+          h.setInt32(0, 540, true);
+          new Uint8Array(data).set([110, 43, 50, 0, 13, 10, 26, 10], 4);
+          h.setInt16(12, 16, true);
+          h.setInt16(14, 32, true);
+          [6, 1, 1, 1, 1, 1, 60, 1].forEach((n, i) => { h.setBigInt64(16 + 8 * i, BigInt(n), true); h.setFloat64(104 + 8 * i, 1, true); });
+          h.setBigInt64(168, 544n, true);
+          h.setInt32(504, 3006, true);
+          ${tractFrame}.contentWindow.postMessage({ type: 'addMeshOverlay', body: { index: 0, uri: 'smoke.dscalar.nii', data } }, '*');
+        })()`);
+        const refused = await lab.waitFor(`/cannot place CIFTI/.test(${tractFrame}?.contentDocument.body.innerText || '') || null`, 10000);
+        if (refused) pass("NiiVue refuses CIFTI data on a surface");
+        else fail("NiiVue refuses CIFTI data on a surface", await lab.eval(`${tractFrame}?.contentDocument.body.innerText || ''`));
+        // The page that says a file could not be read shows its name as text.
+        cdp.on("Fetch.requestPaused", ({ requestId }, sid) => {
+          cdp.send("Fetch.fulfillRequest", { requestId, responseCode: 404 }, sid).catch(() => {});
+        });
+        await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/files/smoke_tract_*" }] }, lab.sessionId);
+        const namePt = await lab.waitFor(`(() => {
+          const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+            .find(n => (n.textContent || '').trim() === 'smoke_tract_<b>.trk');
+          if (!node) return null;
+          node.scrollIntoView({ block: 'center' });
+          const r = node.getBoundingClientRect();
+          return r.width && r.height ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+        })()`, 10000);
+        if (namePt) await lab.clickAt(namePt.x, namePt.y, 2);
+        const shown = namePt && await lab.waitFor(`document.querySelector('.jp-NiivueWidget-error p')?.innerHTML || null`, 15000);
+        if (shown?.includes('smoke_tract_&lt;b&gt;.trk')) pass("NiiVue escapes file names");
+        else fail("NiiVue escapes file names", shown || "no error page");
+        await cdp.send("Fetch.disable", {}, lab.sessionId);
+      } else {
+        const dialog = await lab.eval(`document.querySelector('.jp-Dialog')?.innerText || ''`);
+        fail("NiiVue opened smoke_tract.trk on double-click", dialog);
+        await lab.eval(`document.querySelector('.jp-Dialog button')?.click()`);
+      }
+    }
+
+    // The background map needs the internet; the features do not.
+    if (HAS_GEOJSON && await openFromFileBrowser(lab, "smoke_sites.geojson")) {
+      const drawn = await lab.waitFor(`(() => {
+        const map = document.querySelector('.jp-RenderedGeoJSON.leaflet-container');
+        const area = map?.querySelector('path.leaflet-interactive')?.getBoundingClientRect();
+        const marker = map?.querySelector('img.leaflet-marker-icon');
+        return area?.width > 50 && area.height > 50 && marker?.naturalWidth > 0;
+      })()`, 30000);
+      if (drawn) pass("GeoJSON viewer drew a polygon and a marker on double-click");
+      else fail("GeoJSON viewer drew a polygon and a marker on double-click");
+    }
+
     if (HAS_NEUROGLANCER) {
       await lab.eval(`(() => {
         const tab = document.querySelector('.jp-SideBar [data-id="filebrowser"]');
@@ -975,6 +1164,17 @@ async function main() {
     } else {
       fail("Chat launcher card clickable");
     }
+
+    // jupyterlmod bundles a second server-proxy plugin, which must stay inactive
+    // (components/jupyter-env/patches/jupyterlmod_single_server_proxy.py).
+    if (await lab.waitFor(`!!document.querySelector('#module-jupyterlab')`, 15000)) {
+      pass("Lmod module browser is in the sidebar");
+    } else {
+      fail("Lmod module browser is in the sidebar");
+    }
+    // Each activation of the plugin asks for the server list once.
+    if (lab.proxyActivations.length === 1) pass("jupyter-server-proxy activated once");
+    else fail("jupyter-server-proxy activated once", `activations: ${lab.proxyActivations.length}`);
 
     if (lab.server5xx.length === 0) pass("JupyterLab + viewers + Chat had zero HTTP 5xx responses");
     else fail("JupyterLab + viewers + Chat had zero HTTP 5xx responses", lab.server5xx.join("\n"));
@@ -1808,85 +2008,11 @@ async function main() {
         const kname = (document.querySelector('.jp-Toolbar-kernelName')?.textContent || '').trim();
         return (nb && cells.length >= 2 && /neuroimaging/i.test(kname)) ? { cells: cells.length, kname } : null;
       })()`, 60000);
-      // .jp-Toolbar-kernelName renders immediately from notebook metadata before
-      // the kernel finishes booting and the frontend WebSocket attaches; wait
-      // until the server reports the notebook session's kernel is idle and
-      // connected before triggering execution.
-      const waitForNotebookKernelIdle = async (timeoutMs = 60000) => {
-        const deadline = Date.now() + timeoutMs;
-        while (Date.now() < deadline) {
-          try {
-            const resp = await fetch(`${BASE_URL}/api/sessions?token=${encodeURIComponent(TOKEN)}`);
-            if (resp.ok) {
-              const sessions = await resp.json();
-              const s = sessions.find((item) => (item.path || "").endsWith("smoke_ipyniivue.ipynb"));
-              if (s?.kernel && s.kernel.execution_state === "idle" && (s.kernel.connections ?? 0) > 0) {
-                return s.kernel;
-              }
-            }
-          } catch { /* transient */ }
-          await new Promise((r) => setTimeout(r, 250));
-        }
-        return null;
-      };
       if (nbReady) {
         // Ignore pre-existing JupyterLab shell boot messages (e.g., server-proxy
         // command re-registration); track all exceptions from widget execution,
         // tab disposal, reopen, and re-render onward.
         const widgetErrStart = nvTab.errors.length;
-        const clickRunAllOnce = async () => {
-          // Focus the first code cell so the notebook panel is active and
-          // Run -> Run All Cells is enabled.
-          const cellPt = await nvTab.waitFor(`(() => {
-            const c = document.querySelector('.jp-Notebook .jp-CodeCell .jp-Cell-inputArea, .jp-Notebook .jp-CodeCell');
-            if (!c) return null;
-            const r = c.getBoundingClientRect();
-            return r.width > 0 ? { x: Math.round(r.x + Math.min(40, r.width / 2)), y: Math.round(r.y + Math.min(16, r.height / 2)) } : null;
-          })()`, 15000);
-          if (cellPt) await nvTab.clickAt(cellPt.x, cellPt.y, 1);
-          const runMenuPt = await nvTab.waitFor(`(() => {
-            const item = [...document.querySelectorAll('.lm-MenuBar-itemLabel')].find(n => n.textContent.trim() === 'Run');
-            if (!item) return null;
-            const r = item.getBoundingClientRect();
-            return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
-          })()`, 15000);
-          if (!runMenuPt) return false;
-          await nvTab.clickAt(runMenuPt.x, runMenuPt.y, 1);
-          const runAllPt = await nvTab.waitFor(`(() => {
-            const item = [...document.querySelectorAll('.lm-Menu-itemLabel')].find(
-              n => n.textContent.trim() === 'Run All Cells' && !n.closest('.lm-mod-disabled')
-            );
-            if (!item) return null;
-            const r = item.getBoundingClientRect();
-            return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
-          })()`, 10000);
-          if (!runAllPt) {
-            await nvTab.pressKey("Escape", "Escape", 27);
-            return false;
-          }
-          await nvTab.clickAt(runAllPt.x, runAllPt.y, 1);
-          return true;
-        };
-        const runAllCells = async () => {
-          await waitForNotebookKernelIdle(60000);
-          for (let attempt = 1; attempt <= 3; attempt++) {
-            const clicked = await clickRunAllOnce();
-            if (clicked) {
-              const started = await nvTab.waitFor(`(() => {
-                const prompts = [...document.querySelectorAll('.jp-Notebook .jp-CodeCell .jp-InputArea-prompt')]
-                  .map(n => (n.textContent || '').trim());
-                if (prompts.some(p => /\\[\\s*(\\*|\\d+)\\s*\\]/.test(p))) return prompts;
-                if (document.querySelectorAll('.jp-OutputArea canvas').length > 0) return ['canvas'];
-                return null;
-              })()`, 6000, 200);
-              if (started) return true;
-            }
-            // Dismiss any open menu before retrying in case cold-start focus churn swallowed the click.
-            await nvTab.pressKey("Escape", "Escape", 27);
-            await new Promise((r) => setTimeout(r, 300));
-          }
-          return false;
-        };
         const waitForTwoWidgets = () => nvTab.waitFor(`(() => {
           const canvases = [...document.querySelectorAll('.jp-OutputArea canvas')]
             .map(c => c.getBoundingClientRect())
@@ -1894,7 +2020,7 @@ async function main() {
           return canvases.length >= 2 ? { count: canvases.length, w: Math.round(canvases[0].width), h: Math.round(canvases[0].height) } : null;
         })()`, 60000, 400);
 
-        const ranFirst = await runAllCells();
+        const ranFirst = await runAllCells(nvTab, "smoke_ipyniivue.ipynb");
         const widgets = await waitForTwoWidgets();
 
         if (widgets && sharedAssetStatus === 200) {
@@ -1941,7 +2067,7 @@ async function main() {
               return (cells >= 2 && /neuroimaging/i.test(kname)) ? true : null;
             })()`, 30000);
             if (reopened) {
-              const ranSecond = await runAllCells();
+              const ranSecond = await runAllCells(nvTab, "smoke_ipyniivue.ipynb");
               const widgets2 = await waitForTwoWidgets();
               if (widgets2) pass(`ipyniivue notebook closed, reopened in-SPA, and re-rendered ${widgets2.count} WebGL2 widgets`);
               else {
@@ -1970,6 +2096,37 @@ async function main() {
         fail("smoke_ipyniivue.ipynb opened in JupyterLab");
       }
       await nvTab.close();
+    }
+
+    if (HAS_ECOLOGY) {
+      const ecoTab = await openTab(cdp);
+      await ecoTab.goto(`${BASE_URL}/lab/tree/smoke_ecology.ipynb?token=${encodeURIComponent(TOKEN)}`);
+      const ecoReady = await ecoTab.waitFor(`(() => {
+        const kname = (document.querySelector('.jp-Toolbar-kernelName')?.textContent || '').trim();
+        return document.querySelectorAll('.jp-Notebook .jp-CodeCell').length >= 2 && /ecology/i.test(kname);
+      })()`, 60000);
+      if (ecoReady) {
+        const errStart = ecoTab.errors.length;
+        const ran = await runAllCells(ecoTab, "smoke_ecology.ipynb");
+        const widgets = await ecoTab.waitFor(`(() => {
+          const map = document.querySelector('.jp-OutputArea .leaflet-container');
+          const site = map?.querySelector('.leaflet-interactive');
+          const photo = [...document.querySelectorAll('.jp-OutputArea img[draggable="false"]')]
+            .find(i => i.src.startsWith('data:image/png') && i.complete && i.naturalWidth === 8);
+          const r = map?.getBoundingClientRect();
+          return site && photo && r.width >= 100 && r.height >= 100 ? { w: Math.round(r.width), h: Math.round(r.height) } : null;
+        })()`, 90000, 400);
+        const ecoErrors = ecoTab.errors.slice(errStart);
+        if (widgets && ecoErrors.length === 0) {
+          pass(`ecology kernel rendered an ipyleaflet map (${widgets.w}x${widgets.h}) and the EcoPlots sample image viewer`);
+        } else {
+          const dom = await ecoTab.eval(`JSON.stringify([...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim().slice(0, 300)))`);
+          fail("ecology kernel rendered an ipyleaflet map and the EcoPlots sample image viewer", `ran=${ran} errors=${ecoErrors.join("; ")} dom=${dom}`);
+        }
+      } else {
+        fail("smoke_ecology.ipynb opened in JupyterLab");
+      }
+      await ecoTab.close();
     }
 
     if (HAS_AI_READY) {

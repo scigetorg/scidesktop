@@ -36,7 +36,7 @@ class ViewerChecks:
 
     def test_viewer_checks(self, viewer_session):
         """The extension is offered and served, the viewer's own files are
-        served behind the login, and a NIfTI file saved in the home comes back
+        served behind the login, and a sample file saved in the home comes back
         unchanged from the address the viewer downloads it from."""
         run = viewer_session.exec("/opt/conda/bin/python", "-", f"http://127.0.0.1:8888{viewer_session.base_url}",
                                   TOKEN, self.component, user=None, input=VIEWER_CHECK.read_text())

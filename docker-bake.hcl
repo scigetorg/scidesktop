@@ -138,11 +138,17 @@ variable "NODE_TAR_SHA256" { default = "05ebae98f888f03a43bb1e1a15725e5a7f286615
 variable "VOXL_VERSION" { default = "0.3.4" }
 variable "VOXL_SHA256" { default = "03609cf33ddac066a399ff9b5bfc24530578c6f2f8d5c22426e99dd9261aa20e" }
 
+# The GeoJSON viewer for JupyterLab (components/jupyterlab-geojson): the wheel
+# from PyPI. Update both together: the SHA-256 is on the wheel's PyPI page.
+# renovate: datasource=pypi depName=jupyterlab-geojson
+variable "JUPYTERLAB_GEOJSON_VERSION" { default = "3.4.0" }
+variable "JUPYTERLAB_GEOJSON_SHA256" { default = "56d9bed9253d0a3b4c6e5ae8ac0685039bfb43775cd356e4979bdf147e89dfc5" }
+
 # The NiiVue viewer for JupyterLab (components/jupyterlab-niivue): the wheel
 # on PyPI, one file for every architecture.
 # renovate: datasource=pypi depName=jupyterlab-niivue
-variable "JUPYTERLAB_NIIVUE_VERSION" { default = "0.3.0" }
-variable "JUPYTERLAB_NIIVUE_SHA256" { default = "5b97abbbf9608960629c80f22065735eac7e585e688f3f8729492cd14f3d5e69" }
+variable "JUPYTERLAB_NIIVUE_VERSION" { default = "0.4.0" }
+variable "JUPYTERLAB_NIIVUE_SHA256" { default = "52a824ffa0fa7fc6171349e40660ee7ceb37c73fdc231909c7d9e2b88193c9fe" }
 
 # Preinstalled VS Code extensions (components/vscode-core, vscode-niivue,
 # vscode-coding-agents), from Open VSX. Three are published per
@@ -248,6 +254,7 @@ variable "IMAGE" { default = "scidesktop:latest" }
 variable "MICRODESKTOP_IMAGE" { default = "microdesktop:latest" }
 variable "DATADESKTOP_IMAGE" { default = "datadesktop:latest" }
 variable "DERMDESKTOP_IMAGE" { default = "dermdesktop:latest" }
+variable "ECODESKTOP_IMAGE" { default = "ecodesktop:latest" }
 variable "PRECLINICALDESKTOP_IMAGE" { default = "preclinicaldesktop:latest" }
 variable "MOLECULARDESKTOP_IMAGE" { default = "moleculardesktop:latest" }
 variable "GENOMICSDESKTOP_IMAGE" { default = "genomicsdesktop:latest" }
@@ -324,7 +331,7 @@ variable "MRTOGETHERTHON_SRC" { default = "https://github.com/MatrixWoo/mritoget
 
 # Every image in images/; building one builds the images it is FROM.
 group "default" {
-  targets = ["scidesktop", "microdesktop", "datadesktop", "dermdesktop", "preclinicaldesktop", "moleculardesktop", "genomicsdesktop", "omopdesktop", "neurodesktop", "mrseqdesktop"]
+  targets = ["scidesktop", "microdesktop", "datadesktop", "dermdesktop", "ecodesktop", "preclinicaldesktop", "moleculardesktop", "genomicsdesktop", "omopdesktop", "neurodesktop", "mrseqdesktop"]
 }
 
 group "test" {
@@ -344,11 +351,13 @@ group "test" {
     "sciget-microscopy-test",
     "sciget-datascience-test",
     "sciget-dermatology-test",
+    "sciget-ecology-test",
     "sciget-preclinical-test",
     "sciget-molecular-imaging-test",
     "sciget-genomics-test",
     "sciget-omop-test",
     "eessi-cvmfs-test",
+    "jupyterlab-geojson-test",
     "jupyterlab-niivue-test",
     "jupyterlab-freebrowse-test",
     "jupyterlab-neuroglancer-test",
@@ -383,6 +392,7 @@ group "test" {
     "jupyterlab-clowder-test",
     "datascience-env-test",
     "dermatology-env-test",
+    "ecology-env-test",
     "preclinical-env-test",
     "molecular-imaging-env-test",
     "genomics-env-test",
@@ -687,6 +697,19 @@ target "sciget-dermatology-test" {
   output   = ["type=cacheonly"]
 }
 
+target "sciget-ecology" {
+  inherits = ["_component"]
+  context  = "components/sciget-ecology"
+  target   = "component"
+  contexts = { sciget = "target:sciget" }
+}
+
+target "sciget-ecology-test" {
+  inherits = ["sciget-ecology"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 target "sciget-preclinical" {
   inherits = ["_component"]
   context  = "components/sciget-preclinical"
@@ -777,9 +800,26 @@ target "neurocontainer-icons-test" {
   output   = ["type=cacheonly"]
 }
 
-# File viewers for JupyterLab (NiiVue and FreeBrowse). Each is a JupyterLab
-# extension and a server extension outside the Jupyter environment; their
-# builds and tests borrow that environment.
+# File viewers for JupyterLab (GeoJSON, NiiVue and FreeBrowse). Each is a
+# JupyterLab extension, most with a server extension, outside the Jupyter
+# environment; their builds and tests borrow that environment.
+target "jupyterlab-geojson" {
+  inherits = ["_component"]
+  context  = "components/jupyterlab-geojson"
+  target   = "component"
+  contexts = { jupyter-env = "target:jupyter-env" }
+  args = {
+    JUPYTERLAB_GEOJSON_VERSION = JUPYTERLAB_GEOJSON_VERSION
+    JUPYTERLAB_GEOJSON_SHA256  = JUPYTERLAB_GEOJSON_SHA256
+  }
+}
+
+target "jupyterlab-geojson-test" {
+  inherits = ["jupyterlab-geojson"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 target "jupyterlab-niivue" {
   inherits = ["_component"]
   context  = "components/jupyterlab-niivue"
@@ -1499,6 +1539,21 @@ target "dermatology-env-test" {
   output   = ["type=cacheonly"]
 }
 
+# Optional: ecology Python analysis kernel (terndata.ecoplots, terndata.flux,
+# geopandas, rasterio, rioxarray, xarray, netcdf4, cartopy, folium, ipyleaflet,
+# scikit-learn, statsmodels) and TERN launcher tiles. Copied by ecodesktop.
+target "ecology-env" {
+  inherits = ["_component"]
+  context  = "components/ecology-env"
+  target   = "component"
+}
+
+target "ecology-env-test" {
+  inherits = ["ecology-env"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 # Optional: preclinical imaging Python analysis kernel (numpy, scipy,
 # scikit-image, scikit-learn, statsmodels, tifffile, zarr, pydicom, SimpleITK,
 # nibabel, nilearn, ipyniivue, brkraw, dask, xarray). Copied by preclinicaldesktop.
@@ -1838,6 +1893,19 @@ target "dermdesktop" {
     dermatology-env         = "target:dermatology-env"
   }
   tags   = [DERMDESKTOP_IMAGE]
+  output = ["type=docker"]
+}
+
+target "ecodesktop" {
+  inherits = ["_common"]
+  context  = "images/ecodesktop"
+  contexts = {
+    scidesktop-base    = "target:scidesktop"
+    sciget-ecology     = "target:sciget-ecology"
+    jupyterlab-geojson = "target:jupyterlab-geojson"
+    ecology-env        = "target:ecology-env"
+  }
+  tags   = [ECODESKTOP_IMAGE]
   output = ["type=docker"]
 }
 

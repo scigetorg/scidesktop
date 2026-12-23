@@ -1,8 +1,9 @@
 #!/bin/bash
 # Real headless Chrome/Chromium + SwiftShader WebGL2 smoke check:
 #   - JupyterLab launcher tiles & WebGL2
-#   - NiiVue WebGL2 rendering of a synthetic 3D NIfTI volume
+#   - NiiVue WebGL2 rendering of a synthetic 3D NIfTI volume and tractogram
 #   - FreeBrowse WebGL canvas
+#   - GeoJSON map
 #   - Jupyter AI Chat UI & OpenCode/Codex/Claude personas
 #   - T3 Code SPA behind the base-path proxy
 #   - VS Code (code-server) workbench when present in the image
@@ -247,6 +248,25 @@ PY
     fi
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-niivue.json 2>/dev/null; then
+    # A TrackVis tractogram: 60 parallel streamlines of 20 points.
+    docker exec -i -u jovyan "${NAME}" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed smoke_tract.trk"; exit 1; }
+import struct
+
+header = bytearray(1000)
+header[0:6] = b"TRACK\x00"
+struct.pack_into("<3h", header, 6, 64, 64, 64)        # dim
+struct.pack_into("<3f", header, 12, 1.0, 1.0, 1.0)    # voxel_size
+struct.pack_into("<16f", header, 440, 1, 0, 0, -32, 0, 1, 0, -32, 0, 0, 1, -32, 0, 0, 0, 1)  # vox_to_ras
+header[948:951] = b"RAS"                              # voxel_order
+struct.pack_into("<3i", header, 988, 60, 2, 1000)     # n_count, version, hdr_size
+with open("/home/jovyan/smoke_tract.trk", "wb") as f:
+    f.write(header)
+    for i in range(60):
+        f.write(struct.pack("<i", 20))
+        for j in range(20):
+            f.write(struct.pack("<3f", 12 + 2 * j, 22 + 2 * (i % 10), 26 + 2 * (i // 10)))
+open("/home/jovyan/smoke_tract_<b>.trk", "wb").close()
+PY
     args+=("--has-niivue")
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-freebrowse.json 2>/dev/null; then
@@ -307,6 +327,42 @@ for z in range(nz):
 (root / "0" / "0.0.0").write_bytes(buf)
 PY
     args+=("--has-neuroglancer")
+fi
+if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-geojson.json 2>/dev/null; then
+    docker exec -i -u jovyan "${NAME}" tee /home/jovyan/smoke_sites.geojson >/dev/null <<'JSON' || { echo "  FAIL  could not seed smoke_sites.geojson"; exit 1; }
+{"type": "FeatureCollection", "features": [
+  {"type": "Feature", "properties": {"site": "Karawatha"}, "geometry": {"type": "Point", "coordinates": [153.09, -27.63]}},
+  {"type": "Feature", "properties": {"site": "Reserve"}, "geometry": {"type": "Polygon",
+    "coordinates": [[[152.8, -27.6], [153.2, -27.6], [153.2, -27.3], [152.8, -27.3], [152.8, -27.6]]]}}
+]}
+JSON
+    args+=("--has-geojson")
+fi
+if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/ecology-env.json 2>/dev/null; then
+    # Seed a notebook with an ipyleaflet map and ecoplots' sample image viewer on
+    # the ecology kernel. Neither needs TERN's servers: the label download that
+    # importing ecoplots starts goes to a closed port.
+    docker exec -i -u jovyan "${NAME}" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed smoke_ecology.ipynb"; exit 1; }
+import nbformat
+
+map_cell = """from ipyleaflet import CircleMarker, Map
+m = Map(center=(-27.5, 153.0), zoom=5)
+m.add(CircleMarker(location=(-27.5, 153.0)))
+m"""
+viewer_cell = """import base64, io, os
+import pandas as pd
+from PIL import Image
+os.environ["TERNDATA_ECOPLOTS_API_BASE_URL"] = "http://127.0.0.1:9"
+from terndata.ecoplots._gui.sample_image_viewer import sample_image_viewer
+png = io.BytesIO()
+Image.new("RGB", (8, 8), "green").save(png, "PNG")
+url = "data:image/png;base64," + base64.b64encode(png.getvalue()).decode()
+sample_image_viewer(pd.DataFrame({"sample_images": [[url]], "sample_id": ["S1"]}))"""
+cells = [nbformat.v4.new_code_cell(map_cell), nbformat.v4.new_code_cell(viewer_cell)]
+kernel = {"display_name": "Ecology (Python 3.13)", "language": "python", "name": "ecology"}
+nbformat.write(nbformat.v4.new_notebook(cells=cells, metadata={"kernelspec": kernel}), "/home/jovyan/smoke_ecology.ipynb")
+PY
+    args+=("--has-ecology")
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/neuroimaging-env.json 2>/dev/null; then
     # Seed a notebook with two ipyniivue.NiiVue() widgets on the neuroimaging kernel.
