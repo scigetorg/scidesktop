@@ -61,9 +61,16 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
         --env BART_TOOLBOX_PATH /opt/bart \
         --env TOOLBOX_PATH /opt/bart \
         --env WORKSHOP_NO_VENV 1 \
+        --env TENSORBOARD_PROXY_URL '${SCIDESKTOP_BASE_URL}proxy/%PORT%/' \
     && install -d -m 0755 /out/usr/local/share/jupyter/kernels /out/usr/local/bin /out/opt/scidesktop/manifest.d \
     && mv /opt/mrseq-env/share/jupyter/kernels/mrseq /out/usr/local/share/jupyter/kernels/mrseq \
     && rm -rf /opt/mrseq-env/share/jupyter/kernels/python3 \
+    # `%matplotlib widget` needs ipympl's JupyterLab half where the shared
+    # JupyterLab looks; a link to the kernel's own copy is always its version.
+    && test -f /opt/mrseq-env/share/jupyter/labextensions/jupyter-matplotlib/package.json \
+    && install -d -m 0755 /out/usr/local/share/jupyter/labextensions \
+    && ln -s /opt/mrseq-env/share/jupyter/labextensions/jupyter-matplotlib \
+        /out/usr/local/share/jupyter/labextensions/jupyter-matplotlib \
     # Expose key CLI entry points on /usr/local/bin so terminal workflows and
     # run_pipeline.sh find them directly without activating /opt/mrseq-env.
     && ln -s /opt/mrseq-env/bin/python /out/usr/local/bin/mrseq-python \
