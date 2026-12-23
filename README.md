@@ -150,7 +150,7 @@ the sciget catalog to their domain; [which image has which](docs/images.md)):
 | MR Sequence Development | BART CLI + Python helpers at `/opt/bart`, Julia 1.14 + precompiled KomaMRI/IJulia kernel & KomaUI proxy at `/opt/julia`, and the locked Python 3.12 `mrseq` kernel (`pypulseq`, `MRzeroCore`, CPU `torch`, `sigpy`, `finufft`, `mri-nufft`, `ismrmrd`, `dipy`, `SimpleITK`, `nibabel`, `pydicom`, `voxelmorph`, `neurite`, `medutils-mri`, `merlinpy-mri`, `merlinth-mri`, `ED_MRI`, `TADRED`, `jax`, `ipyniivue`, `ipympl`, `git-lfs`) at `/opt/mrseq-env` |
 
 `/opt/scidesktop/manifest.d/` holds one JSON file per component with its versions. Design and rationale:
-[docs/base-image.md](docs/base-image.md). **Contributing:** read [docs/components.md](docs/components.md)
+[docs/base-image.md](docs/base-image.md). **Contributing:** read [docs/design.md](docs/design.md) for what belongs here, then [docs/components.md](docs/components.md)
 first; CI enforces its rules.
 
 Every external dependency is pinned by version or digest and checksummed where the
