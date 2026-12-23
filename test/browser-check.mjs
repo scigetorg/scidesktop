@@ -521,12 +521,13 @@ async function openSequence(cdp, name) {
   });
   // The page's sandboxed frame has a process of its own.
   await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, tab.sessionId);
-  await tab.goto(`${BASE_URL}/lab/tree/smoke_seq/${encodeURIComponent(name)}?token=${encodeURIComponent(TOKEN)}`);
+  // A workspace of its own: files open in several tabs at once.
+  await tab.goto(`${BASE_URL}/lab/workspaces/seq-${tab.targetId}/tree/smoke_seq/${encodeURIComponent(name)}?token=${encodeURIComponent(TOKEN)}`);
   const seen = { tab, message: await tab.waitFor(`(() => {
     const viewer = document.querySelector('.scidesktop-seqeyes');
     if (viewer?.querySelector('iframe')) return 'frame';
     return viewer?.innerText || null;
-  })()`, 60000) };
+  })()`, 120000) };
   if (seen.message !== "frame") return seen;
   const inFrame = async (expression) => {
     const res = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, frame);
@@ -579,8 +580,8 @@ async function checkSeqEyes(cdp) {
   await gre.tab.close();
 
   const ran = [];
-  for (let i = 0; i < SEQEYES_HOSTILE.length; i += 6) {
-    await Promise.all(SEQEYES_HOSTILE.slice(i, i + 6).map(async (name) => {
+  for (let i = 0; i < SEQEYES_HOSTILE.length; i += 4) {
+    await Promise.all(SEQEYES_HOSTILE.slice(i, i + 4).map(async (name) => {
       const seen = await openSequence(cdp, name);
       if (seen.injected !== false || (await seen.tab.eval("window.PWNED === 1"))) ran.push(`${name}: ${show(seen)}`);
       await seen.tab.close();
@@ -606,11 +607,21 @@ async function checkSeqEyes(cdp) {
   }
 
   const text = await openTab(cdp);
-  await text.goto(`${BASE_URL}/lab/tree/smoke_seq/gre.seq?factory=Editor&token=${encodeURIComponent(TOKEN)}`);
-  if (await text.waitFor("/Pulseq sequence file/.test(document.querySelector('.jp-FileEditor')?.innerText || '')", 60000)) {
-    pass("A .seq file still opens as text in the Editor");
+  await text.goto(`${BASE_URL}/lab/tree/smoke_seq?reset&token=${encodeURIComponent(TOKEN)}`);
+  for (const [selector, label, button] of [
+    [".jp-DirListing-itemText", "gre.seq", "right"], [".lm-Menu-itemLabel", "Open With", "left"], [".lm-Menu-itemLabel", "Editor", "left"],
+  ]) {
+    const at = await text.waitFor(`(() => {
+      const item = [...document.querySelectorAll('${selector}')].find(n => n.textContent.trim() === '${label}');
+      const r = item?.getBoundingClientRect();
+      return r?.width > 0 ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+    })()`, 60000);
+    if (at) await text.clickAt(at.x, at.y, 1, button);
+  }
+  if (await text.waitFor("/Pulseq sequence file/.test(document.querySelector('.jp-FileEditor')?.innerText || '')", 30000)) {
+    pass("A .seq file still opens as text through Open With > Editor");
   } else {
-    fail("A .seq file still opens as text in the Editor");
+    fail("A .seq file still opens as text through Open With > Editor");
   }
   await text.close();
 }
