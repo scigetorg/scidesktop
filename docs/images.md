@@ -22,7 +22,8 @@ images/
                    and the AI Ready workshop
   dermdesktop/     FROM scidesktop, plus sciget-dermatology,
                    jupyterlab-neuroglancer and dermatology-env: dermatology
-  ecodesktop/      FROM scidesktop, plus sciget-ecology and ecology-env:
+  ecodesktop/      FROM scidesktop, plus sciget-ecology,
+                   jupyterlab-geojson and ecology-env:
                    ecology
   preclinicaldesktop/
                    FROM scidesktop, plus sciget-preclinical, vscode-niivue,
@@ -60,6 +61,7 @@ images/
 | `datascience-env` | no | no | yes | no | no | no | no | no | no | no | no |
 | `sciget-dermatology`, `dermatology-env` ([tool catalogs](#tool-catalogs)) | no | no | no | yes | no | no | no | no | no | no | no |
 | `sciget-ecology`, `ecology-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | yes | no | no | no | no | no | no |
+| `jupyterlab-geojson` ([viewers.md](viewers.md)) | no | no | no | no | yes | no | no | no | no | no | no |
 | `sciget-preclinical`, `preclinical-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | yes | no | no | no | no | no |
 | `sciget-molecular-imaging`, `molecular-imaging-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | yes | no | no | no | no |
 | `sciget-genomics`, `viash-hub`, `genomics-env`, `genomics-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | yes | no | no | no |
@@ -163,18 +165,18 @@ over `/etc/sciget/catalogs.json`:
 
 | Component | Catalogs | Also |
 | --- | --- | --- |
-| `sciget-all` (in `scidesktop`) | `neuroimaging`, `microscopy`, `datascience`, `dermatology`, `preclinical`, `molecular-imaging`, `genomics`, `omop` | the module folders of containers on the Neurodesk CVMFS repository |
+| `sciget-all` (in `scidesktop`) | `neuroimaging`, `microscopy`, `datascience`, `dermatology`, `preclinical`, `molecular-imaging`, `genomics`, `omop`, `ecology` | the module folders of containers on the Neurodesk CVMFS repository |
 | `sciget-neuroimaging` | `neuroimaging` | |
 | `sciget-microscopy` | `microscopy` | |
 | `sciget-datascience` | `datascience` | |
 | `sciget-dermatology` | `dermatology` | |
-| `sciget-ecology` | `ecology` (no apps until apps-catalog publishes them) | |
+| `sciget-ecology` | `ecology` | |
 | `sciget-preclinical` | `preclinical` | |
 | `sciget-molecular-imaging` | `molecular-imaging` | |
 | `sciget-genomics` | `genomics` | |
 | `sciget-omop` | `omop` (priority 1) + `datascience` (priority 2) | |
 
-`scidesktop` therefore offers neuroimaging, microscopy, datascience, dermatology, preclinical, molecular-imaging, genomics and omop tools out
+`scidesktop` therefore offers neuroimaging, microscopy, datascience, dermatology, preclinical, molecular-imaging, genomics, omop and ecology tools out
 of the box (`components/sciget-all/tests/`). An image with `sciget-microscopy`
 overrides `/etc/sciget/catalogs.json` so only the `microscopy` catalog is
 configured and every offered tool comes from it; each `sciget-<domain>`

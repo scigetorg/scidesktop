@@ -7,13 +7,38 @@ statistics libraries.
 
 | Component | What it adds |
 | --- | --- |
-| `sciget-ecology` | narrows sciget to the ecology catalog, which has no apps until apps-catalog publishes them |
+| `sciget-ecology` | narrows sciget to the ecology catalog |
+| `jupyterlab-geojson` | GeoJSON viewer for JupyterLab: a map on double-click |
 | `ecology-env` | locked Python 3.13 ecology kernel (`/opt/ecology-env`) and launcher tiles for TERN's [EcoPlots](https://ecoplots.tern.org.au) portal and [data tutorials](https://github.com/ternaustralia/TERN-Data-Skills) |
 
 ```sh
 docker buildx bake ecodesktop
 ./test/image-smoke.sh ecodesktop
 ```
+
+## Opening files
+
+Double-click a **`.geojson`** file in JupyterLab's file browser to see it on a
+map. The background map is downloaded from OpenStreetMap, which therefore sees
+which area you look at.
+
+Open other files in the Ecology kernel or in a tool from **Applications**:
+
+| Files | In the Ecology kernel | Other tools |
+| --- | --- | --- |
+| NetCDF (`.nc`), such as TERN flux towers | `xarray`, `netcdf4` | `ncks` in a terminal: `eessi-launch NCO ncks -m <file>` lists the variables |
+| GeoTIFF | `rasterio`, `rioxarray` | QGIS |
+| Shapefile, GeoPackage | `geopandas` | QGIS |
+| QGIS project (`.qgz`) | | QGIS |
+
+```python
+import xarray as xr
+
+tower = xr.open_dataset("tower.nc")
+tower["Ta"].squeeze().plot()  # one variable against time
+```
+
+More about the viewer: [docs/viewers.md](../../docs/viewers.md).
 
 ## The Ecology kernel
 

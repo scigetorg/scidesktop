@@ -19,6 +19,7 @@ const HAS_VSCODE = process.argv.includes("--has-vscode");
 const HAS_MYST = process.argv.includes("--has-myst");
 const HAS_MYST_FULL = process.argv.includes("--has-myst-full");
 const HAS_NIIVUE = process.argv.includes("--has-niivue");
+const HAS_GEOJSON = process.argv.includes("--has-geojson");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
@@ -31,7 +32,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ecology] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-geojson] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ecology] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -592,6 +593,29 @@ async function pollRenderedPixels(tab, rect, label) {
   return false;
 }
 
+// Double-clicks `name` in JupyterLab's file browser; false if it is not listed.
+async function openFromFileBrowser(tab, name) {
+  await tab.eval(`(() => {
+    const t = document.querySelector('.jp-SideBar [data-id="filebrowser"]');
+    if (t && !t.classList.contains('lm-mod-current')) t.click();
+  })()`);
+  const pt = await tab.waitFor(`(() => {
+    const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+      .find(n => (n.textContent || '').trim() === ${JSON.stringify(name)});
+    if (!node) return null;
+    node.scrollIntoView({ block: 'center' });
+    const r = node.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+  })()`, 30000);
+  if (!pt) {
+    const items = await tab.eval(`[...document.querySelectorAll('.jp-DirListing-itemText')].map(n => n.textContent.trim())`);
+    fail(`${name} appeared in JupyterLab file browser`, JSON.stringify(items));
+    return false;
+  }
+  await tab.clickAt(pt.x, pt.y, 2);
+  return true;
+}
+
 async function main() {
   const browserBin = findBrowser();
   if (!browserBin) {
@@ -999,6 +1023,18 @@ async function main() {
         fail("NiiVue opened smoke_tract.trk on double-click", dialog);
         await lab.eval(`document.querySelector('.jp-Dialog button')?.click()`);
       }
+    }
+
+    // The background map needs the internet; the features do not.
+    if (HAS_GEOJSON && await openFromFileBrowser(lab, "smoke_sites.geojson")) {
+      const drawn = await lab.waitFor(`(() => {
+        const map = document.querySelector('.jp-RenderedGeoJSON.leaflet-container');
+        const area = map?.querySelector('path.leaflet-interactive')?.getBoundingClientRect();
+        const marker = map?.querySelector('img.leaflet-marker-icon');
+        return area?.width > 50 && area.height > 50 && marker?.naturalWidth > 0;
+      })()`, 30000);
+      if (drawn) pass("GeoJSON viewer drew a polygon and a marker on double-click");
+      else fail("GeoJSON viewer drew a polygon and a marker on double-click");
     }
 
     if (HAS_NEUROGLANCER) {
