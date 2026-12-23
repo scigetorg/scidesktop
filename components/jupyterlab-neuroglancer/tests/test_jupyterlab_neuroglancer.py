@@ -18,9 +18,11 @@ class TestJupyterlabNeuroglancer(ViewerChecks):
         assert run.returncode == 0, run.stdout + run.stderr
 
     def test_tiff_links(self, viewer_session):
-        """A link to a TIFF outside the served folder is not followed."""
+        """A link to a TIFF outside the served folder is followed, as
+        JupyterLab's file browser does: people link shared storage into their home."""
         url = f"http://127.0.0.1:8888{viewer_session.base_url}neuroglancer-tiff/link.tif/-/zarr.json"
         run = viewer_session.sh(
-            f"echo x > /tmp/outside.tif; ln -sf /tmp/outside.tif ~/link.tif; "
-            f"curl -s -w '%{{http_code}}' -H 'Authorization: token {TOKEN}' '{url}'; rm ~/link.tif")
-        assert run.stdout.endswith("403") and "outside the folder" in run.stdout, run.stdout + run.stderr
+            "PYTHONPATH=/opt/jupyterlab-neuroglancer/lib /opt/conda/bin/python -c "
+            "'import numpy, tifffile; tifffile.imwrite(\"/tmp/outside.tif\", numpy.zeros((20, 30), \"u1\"))'; "
+            f"ln -sf /tmp/outside.tif ~/link.tif; curl -s -H 'Authorization: token {TOKEN}' '{url}'; rm ~/link.tif")
+        assert '"shape": [20, 30]' in run.stdout, run.stdout + run.stderr

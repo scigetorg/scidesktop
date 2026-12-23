@@ -6,7 +6,6 @@ import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from jupyter_core.paths import is_hidden
 from jupyter_core.utils import ensure_async
 from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import JupyterHandler
@@ -68,12 +67,8 @@ class NeuroglancerRedirectHandler(JupyterHandler):
         self.redirect(target)
 
 
-class NeuroglancerStaticHandler(JupyterHandler, StaticFileHandler):
-    """Authenticated, packaged Neuroglancer client assets, never user workspace files."""
-
-    @property
-    def content_security_policy(self):
-        return _allow_same_origin_framing(super().content_security_policy)
+class SameOriginHandler(JupyterHandler):
+    """Answers what Neuroglancer's page asks for, and not pages of other sites."""
 
     def check_xsrf_cookie(self):
         # Module scripts, Web Workers and WASM fetches use CORS/same-origin mode
@@ -86,6 +81,14 @@ class NeuroglancerStaticHandler(JupyterHandler, StaticFileHandler):
         ):
             return
         return super().check_xsrf_cookie()
+
+
+class NeuroglancerStaticHandler(SameOriginHandler, StaticFileHandler):
+    """Authenticated, packaged Neuroglancer client assets, never user workspace files."""
+
+    @property
+    def content_security_policy(self):
+        return _allow_same_origin_framing(super().content_security_policy)
 
     def get_content_type(self):
         if self.absolute_path:
@@ -108,47 +111,38 @@ class NeuroglancerStaticHandler(JupyterHandler, StaticFileHandler):
         await self.get(path, include_body=False)
 
 
-class TiffHandler(JupyterHandler):
+class TiffHandler(SameOriginHandler):
     """A TIFF file of the user's as an OME-Zarr folder, decoded tile by tile:
     neuroglancer-tiff/<path>/-/<file in the folder>."""
 
     # At most this many tiles are decoded at once, whatever is asked for.
     pool = ThreadPoolExecutor(4, thread_name_prefix="tiff")
 
-    def check_xsrf_cookie(self):
-        """Not needed to read a file, as for /files/."""
-
     @authenticated
     @authorized(action="read", resource="contents")
     async def get(self, path, key):
         from . import tiff  # a second to import, so not when the server starts
 
+        # As /files/ does: only this site's pages, links followed, no hidden files.
+        self.check_xsrf_cookie()
         contents = self.contents_manager
+        if not contents.allow_hidden and await ensure_async(contents.is_hidden(path)):
+            raise HTTPError(404)
         if not await ensure_async(contents.file_exists(path)):
             raise HTTPError(404)
-        # Unlike /files/, links out of the served folder are not followed.
-        root = os.path.realpath(contents.root_dir)
-        file = os.path.realpath(contents._get_os_path(path))
-        if os.path.commonpath([root, file]) != root or not os.path.isfile(file):
-            self.refuse(403, "It is a link to a file outside the folder JupyterLab shows.")
-            return
-        if not contents.allow_hidden and is_hidden(file, root):
-            raise HTTPError(404)
+        file = contents._get_os_path(path)
         try:
             body = await asyncio.get_running_loop().run_in_executor(self.pool, tiff.respond, file, key)
         except tiff.Unreadable as error:
             self.log.warning("Cannot show %s: %s", path, error)
-            self.refuse(422, str(error))
+            self.set_status(422)
+            self.set_header("Content-Type", "application/json")
+            self.finish(json.dumps({"message": str(error)}))
             return
         if body is None:
             raise HTTPError(404)
         self.set_header("Content-Type", "application/json" if key.endswith("json") else "application/octet-stream")
         self.finish(body)
-
-    def refuse(self, status, message):
-        self.set_status(status)
-        self.set_header("Content-Type", "application/json")
-        self.finish(json.dumps({"message": message}))
 
 
 def setup_handlers(web_app):

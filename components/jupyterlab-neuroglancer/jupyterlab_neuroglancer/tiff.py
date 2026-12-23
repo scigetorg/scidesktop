@@ -91,7 +91,7 @@ class TiffImage:
         if (tif.is_ome or tif.is_imagej) and self.series.kind == "generic":
             raise Unreadable("Its description does not match the images in it: "
                              "the file is incomplete, or one of a set of files that belong together.")
-        self.levels = [Level(self, series) for series in self.series.levels]
+        self.levels = [Level(self, number, series) for number, series in enumerate(self.series.levels)]
         # A file that is cut short or damaged fails here, with a message.
         last = self.levels[-1]
         last.tile([n // 2 for n in last.grid])
@@ -169,8 +169,8 @@ class OwnFile(io.BufferedReader):
 class Level:
     """One resolution of the image: an array cut into tiles."""
 
-    def __init__(self, image, series):
-        self.image, self.series, self.page = image, series, series.keyframe
+    def __init__(self, image, number, series):
+        self.image, self.number, self.series, self.page = image, number, series, series.keyframe
         page = self.page
         planes, depth, self.height, self.width, self.samples = page.shaped
         self.channels = planes * self.samples
@@ -294,7 +294,7 @@ class Level:
             tables = {"jpegtables": page.jpegtables, "jpegheader": self.page.jpegheader}
             return self.page.decode(data, segment, **tables)[0][0]
 
-        return BLOCKS.get((self.image.key, id(self.series), number, segment), decode)
+        return BLOCKS.get((self.image.key, self.number, number, segment), decode)
 
     def _check_size(self, data):
         """JPEG and JPEG 2000 data state their own size, which in a hostile

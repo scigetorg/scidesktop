@@ -3,6 +3,7 @@ files and compares the tiles jupyterlab_neuroglancer.tiff makes of them with
 the pixels written. Then files that are broken or hostile, which must be
 refused with a reason."""
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -68,6 +69,21 @@ with tifffile.TiffWriter("slide.tif") as out:
 for level in (0, 1):
     check((read("slide.tif", level) == tifffile.imread("slide.tif", level=level)).all(), f"slide.tif: level {level}")
 check(tiff.open_image("slide.tif").levels[0].rgb, "slide.tif is a colour image")
+
+# Decoded tiles outlive the image they came from. After other files have pushed
+# it out and it is opened again, each level must still get its own.
+with tifffile.TiffWriter("levels.tif") as out:
+    for number, side in enumerate((1024, 512, 256)):
+        out.write(np.full((side, side), number + 1, "u1"), tile=(256, 256), compression="zlib",
+                  subifds=0 if number else 2, subfiletype=int(number > 0))
+for number in range(9):
+    shutil.copy("levels.tif", f"other{number}.tif")
+wrong = 0
+for _ in range(40):
+    wrong += sum((read("levels.tif", level) != level + 1).any() for level in range(3))
+    for number in range(9):
+        tiff.open_image(f"other{number}.tif")
+check(not wrong, "levels.tif: every level keeps its own tiles when opened again")
 
 
 def hostile(name, compression, data, width=64, height=64, offset=8, description=b"\0" * 4):

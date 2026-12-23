@@ -39,7 +39,6 @@ Not supported:
 - DICOM whole-slide images, MRXS and other slide formats that are not TIFF.
 - Compression other than none, LZW, Deflate, PackBits, Zstandard, JPEG and JPEG 2000. JPEG 2000 was tested in a `.tiff`, not in an `.svs`.
 - A compressed image stored as one block of more than 256 MB. Save it in tiles.
-- A link to a file outside the folder JupyterLab shows.
 
 ## How they are installed
 
