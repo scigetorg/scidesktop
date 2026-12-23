@@ -165,8 +165,8 @@ port: the server extensions are handlers of the notebook server.
   login and puts it into the page as escaped JSON. The page runs in a sandboxed
   frame without `allow-same-origin`: a hostile `.seq` file that got code into
   it would have no login, no cookies and no access to JupyterLab or other
-  files, and the page's Content-Security-Policy lets it fetch only the example
-  brains SeqEyes' simulation offers, from GitHub, when the user picks one.
+  files, and the page's Content-Security-Policy lets it fetch nothing. SeqEyes'
+  simulation is not available: SeqEyes turns it off in its Python version, which this is.
 
 **One default viewer.** JupyterLab's image viewer claims TIFF files, and the
 last viewer to claim a type is its default. The Neuroglancer extension waits

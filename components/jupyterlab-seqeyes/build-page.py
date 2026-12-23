@@ -7,14 +7,15 @@ The opener (labextension/remoteEntry.js) puts the sequence in place of MARKER.
 Every tag and name this relies on is checked, so a SeqEyes release that moves
 one stops the build here instead of opening an empty viewer.
 """
+import re
 import sys
 from pathlib import Path
 
 MARKER = "<!-- scidesktop: sequence -->"
-# What a sequence that got code into the page could still reach: nothing but
-# the example brains SeqEyes' simulation downloads when the user picks one.
+# A sequence that got code into the page could fetch nothing. It could still
+# send the frame itself to another address, which no policy here can stop.
 CSP = ("default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; style-src 'unsafe-inline'; "
-       "img-src data: blob:; media-src blob:; connect-src blob: https://raw.githubusercontent.com/MRsources/MRzero-Core/")
+       "img-src data: blob:; media-src blob:; connect-src blob:; base-uri 'none'; form-action 'none'")
 # A sandboxed frame has no alert(), which is how the page reports a broken file.
 HOST = """<script>
 window._SEQEYES_HOST = "python";
@@ -46,6 +47,7 @@ for name in ("window._SEQEYES_HOST==='python'", "window._SEQEYES_PRELOAD.text", 
 for name, text in (("pulseq-bundle.js", pulseq), ("webview-bundle.js", webview)):
     need("</script" not in text.lower() and "<!--" not in text, f"{name} cannot be put in a <script> as it is")
 need("</style" not in style.lower(), "styles.css cannot be put in a <style> as it is")
+need(len(re.findall(r"<script[^>]+src\s*=|<link\b", page, re.I)) == 3, "index.html loads other files than the three it did")
 need(MARKER not in page + style + pulseq + webview, f"it has {MARKER} itself")
 
 for tag, inline in (

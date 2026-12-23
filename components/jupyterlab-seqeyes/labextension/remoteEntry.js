@@ -13,6 +13,7 @@
   const MANY_BLOCKS = 250000;
   const MANY_BYTES = 50e6;
   const MARKER = "<!-- scidesktop: sequence -->";
+  const EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
   let shared;
 
   const load = async (name) => (await Object.values(shared[name])[0].get())();
@@ -34,11 +35,16 @@
     if (text === undefined || text.includes("\0")) {
       return { problem: "This is a binary file. SeqEyes opens Pulseq's text format here." };
     }
-    const start = text.search(/^\[BLOCKS\]/m);
+    const start = text.search(/^[^\S\n]*\[BLOCKS\]/m);
     if (start < 0) return { problem: "This is not a complete Pulseq file: it has no [BLOCKS] section. To see its text, right-click the file and choose Open With > Editor." };
+    // As SeqEyes does: one block a line, however it is indented.
     let blocks = 0;
-    for (let at = text.indexOf("\n", start) + 1; at > 0 && at < text.length && text[at] !== "["; at = text.indexOf("\n", at) + 1) {
-      if (/[\d ]/.test(text[at])) blocks += 1;
+    const firstCharacter = /[^\S\n]*(\S)/y;
+    for (let at = text.indexOf("\n", start) + 1; at > 0 && at < text.length; at = text.indexOf("\n", at) + 1) {
+      firstCharacter.lastIndex = at;
+      const character = firstCharacter.exec(text)?.[1];
+      if (character === "[") break;
+      if (character && character !== "#") blocks += 1;
     }
     if (!blocks) return { problem: "This sequence has no blocks, so there is nothing to draw." };
     return { text, blocks, size: bytes.length };
@@ -67,7 +73,9 @@
       }
 
       open() {
-        const sequence = readSequence(this.context.model.toString());
+        // JupyterLab keeps the old contents when a file is now empty.
+        const emptied = this.context.contentsModel?.hash === EMPTY_SHA256;
+        const sequence = readSequence(emptied ? "" : this.context.model.toString());
         if (sequence.problem) {
           this.say(sequence.problem);
         } else if (sequence.blocks > MANY_BLOCKS || sequence.size > MANY_BYTES) {
@@ -90,27 +98,47 @@
           button.onclick = openAnyway;
           box.append(button);
         }
-        this.node.replaceChildren(box);
+        this.show(box);
       }
 
       async draw(text) {
-        const response = await fetch(pageUrl, { cache: "no-cache" });
-        if (!response.ok) return this.say(`SeqEyes could not be loaded (HTTP ${response.status}).`);
-        const page = await response.text();
-        if (this.isDisposed) return;
+        const turn = this.turn = {};
+        let page = "", problem = "";
+        try {
+          const response = await fetch(pageUrl, { cache: "no-cache" });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          page = await response.text();
+          // A proxy in front of the server answers with its login page.
+          if (!page.includes(MARKER)) throw new Error("another page came instead");
+        } catch (error) {
+          problem = error.message;
+        }
+        // Closed, or something newer is shown.
+        if (this.isDisposed || this.turn !== turn) return;
+        if (problem) {
+          this.say(`SeqEyes could not be loaded (${problem}). Check that you are still logged in, then open the file again.`);
+          return;
+        }
         const data = "<script>" +
           `window._SEQEYES_PRELOAD=${scriptJson({ text, fileName: this.context.path.split("/").pop() })};` +
           `window._SEQEYES_OPTIONS=${scriptJson({
             theme: document.body.dataset.jpThemeLight === "false" ? "github" : "githublight",
             timeUnit: "ms", gradUnit: "mT/m", showBlocks: false, timeRange: [0, null],
           })};</script>`;
-        URL.revokeObjectURL(this.url);
-        this.url = URL.createObjectURL(new Blob([page.replace(MARKER, () => data)], { type: "text/html;charset=utf-8" }));
+        const url = URL.createObjectURL(new Blob([page.replace(MARKER, () => data)], { type: "text/html;charset=utf-8" }));
         const frame = document.createElement("iframe");
         frame.setAttribute("sandbox", "allow-scripts allow-downloads");
         frame.style.cssText = "width:100%;height:100%;border:0";
-        frame.src = this.url;
-        this.node.replaceChildren(frame);
+        frame.src = url;
+        this.show(frame, url);
+      }
+
+      // Replaces what is shown, and frees the page shown before.
+      show(node, url) {
+        this.turn = null;
+        URL.revokeObjectURL(this.url);
+        this.url = url;
+        this.node.replaceChildren(node);
       }
     }
 

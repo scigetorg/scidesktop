@@ -240,8 +240,11 @@ if VIEWER == "jupyterlab-seqeyes":
     status, _, body = fetch("lab/extensions/jupyterlab-seqeyes/static/viewer.html")
     page = body.decode(errors="replace")
     check(status == 200 and page.count("<!-- scidesktop: sequence -->") == 1
-          and not re.search(r"<script[^>]+src=|<link[^>]+href=", page),
+          and not re.search(r"<script[^>]+src=|<link[^>]+href=", page, re.I),
           "SeqEyes' page is served in one piece", status)
+    policy = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">', page)
+    check(policy and page.index(policy[0]) < page.index("<script") and "default-src 'none'" in policy[1]
+          and "http" not in policy[1], "SeqEyes' page may fetch nothing", policy and policy[1])
     # JupyterLab hands the viewer the file's bytes, also of one that is not text.
     for name, sequence in (("jupyterlab-seqeyes-smoke.seq", b"# Pulseq sequence file\n"),
                            ("jupyterlab-seqeyes-binary.seq", bytes(range(256)))):
@@ -253,6 +256,7 @@ if VIEWER == "jupyterlab-seqeyes":
               f"{name} reaches the viewer unchanged", status)
         status, _, _ = fetch(path, authenticated=False)
         check(status in (302, 403), f"{name} needs the notebook server's login", status)
+        fetch(path, method="DELETE")
     sys.exit(1 if FAILED else 0)
 
 # The viewer opens a file by downloading it from the notebook server.

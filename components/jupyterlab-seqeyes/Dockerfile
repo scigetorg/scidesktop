@@ -39,7 +39,7 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     # The wheel leaves its licence and notices out; the same release's source has them.
     && grep -qx "  \"version\": \"${SEQEYES_VERSION}\"," /seqeyes-src/package.json \
     && install -d -m 0755 /out/opt/jupyterlab-seqeyes/licenses \
-    && cp /seqeyes-src/LICENSE.txt /seqeyes-src/THIRD_PARTY_NOTICES.md /seqeyes-src/licenses/license_safe_pns \
+    && cp /seqeyes-src/LICENSE.txt /seqeyes-src/THIRD_PARTY_NOTICES.md /seqeyes-src/licenses/* \
         /out/opt/jupyterlab-seqeyes/licenses/ \
     # JupyterLab looks for extensions here without being told.
     && install -d -m 0755 /out/usr/local/share/jupyter/labextensions /out/opt/scidesktop/manifest.d \

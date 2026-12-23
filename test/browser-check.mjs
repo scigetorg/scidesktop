@@ -751,6 +751,12 @@ async function openSequence(cdp, name) {
 
 async function checkSeqEyes(cdp) {
   const show = ({ tab, ...seen }) => JSON.stringify(seen);
+  // Of the extension only: JupyterLab has uncaught errors of its own.
+  const errors = [];
+  cdp.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
+    const text = JSON.stringify(exceptionDetails);
+    if (text.includes("/extensions/jupyterlab-seqeyes/")) errors.push(text);
+  });
   const gre = await openSequence(cdp, "gre.seq");
   if (gre.peaks?.length === 3 && gre.peaks.every((v, i) => Math.abs(v - SEQEYES_PEAKS[i]) <= 0.051)) {
     pass(`SeqEyes shows PyPulseq's peak gradients (${gre.peaks.join("/")} mT/m)`);
@@ -760,6 +766,27 @@ async function checkSeqEyes(cdp) {
   if (gre.origin === "null" && gre.parentAccess === "SecurityError") pass("SeqEyes' page cannot reach JupyterLab");
   else fail("SeqEyes' page cannot reach JupyterLab", show(gre));
   await gre.tab.close();
+
+  // The same sequence with indented lines, then emptied on disk and reloaded.
+  const reload = await openSequence(cdp, "indented.seq");
+  if (reload.peaks?.length === 3 && reload.peaks.every((v, i) => v === gre.peaks?.[i])) pass("SeqEyes opens a sequence with indented lines");
+  else fail("SeqEyes opens a sequence with indented lines", show(reload));
+  const saved = await fetch(`${BASE_URL}/api/contents/smoke_seq/indented.seq`, {
+    method: "PUT", headers: { Authorization: `token ${TOKEN}` }, body: JSON.stringify({ type: "file", format: "text", content: "" }),
+  });
+  for (const [selector, label] of [[".lm-MenuBar-itemLabel", /^File$/], [".lm-Menu-itemLabel", /^Reload .*from Disk$/]]) {
+    const at = await reload.tab.waitFor(`(() => {
+      const r = [...document.querySelectorAll('${selector}')].find(n => ${label}.test(n.textContent.trim()))?.getBoundingClientRect();
+      return r?.width > 0 ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+    })()`, 30000);
+    if (at) await reload.tab.clickAt(at.x, at.y);
+  }
+  if (saved.ok && await reload.tab.waitFor("/file is empty/.test(document.querySelector('.scidesktop-seqeyes')?.innerText || '')", 30000)) {
+    pass("SeqEyes shows a file's new contents after Reload from Disk");
+  } else {
+    fail("SeqEyes shows a file's new contents after Reload from Disk", `HTTP ${saved.status}`);
+  }
+  await reload.tab.close();
 
   const ran = [];
   for (let i = 0; i < SEQEYES_HOSTILE.length; i += 4) {
@@ -806,6 +833,8 @@ async function checkSeqEyes(cdp) {
     fail("A .seq file still opens as text through Open With > Editor");
   }
   await text.close();
+  if (errors.length) fail("SeqEyes' extension had no uncaught errors", errors.join("\n"));
+  else pass("SeqEyes' extension had no uncaught errors");
 }
 
 async function main() {

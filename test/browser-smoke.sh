@@ -358,6 +358,11 @@ hostile("shape_data", next(n for n in range(first["shapes"], len(lines)) if line
 (home / "cut.seq").write_text(good[:good.index("[BLOCKS]")])
 # Half a shape: it has blocks, so SeqEyes itself has to report it.
 (home / "broken.seq").write_text(good[:good.index("num_samples") + 40])
+# Block lines may be indented, and have comments between them.
+at = first["blocks"]
+end = next(n for n in range(at, len(lines)) if not lines[n].strip())
+(home / "indented.seq").write_text("\n".join(
+    lines[:at] + ["\t# a comment"] + ["\t" + line for line in lines[at:end]] + lines[end:]) + "\n")
 block = lines[first["blocks"]].split()
 many = "\n".join(f"{n} 100" + " 0" * (len(block) - 2) for n in range(1000, 252000))
 (home / "many.seq").write_text(good.replace("[BLOCKS]\n", f"[BLOCKS]\n{many}\n", 1))

@@ -38,4 +38,4 @@ COPY --link --from=mrseq-env / /
 ENV SCIDESKTOP_FLAVOUR=mrseqdesktop
 
 LABEL org.opencontainers.image.title="mrseqdesktop" \
-      org.opencontainers.image.description="scidesktop for MR sequence development: PyPulseq, MRzero, KomaMRI (Julia), BART, SigPy, FINUFFT, DIPY, ED_MRI/TADRED and NiiVue viewers for end-to-end MRI sequence-to-analysis pipelines"
+      org.opencontainers.image.description="scidesktop for MR sequence development: PyPulseq, MRzero, KomaMRI (Julia), BART, SigPy, FINUFFT, DIPY, ED_MRI/TADRED and the NiiVue and SeqEyes viewers for end-to-end MRI sequence-to-analysis pipelines"
