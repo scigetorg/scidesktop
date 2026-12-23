@@ -22,6 +22,8 @@ const HAS_NIIVUE = process.argv.includes("--has-niivue");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
+const HAS_MRSEQ = process.argv.includes("--has-mrseq");
+const ONLY_MRSEQ = process.argv.includes("--only-mrseq");
 const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
 const HAS_OPENMETADATA = process.argv.includes("--has-openmetadata");
@@ -30,7 +32,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -508,6 +510,59 @@ async function pollRenderedPixels(tab, rect, label) {
   return false;
 }
 
+// The mrseq kernel's notebook: the interactive figure is drawn, and
+// TensorBoard's frame shows the run it was given.
+async function checkMrseqNotebook(cdp) {
+  const tab = await openTab(cdp);
+  await tab.goto(`${BASE_URL}/lab/tree/smoke_mrseq.ipynb?token=${encodeURIComponent(TOKEN)}`);
+  const cell = await tab.waitFor(`(() => {
+    const kernel = document.querySelector('.jp-Toolbar-kernelName')?.textContent || '';
+    const r = document.querySelector('.jp-Notebook .jp-CodeCell .jp-InputArea-editor')?.getBoundingClientRect();
+    return /MR Sequence/.test(kernel) && r?.width > 0 ? { x: r.x + 40, y: r.y + 10 } : null;
+  })()`, 90000);
+  if (!cell) {
+    fail("smoke_mrseq.ipynb opened on the mrseq kernel");
+    await tab.close();
+    return;
+  }
+  await tab.clickAt(cell.x, cell.y);
+  for (let i = 0; i < 2; i++) {
+    for (const type of ["keyDown", "keyUp"]) {
+      await cdp.send("Input.dispatchKeyEvent", {
+        type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8,
+      }, tab.sessionId);
+    }
+  }
+  const outputs = `[...document.querySelectorAll('.jp-Notebook .jp-OutputArea-output')].map(n => n.textContent.trim().slice(0, 300)).join('\\n')`;
+  // The canvas starts blank: look for the plotted line's colour (#1f77b4).
+  const figure = await tab.waitFor(`(() => {
+    for (const c of document.querySelectorAll('.jupyter-matplotlib canvas')) {
+      if (c.width < 200) continue;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let line = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] === 31 && d[i + 1] === 119 && d[i + 2] === 180) line += 1;
+      if (line > 100) return line;
+    }
+    return null;
+  })()`, 120000, 500);
+  if (figure) pass(`mrseq kernel: %matplotlib widget drew its figure (${figure} line pixels)`);
+  else fail("mrseq kernel: %matplotlib widget drew its figure", await tab.eval(outputs));
+
+  const board = await tab.waitFor(`(() => {
+    const frame = document.querySelector('.jp-Notebook iframe[id^="tensorboard-frame"]');
+    const text = frame?.contentDocument?.body?.innerText || '';
+    return text.includes('smoke_loss') ? frame.contentWindow.location.pathname : null;
+  })()`, 120000, 500);
+  const expected = `${new URL(BASE_URL).pathname.replace(/\/$/, "")}/proxy/6123/`;
+  if (board === expected) pass(`mrseq kernel: %tensorboard shows its run at ${board}`);
+  else fail(`mrseq kernel: %tensorboard shows its run at ${expected}`, `${board}\n${await tab.eval(outputs)}`);
+  if (process.env.BROWSER_SMOKE_SHOTS) {
+    const { data } = await cdp.send("Page.captureScreenshot", { format: "png" }, tab.sessionId);
+    fs.writeFileSync(path.join(process.env.BROWSER_SMOKE_SHOTS, `mrseq-${new URL(BASE_URL).port}.png`), Buffer.from(data, "base64"));
+  }
+  await tab.close();
+}
+
 async function main() {
   const browserBin = findBrowser();
   if (!browserBin) {
@@ -519,6 +574,9 @@ async function main() {
   let cdp = null;
   try {
     ({ proc, cdp } = await launchChrome(browserBin, userDataDir));
+    if (HAS_MRSEQ || ONLY_MRSEQ) await checkMrseqNotebook(cdp);
+    if (ONLY_MRSEQ) return;
+
     // 1. JupyterLab boot, WebGL2 availability, and launcher tiles
     const lab = await openTab(cdp);
     await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
@@ -2012,7 +2070,9 @@ async function main() {
     }
     try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
+}
 
+function finish() {
   console.log();
   if (failed === 0) {
     console.log("browser smoke: all checks passed");
@@ -2023,7 +2083,7 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+main().then(finish).catch((err) => {
   console.error(`  FAIL  browser smoke crashed: ${err.stack || err}`);
   process.exit(1);
 });

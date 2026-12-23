@@ -57,6 +57,10 @@ assert os.access(spec["argv"][0], os.X_OK), spec["argv"]
 assert spec["env"].get("PYTHONNOUSERSITE") == "1", spec["env"]
 assert spec["env"].get("BART_TOOLBOX_PATH") == "/opt/bart", spec["env"]
 assert spec["env"].get("WORKSHOP_NO_VENV") == "1", spec["env"]
+assert spec["env"].get("TENSORBOARD_PROXY_URL") == "${SCIDESKTOP_BASE_URL}proxy/%PORT%/", spec["env"]
+
+# Check that JupyterLab finds the kernel's own ipympl frontend
+assert os.path.isfile("/usr/local/share/jupyter/labextensions/jupyter-matplotlib/package.json")
 
 # Check Pulseq sequence design & timing
 sys_opts = pp.Opts(max_grad=32, grad_unit="mT/m", max_slew=130, slew_unit="T/m/s")

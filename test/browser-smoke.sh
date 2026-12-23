@@ -6,6 +6,8 @@
 #   - Jupyter AI Chat UI & OpenCode/Codex/Claude personas
 #   - T3 Code SPA behind the base-path proxy
 #   - VS Code (code-server) workbench when present in the image
+#   - mrseq kernel: `%matplotlib widget` and `%tensorboard`, at the root URL and
+#     at a JupyterHub user's URL
 #
 #   ./test/browser-smoke.sh [image]
 #
@@ -26,7 +28,7 @@ cleanup() {
         echo "--- container logs (${NAME}, last 80 lines) ---" >&2
         docker logs --tail 80 "${NAME}" >&2 || true
     fi
-    docker rm -f "${NAME}" >/dev/null 2>&1 || true
+    docker rm -f "${NAME}" "${NAME}-hub" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -352,6 +354,42 @@ PY
     args+=("--has-neuroimaging")
 fi
 
+# A figure and a TensorBoard on the mrseq kernel, as its notebooks use them.
+seed_mrseq() {
+    docker exec -i -u jovyan "$1" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed smoke_mrseq.ipynb"; exit 1; }
+import json
+
+def code(id, *lines):
+    return {"cell_type": "code", "execution_count": None, "id": id, "metadata": {}, "outputs": [],
+            "source": "\n".join(lines)}
+
+nb = {
+    "cells": [
+        code("figure", "%matplotlib widget", "import matplotlib.pyplot as plt",
+             "fig, ax = plt.subplots()", "ax.plot([0, 3, 1, 2])", "plt.show()"),
+        code("tensorboard", "from torch.utils.tensorboard import SummaryWriter",
+             "with SummaryWriter('/tmp/smoke_runs/a') as w:",
+             "    for i in range(20): w.add_scalar('smoke_loss', 1 / (i + 1), i)",
+             "%load_ext tensorboard", "%tensorboard --logdir /tmp/smoke_runs --port 6123"),
+    ],
+    "metadata": {
+        "kernelspec": {"display_name": "MR Sequence Development", "language": "python", "name": "mrseq"},
+        "language_info": {"name": "python"},
+    },
+    "nbformat": 4,
+    "nbformat_minor": 5,
+}
+with open("/home/jovyan/smoke_mrseq.ipynb", "w") as f:
+    json.dump(nb, f)
+PY
+}
+has_mrseq=no
+if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/mrseq-env.json 2>/dev/null; then
+    has_mrseq=yes
+    seed_mrseq "${NAME}"
+    args+=("--has-mrseq")
+fi
+
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/ai-ready.json 2>/dev/null; then
     args+=("--has-ai-ready")
 fi
@@ -361,4 +399,24 @@ if ! node -e 'process.exit(typeof WebSocket === "function" ? 0 : 1)' 2>/dev/null
     node_flags+=(--experimental-websocket)
 fi
 
-node "${node_flags[@]}" "${HERE}/browser-check.mjs" "${args[@]}"
+rc=0
+node "${node_flags[@]}" "${HERE}/browser-check.mjs" "${args[@]}" || rc=1
+
+if [ "${has_mrseq}" = yes ]; then
+    # The same notebook at a JupyterHub user's URL, which TensorBoard's address
+    # has to follow.
+    hub_url="/user/browser-smoke/"
+    hub_port="$((PORT + 1))"
+    echo "browser smoke: ${IMAGE} at ${hub_url}"
+    docker run -d --name "${NAME}-hub" -p "127.0.0.1:${hub_port}:8888" --shm-size=2g \
+        -e JUPYTER_TOKEN="${TOKEN}" -e JUPYTERHUB_SERVICE_PREFIX="${hub_url}" \
+        "${IMAGE}" start-notebook.py "--ServerApp.base_url=${hub_url}" \
+        '--ServerApp.tornado_settings={"headers":{"Content-Security-Policy":"frame-ancestors '\''none'\''; report-uri /hub/security/csp-report"}}' >/dev/null \
+        || { echo "  FAIL  container did not start"; exit 1; }
+    curl -fsS -o /dev/null --retry 120 --retry-delay 1 --retry-all-errors \
+        "http://127.0.0.1:${hub_port}${hub_url}api" 2>/dev/null \
+        || { echo "  FAIL  jupyter did not respond"; exit 1; }
+    seed_mrseq "${NAME}-hub"
+    node "${node_flags[@]}" "${HERE}/browser-check.mjs" "http://127.0.0.1:${hub_port}${hub_url}" "${TOKEN}" --only-mrseq || rc=1
+fi
+exit "${rc}"
