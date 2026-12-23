@@ -171,6 +171,12 @@ async function attachTab(cdp, targetId) {
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const errors = [];
   const server5xx = [];
+  const proxyActivations = [];
+  cdp.on("Network.requestWillBeSent", (params, sid) => {
+    if (sid === sessionId && !params.redirectResponse && /\/server-proxy\/servers-info(\?|$)/.test(params.request.url)) {
+      proxyActivations.push(params.request.url);
+    }
+  });
   cdp.on("Runtime.exceptionThrown", (params, sid) => {
     if (sid !== sessionId) return;
     const d = params.exceptionDetails || {};
@@ -193,6 +199,7 @@ async function attachTab(cdp, targetId) {
     sessionId,
     errors,
     server5xx,
+    proxyActivations,
     async goto(url) {
       await cdp.send("Page.navigate", { url }, sessionId);
     },
@@ -1058,6 +1065,17 @@ async function main() {
     } else {
       fail("Chat launcher card clickable");
     }
+
+    // jupyterlmod bundles a second server-proxy plugin, which must stay inactive
+    // (components/jupyter-env/patches/jupyterlmod_single_server_proxy.py).
+    if (await lab.waitFor(`!!document.querySelector('#module-jupyterlab')`, 15000)) {
+      pass("Lmod module browser is in the sidebar");
+    } else {
+      fail("Lmod module browser is in the sidebar");
+    }
+    // Each activation of the plugin asks for the server list once.
+    if (lab.proxyActivations.length === 1) pass("jupyter-server-proxy activated once");
+    else fail("jupyter-server-proxy activated once", `activations: ${lab.proxyActivations.length}`);
 
     if (lab.server5xx.length === 0) pass("JupyterLab + viewers + Chat had zero HTTP 5xx responses");
     else fail("JupyterLab + viewers + Chat had zero HTTP 5xx responses", lab.server5xx.join("\n"));
