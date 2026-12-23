@@ -14,7 +14,7 @@ Python 3.13 **Preclinical** Jupyter kernel (`/opt/preclinical-env`) with
 | --- | --- |
 | `sciget-preclinical` | narrows sciget to the preclinical catalog |
 | `vscode-niivue` | NiiVue VS Code extension for NIfTI and medical images |
-| `jupyterlab-niivue` | NiiVue JupyterLab viewer (default for NIfTI files) |
+| `jupyterlab-niivue` | NiiVue JupyterLab viewer (default for NIfTI, MGH, DICOM, surface and tractography files) |
 | `preclinical-env` | locked Python 3.13 preclinical imaging kernel (`/opt/preclinical-env`) |
 
 ```sh

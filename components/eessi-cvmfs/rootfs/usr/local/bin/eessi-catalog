@@ -16,6 +16,7 @@
 #   SCIGET_CATALOGS_FILE   sciget catalogs.json path (default: /etc/sciget/catalogs.json)
 #   EESSI_MODULE_ROOT      EESSI Lmod root (default: /cvmfs/software.eessi.io/init/modules)
 set -euo pipefail
+shopt -s extglob
 
 DEFAULT_EESSI_CATALOG_URL="https://apps-catalog.scigetorg.workers.dev/eessi/catalog.json"
 STATIC_APPS_DIR="${EESSI_STATIC_APPS_DIR:-/etc/scidesktop/eessi-apps.d}"
@@ -162,8 +163,11 @@ active_apps_dir() {
 
 # A shortcut depends on the stack and then its package. Keep the public
 # name distinct from both the underlying module and any container module.
-write_module() {
-    local dir="$1" stack="$2" mod="$3" version="$4" gpu="$5" task="$6"
+# Adds to print_session_dirs' `modules` and `categories`, which it writes in
+# one go: starting a process per module overran the start hook's time limit on
+# a busy host, and the session then had no curated modules.
+add_module() {
+    local stack="$1" mod="$2" version="$3" gpu="$4" task="$5"
     local root="${EESSI_MODULE_ROOT:-/cvmfs/software.eessi.io/init/modules}"
     # Only these validated identifiers enter paths or generated Lua. The
     # merged catalog and the session's .desktop files are user-writable.
@@ -171,16 +175,17 @@ write_module() {
     [[ "${mod}" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*(/[A-Za-z0-9][A-Za-z0-9._+-]*)?$ ]] || return 0
     [[ "${version}" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || return 0
     [ -f "${root}/EESSI/${stack}.lua" ] || [ -f "${root}/EESSI/${stack}" ] || return 0
-    local name="${mod%%/*}-EESSI"
+    local name="${mod%%/*}-EESSI" lua
     [ "${gpu}" != true ] || name+="-CUDA"
-    mkdir -p "${dir}/${name}"
-    printf 'whatis("EESSI/%s  %s")\ndepends_on("EESSI/%s")\ndepends_on("%s")\n' \
-        "${stack}" "${mod}" "${stack}" "${mod}" > "${dir}/${name}/${version}.lua"
-    printf '%s\t%s\n' "${name}" "${task}" >> "${dir}/.scidesktop-categories"
+    printf -v lua 'whatis("EESSI/%s  %s")\ndepends_on("EESSI/%s")\ndepends_on("%s")\n' \
+        "${stack}" "${mod}" "${stack}" "${mod}"
+    modules["${name}/${version}.lua"]="${lua}"
+    categories+="${name}"$'\t'"${task}"$'\n'
 }
 
 print_session_dirs() {
-    local apps="$1" catalog="${2:-}" dir stack mod version gpu task f line
+    local apps="$1" catalog="${2:-}" dir stack mod version gpu task f line categories=""
+    local -A modules=()
     [ -d "${apps}" ] || return 0
     printf '%s\n' "${apps}"
     [ "${cmd}" = session-dirs ] || return 0
@@ -192,7 +197,7 @@ print_session_dirs() {
         # Include command-line tools and libraries independently of GUI
         # visibility. Older catalogs only specified show_in_menu.
         while IFS=$'\t' read -r stack mod version gpu task; do
-            write_module "${dir}" "${stack}" "${mod}" "${version}-${stack}" "${gpu}" "${task}"
+            add_module "${stack}" "${mod}" "${version}-${stack}" "${gpu}" "${task}"
         done < <(jq -r --arg arch "$(arch)" '
             .tools[] | (.categories[0] // "other") as $task
             | .apps[]
@@ -217,9 +222,15 @@ print_session_dirs() {
             esac
         done < "${f}"
         [[ "${mod}" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || continue
-        write_module "${dir}" "${stack}" "${mod}" "${stack}" false "${task}"
+        add_module "${stack}" "${mod}" "${stack}" false "${task}"
     done
-    if [ -s "${dir}/.scidesktop-categories" ]; then
+    if [ "${#modules[@]}" -gt 0 ]; then
+        local -a names=("${!modules[@]}")
+        (cd "${dir}" && mkdir -p -- "${names[@]%/*}")
+        for f in "${names[@]}"; do
+            printf '%s' "${modules[${f}]}" > "${dir}/${f}"
+        done
+        printf '%s' "${categories}" > "${dir}/.scidesktop-categories"
         # Login shells opened independently of Jupyter do not inherit
         # SCIDESKTOP_EESSI_MODULES. Publish a per-user, container-local link.
         ln -s "${dir}" "${dir}/.current" \
@@ -351,12 +362,14 @@ validate_catalog_json() {
 }
 
 desktop_slug() {
-    local id="$1"
-    case "${id}" in
-        r-bundle-cran) printf 'r-cran' ;;
-        r-bundle-bioconductor) printf 'r-bioconductor' ;;
-        *) printf '%s' "${id}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//' ;;
+    local slug="${1,,}"
+    case "$1" in
+        r-bundle-cran) slug=r-cran ;;
+        r-bundle-bioconductor) slug=r-bioconductor ;;
     esac
+    slug="${slug//+([!a-z0-9-])/-}"
+    slug="${slug##+(-)}"
+    printf '%s' "${slug%%+(-)}"
 }
 
 desktop_icon_path() {
