@@ -405,8 +405,14 @@ group "test" {
   ]
 }
 
+# Docker Hub limits anonymous pulls, which fails builds on the ARM runners. Its
+# images come from Google's mirror instead, and so does the Dockerfile frontend:
+# BUILDKIT_SYNTAX replaces the "# syntax" line of every Dockerfile.
 target "_common" {
   platforms = PLATFORM == "" ? [] : [PLATFORM]
+  args = {
+    BUILDKIT_SYNTAX = "mirror.gcr.io/docker/dockerfile:1"
+  }
 }
 
 # --- OS layer ---------------------------------------------------------------
@@ -421,7 +427,7 @@ target "os-ubuntu" {
     components = "components"
   }
   args = {
-    UBUNTU_IMAGE             = "docker.io/library/ubuntu:${UBUNTU}"
+    UBUNTU_IMAGE             = "mirror.gcr.io/library/ubuntu:${UBUNTU}"
     APT_CACHE_ID             = "ubuntu-${regex("^[^@]+", UBUNTU)}"
     APT_SNAPSHOT             = APT_SNAPSHOT
     CVMFS_VERSION            = CVMFS_VERSION
@@ -452,7 +458,7 @@ target "os-ubuntu-test" {
 target "_component" {
   inherits = ["_common"]
   args = {
-    UBUNTU_IMAGE = "docker.io/library/ubuntu:${UBUNTU}"
+    UBUNTU_IMAGE = "mirror.gcr.io/library/ubuntu:${UBUNTU}"
     APT_CACHE_ID = "ubuntu-${regex("^[^@]+", UBUNTU)}"
   }
   contexts = {
@@ -473,7 +479,7 @@ target "micromamba" {
   context = "components/micromamba"
   target  = "component"
   args = {
-    UBUNTU_IMAGE            = "docker.io/library/ubuntu:${UBUNTU}"
+    UBUNTU_IMAGE            = "mirror.gcr.io/library/ubuntu:${UBUNTU}"
     APT_CACHE_ID            = "ubuntu-${regex("^[^@]+", UBUNTU)}"
     MICROMAMBA_VERSION      = MICROMAMBA_VERSION
     MICROMAMBA_SHA256_AMD64 = MICROMAMBA_SHA256_AMD64

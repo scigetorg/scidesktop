@@ -13,7 +13,7 @@ ARG UBUNTU_IMAGE
 
 # JavaScript/WASM only: the built static client and JupyterLab extension are
 # architecture-independent. JupyterLab's own builder comes from jupyter-env.
-FROM docker.io/library/node:${NODE_VERSION} AS build
+FROM mirror.gcr.io/library/node:${NODE_VERSION} AS build
 ARG NEUROGLANCER_COMMIT
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY --from=neuroglancer-src . /src/neuroglancer

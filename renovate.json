@@ -8,7 +8,7 @@
   ],
   "timezone": "Australia/Brisbane",
   "schedule": [
-    "before 6am on monday"
+    "on monday"
   ],
   "prConcurrentLimit": 5,
   "labels": [

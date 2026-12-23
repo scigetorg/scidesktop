@@ -15,7 +15,7 @@ ARG UBUNTU_IMAGE
 # JavaScript only: the result is the same on every architecture. JupyterLab's
 # own build tools (jlpm, jupyter-builder) come from the Jupyter environment,
 # so the extension is built against the JupyterLab the image runs.
-FROM docker.io/library/node:${NODE_VERSION} AS build
+FROM mirror.gcr.io/library/node:${NODE_VERSION} AS build
 ARG FREEBROWSE_COMMIT
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY --from=freebrowse-src . /src
