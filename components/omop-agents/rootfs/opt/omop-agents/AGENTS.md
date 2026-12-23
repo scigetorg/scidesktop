@@ -57,6 +57,10 @@ End-to-end OMOP tools packaged as NeuroContainers (offered via `sciget` /
   ROhdsiWebApi, ETLSyntheaBuilder, DARWIN EU, `ohdsi-shiny`)
 - **Database & RStudio:** `postgresanalytics`, `rstudio`, and EESSI `R + CRAN`
 
+Run HADES code with `sciget exec ohdsihades/1.23.0 Rscript study.R`. The
+`rstudio` container and EESSI R do not contain HADES: use them to edit, not to
+run, HADES studies.
+
 There is no Docker daemon inside this session; containers run via rootless
 Apptainer (`apptainer` / `sciget`).
 
