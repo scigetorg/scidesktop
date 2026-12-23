@@ -574,8 +574,10 @@ async function main() {
   let cdp = null;
   try {
     ({ proc, cdp } = await launchChrome(browserBin, userDataDir));
-    if (HAS_MRSEQ || ONLY_MRSEQ) await checkMrseqNotebook(cdp);
-    if (ONLY_MRSEQ) return;
+    if (ONLY_MRSEQ) {
+      await checkMrseqNotebook(cdp);
+      return;
+    }
 
     // 1. JupyterLab boot, WebGL2 availability, and launcher tiles
     const lab = await openTab(cdp);
@@ -2029,6 +2031,8 @@ async function main() {
       }
       await nvTab.close();
     }
+
+    if (HAS_MRSEQ) await checkMrseqNotebook(cdp);
 
     if (HAS_AI_READY) {
       const aiTab = await openTab(cdp);
