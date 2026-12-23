@@ -592,15 +592,18 @@ def static():
 
     # Every image job, including each split smoke part, uses the build's
     # runner selection for that architecture and its fork isolation rule.
+    # Smoke jobs differ only in the label of their smaller Fusion slots.
     runners = {row["arch"]: row.get("runner") for row in build_include if isinstance(row, dict) and "arch" in row}
     for name in ("components", "scan", "smoke"):
         job = build_jobs.get(name) or {}
         matrix = (job.get("strategy") or {}).get("matrix") or {}
         rows = matrix.get("include") or []
+        expected = {arch: str(runner).replace("'ibm-arm-scidesktop'", "'ibm-arm-sci-smoke'") if name == "smoke" else runner
+                    for arch, runner in runners.items()}
         defaults = {row.get("arch"): row.get("runner") for row in rows if "image" not in row}
-        if (job.get("runs-on") != build_job.get("runs-on") or defaults != runners or
-                any(row.get("runner") != runners.get(row.get("arch")) for row in rows)):
-            fail("S7", f"{rel(CI_BUILD)}: jobs.{name} must select the same runners as jobs.build on every architecture")
+        if (job.get("runs-on") != build_job.get("runs-on") or defaults != expected or
+                any(row.get("runner") != expected.get(row.get("arch")) for row in rows)):
+            fail("S7", f"{rel(CI_BUILD)}: jobs.{name} must select the same runners as jobs.build on every architecture, with the smoke label for smoke jobs")
 
     # PR build job must hold read-only package permissions and never write cache or candidates.
     pr_job = jobs.get("build-pr") or {}

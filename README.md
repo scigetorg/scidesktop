@@ -94,10 +94,11 @@ base alongside them, so nothing needs publishing first. To start a new one, or
 to build one for your own community in a fork, see [docs/images.md](docs/images.md).
 
 CI builds and tests every image on amd64 and arm64. In `scigetorg/scidesktop`,
-the native ARM64 build, component tests, layer checks, smoke tests and security
-scans share ten Fusion ARC slots (`ibm-arm-scidesktop`). Bake assembles the images
+the native ARM64 build, component tests, layer checks and security scans share
+the Fusion ARC slots of `ibm-arm-scidesktop`. Smoke tests use the smaller slots
+of `ibm-arm-sci-smoke`. Bake assembles the images
 together on one runner per architecture. After the builds finish, the ARM64
-candidate scan and twelve smoke jobs queue for those same slots. The daily
+candidate scan and twelve smoke jobs queue for their slots. The daily
 ARM64 scan of published images also uses Fusion. AMD64 jobs, forks and pull
 requests from forks use GitHub-hosted runners.
 

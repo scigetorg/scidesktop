@@ -907,13 +907,17 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
-            runner: *arm-runner
+            # Smaller Fusion slots than the build's, with the same fork rule.
+            runner: &arm-smoke-runner >-
+              ${{ github.repository == 'scigetorg/scidesktop' &&
+                  (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+                  'ibm-arm-sci-smoke' || 'ubuntu-24.04-arm' }}
           # test/contract.py (S6) checks each image and architecture here has
           # both parts.
           - {image: datadesktop, arch: amd64, part: common, runner: ubuntu-24.04}
           - {image: datadesktop, arch: amd64, part: ai-ready, runner: ubuntu-24.04}
-          - {image: datadesktop, arch: arm64, part: common, runner: *arm-runner}
-          - {image: datadesktop, arch: arm64, part: ai-ready, runner: *arm-runner}
+          - {image: datadesktop, arch: arm64, part: common, runner: *arm-smoke-runner}
+          - {image: datadesktop, arch: arm64, part: ai-ready, runner: *arm-smoke-runner}
     env:
       IMAGE: ${{ matrix.image }}
       SMOKE_PART: ${{ matrix.part }}
@@ -968,7 +972,7 @@ jobs:
       # Fusion's rootless daemon shares the sidecar cgroup with its children.
       # Exercise automatic detection separately from KubeSpawner-style limits.
       - name: Check resource detection against the Fusion cgroup
-        if: matrix.runner == 'ibm-arm-scidesktop' && matrix.image == 'scidesktop'
+        if: matrix.runner == 'ibm-arm-sci-smoke' && matrix.image == 'scidesktop'
         run: |
           docker run --rm --entrypoint bash "${IMAGE}:ci" -euc '
             read -r quota period < /sys/fs/cgroup/cpu.max
@@ -990,7 +994,7 @@ jobs:
       - name: Smoke test
         run: |
           set -euo pipefail
-          if [ "${{ matrix.runner }}" = ibm-arm-scidesktop ]; then
+          if [ "${{ matrix.runner }}" = ibm-arm-sci-smoke ]; then
               # Docker runs in a sidecar. Only the workspace is shared, so
               # temporary bind mounts must live there, not in the pod's /tmp.
               export TMPDIR="${RUNNER_TEMP}"
