@@ -14,3 +14,6 @@ overrides:
   minimatch@^9: ^11.0.8
   nanoid@^4: ^5.1.16
   prismjs: ^1.30.0
+  markdown-it@^13: ^14.3.3
+  csv-parse@^5: ^7.0.2
+  postcss-selector-parser@6.0.10: ^6.1.6
