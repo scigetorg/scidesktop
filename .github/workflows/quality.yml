@@ -53,6 +53,9 @@ jobs:
       - name: Application catalog and launch actions
         run: python3 test/test_applications.py
 
+      - name: Launcher links and domain webapps unit tests
+        run: python3 test/test_launcher_links.py
+
       - name: Selkies Mac clipboard shim unit tests
         run: node test/mac-clipboard-shim-test.mjs
 

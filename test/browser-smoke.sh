@@ -133,6 +133,19 @@ PY
 
 args=("http://127.0.0.1:${PORT}" "${TOKEN}")
 flavour="$(docker exec "${NAME}" printenv SCIDESKTOP_FLAVOUR 2>/dev/null || true)"
+case "${flavour}" in
+    omopdesktop) expected_webapps="https://omopapps.sciget.org/" ;;
+    neurodesktop) expected_webapps="https://webapps.neurodesk.org/" ;;
+    microdesktop) expected_webapps="https://microscopyapps.sciget.org/" ;;
+    datadesktop) expected_webapps="https://datascienceapps.sciget.org/" ;;
+    dermdesktop) expected_webapps="https://dermatologyapps.sciget.org/" ;;
+    genomicsdesktop) expected_webapps="https://genomicsapps.sciget.org/" ;;
+    preclinicaldesktop) expected_webapps="https://preclinicalapps.sciget.org/" ;;
+    *) expected_webapps="https://webapps.sciget.org/" ;;
+esac
+if [ -n "${flavour}" ] && docker exec "${NAME}" curl -fsSI --max-time 5 "${expected_webapps}" >/dev/null 2>&1; then
+    args+=("--expected-webapps-url=${expected_webapps}")
+fi
 if [ "${flavour}" = "microdesktop" ]; then
     args+=("--has-webknossos")
 fi

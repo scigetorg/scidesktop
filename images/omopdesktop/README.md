@@ -18,6 +18,12 @@ container as a client alongside NeuroContainers OMOP tools and a locked Python
 
 ## External OHDSI service launcher tiles
 
+When the session container has internet connectivity, JupyterLab's launcher
+automatically includes a **Webapps** tile under **Scidesktop** opening
+[OMOP Webapps](https://omopapps.sciget.org/) in a new browser tab (hidden
+automatically in offline/air-gapped environments; override or disable with
+`SCIDESKTOP_WEBAPPS_URL`).
+
 Set any of the following environment variables on the session container to
 expose corresponding external tiles under **Scidesktop** in JupyterLab's
 launcher (ignored on non-`omopdesktop` flavours; credential-bearing URLs are
