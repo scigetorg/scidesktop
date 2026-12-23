@@ -14,3 +14,37 @@ def test_selkies_streams_websockets_without_mode_switch_or_turbo(session):
         "tr '\\0' '\\n' </proc/$(pgrep -o -f -- 'selkies --addr=')/environ", user=None, login=False
     )
     assert "SELKIES_VIDEO_STREAMING_MODE=false" in env.splitlines(), env
+
+
+def test_selkies_honors_disable_downloads_env(new_session):
+    """SCIDESKTOP_DISABLE_DOWNLOADS=true enforces server-side 403 on Selkies
+    file-download, browse, archive, and print-to-browser endpoints."""
+    s = new_session(
+        memory="4g",
+        env={"SCIDESKTOP_DISABLE_DOWNLOADS": "true"},
+    )
+    code, body = http(s, "/desktop/api/status", "-L", timeout=180, user=None)
+    assert code == "200", f"/desktop/api/status: HTTP {code}: {body[:300]}"
+
+    env_lines = set(
+        s.out(
+            "tr '\\0' '\\n' </proc/$(pgrep -o -f -- 'selkies --addr=')/environ",
+            user=None,
+            login=False,
+        ).splitlines()
+    )
+    assert "SELKIES_FILE_TRANSFERS=none" in env_lines, env_lines
+    assert "SELKIES_PRINTING_ENABLED=false|locked" in env_lines, env_lines
+    assert "SELKIES_ENABLE_BINARY_CLIPBOARD=false|locked" in env_lines, env_lines
+    assert "SELKIES_UI_SIDEBAR_SHOW_FILES=false|locked" in env_lines, env_lines
+
+    for path in (
+        "/desktop/api/file-manager/browse",
+        "/desktop/api/file-manager/zip?path=.",
+        "/desktop/api/files/",
+        "/desktop/api/print/test.pdf",
+    ):
+        rc, resp = http(s, path, timeout=30, user=None)
+        assert rc == "403" and "disabled" in resp.lower(), (
+            f"Expected HTTP 403 disabled for {path} with downloads disabled, got {rc}: {resp[:200]}"
+        )
