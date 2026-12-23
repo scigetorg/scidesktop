@@ -23,12 +23,14 @@ In NiiVue:
   `.annot` or `.curv` file on a surface. Those last two do not open on their own.
 - **A DICOM series:** a double-click shows that one slice. Use **Add Image > DICOM Folder** for the whole series. It reads the
   files directly in the folder, not in its subfolders. For dynamic PET, **View > Multiplanar + Timeseries** adds the curve of one voxel.
+- **PET over CT:** convert both to NIfTI first. A DICOM file chosen under **Overlay** fails without a message.
 - **PET shows solid white:** the display range comes from the first frame, which is empty before the tracer arrives. Choose
   **ColorScale > Volume > Auto** on a later frame.
 - **PET values are not SUV.** DICOM PET shows the units stored in the file. ECAT (`.v`) leaves out the calibration
   factor, so its values are too small by that factor; `nibabel.ecat.load` applies it.
 - **CIFTI** (`.dscalar.nii`, `.dtseries.nii`, `.dlabel.nii`) is refused on a surface, because this viewer ignores which vertex each
   value belongs to and would draw a scrambled map. In a notebook, `ipyniivue` draws it (`NiiVue().load_meshes` with `layers`).
+  Dropping such a file on a surface can open it as a separate, meaningless 1 x 1 x 1 volume.
 - **Large tractograms** need about 16 times their file size in graphics memory. One of 36 MB loaded in our test and one of
   72 MB was refused with a message. Open one bundle, or fewer streamlines.
 - **TIFF** is under **Open With** because calibrated ImageJ stacks are drawn with the wrong voxel size: a 0.1 x 0.1 x 0.2 mm

@@ -871,15 +871,39 @@ async function main() {
       })()`, 30000);
       if (tractRect) {
         await pollRenderedPixels(lab, tractRect, "NiiVue rendered tractogram pixels");
-        // The header of a CIFTI dscalar file is enough: NIfTI-2, intent 3006.
+        // The smallest dscalar file: a NIfTI-2 header with intent 3006, and 60 float32 values.
         await lab.eval(`(() => {
-          const data = new ArrayBuffer(1000), h = new DataView(data);
-          h.setInt32(0, 540, true); h.setInt32(504, 3006, true);
+          const data = new ArrayBuffer(544 + 240), h = new DataView(data);
+          h.setInt32(0, 540, true);
+          new Uint8Array(data).set([110, 43, 50, 0, 13, 10, 26, 10], 4);
+          h.setInt16(12, 16, true);
+          h.setInt16(14, 32, true);
+          [6, 1, 1, 1, 1, 1, 60, 1].forEach((n, i) => { h.setBigInt64(16 + 8 * i, BigInt(n), true); h.setFloat64(104 + 8 * i, 1, true); });
+          h.setBigInt64(168, 544n, true);
+          h.setInt32(504, 3006, true);
           ${tractFrame}.contentWindow.postMessage({ type: 'addMeshOverlay', body: { index: 0, uri: 'smoke.dscalar.nii', data } }, '*');
         })()`);
         const refused = await lab.waitFor(`/cannot place CIFTI/.test(${tractFrame}?.contentDocument.body.innerText || '') || null`, 10000);
         if (refused) pass("NiiVue refuses CIFTI data on a surface");
-        else fail("NiiVue refuses CIFTI data on a surface");
+        else fail("NiiVue refuses CIFTI data on a surface", await lab.eval(`${tractFrame}?.contentDocument.body.innerText || ''`));
+        // The page that says a file could not be read shows its name as text.
+        cdp.on("Fetch.requestPaused", ({ requestId }, sid) => {
+          cdp.send("Fetch.fulfillRequest", { requestId, responseCode: 404 }, sid).catch(() => {});
+        });
+        await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/files/smoke_tract_*" }] }, lab.sessionId);
+        const namePt = await lab.waitFor(`(() => {
+          const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+            .find(n => (n.textContent || '').trim() === 'smoke_tract_<b>.trk');
+          if (!node) return null;
+          node.scrollIntoView({ block: 'center' });
+          const r = node.getBoundingClientRect();
+          return r.width && r.height ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+        })()`, 10000);
+        if (namePt) await lab.clickAt(namePt.x, namePt.y, 2);
+        const shown = namePt && await lab.waitFor(`document.querySelector('.jp-NiivueWidget-error p')?.innerHTML || null`, 15000);
+        if (shown?.includes('smoke_tract_&lt;b&gt;.trk')) pass("NiiVue escapes file names");
+        else fail("NiiVue escapes file names", shown || "no error page");
+        await cdp.send("Fetch.disable", {}, lab.sessionId);
       } else {
         const dialog = await lab.eval(`document.querySelector('.jp-Dialog')?.innerText || ''`);
         fail("NiiVue opened smoke_tract.trk on double-click", dialog);

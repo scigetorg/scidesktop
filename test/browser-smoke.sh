@@ -264,6 +264,7 @@ with open("/home/jovyan/smoke_tract.trk", "wb") as f:
         f.write(struct.pack("<i", 20))
         for j in range(20):
             f.write(struct.pack("<3f", 12 + 2 * j, 22 + 2 * (i % 10), 26 + 2 * (i // 10)))
+open("/home/jovyan/smoke_tract_<b>.trk", "wb").close()
 PY
     args+=("--has-niivue")
 fi
