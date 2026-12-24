@@ -163,18 +163,6 @@ class _ConnectivityCache:
             self._cache.clear()
             self._inflight.clear()
 
-    def _fresh_cached(
-        self, key: tuple[str, tuple[tuple[str, str], ...]]
-    ) -> bool | None:
-        cached = self._cache.get(key)
-        if cached is None:
-            return None
-        checked_at, reachable = cached
-        ttl = self._online_ttl if reachable else self._offline_ttl
-        if self._clock() - checked_at < ttl:
-            return reachable
-        return None
-
     def _start_or_get_event(
         self,
         key: tuple[str, tuple[tuple[str, str], ...]],
@@ -183,12 +171,16 @@ class _ConnectivityCache:
         env: Mapping[str, str],
     ) -> tuple[bool | None, threading.Event | None]:
         with self._lock:
-            fresh = self._fresh_cached(key)
-            if fresh is not None:
-                return fresh, None
+            cached = self._cache.get(key)
+            reachable = None
+            if cached is not None:
+                checked_at, reachable = cached
+                ttl = self._online_ttl if reachable else self._offline_ttl
+                if self._clock() - checked_at < ttl:
+                    return reachable, None
             event = self._inflight.get(key)
             if event is not None:
-                return None, event
+                return reachable, event
             event = threading.Event()
             self._inflight[key] = event
 
@@ -213,7 +205,7 @@ class _ConnectivityCache:
             daemon=True,
         )
         thread.start()
-        return None, event
+        return reachable, event
 
     def warm(
         self,
@@ -233,15 +225,14 @@ class _ConnectivityCache:
     ) -> bool:
         effective_env = os.environ if env is None else env
         key = (url, _proxy_fingerprint(effective_env))
-        fresh, event = self._start_or_get_event(key, url, timeout, effective_env)
-        if fresh is not None:
-            return fresh
+        reachable, event = self._start_or_get_event(key, url, timeout, effective_env)
+        if reachable is not None:
+            return reachable
         assert event is not None
-        if not event.wait(timeout=timeout):
-            return False
+        event.wait(timeout=timeout)
         with self._lock:
-            cached = self._cache.get(key)
-            return bool(cached[1]) if cached is not None else False
+            # A cold timeout counts as offline until the worker finishes.
+            return self._cache.setdefault(key, (self._clock(), False))[1]
 
 
 _CONNECTIVITY_CACHE = _ConnectivityCache()

@@ -137,6 +137,8 @@ the launcher.
 
 ## Environment
 
+By default, the server contacts the domain's Webapps site to decide whether to show the tile. Set `SCIDESKTOP_WEBAPPS_URL=no` to stop this check and hide the tile.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SCIDESKTOP_APPTAINER_SETUID` | unused | Removed for security hardening: Apptainer is built `--without-suid` and `starter-suid` is not shipped. Setting `yes` logs a warning and leaves setuid disabled. |
