@@ -270,22 +270,38 @@ class TestConnectivityProbe(unittest.TestCase):
         self.assertTrue(cache.is_reachable("https://omopapps.sciget.org/", timeout=2.0, env={}))
         self.assertEqual(calls[0], 1)
 
-        # Past online TTL -> re-probes and transitions to offline.
-        result[0] = False
-        now[0] += 2.0
-        self.assertFalse(cache.is_reachable("https://omopapps.sciget.org/", timeout=2.0, env={}))
-        self.assertEqual(calls[0], 2)
+        # Each expiry serves the previous result while a single probe refreshes it.
+        for reachable, ttl in [(False, 60), (True, 300)]:
+            result[0] = reachable
+            now[0] += 2
+            gate.clear()
+            before = calls[0]
+            try:
+                for _ in range(2):
+                    self.assertEqual(
+                        cache.is_reachable("https://omopapps.sciget.org/", timeout=0.5, env={}),
+                        not reachable,
+                    )
+                refresh, = cache._inflight.values()
+            finally:
+                gate.set()
+            self.assertTrue(refresh.wait(timeout=2))
+            now[0] += ttl - 1
+            self.assertEqual(cache.is_reachable("https://omopapps.sciget.org/", env={}), reachable)
+            self.assertEqual(calls[0], before + 1)
 
-        # Within offline TTL -> cached.
-        now[0] += 59.0
-        self.assertFalse(cache.is_reachable("https://omopapps.sciget.org/", timeout=2.0, env={}))
-        self.assertEqual(calls[0], 2)
-
-        # Past offline TTL -> recovers when online again.
-        result[0] = True
-        now[0] += 2.0
-        self.assertTrue(cache.is_reachable("https://omopapps.sciget.org/", timeout=2.0, env={}))
-        self.assertEqual(calls[0], 3)
+    def test_expired_offline_result_does_not_wait_for_refresh(self):
+        gate = threading.Event()
+        now = 0
+        cache = _ConnectivityCache(probe_fn=lambda *_: now > 0 and gate.wait(3), clock=lambda: now)
+        try:
+            self.assertFalse(cache.is_reachable("https://example.org/"))
+            now += 61
+            started = time.monotonic()
+            self.assertFalse(cache.is_reachable("https://example.org/", timeout=1))
+            self.assertLess(time.monotonic() - started, 0.5)
+        finally:
+            gate.set()
 
     def test_cache_hard_timeout_on_blocking_probe(self):
         unblock = threading.Event()
@@ -298,6 +314,7 @@ class TestConnectivityProbe(unittest.TestCase):
         started = time.monotonic()
         try:
             self.assertFalse(cache.is_reachable("https://omopapps.sciget.org/", timeout=0.15, env={}))
+            self.assertFalse(cache.is_reachable("https://omopapps.sciget.org/", timeout=2.0, env={}))
             elapsed = time.monotonic() - started
             self.assertLess(elapsed, 1.0)
         finally:
