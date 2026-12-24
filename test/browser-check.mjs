@@ -2501,6 +2501,13 @@ async function main() {
       })()`;
       let slideRect = null;
       for (let attempt = 0; attempt < 3 && !slideRect; attempt++) {
+        // JupyterLab can drop a run just after the kernel connects, and still
+        // selects the next cell: select the slide's cell again each time.
+        const cellPt = await slideTab.waitFor(`(() => {
+          const r = document.querySelector('.jp-Notebook .jp-CodeCell .cm-content')?.getBoundingClientRect();
+          return r?.width > 0 ? { x: Math.round(r.x + 20), y: Math.round(r.y + 10) } : null;
+        })()`, 60000);
+        if (cellPt) await slideTab.clickAt(cellPt.x, cellPt.y, 1);
         const runPt = await slideTab.waitFor(`(() => {
           if (!document.querySelector('.jp-Notebook-ExecutionIndicator[data-status="idle"]')) return null;
           const r = document.querySelector('.jp-NotebookPanel-toolbar [data-command="notebook:run-cell-and-select-next"]')?.getBoundingClientRect();
