@@ -2530,7 +2530,12 @@ async function main() {
         else fail("jupyter-islide drew smoke_slide.tif in its own colours", seen);
       } else {
         fail("jupyter-islide showed smoke_slide.tif in a notebook",
-          await slideTab.eval(`document.querySelector('.jp-OutputArea')?.innerText.slice(-300) || 'no output'`));
+          await slideTab.eval(`(() => {
+            const r = document.querySelector('.jp-NotebookPanel-toolbar [data-command="notebook:run-cell-and-select-next"]')?.getBoundingClientRect();
+            const top = r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            const over = top && !top.closest('.jp-NotebookPanel-toolbar') ? '; over the Run button: ' + (top.innerText || top.getAttribute('class') || top.tagName).slice(0, 200) : '';
+            return (document.querySelector('.jp-OutputArea')?.innerText.slice(-300) || 'no output') + over;
+          })()`));
       }
       await slideTab.close();
     }
