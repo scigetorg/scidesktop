@@ -15,9 +15,15 @@
     return { url: url.href, local };
   }
   window.__t3CodeTarget = target;
-  // The proxy iframe's sandbox follows its popups and can block Google's
-  // consent page. Let the same-origin notebook open only the blank window.
+  // The proxy iframe's sandbox follows its popups and can block a provider's
+  // sign-in page. Let the same-origin notebook open only the blank window.
   // T3 clears the opener and follows a no-referrer link in the new tab.
+  const SIGN_IN_PAGES = new Set([
+    'https://accounts.google.com/o/oauth2/auth',
+    'https://accounts.google.com/o/oauth2/v2/auth',
+    'https://claude.com/cai/oauth/authorize',
+    'https://platform.claude.com/oauth/authorize'
+  ]);
   window.__t3CodePopupHost = value => {
     if (!window.frameElement?.sandbox?.contains('allow-popups')) return window;
     let url;
@@ -26,10 +32,7 @@
     } catch {
       return window;
     }
-    if (url.origin === 'https://accounts.google.com' && !url.username && !url.password &&
-        (url.pathname === '/o/oauth2/auth' || url.pathname === '/o/oauth2/v2/auth')) {
-      return window.parent;
-    }
+    if (!url.username && !url.password && SIGN_IN_PAGES.has(url.origin + url.pathname)) return window.parent;
     return window;
   };
   const originalFetch = window.fetch.bind(window);

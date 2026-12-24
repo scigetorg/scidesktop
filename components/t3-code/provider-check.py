@@ -99,6 +99,41 @@ def check_turn(ws, home, profile):
     raise AssertionError("Codex did not complete a local turn")
 
 
+def check_claude_sign_in(ws):
+    """A browser on another machine must get Claude's sign-in link and a field for the code."""
+    subscription, start = str(uuid.uuid4()), str(uuid.uuid4())
+    ws.send(json.dumps({"_tag": "Request", "id": subscription, "tag": "provider.auth.subscribe",
+                        "payload": {"instanceId": "claudeAgent"}, "headers": []}))
+    ws.send(json.dumps({"_tag": "Request", "id": start, "tag": "provider.auth.start",
+                        "payload": {"instanceId": "claudeAgent", "methodId": "claudeai",
+                                    "callbackMode": "client"}, "headers": []}))
+    deadline = time.monotonic() + 60
+    state = {}
+    while state.get("phase") != "waiting":
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, f"Claude sign-in stopped at: {state.get('message')}"
+        ws.settimeout(remaining)
+        try:
+            msg = json.loads(ws.recv())
+        except websocket.WebSocketTimeoutException:
+            continue
+        if msg["_tag"] == "Ping":
+            ws.send(json.dumps({"_tag": "Pong"}))
+        if msg.get("requestId") == start:
+            assert msg["exit"]["_tag"] == "Success", "Claude sign-in did not start"
+        if msg.get("requestId") == subscription:
+            assert msg["_tag"] == "Chunk", "Claude sign-in subscription ended"
+            ws.send(json.dumps({"_tag": "Ack", "requestId": subscription}))
+            state = msg["values"][-1]
+            assert state["phase"] in ("idle", "starting", "waiting"), state["message"]
+    # The adapter opens only this exact page outside JupyterLab's sandbox.
+    address = state["interaction"]["url"].split("?")[0]
+    assert address == "https://claude.com/cai/oauth/authorize", f"unexpected sign-in address: {address}"
+    assert state["interaction"]["acceptsCallback"], "no field for the sign-in code"
+    call(ws, "provider.auth.cancel", instanceId="claudeAgent", flowId=state["flowId"])
+    print("Claude sign-in shows its link and code field")
+
+
 def probe(home, endpoint, profile):
     codex = home / ".codex"
     codex.mkdir()
@@ -182,6 +217,8 @@ def probe(home, endpoint, profile):
                         assert agent["setup"]["canAuthenticate"], name
                         assert agent["status"] == "warning" and "installed" in agent["message"], agent
                     print(name, agent["version"], "installed")
+            if profile == "fresh":
+                check_claude_sign_in(ws)
             print("Codex turn completed with", profile, "provider settings")
         finally:
             ws.close()
