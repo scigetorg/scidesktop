@@ -426,6 +426,31 @@ class ApplicationsTest(unittest.TestCase):
         self.assertIn("Verifying and starting container...", log_text)
         self.assertNotIn("FAILED", log_text)
 
+    def test_gui_runner_stops_parsing_output_once_gui_is_open(self):
+        progress_log = self.root / "gui-passthrough.log"
+        script = (
+            "import sys; print('Loading', flush=True); input(); "
+            "print('Downloading viewer/2 from mirror.example.org: 1 MB of 2 MB (50%)', flush=True); sys.exit(1)"
+        )
+        state = {"marked": False, "sent": False}
+
+        def interact(buf, fd):
+            if not state["marked"] and b"Loading" in buf:
+                launch_status.append_trusted_progress(progress_log, launch_status.EVENT_GUI_OPEN)
+                state["marked"] = True
+            if not state["sent"] and b"is open on your desktop." in buf:
+                os.write(fd, b"\n")
+                state["sent"] = True
+
+        rc, text, restored = _drive_runner_pty(
+            "gui", "Viewer", [sys.executable, "-c", script], progress_log, on_output=interact,
+        )
+        self.assertEqual(rc, 1)
+        self.assertTrue(restored)
+        self.assertIn("1 MB of 2 MB (50%)", text)
+        self.assertNotIn("Press Enter to close.", text)
+        self.assertNotIn("Downloading", progress_log.read_text())
+
     def test_terminal_runner_split_error_and_split_download_bar(self):
         # 1) Split diagnostic across two reads ("ERROR: " + "missing module\n") must NOT emit READY.
         err_log = self.root / "split-err.log"

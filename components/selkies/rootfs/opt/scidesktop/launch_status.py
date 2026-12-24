@@ -855,6 +855,7 @@ def _run_in_terminal(mode: str, label: str, argv: list[str]) -> int:
                     ev, _ = read_launch_event(progress_file)
                 if mode == "gui" and ev == EVENT_GUI_OPEN:
                     gui_opened = True
+                    passthrough = True
                     _clear_spinner()
                     _write_child_out(f"✓ {safe_label} is open on your desktop.\r\n".encode("utf-8"))
                 elif (not awaiting_download_confirm and not saw_download_bar
