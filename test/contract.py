@@ -139,15 +139,6 @@ def instructions(dockerfile):
     return lines
 
 
-def _strings(value):
-    """Every string inside nested lists and mappings."""
-    if isinstance(value, str):
-        return [value]
-    if isinstance(value, dict):
-        value = value.values()
-    return [text for item in value for text in _strings(item)] if hasattr(value, "__iter__") else []
-
-
 def rel(path):
     return path.relative_to(ROOT)
 
@@ -621,20 +612,23 @@ def static():
             if other in f"{step.get('if')} {step.get('run')}":
                 fail("S7", f"{rel(CI_BUILD)}: jobs.{name} step {step.get('name')!r} names {other}, which never runs this job")
 
-    # Code from a fork never runs on our own machines. The comparison above
-    # cannot see a mistake made in the build and the smoke expression alike.
-    labels = "|".join(map(re.escape, yaml.safe_load((ROOT / ".github/actionlint.yaml").read_text())["self-hosted-runner"]["labels"]))
-    guarded = re.compile(
-        r"\$\{\{ [^|()]+ && "
+    # A job names a GitHub-hosted runner, or its runner choice sends forks to
+    # one. The comparison above cannot see a mistake that the build and the
+    # smoke expression share. Any other form is refused, not interpreted.
+    allowed = re.compile(
+        r"ubuntu-[\w.-]+|\$\{\{ [^|(){}$]+ && "
         r"\(github\.event_name != 'pull_request' \|\| github\.event\.pull_request\.head\.repo\.full_name == github\.repository\) && "
-        rf"'(?:{labels})' \|\| 'ubuntu-[^']+' \}}\}}")
-    for path in sorted(CI.parent.glob("*.yml")):
+        r"'[\w-]+' \|\| 'ubuntu-[\w.-]+' \}\}")
+    for path in sorted(CI.parent.glob("*.y*ml")):
         for name, job in ((yaml.safe_load(path.read_text()) or {}).get("jobs") or {}).items():
-            matrix = (job.get("strategy") or {}).get("matrix") or {}
-            for text in _strings([job.get("runs-on"), matrix]):
-                text = " ".join(text.split())
-                if re.search(rf"self-hosted|{labels}", text) and not guarded.fullmatch(text):
-                    fail("S7", f"{rel(path)}: jobs.{name} can run a fork's code on a self-hosted runner: {text[:90]}")
+            choices = [] if "uses" in job else [job.get("runs-on")]
+            if choices == ["${{ matrix.runner }}"]:
+                matrix = (job.get("strategy") or {}).get("matrix")
+                rows = matrix.get("include") if isinstance(matrix, dict) and "runner" not in matrix else None
+                choices = [row["runner"] for row in rows if "runner" in row] if isinstance(rows, list) else [matrix]
+            for choice in choices or ([] if "uses" in job else [None]):
+                if not isinstance(choice, str) or not allowed.fullmatch(" ".join(choice.split())):
+                    fail("S7", f"{rel(path)}: jobs.{name} must use a GitHub-hosted runner, or the build's fork rule, not {str(choice)[:80]!r}")
 
     # PR build job must hold read-only package permissions and never write cache or candidates.
     pr_job = jobs.get("build-pr") or {}
