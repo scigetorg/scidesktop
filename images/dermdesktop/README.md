@@ -31,8 +31,8 @@ can outline a region, read its pixels and lay a heatmap over the slide
 | `jupyterlab-niivue` | NiiVue JupyterLab viewer: dermoscopy and OCT DICOM (`.dcm`) and NIfTI files on double-click |
 | `dermatology-env` | locked Python 3.13 dermatology kernel (`/opt/dermatology-env`) |
 
-Do not read a DICOM whole-slide image in NiiVue: it shows the slide's tiles as
-a stack, not the slide ([viewers.md](../../docs/viewers.md#using-them)).
+NiiVue refuses a DICOM whole-slide image, because it would show the slide's
+tiles as a stack ([viewers.md](../../docs/viewers.md#using-them)).
 
 ```sh
 docker buildx bake dermdesktop

@@ -1395,6 +1395,29 @@ async function main() {
         const seen = shares.map((s, i) => `rgb(${colours[i]}) ${(100 * s).toFixed(1)}%`).join(", ");
         if (shares.every((s) => s > 0.02)) pass(`NiiVue drew smoke_photo.dcm in its own colours (${seen})`);
         else fail("NiiVue drew smoke_photo.dcm in its own colours", seen);
+
+        // Tiles drawn as a stack look like a volume (components/jupyterlab-niivue/patch_niivue.py).
+        const visible = `[...document.querySelectorAll('.jp-NiivueWidget iframe')].find(f => f.getBoundingClientRect().width > 150)`;
+        const tiles = `${visible}?.contentDocument?.body?.innerText || ''`;
+        await openFromFileBrowser(lab, "smoke_tiles.dcm");
+        const refused = await lab.waitFor(`/is a whole-slide image/.test(${tiles}) || null`, 30000);
+        if (refused) pass("NiiVue refuses a DICOM whole-slide image");
+        else fail("NiiVue refuses a DICOM whole-slide image", await lab.eval(tiles));
+
+        // Add Image > DICOM Folder hands over all files at once.
+        await openFromFileBrowser(lab, "smoke_photo.dcm");
+        const folder = await lab.waitFor(`(async () => {
+          const f = ${visible};
+          if (!/matrix size/.test(f?.contentDocument?.body?.innerText || '')) return null;
+          const uri = ['smoke_tiles.dcm', 'smoke_photo.dcm'];
+          const data = await Promise.all(uri.map(n => fetch('${BASE_URL}/files/' + n).then(r => r.arrayBuffer())));
+          f.contentWindow.postMessage({ type: 'addImage', body: { uri, data } }, '*');
+          return true;
+        })()`, 30000);
+        const mixed = folder && await lab.waitFor(`(t => /is a whole-slide image/.test(t)
+          && t.match(/256 x 256 x 1,/g)?.length === 2 || null)(${tiles})`, 30000);
+        if (mixed) pass("NiiVue opens the other files of a DICOM folder that has a whole-slide image");
+        else fail("NiiVue opens the other files of a DICOM folder that has a whole-slide image", await lab.eval(tiles));
       } else {
         const dialog = await lab.eval(`document.querySelector('.jp-Dialog')?.innerText || ''`);
         fail("NiiVue opened smoke_photo.dcm on double-click", dialog);
