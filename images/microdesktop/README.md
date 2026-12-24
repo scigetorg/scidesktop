@@ -1,8 +1,8 @@
 # microdesktop
 
 scidesktop for microscopy: the same JupyterLab, desktop, Apptainer, Lmod and
-sciget, narrowed to the microscopy catalog and paired with Neuroglancer and a
-locked Python bioimaging kernel.
+sciget, narrowed to the microscopy catalog and paired with Neuroglancer, NiiVue and
+a locked Python bioimaging kernel.
 
 - **Tools.** `sciget find` lists the `microscopy` catalog; `sciget install
   <tool>/<version>` downloads a tool's container and writes its module; choose
@@ -10,9 +10,13 @@ locked Python bioimaging kernel.
   start a tool. See
   [Tool catalogs](../../docs/images.md#tool-catalogs).
 - **Viewers.** Double-click a TIFF image (`.tif`, `.ome.tif`) or a whole slide
-  (`.svs`, `.ndpi`) and it opens in Neuroglancer. OME-Zarr, N5, Precomputed,
-  NIfTI and mesh datasets open there from the file browser's menu or the
-  launcher tile. See
+  (`.svs`, `.ndpi`) to stream tiles in Neuroglancer. For a small TIFF stack,
+  right-click the file and choose **Open With** → **NiiVue Viewer**. NiiVue
+  loads the whole file into the browser. It also opens NIfTI, DICOM, Zeiss
+  LSM and NumPy (`.npy`, `.npz`) files on double-click. For NIfTI or mesh
+  files, use **Open With** → **Neuroglancer** to switch viewers. Open
+  OME-Zarr, N5 and Precomputed folders from the file browser's menu or
+  the Neuroglancer launcher tile. See
   [docs/viewers.md](../../docs/viewers.md). When `SCIDESKTOP_WEBKNOSSOS_URL` is
   configured by the operator, `microdesktop` also exposes a **WEBKNOSSOS**
   launcher tile (via `/etc/scidesktop/launcher-links.d/webknossos.json`).
@@ -88,6 +92,7 @@ Connect) plus the microscopy components:
 | --- | --- |
 | `sciget-microscopy` | narrows sciget to the microscopy catalog |
 | `jupyterlab-neuroglancer` | Neuroglancer WebGL2 viewer for TIFF, OME-Zarr, N5, Precomputed and microscopy volumes |
+| `jupyterlab-niivue` | NiiVue for TIFF stacks under **Open With** and for NIfTI and DICOM files |
 | `microscopy-env` | locked Python 3.13 microscopy kernel (`/opt/microscopy-env`) |
 | `clowder` | Clowder v1/v2 data pull/push CLI (`/opt/clowder`) and optional `SCIDESKTOP_CLOWDER_URL` launcher tile |
 | `jupyterlab-clowder` | JupyterLab Clowder Data Sync panel (`/opt/jupyterlab-clowder`) wrapping `clowder` |

@@ -11,7 +11,7 @@ in their own `/opt/<component>` folders outside `/opt/conda` (with
 | `jupyterlab-freebrowse` | `neurodesktop` | [FreeBrowse](https://github.com/neurodesk/freebrowse), built from Neurodesk's fork at a pinned commit | `.nvd` NiiVue documents, `.nii` and `.nii.gz` through **Open With** or **Open in FreeBrowse** |
 | `jupyterlab-geojson` | `ecodesktop` | [jupyterlab-geojson](https://github.com/jupyterlab/jupyter-renderers), a Leaflet map: the wheel from PyPI, unmodified | `.geojson` and `.geo.json` on double-click; `.json` through **Open With** |
 | `jupyterlab-neuroglancer` | `microdesktop`, `dermdesktop` | [Google Neuroglancer](https://github.com/google/neuroglancer) standalone WebGL2 client at a pinned commit, with a TIFF reader of ours | TIFF images (`.tif`, `.tiff`, `.ome.tif`) and whole slides (`.svs`, `.ndpi`) on double-click; **OME-Zarr** (Zarr v2 & v3), **N5**, and **Precomputed** folders via right-click → **Open in Neuroglancer** (or right-clicking `.zattrs`/`.zgroup`/`.zarray`/`zarr.json`/`attributes.json` → **Open Dataset in Neuroglancer**); `.ngstate` on double-click; `.nii`, `.nii.gz`, `.vtk`, `.obj`, `.swc` via **Open With**; blank viewer via the **Neuroglancer** launcher tile |
-| `jupyterlab-niivue` | `neurodesktop`, `dermdesktop`, `preclinicaldesktop`, `moleculardesktop`, `mrseqdesktop` | [jupyterlab-niivue](https://github.com/niivue/niivue-vscode/tree/main/apps/jupyter), the NiiVue viewer: the wheel from PyPI with a small patch | On double-click: images (`.nii`, `.nii.gz`, `.mgz`, `.dcm`, and others such as `.nrrd` and `.mif`); surfaces (`.gii`, `.pial`, `.inflated`); tractograms (`.trk`, `.tck`, `.trx`, `.tt.gz`); `.nvd` NiiVue documents. TIFF stacks through **Open With** |
+| `jupyterlab-niivue` | `microdesktop`, `neurodesktop`, `dermdesktop`, `preclinicaldesktop`, `moleculardesktop`, `mrseqdesktop` | [jupyterlab-niivue](https://github.com/niivue/niivue-vscode/tree/main/apps/jupyter), the NiiVue viewer: the wheel from PyPI with a small patch | On double-click: images (`.nii`, `.nii.gz`, `.mgz`, `.dcm`, and others such as `.nrrd` and `.mif`); surfaces (`.gii`, `.pial`, `.inflated`); tractograms (`.trk`, `.tck`, `.trx`, `.tt.gz`); `.nvd` NiiVue documents. TIFF stacks through **Open With** |
 | `jupyterlab-tabular-viewer` | `datadesktop`, `omopdesktop` | [jupyterlab-tabular-data-viewer-extension](https://github.com/stellarshenson/jupyterlab_tabular_data_viewer_extension): the wheel from PyPI with `patch_tabular_viewer.py` | Parquet, `.xlsx` and SQLite files as tables on double-click; `.csv` files stay with JupyterLab's own viewer |
 | `jupyterlab-seqeyes` | `mrseqdesktop` | [SeqEyes](https://github.com/bughht/seqeyes_plugin), a viewer for Pulseq MRI sequences: its web files from the PyPI wheel, unmodified, with a small opener written here | `.seq` on double-click |
 
@@ -19,7 +19,8 @@ in their own `/opt/<component>` folders outside `/opt/conda` (with
 
 - On **`microdesktop`** and **`dermdesktop`**, right-click any `.ome.zarr`, `.zarr`, `.n5`, or Precomputed dataset folder in JupyterLab's file browser and choose **Open in Neuroglancer**, or click the **Neuroglancer** launcher tile to inspect remote or local datasets. Neuroglancer uses `type: "auto"` so multi-channel OME-Zarr microscopy and dermatopathology volumes (with OMERO metadata), segmentations, and meshes configure automatically.
 - On **`microdesktop`** and **`dermdesktop`**, double-click a TIFF image or a whole slide. [TIFF images and slides](#tiff-images-and-slides) says what to expect.
-- On **`neurodesktop`**, **`preclinicaldesktop`**, **`moleculardesktop`**, and **`mrseqdesktop`**, double-click a `.nii` or `.nii.gz` file in JupyterLab's file browser to open it in NiiVue (and on **`neurodesktop`**, right-click and choose **Open in FreeBrowse**).
+- On **`microdesktop`**, **`dermdesktop`**, **`neurodesktop`**, **`preclinicaldesktop`**, **`moleculardesktop`** and **`mrseqdesktop`**, double-click a `.nii` or `.nii.gz` file to open it in NiiVue. On **`neurodesktop`**, right-click and choose **Open in FreeBrowse** to switch viewers.
+- On **`microdesktop`**, double-clicking a `.dcm`, `.lsm`, `.npy` or `.npz` file also opens it in NiiVue. These files load in full in the browser.
 - On **`dermdesktop`**, double-click a `.dcm` file to open it in NiiVue: a dermoscopy or clinical photograph in its own colours, or a multi-frame OCT scan as slices and a 3D rendering. NiiVue converts the file in the browser.
 - On **`datadesktop`** and **`omopdesktop`**, double-click a `.parquet`, `.xlsx` or SQLite (`.db`, `.sqlite`) file to see it as a table: sort, filter, column statistics, and export to CSV, Excel, Parquet or JSON Lines. A workbook's sheets and a database's tables are tabs.
 - On **`mrseqdesktop`**, double-click a Pulseq `.seq` file to open it in SeqEyes: RF, gradient and ADC waveforms with zoom and values under the pointer, timing, and 3D k-space. **Open With** → **Editor** still shows the text. SeqEyes asks before it draws a very large sequence (more than 250,000 blocks or 50 MB). After writing the file again, **File** → **Reload Pulseq sequence from Disk** shows the new one. Binary `.bseq` files are not opened.
@@ -41,7 +42,10 @@ In NiiVue:
   Dropping such a file on a surface can open it as a separate, meaningless 1 x 1 x 1 volume.
 - **Large tractograms** need about 16 times their file size in graphics memory. One of 36 MB loaded in our test and one of
   72 MB was refused with a message. Open one bundle, or fewer streamlines.
-- **TIFF** is under **Open With**. Positions are in micrometres, although the label says mm.
+- **TIFF stacks** open through **Open With** → **NiiVue Viewer**. Version 0.5.0 reads
+  ImageJ calibration in millimetres and micrometres. NiiVue reports positions
+  in micrometres even though the label says `mm`. It loads the whole file into
+  the browser. For large TIFFs use Neuroglancer on `microdesktop` or `dermdesktop`.
 
 **A DICOM whole-slide image is refused, with a message.** NiiVue would draw its
 tiles as a stack of slices, which looks like a volume. Files with a single
@@ -78,8 +82,20 @@ about 20 seconds for 1 million cells.
 
 ### TIFF images and slides
 
-Neuroglancer cannot read TIFF. The component's server extension decodes only the tiles on
-screen, so a slide of many gigabytes opens as fast as a small image.
+On `microdesktop` and `dermdesktop`, double-click a TIFF in JupyterLab or choose
+**Open With** → **Neuroglancer**. For a smaller TIFF stack, right-click the
+file and choose **Open With** → **NiiVue Viewer**. This loads the whole stack
+into the browser and leaves Neuroglancer as the default.
+If Neuroglancer is missing from the menu, check the image running your session.
+Older images can have the Neuroglancer launcher without the TIFF reader.
+
+The notebook server presents the TIFF to Neuroglancer as OME-Zarr tiles.
+Opening it in this read-only viewer creates no JupyterLab checkpoint copy.
+The browser requests the visible area at the current zoom, slice and time point.
+For a large image without a pyramid, the server samples pixels to make smaller
+tiles on demand. Zoom in for the original pixels. A compressed image without a
+pyramid can take longer to open because the server may need to decode every
+block of the visible plane to draw the overview.
 
 - **Fluorescence and other grey images** get one layer per channel, each with its own colour and contrast. The contrast starts from the middle plane. Change z and time in the bar at the top.
 - **Colour images and slides** open as one layer in their own colours, on white, with the whole image in view.
@@ -205,6 +221,12 @@ files and so does NiiVue. The FreeBrowse build changes its registration to
 `.nvd` only. The build stops if upstream moves that line. NiiVue claims `.nvd`
 as well, and in the image a double-click opens NiiVue; FreeBrowse is under
 **Open With**.
+
+**The Neuroglancer patch.** JupyterHub routes email-style usernames with a
+literal `@`. The [upstream URL encoder](https://github.com/google/neuroglancer/pull/696)
+changes it to `%40`, so tile requests get a 404. The component build preserves
+`@` in same-origin paths. Drop the patch when the large TIFF browser check
+passes without it at a JupyterHub user URL.
 
 **The NiiVue patch.** `components/jupyterlab-niivue/patch_niivue.py` changes the
 wheel's built JavaScript. It registers the tractography types, which upstream

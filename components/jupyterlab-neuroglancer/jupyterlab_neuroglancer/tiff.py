@@ -6,6 +6,7 @@ the tiles asked for. tifffile finds the pages and decodes their strips and
 tiles; this module checks them, because the file may be broken or hostile.
 """
 
+import copy
 import io
 import itertools
 import json
@@ -93,8 +94,14 @@ class TiffImage:
                              "the file is incomplete, or one of a set of files that belong together.")
         self.levels = [Level(self, number, series) for number, series in enumerate(self.series.levels)]
         # A file that is cut short or damaged fails here, with a message.
-        last = self.levels[-1]
-        last.tile([n // 2 for n in last.grid])
+        self.smallest = self.levels[-1]
+        self.smallest.tile([n // 2 for n in self.smallest.grid])
+        # Fitting a flat TIFF to the window would fetch every full-size tile.
+        # Extend the stored pyramid without materialising any of its planes.
+        level = self.smallest
+        while max(level.height, level.width) > 2048:
+            level = level.reduced()
+            self.levels.append(level)
 
     def read(self, offset, count):
         data = os.pread(self.file.fileno(), count, offset)
@@ -130,7 +137,7 @@ class TiffImage:
         """A colour and a contrast range for each channel, from the middle of
         the smallest level. Left to itself Neuroglancer shows either the range
         of the data or that of the data type, depending on what loads first."""
-        level = self.levels[-1]
+        level = self.smallest
         channel = next((level.axes.index(axis) for axis in "CS" if axis in level.axes), None)
         count = 1 if channel is None else level.shape[channel]
         if count > 32:
@@ -191,13 +198,12 @@ class Level:
         self.axes = [axis for axis, _ in frames] + ["Y", "X"] + ["S"] * (self.channels > 1)
         self.names = [f"{axis.lower()}{i or ''}" for axis, i in
                       ((axis, self.axes[:n].count(axis)) for n, axis in enumerate(self.axes))]
-        self.shape = [*self.frames, self.height, self.width] + [self.channels] * (self.channels > 1)
 
         self.block = (page.tilelength, page.tilewidth) if page.is_tiled else (min(page.rowsperstrip, self.height), self.width)
+        self.cache_blocks = True
         self.blocks = [-(-n // b) for n, b in zip((self.height, self.width), self.block)]
         # The file's own tiles where they are handy, else square ones.
         self.side = self.block if page.is_tiled and all(128 <= b <= 1024 for b in self.block) else (TILE, TILE)
-        self.grid = [*self.frames, -(-self.height // self.side[0]), -(-self.width // self.side[1])] + [1] * (self.channels > 1)
         self.stored = page.dtype.newbyteorder(page.parent.byteorder)
         kind, bits = page.dtype.kind, page.dtype.itemsize * 8
         if kind == "b":
@@ -220,6 +226,25 @@ class Level:
 
     def _block_bytes(self):
         return self.block[0] * self.block[1] * self.samples * max(1, self.page.dtype.itemsize)
+
+    @property
+    def shape(self):
+        return [*self.frames, self.height, self.width] + [self.channels] * (self.channels > 1)
+
+    @property
+    def grid(self):
+        return [*self.frames, -(-self.height // self.side[0]), -(-self.width // self.side[1])] + [1] * (self.channels > 1)
+
+    def reduced(self):
+        """One more zoom level, sharing the page and decoded blocks of the
+        smallest stored level. Only the output grid changes."""
+        level = copy.copy(self)
+        level.height, level.width = (self.height + 1) // 2, (self.width + 1) // 2
+        level.side = (TILE, TILE)
+        # A full tile at half resolution spans 2 * TILE source pixels per side.
+        # Keep strips and oversized tiles that adjacent requests can reuse.
+        level.cache_blocks = not self.page.is_tiled or max(self.block) > 2 * TILE
+        return level
 
     def _check_data(self):
         """Every strip and tile the file lists must lie inside the file."""
@@ -254,35 +279,49 @@ class Level:
             return None
         top, left = row * self.side[0], column * self.side[1]
         bottom, right = min(top + self.side[0], self.height), min(left + self.side[1], self.width)
+        # Sample at pixel centres in the stored page, even for odd-sized
+        # levels. Only the row and column indices of this tile are needed.
+        height, width = self.page.shaped[2:4]
+        rows = (2 * np.arange(top, bottom) + 1) * height // (2 * self.height)
+        cols = (2 * np.arange(left, right) + 1) * width // (2 * self.width)
         tile = np.zeros((*self.side, self.channels), self.dtype)
         for plane in range(self.channels // self.samples):
             target = tile[..., plane * self.samples : (plane + 1) * self.samples]
             if self.raw:
-                self._copy_raw(page, number, plane, (top, left, bottom, right), target)
+                self._copy_raw(page, number, plane, rows, cols, target)
                 continue
             high, wide = self.block
-            for y, x in itertools.product(range(top // high, -(-bottom // high)), range(left // wide, -(-right // wide))):
+            for y, x in itertools.product(np.unique(rows // high), np.unique(cols // wide)):
+                y, x = int(y), int(x)
                 segment = (plane * self.blocks[0] + y) * self.blocks[1] + x
                 block = self._block(page, number, segment)
                 if block is None:
                     continue
-                y0, x0 = max(top, y * high), max(left, x * wide)
-                part = block[y0 - y * high : bottom - y * high, x0 - x * wide : right - x * wide]
-                target[y0 - top : y0 - top + part.shape[0], x0 - left : x0 - left + part.shape[1]] = part
+                dy = slice(*rows.searchsorted([y * high, (y + 1) * high]))
+                dx = slice(*cols.searchsorted([x * wide, (x + 1) * wide]))
+                target[dy, dx] = block[np.ix_(rows[dy] - y * high, cols[dx] - x * wide)]
         if self.page.dtype.kind == "b":
             tile *= 255
         return tile.tobytes()
 
-    def _copy_raw(self, page, number, plane, box, target):
+    def _copy_raw(self, page, number, plane, rows, cols, target):
         """Uncompressed data is read row by row, whatever the size of its strips."""
-        top, left, bottom, right = box
+        height, width = self.page.shaped[2:4]
         pixel = self.samples * self.stored.itemsize
-        start = page.dataoffsets[0] + plane * self.height * self.width * pixel
+        start = page.dataoffsets[0] + plane * height * width * pixel
         if self.run:
             start += number * page.nbytes
-        for y in range(top, bottom):
-            row = self.image.read(start + (y * self.width + left) * pixel, (right - left) * pixel)
-            target[y - top, : right - left] = np.frombuffer(row, self.stored).reshape(-1, self.samples)
+        left, right = int(cols[0]), int(cols[-1]) + 1
+        # Distant samples on a very wide slide must not become one giant read.
+        if (right - left) * pixel > 1 << 20 and len(cols) > 1:
+            mid = len(cols) // 2
+            self._copy_raw(page, number, plane, rows, cols[:mid], target[:, :mid])
+            self._copy_raw(page, number, plane, rows, cols[mid:], target[:, mid:])
+            return
+        select = slice(None) if right - left == len(cols) else cols - left
+        for dest, y in enumerate(rows):
+            row = self.image.read(start + (int(y) * width + left) * pixel, (right - left) * pixel)
+            target[dest, :len(cols)] = np.frombuffer(row, self.stored).reshape(-1, self.samples)[select]
 
     def _block(self, page, number, segment):
         if segment >= len(page.dataoffsets) or not page.dataoffsets[segment] or not page.databytecounts[segment]:
@@ -294,6 +333,8 @@ class Level:
             tables = {"jpegtables": page.jpegtables, "jpegheader": self.page.jpegheader}
             return self.page.decode(data, segment, **tables)[0][0]
 
+        if not self.cache_blocks:
+            return decode()
         return BLOCKS.get((self.image.key, self.number, number, segment), decode)
 
     def _check_size(self, data):

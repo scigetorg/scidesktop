@@ -1923,6 +1923,7 @@ target "microdesktop" {
     scidesktop-base         = "target:scidesktop"
     sciget-microscopy       = "target:sciget-microscopy"
     jupyterlab-neuroglancer = "target:jupyterlab-neuroglancer"
+    jupyterlab-niivue       = "target:jupyterlab-niivue"
     microscopy-env          = "target:microscopy-env"
     clowder                 = "target:clowder"
     jupyterlab-clowder      = "target:jupyterlab-clowder"
