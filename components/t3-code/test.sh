@@ -6,7 +6,8 @@ python=/opt/conda/bin/python
 lib=/opt/t3-code/lib
 work="$(mktemp -d)"
 server=""
-trap '[ -z "${server}" ] || kill "${server}" 2>/dev/null; rm -rf "${work}"' EXIT
+taker=""
+trap 'kill ${server} ${taker} 2>/dev/null || true; rm -rf "${work}"' EXIT
 
 # The server is the pinned build, links against this OS, and is the `t3` a
 # terminal finds.
@@ -477,8 +478,43 @@ if [ "${ready}" -ne 1 ]; then
     { grep -v "Skipped non-installed" "${work}/jupyter.log" || true; } | tail -n 60 >&2
     exit 1
 fi
+# Another process that wants T3's port while T3 prepares its start does not get
+# it: its 404 would pass for T3's answer until the notebook server restarts.
+"${python}" - >"${work}/port-taker.log" 2>&1 <<'PYTHON' &
+import http.server, pathlib, re, time
+
+
+class NotFound(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_error(404)
+
+
+class Taker(http.server.ThreadingHTTPServer):
+    allow_reuse_address = False  # as a port the kernel picks: never one in use
+
+
+deadline = time.monotonic() + 120
+while time.monotonic() < deadline:
+    for process in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            start = re.search(rb"t3_code_serve\.py\0(\d+)", process.read_bytes())
+        except OSError:
+            continue
+        if start:
+            try:
+                taker = Taker(("127.0.0.1", int(start[1])), NotFound)
+            except OSError:
+                raise SystemExit("T3's port is reserved")
+            print("took T3's port", flush=True)
+            taker.serve_forever()
+    time.sleep(0.01)
+PYTHON
+taker=$!
 "${python}" /tmp/t3-code-check.py "http://127.0.0.1:${port}${base}" t3-test \
     || { grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 60; exit 1; }
+
+wait "${taker}" || true
+grep -x "T3's port is reserved" "${work}/port-taker.log" || { cat "${work}/port-taker.log" >&2; exit 1; }
 
 # T3 listens on loopback only, keeps its state in the home, and holds the
 # proxy's credential where only the user can read it.
