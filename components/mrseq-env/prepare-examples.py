@@ -3,9 +3,7 @@
 - Binds Python notebooks to the image's locked `mrseq` kernel and Julia
   notebooks to `julia-1.14`, so opening them in JupyterLab does not fall back
   to the base conda environment or an unavailable Julia 1.10 kernel.
-- Adapts `day2/simulation/setup.jl` to bind loopback (`127.0.0.1`) and route
-  Bonito's `proxy_url` and "Open KomaUI" link through JupyterHub's
-  `<JUPYTERHUB_SERVICE_PREFIX>proxy/9384/` when running under JupyterHub.
+- Connects the simulation notebook's KomaUI window to its Jupyter proxy.
 """
 
 from __future__ import annotations
@@ -52,25 +50,19 @@ def patch_setup_jl(root: pathlib.Path) -> None:
     setup = root / "day2" / "simulation" / "setup.jl"
     text = setup.read_text(encoding="utf-8")
 
-    old_host = 'uiHost = "0.0.0.0"'
-    new_host = 'uiHost = "127.0.0.1"'
-    assert old_host in text, f"expected {old_host!r} in {setup}"
-    text = text.replace(old_host, new_host, 1)
-
-    old_url = 'ui_url = "http://localhost:$(uiPort)/"'
-    new_url = (
-        'jh_prefix = get(ENV, "JUPYTERHUB_SERVICE_PREFIX", "")\n'
-        'if !isempty(jh_prefix)\n'
-        '    proxy_prefix = rstrip(jh_prefix, \'/\') * "/proxy/$(uiPort)"\n'
-        '    w.server[].proxy_url = proxy_prefix\n'
-        '    ui_url = "$(proxy_prefix)/"\n'
-        'else\n'
-        '    ui_url = "http://localhost:$(uiPort)/"\n'
-        'end'
-    )
-    assert old_url in text, f"expected {old_url!r} in {setup}"
-    text = text.replace(old_url, new_url, 1)
-
+    replacements = {
+        'uiPort = 9384': 'uiPort = parse(Int, ENV["KOMAUI_NOTEBOOK_PORT"])',
+        'uiHost = "0.0.0.0"': 'uiHost = "127.0.0.1"',
+        'w = KomaUI(; return_window=true, browser=true, host=uiHost, port=uiPort)': (
+            'include("/opt/julia/komaui.jl")\n'
+            'proxy_prefix = ENV["SCIDESKTOP_BASE_URL"] * "komaui-notebook"\n'
+            'w = scidesktop_komaui(uiPort, proxy_prefix, ENV["KOMAUI_NOTEBOOK_TOKEN"])'
+        ),
+        'ui_url = "http://localhost:$(uiPort)/"': 'ui_url = "$(proxy_prefix)/"',
+    }
+    for old, new in replacements.items():
+        assert text.count(old) == 1, f"expected one {old!r} in {setup}"
+        text = text.replace(old, new)
     setup.write_text(text, encoding="utf-8")
 
 

@@ -15,6 +15,11 @@ image inspection (including the
 | `julia` | Julia 1.14 + precompiled KomaMRI & IJulia environment (`/opt/julia/env`, `/opt/julia/depot`), the **Julia 1.14** notebook kernel, and an on-demand **KomaUI** JupyterLab launcher tile |
 | `mrseq-env` | Locked Python 3.12 **MR Sequence Development** kernel (`/opt/mrseq-env`) with `pypulseq`, `MRzeroCore`, CPU-only `torch`/`torchvision`/`torchaudio`, `sigpy`, `finufft`, `mri-nufft`, `ismrmrd`, `nibabel`, `pydicom`, `dipy`, `SimpleITK`, `voxelmorph`, `neurite`, `medutils-mri`, `merlinpy-mri`, `merlinth-mri`, `pytorch-lightning`, `torchmetrics`, `optuna`, `jax`, `hydra-core`, `omegaconf`, `ED_MRI` (`edmri-optimise`, `edmri-apply`), `TADRED`, `espirit`, `ipyniivue`, `ipympl`, `jupytext`, `nbstripout`, and `git-lfs`, plus the MRI TogetherThon example notebooks seeded into `~/mritogetherthon-pipeline/` |
 
+The **KomaUI** tile opens a standalone window. For a window connected to the
+simulation notebook's live data, use **Open KomaUI** in the notebook. Both
+links go through Jupyter. The notebook window stays available while its Julia
+kernel runs.
+
 In notebooks on the `mrseq` kernel, `%matplotlib widget` draws interactive
 figures and `%tensorboard` opens inside the notebook, through the session's
 login, with no setup.

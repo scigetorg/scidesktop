@@ -71,3 +71,17 @@ def test_komaui_serves_under_nested_base_url(ref):
     finally:
         with defer_sigterm():
             s.remove()
+
+
+def test_komaui_session_header(julia_session):
+    """The launcher and its assets use the session's header on the Bonito port."""
+    s = julia_session
+    _assert_komaui_serves(s)
+    port = s.out("""pid=$(pgrep -fo '^/opt/julia/dist/bin/julia .*/komaui$') &&
+        tr '\\0' '\\n' < /proc/$pid/cmdline | tail -2 | head -1""", login=False)
+    assert port.isdecimal(), port
+    for headers in ([], ["-H", "Connection: Upgrade", "-H", "Upgrade: websocket",
+                         "-H", "Sec-WebSocket-Version: 13", "-H", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="]):
+        run = s.exec("curl", "-sS", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", *headers,
+                     f"http://127.0.0.1:{port}/", user="2001:100")
+        assert run.stdout == "403", f"other user received HTTP {run.stdout}: {run.stderr}"

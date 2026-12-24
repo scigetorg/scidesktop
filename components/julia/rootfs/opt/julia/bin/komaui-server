@@ -10,11 +10,9 @@ prefix="${2:-/komaui}"
 exec /opt/julia/bin/julia --startup-file=no -e '
 import Pkg
 Pkg.activate("/opt/julia/env")
-using KomaMRI
-using KomaMRI: Bonito
+include("/opt/julia/komaui.jl")
 port = parse(Int, ARGS[1])
 prefix = rstrip(ARGS[2], '\''/'\'')
-w = KomaUI(; return_window=true, show_window=false)
-w.server[] = Bonito.Server(w.app, "127.0.0.1", port; proxy_url=isempty(prefix) ? "." : prefix)
+w = scidesktop_komaui(port, isempty(prefix) ? "." : prefix, pop!(ENV, "KOMAUI_TOKEN"))
 wait(w)
 ' -- "${port}" "${prefix}"
