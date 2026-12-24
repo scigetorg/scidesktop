@@ -751,6 +751,55 @@ def test_application_starts_maximised_and_reopens(app_session):
     assert code == "200" and json.loads(body)["status"] == "raised", body
 
 
+COVER_WINDOW = """
+import sys, time
+sys.path.insert(0, "/opt/scidesktop")
+import desktop_app as app
+d = app.xdisplay.Display(app.session_display())
+root = d.screen().root
+def active():
+    value = root.get_full_property(d.intern_atom("_NET_ACTIVE_WINDOW"), app.X.AnyPropertyType)
+    return d.create_resource_object("window", value.value[0]).get_wm_name() if value and value.value[0] else None
+def wait_active(title):
+    end = time.monotonic() + 5
+    while active() != title and time.monotonic() < end:
+        time.sleep(0.02)
+    return active() == title
+if sys.argv[1] == "cover":
+    for wid in app.client_list(d):
+        if d.create_resource_object("window", wid).get_wm_name() == "smoke-cover":
+            app.activate(d, wid)
+    d.sync()
+    sys.exit(not wait_active("smoke-cover"))
+sys.exit(not wait_active("smoke-app"))
+"""
+
+
+def test_application_comes_to_the_front_when_started_again(app_session):
+    """Every time: a lost request showed up in about one start in six."""
+    if not maximised(app_session):
+        launch_application(app_session)
+        until(lambda: maximised(app_session) >= 1, 60, 0.5)
+    app_id = smoke_app_id(app_session)
+
+    def window(what):
+        return app_session.exec("/opt/conda/bin/python", "-c", COVER_WINDOW, what)
+
+    cover = app_session.exec("bash", "-lc", "DISPLAY=:20 setsid xfce4-terminal --disable-server --title=smoke-cover"
+                             " -x sleep 600 </dev/null >/dev/null 2>&1 & echo $!").stdout.strip()
+    try:
+        until(lambda: window("cover").returncode == 0, 30, 0.5)
+        for attempt in range(15):
+            run = window("cover")
+            assert run.returncode == 0, f"the other window did not cover it: {run.stderr[-1000:]}"
+            code, body = http(app_session, "/scidesktop/applications", "--json", json.dumps({"id": app_id}))
+            assert code == "200" and json.loads(body)["status"] == "raised", body
+            run = window("raised")
+            assert run.returncode == 0, f"start {attempt + 1} left the window covered {run.stderr[-1000:]}"
+    finally:
+        app_session.exec("kill", cover)
+
+
 def test_application_after_a_container_restart(app_session):
     """The application launch is the first to find the stale session."""
     if not maximised(app_session):
