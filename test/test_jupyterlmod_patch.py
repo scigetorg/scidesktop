@@ -22,18 +22,47 @@ patcher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(patcher)
 
 # The end of jupyterlmod's setup_proxy_commands, with its minified names.
-UPSTREAM = "function setup(e,p,i,t,n){return p.default.activate(e,i,t),n}"
+UPSTREAM = (
+    "async function setup(e,t,p,u,y,L){let n,s=[];"
+    + patcher.PINS + patcher.MODULE_MAP
+    + "let i=new L(s);return p.default.activate(e,i,t),n}"
+)
 
 DRIVER = """
-const run = (native) => {
-  let activated = 0;
+const PINS = "module/launcher-pins", MAP = "module/launcher-module-map";
+const replies = {
+  [PINS]: { launcher_pins: ["RStudio"] },
+  [MAP]: { launcher_module_map: { rstudio: ["r"] } },
+};
+console.log = () => {};
+const run = async ({ native = true, broken, how }) => {
+  let activated = 0, pins;
   const id = "@jupyterhub/jupyter-server-proxy:add-launcher-entries";
   const app = { hasPlugin: (x) => native && x === id };
-  const map = setup(app, { default: { id, activate: () => { activated += 1; } } }, {}, {}, "map");
-  return [activated, map];
+  const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+  globalThis.fetch = async (url) => {
+    const fault = url === broken ? how : undefined;
+    if (fault === "request") return lost();
+    return { ok: fault !== "status", json: fault === "body" ? lost : async () => replies[url] };
+  };
+  try {
+    const map = await setup(
+      app, {}, { default: { id, activate: () => { activated += 1; } } },
+      { PageConfig: { getBaseUrl: () => "" } }, {}, function (s) { pins = s; },
+    );
+    return { activated, pins, map };
+  } catch (e) {
+    return String(e);
+  }
 };
-console.log(JSON.stringify([run(true), run(false)]));
+(async () => {
+  const out = { native: await run({}), alone: await run({ native: false }) };
+  for (const [name, broken] of [["pins", PINS], ["map", MAP]])
+    for (const how of ["status", "request", "body"]) out[`${name} ${how}`] = await run({ broken, how });
+  process.stdout.write(JSON.stringify(out));
+})();
 """
+LOADED = {"pins": ["rstudio"], "map": {"rstudio": ["r"]}}
 
 
 class JupyterlmodPatchTest(unittest.TestCase):
@@ -77,21 +106,34 @@ class JupyterlmodPatchTest(unittest.TestCase):
         chunk = self.static / f"980.{entry['path']}.js"
         return chunk.read_text(encoding="utf-8"), {load, chunk.name}
 
-    def activations(self, chunk):
+    def start(self, chunk):
         out = subprocess.run(
             ["node", "-e", chunk + DRIVER], check=True, capture_output=True, text=True,
         )
-        return out.stdout.strip()
+        return json.loads(out.stdout)
 
     def test_bundled_copy_activates_only_without_the_native_plugin(self):
         before, old_urls = self.loaded_chunk()
-        self.assertEqual(self.activations(before), '[[1,"map"],[1,"map"]]')
+        self.assertEqual(self.start(before)["native"], {"activated": 1, **LOADED})
         self.assertEqual(self.run_main(), 0)
         after, new_urls = self.loaded_chunk()
-        self.assertEqual(self.activations(after), '[[0,"map"],[1,"map"]]')
+        result = self.start(after)
+        self.assertEqual(result["native"], {"activated": 0, **LOADED})
+        self.assertEqual(result["alone"], {"activated": 1, **LOADED})
         # A browser that cached the old files must not reuse them.
         self.assertFalse(old_urls & new_urls)
         self.assertEqual(len(self.files()), 3)
+
+    def test_a_lost_request_is_handled_like_an_http_error(self):
+        before = self.start(self.loaded_chunk()[0])
+        self.assertEqual(self.run_main(), 0)
+        after = self.start(self.loaded_chunk()[0])
+        for name, default in (("pins", []), ("map", {})):
+            for how in ("request", "body"):
+                with self.subTest(f"{name} {how}"):
+                    self.assertEqual(before[f"{name} {how}"], "TypeError: Failed to fetch")
+                    self.assertEqual(after[f"{name} {how}"], {"activated": 0, **LOADED, name: default})
+                    self.assertEqual(after[f"{name} {how}"], after[f"{name} status"])
 
     def test_changed_files_fail_and_are_left_alone(self):
         for path in (self.chunk, self.entry, self.package):
