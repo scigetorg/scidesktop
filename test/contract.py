@@ -621,12 +621,19 @@ def static():
         r"'[\w-]+' \|\| 'ubuntu-[\w.-]+' \}\}")
     for path in sorted(CI.parent.glob("*.y*ml")):
         for name, job in ((yaml.safe_load(path.read_text()) or {}).get("jobs") or {}).items():
-            choices = [] if "uses" in job else [job.get("runs-on")]
+            if "uses" in job:
+                if not str(job["uses"]).startswith("./"):
+                    fail("S7", f"{rel(path)}: jobs.{name} calls a workflow outside this repository, whose runners nothing here checks")
+                continue
+            choices = [job.get("runs-on")]
             if choices == ["${{ matrix.runner }}"]:
-                matrix = (job.get("strategy") or {}).get("matrix")
+                strategy = job.get("strategy")
+                matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
                 rows = matrix.get("include") if isinstance(matrix, dict) and "runner" not in matrix else None
-                choices = [row["runner"] for row in rows if "runner" in row] if isinstance(rows, list) else [matrix]
-            for choice in choices or ([] if "uses" in job else [None]):
+                # A row without a plain runner key could still get one at run time.
+                choices = [row.get("runner") if isinstance(row, dict) and "${{" not in "".join(map(str, row)) else row
+                           for row in rows] if isinstance(rows, list) and rows else [matrix]
+            for choice in choices:
                 if not isinstance(choice, str) or not allowed.fullmatch(" ".join(choice.split())):
                     fail("S7", f"{rel(path)}: jobs.{name} must use a GitHub-hosted runner, or the build's fork rule, not {str(choice)[:80]!r}")
 
