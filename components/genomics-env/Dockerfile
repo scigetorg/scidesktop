@@ -24,11 +24,16 @@ COPY linux-*.lock requirements.lock /tmp/
 # JupyterLab runs from /opt/conda, so Plotly's extension is linked into the shared
 # labextensions folder; without it Plotly charts are not drawn.
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
+    --mount=type=bind,source=licenses,target=/src/licenses \
     --mount=type=bind,from=components,source=trim-python-env,target=/usr/local/bin/trim-python-env \
     micromamba create --yes --root-prefix /tmp/mamba-root --prefix /opt/genomics-env \
         --file "/tmp/$(target-arch conda).lock" \
     && /opt/genomics-env/bin/python -m pip install --no-cache-dir --no-deps --require-hashes \
         --only-binary :all: --no-compile -r /tmp/requirements.lock \
+    # Two wheels come without their licence (MIT).
+    && for p in geoindex_rs arro3_core; do \
+        install -D -m 0644 "/src/licenses/${p}" "$(echo /opt/genomics-env/lib/python3.*/site-packages/"${p}"-*.dist-info)/licenses/LICENSE" || exit 1; \
+    done \
     && /opt/genomics-env/bin/python -m ipykernel install --prefix /opt/genomics-env \
         --name genomics \
         --display-name "Genomics (Python $(/opt/genomics-env/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])'))" \
