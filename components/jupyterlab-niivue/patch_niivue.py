@@ -43,9 +43,9 @@ CIFTI = ("This viewer cannot place CIFTI data on a surface correctly. "
 SLIDE = ("This DICOM file is a whole-slide image. This viewer would show its tiles as a stack, not the slide. "
          "In a notebook on dermdesktop, jupyter-islide opens some of these slides.")
 # Whole Slide Microscopy and Confocal Microscopy Tiled Pyramidal, by the class
-# in the file's header. With one frame (a label or an overview) there is no stack.
-IS_SLIDE = (r'(A=>(A=new TextDecoder("latin1").decode(A.data?.slice(0,65536)),'
-            r'/\x02\0\x02\0UI\x1e\x001\.2\.840\.10008\.5\.1\.4\.1\.1\.77\.1\.[69]/.test(A)&&!/\(\0\x08\0IS\x02\x001 /.test(A)))')
+# in the header after the 128-byte preamble. With one frame (a label or an overview) there is no stack.
+IS_SLIDE = (r'(A=>(A=new TextDecoder("latin1").decode(A.data?.slice(128,65536)),'
+            r'/\x02\0\x02\0UI\x1e\x001\.2\.840\.10008\.5\.1\.4\.1\.1\.77\.1\.[69]/.test(A)&&!/\(\0\x08\0IS[\x02-\x0c]\0 *0*1 *(?!\d)/.test(A)))')
 VIEWER = [  # in the viewer
     # Every DICOM file passes here, alone or with its folder.
     ("a=g.map((A,e)=>({data:Mg(I[e]),name:A})),n=await SZ(a);",

@@ -44,7 +44,8 @@ In NiiVue:
 - **TIFF** is under **Open With**. Positions are in micrometres, although the label says mm.
 
 **A DICOM whole-slide image is refused, with a message.** NiiVue would draw its
-tiles as a stack of slices, which looks like a volume. In a folder that also
+tiles as a stack of slices, which looks like a volume. Files with a single
+image, such as a slide's label or overview, still open. In a folder that also
 has other DICOM files, those still open. On `dermdesktop`, try
 [jupyter-islide](#slides-in-a-notebook), or convert the slide to OME-Zarr and
 open it in Neuroglancer.

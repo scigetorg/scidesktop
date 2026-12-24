@@ -32,7 +32,7 @@ can outline a region, read its pixels and lay a heatmap over the slide
 | `dermatology-env` | locked Python 3.13 dermatology kernel (`/opt/dermatology-env`) |
 
 NiiVue refuses a DICOM whole-slide image, because it would show the slide's
-tiles as a stack ([viewers.md](../../docs/viewers.md#using-them)).
+tiles as a stack. A slide's label or overview still opens ([viewers.md](../../docs/viewers.md#using-them)).
 
 ```sh
 docker buildx bake dermdesktop
