@@ -1415,7 +1415,7 @@ async function main() {
           return true;
         })()`, 30000);
         const mixed = folder && await lab.waitFor(`(t => /is a whole-slide image/.test(t)
-          && t.match(/256 x 256 x 1,/g)?.length === 2 || null)(${tiles})`, 30000);
+          && t.match(/VAL\\s+\\d/g)?.length === 2 || null)(${tiles})`, 30000);
         if (mixed) pass("NiiVue opens the other files of a DICOM folder that has a whole-slide image");
         else fail("NiiVue opens the other files of a DICOM folder that has a whole-slide image", await lab.eval(tiles));
       } else {
