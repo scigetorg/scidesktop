@@ -38,7 +38,9 @@ case "$agent" in
     codex)
         for machine in aarch64 x86_64; do cp new "codex-$machine-unknown-linux-musl"; done
         tar -czf payload codex-*-unknown-linux-musl
-        for machine in aarch64 x86_64; do cp new "codex-code-mode-host-$machine-unknown-linux-musl"; done
+        printf '#!/bin/bash\necho code-mode host\n' > new-host
+        chmod +x new-host
+        for machine in aarch64 x86_64; do cp new-host "codex-code-mode-host-$machine-unknown-linux-musl"; done
         tar -czf host codex-code-mode-host-*-unknown-linux-musl
         for name in codex codex-code-mode-host; do
             file=payload
@@ -89,17 +91,38 @@ candidate="$HOME/.local/share/scidesktop/agents/$agent"
 if [[ $agent == codex ]]; then
     # Codex runs the code-mode host found beside its resolved executable.
     host="$(dirname "$(readlink -f "$candidate")")/codex-code-mode-host"
-    cmp "$host" new
+    cmp "$host" new-host
     test -x "$host"
-    # An upgrade keeps the release it replaces and removes older ones.
-    agents=$(dirname "$candidate")
-    mkdir "$agents/codex-1.0.0"
-    mv "$agents/codex-99.0.0" "$agents/codex-98.0.0"
-    sed -i 's/99.0.0/98.0.0/' "$agents/codex-98.0.0/codex"
-    ln -sfn codex-98.0.0/codex "$candidate"
     mv unavailable payload
+    agents=$(dirname "$candidate")
+    # Reinstalling after a rollback leaves the directory a session may still run.
+    running=$(dirname "$(readlink -f "$candidate")")
+    rm "$candidate"
     codex update
-    [ "$(cd "$agents" && echo codex-*)" = "codex-98.0.0 codex-99.0.0" ]
+    test -x "$running/codex"
+    [ "$(codex --version)" = "$version" ]
+    # Overlapping updates keep the release they replace and remove older ones,
+    # and one that cannot be removed does not fail the update.
+    rm -rf "$agents"/codex*
+    mkdir "$agents/codex-1.0.0.aaaaaaaa" "$agents/codex-2.0.0.bbbbbbbb" "$agents/codex-98.0.0.cccccccc"
+    touch "$agents/codex-2.0.0.bbbbbbbb/file"
+    chmod 500 "$agents/codex-2.0.0.bbbbbbbb"
+    sed 's/99.0.0/98.0.0/' new > "$agents/codex-98.0.0.cccccccc/codex"
+    cp new-host "$agents/codex-98.0.0.cccccccc/codex-code-mode-host"
+    chmod +x "$agents/codex-98.0.0.cccccccc/codex"
+    ln -s codex-98.0.0.cccccccc/codex "$candidate"
+    updates=()
+    for delay in 0 0.05 0.1 0.2; do
+        { sleep "$delay"; codex update; } > "update-$delay" 2>&1 &
+        updates+=($!)
+    done
+    for update in "${updates[@]}"; do wait "$update" || true; done
+    cat update-*
+    [ "$(cat update-* | grep -c '^Installed codex')" = 1 ]
+    if grep "previous version is unchanged" update-*; then exit 1; fi
+    chmod 700 "$agents/codex-2.0.0.bbbbbbbb"
+    [ "$("$agents/codex-98.0.0.cccccccc/codex" --version)" = "codex-cli 98.0.0" ]
+    test ! -e "$agents/codex-1.0.0.aaaaaaaa"
     [ "$(codex --version)" = "$version" ]
 fi
 for change in 0.0.1 99.0.0-beta broken; do

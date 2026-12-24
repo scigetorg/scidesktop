@@ -38,7 +38,7 @@ agy update
 
 The launchers verify the download digest and executable version before
 replacing the file at `~/.local/share/scidesktop/agents/<command>`. For Codex
-that file is a link into `codex-<version>/`, which holds `codex` and the
+that file is a link into a `codex-<version>.<id>/` directory, which holds `codex` and the
 `codex-code-mode-host` it runs tools with. The previous version's directory is
 kept for running sessions. The upgrade persists with the home directory.
 Refresh the provider in **Settings → Providers** and start a new chat.
@@ -249,7 +249,7 @@ integration were not:
 ## Updating
 
 Versions and checksums are in `docker-bake.hcl`; Renovate proposes new
-versions. A version bump fails the build until both checksums of that tool are
+versions. A version bump fails the build until all checksums of that tool are
 updated:
 
 | Tool | Where the checksums come from |

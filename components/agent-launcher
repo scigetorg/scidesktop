@@ -36,8 +36,31 @@ version() {
 # Codex runs model tool calls in the code-mode host beside its resolved
 # executable, so a copy without one cannot run any tool.
 complete() {
-    [[ $agent != codex || -x $(dirname "$(readlink -f "$1")")/codex-code-mode-host ]]
+    local host
+    [[ $agent == codex ]] || return 0
+    host=$(readlink -f "$1") || return 1
+    host="${host%/*}/codex-code-mode-host"
+    [[ -f $host && -x $host ]]
 }
+
+# Lock before reading the current version, so overlapping updates cannot
+# mistake each other's release for the one to keep. A home directory that does
+# not support locks can still update.
+if [[ ${1:-} == update ]]; then
+    if [[ $# != 1 ]]; then
+        echo "Usage: $agent update" >&2
+        exit 2
+    fi
+    umask 077
+    mkdir -p "$directory"
+    exec 9> "$directory/.update-$agent.lock"
+    status=0
+    flock -n -E 75 9 || status=$?
+    if [[ $status == 75 ]]; then
+        echo "Another $agent update is running." >&2
+        exit 1
+    fi
+fi
 
 # The build already verified the bundled version. Only probe the mutable copy.
 current=@IMAGE_VERSION@
@@ -52,16 +75,10 @@ fi
 if [[ ${1:-} != update ]]; then
     exec "$selected" "$@"
 fi
-if [[ $# != 1 ]]; then
-    echo "Usage: $agent update" >&2
-    exit 2
-fi
 
 # The native image binaries are read-only. Stage and verify a complete release
 # on the same filesystem as its destination, without npm or installer scripts.
 trap 'echo "Could not verify or install the $agent update. The previous version is unchanged." >&2' ERR
-umask 077
-mkdir -p "$directory"
 stage=$(mktemp -d "$directory/.update-$agent.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 download() {
@@ -124,24 +141,25 @@ chmod 700 "$stage/$agent"
 if [[ $agent == codex ]]; then
     download "${url%/*}/$host.tar.gz" "$stage/host.tar.gz"
     printf '%s  %s\n' "$host_digest" "$stage/host.tar.gz" | sha256sum --check --status
-    # One directory per release, so replacing the link switches both programs
+    # One directory per install, so replacing the link switches both programs
     # at once and running sessions keep the host that matches them.
     mkdir "$stage/release"
     mv "$stage/codex" "$stage/release/codex"
     tar -xOzf "$stage/host.tar.gz" "$host" > "$stage/release/codex-code-mode-host"
     chmod 700 "$stage/release/codex-code-mode-host"
     previous=$(readlink "$candidate" || true)
-    rm -rf "$directory/codex-$release"
-    mv -T "$stage/release" "$directory/codex-$release"
-    ln -s "codex-$release/codex" "$stage/codex"
+    install="codex-$release.${stage##*.}"
+    mv -T "$stage/release" "$directory/$install"
+    ln -s "$install/codex" "$stage/codex"
 fi
 mv -fT "$stage/$agent" "$candidate"
-if [[ $agent == codex ]]; then
+trap - ERR
+if [[ $agent == codex && -n $previous ]]; then
     # Keep the release just replaced for sessions still running it.
     for old in "$directory"/codex-*/; do
         old=$(basename "$old")
-        [[ ! ${old#codex-} =~ $stable || $old == "codex-$release" || $old == "${previous%/*}" ]] ||
-            rm -rf "${directory:?}/$old"
+        [[ ! $old =~ ^codex-[0-9]+\.[0-9]+\.[0-9]+\.[A-Za-z0-9]{8}$ || $old == "$install" || $old == "${previous%/*}" ]] ||
+            rm -rf "${directory:?}/$old" || echo "Could not remove the old $old." >&2
     done
 fi
 echo "Installed $agent $release for this user. Start a new chat to use it."
