@@ -61,17 +61,24 @@ READ_PARQUET = """\
 """
 
 
-def edit(path, *edits):
+def edit(path, *edits, notice=NOTICE):
     text = path.read_text(encoding="utf-8")
     for old, new, count in edits:
         if text.count(old) != count:
             raise SystemExit(f"patch_tabular_viewer: expected {old!r} {count} time(s) in {path}, "
                              f"found {text.count(old)}")
         text = text.replace(old, new)
-    path.write_text(NOTICE + text, encoding="utf-8")
+    path.write_text(notice + text, encoding="utf-8")
 
 
 def main(lib):
+    static = lib / "share/jupyter/labextensions/@stellarshenson/jupyterlab-tabular-data-viewer-extension/static"
+    grids = [path for path in static.glob("*.js") if "_showError(e){" in path.read_text(encoding="utf-8")]
+    if len(grids) != 1:
+        raise SystemExit(f"patch_tabular_viewer: expected one file that draws the grid in {static}, found {grids}")
+    # With no columns the grid is 60 pixels wide, and so was the error in it.
+    edit(grids[0], ("_showError(e){", '_showError(e){this._columns.length||(this._colgroup.innerHTML="",'
+                    'this._table.style.width="100%");', 1), notice="")
     package = lib / "jupyterlab_tabular_data_viewer_extension"
     edit(package / "readers.py",
          ("import openpyxl\n", "import scidesktop_tabular_limits as limits\n", 1),
