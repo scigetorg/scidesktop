@@ -1,0 +1,14 @@
+{
+  "name": "jupyterlab-seqeyes",
+  "version": "0.1.0",
+  "description": "Opens Pulseq .seq files in SeqEyes from JupyterLab's file browser",
+  "license": "MIT",
+  "private": true,
+  "jupyterlab": {
+    "extension": true,
+    "_build": {
+      "load": "static/remoteEntry.js",
+      "extension": "./extension"
+    }
+  }
+}

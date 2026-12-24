@@ -25,7 +25,7 @@ platforms=()
 for arch in $("${here}/target-arch" list); do
     platforms+=("$(TARGETARCH="${arch}" "${here}/target-arch" conda)")
 done
-docker run --rm -v "${PWD}:/work" -w /work "docker.io/library/ubuntu:${UBUNTU}" bash -euo pipefail -c "
+docker run --rm -v "${PWD}:/work" -w /work "mirror.gcr.io/library/ubuntu:${UBUNTU}" bash -euo pipefail -c "
     apt-get update -qq >/dev/null && apt-get install -qq -y curl ca-certificates jq >/dev/null 2>&1
     curl -fsSL -o /usr/local/bin/micromamba \
         https://github.com/mamba-org/micromamba-releases/releases/download/${MICROMAMBA_VERSION}/micromamba-${host}

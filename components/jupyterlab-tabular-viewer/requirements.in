@@ -1,0 +1,7 @@
+# The tabular viewer and what its .xlsx reading and export need beyond the
+# Jupyter environment. Its polars, pyarrow and pandas are the data kernel's
+# (scidesktop_tabular_viewer.py): a second copy would add 383 MB.
+jupyterlab-tabular-data-viewer-extension==1.8.10
+openpyxl==3.1.5
+et-xmlfile==2.0.0
+xlsxwriter==3.3.7

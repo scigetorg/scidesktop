@@ -9,8 +9,10 @@ locked Python bioimaging kernel.
   **Applications** in JupyterLab or **Apps (sciget)** on the desktop taskbar to
   start a tool. See
   [Tool catalogs](../../docs/images.md#tool-catalogs).
-- **Viewers.** OME-Zarr, N5, Precomputed, NIfTI and mesh datasets open in
-  Neuroglancer from JupyterLab's file browser or launcher tile. See
+- **Viewers.** Double-click a TIFF image (`.tif`, `.ome.tif`) or a whole slide
+  (`.svs`, `.ndpi`) and it opens in Neuroglancer. OME-Zarr, N5, Precomputed,
+  NIfTI and mesh datasets open there from the file browser's menu or the
+  launcher tile. See
   [docs/viewers.md](../../docs/viewers.md). When `SCIDESKTOP_WEBKNOSSOS_URL` is
   configured by the operator, `microdesktop` also exposes a **WEBKNOSSOS**
   launcher tile (via `/etc/scidesktop/launcher-links.d/webknossos.json`).
@@ -18,7 +20,29 @@ locked Python bioimaging kernel.
   `/opt/microscopy-env` provides `numpy`, `scipy`, `pandas`, `scikit-image`,
   `scikit-learn`, `matplotlib`, `seaborn`, `dask`, `xarray`, `imageio`,
   `tifffile`, `imagecodecs`, `zarr`, `ome-zarr`, `bioio` (`bioio-ome-tiff`,
-  `bioio-ome-zarr`, `bioio-tifffile`) and `watermark`.
+  `bioio-ome-zarr`, `bioio-tifffile`, `bioio-nd2`, `bioio-lif`), `czifile`,
+  `nd2`, `liffile`, `anybioimage` and `watermark`.
+- **Zeiss, Nikon and Leica files.** `BioImage("cells.nd2")` and
+  `BioImage("cells.lif")` read ND2 and LIF. For CZI use `czifile`, because
+  bioio's CZI plugin is GPL and not included. `czifile.imread("cells.czi")`
+  returns the first scene only; for the others:
+
+  ```python
+  import czifile
+  with czifile.CziFile("cells.czi") as czi:
+      images = [czi.scenes[key].asarray() for key in czi.scenes]
+  ```
+- **Image viewer in a notebook.** `anybioimage` shows channels, z and time,
+  lays label masks over the image, and returns the regions you draw:
+
+  ```python
+  from anybioimage import BioImageViewer
+  from bioio import BioImage
+  viewer = BioImageViewer()
+  viewer.set_image(BioImage("cells.nd2"))
+  viewer            # draw rectangles, polygons or points
+  viewer.rois_df    # in the next cell: the rectangles as a table
+  ```
 - **Clowder data transfer (v1 and v2).** The `clowder` CLI pulls and pushes
   datasets and nested folders against NCSA Clowder v1 (`/api/...`) and Clowder
   v2 (`/api/v2/...`) servers with profile management (`clowder profile add`),
@@ -63,7 +87,7 @@ Connect) plus the microscopy components:
 | Component | What it adds |
 | --- | --- |
 | `sciget-microscopy` | narrows sciget to the microscopy catalog |
-| `jupyterlab-neuroglancer` | Neuroglancer WebGL2 viewer for OME-Zarr, N5, Precomputed and microscopy volumes |
+| `jupyterlab-neuroglancer` | Neuroglancer WebGL2 viewer for TIFF, OME-Zarr, N5, Precomputed and microscopy volumes |
 | `microscopy-env` | locked Python 3.13 microscopy kernel (`/opt/microscopy-env`) |
 | `clowder` | Clowder v1/v2 data pull/push CLI (`/opt/clowder`) and optional `SCIDESKTOP_CLOWDER_URL` launcher tile |
 | `jupyterlab-clowder` | JupyterLab Clowder Data Sync panel (`/opt/jupyterlab-clowder`) wrapping `clowder` |

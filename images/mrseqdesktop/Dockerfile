@@ -12,6 +12,7 @@
 #
 #   vscode-niivue      NiiVue VS Code extension for NIfTI and medical images
 #   jupyterlab-niivue  NiiVue JupyterLab viewer (default for NIfTI files)
+#   jupyterlab-seqeyes SeqEyes JupyterLab viewer (default for Pulseq .seq files)
 #   bart               Berkeley Advanced Reconstruction Toolbox (BART) CLI + Python bindings
 #   julia              Julia 1.14 + precompiled KomaMRI/IJulia kernel and KomaUI proxy
 #   mrseq-env          locked Python 3.12 MR sequence development kernel (PyPulseq,
@@ -29,6 +30,7 @@ FROM scidesktop-base
 
 COPY --link --from=vscode-niivue / /
 COPY --link --from=jupyterlab-niivue / /
+COPY --link --from=jupyterlab-seqeyes / /
 COPY --link --from=bart / /
 COPY --link --from=julia / /
 COPY --link --from=mrseq-env / /
@@ -36,4 +38,4 @@ COPY --link --from=mrseq-env / /
 ENV SCIDESKTOP_FLAVOUR=mrseqdesktop
 
 LABEL org.opencontainers.image.title="mrseqdesktop" \
-      org.opencontainers.image.description="scidesktop for MR sequence development: PyPulseq, MRzero, KomaMRI (Julia), BART, SigPy, FINUFFT, DIPY, ED_MRI/TADRED and NiiVue viewers for end-to-end MRI sequence-to-analysis pipelines"
+      org.opencontainers.image.description="scidesktop for MR sequence development: PyPulseq, MRzero, KomaMRI (Julia), BART, SigPy, FINUFFT, DIPY, ED_MRI/TADRED and the NiiVue and SeqEyes viewers for end-to-end MRI sequence-to-analysis pipelines"

@@ -8,7 +8,7 @@
   ],
   "timezone": "Australia/Brisbane",
   "schedule": [
-    "before 6am on monday"
+    "on monday"
   ],
   "prConcurrentLimit": 5,
   "labels": [
@@ -37,6 +37,7 @@
       "/^components/astra-viewer/requirements\\.in$/",
       "/^components/workflow-engines/requirements\\.in$/",
       "/^components/microscopy-env/requirements\\.in$/",
+      "/^components/jupyterlab-neuroglancer/requirements\\.in$/",
       "/^components/datascience-env/requirements\\.in$/",
       "/^components/dermatology-env/requirements\\.in$/",
       "/^components/ecology-env/requirements\\.in$/",
@@ -47,7 +48,8 @@
       "/^components/neuroimaging-env/requirements\\.in$/",
       "/^components/mrseq-env/requirements\\.in$/",
       "/^components/mrseq-env/merlinpy-requirements\\.in$/",
-      "/^components/notebook-intelligence/requirements\\.in$/"
+      "/^components/notebook-intelligence/requirements\\.in$/",
+      "/^components/jupyterlab-tabular-viewer/requirements\\.in$/"
     ]
   },
   "customDatasources": {
@@ -280,6 +282,16 @@
       ]
     },
     {
+      "description": "Component jupyterlab-tabular-viewer: a bump needs ./lock run, and the build stops if patch_tabular_viewer.py no longer fits.",
+      "matchFileNames": [
+        "components/jupyterlab-tabular-viewer/**"
+      ],
+      "groupName": "component jupyterlab-tabular-viewer",
+      "addLabels": [
+        "component:jupyterlab-tabular-viewer"
+      ]
+    },
+    {
       "description": "Component jupyterlab-geojson: its updates arrive together and run its own test.",
       "matchFileNames": [
         "components/jupyterlab-geojson/**"
@@ -297,6 +309,16 @@
       "groupName": "component jupyterlab-niivue",
       "addLabels": [
         "component:jupyterlab-niivue"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-seqeyes: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/jupyterlab-seqeyes/**"
+      ],
+      "groupName": "component jupyterlab-seqeyes",
+      "addLabels": [
+        "component:jupyterlab-seqeyes"
       ]
     },
     {
@@ -504,6 +526,19 @@
       "groupName": "component jupyterlab-niivue",
       "addLabels": [
         "component:jupyterlab-niivue"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-seqeyes: a bump needs SEQEYES_SHA256 and SEQEYES_COMMIT updated.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "seqeyes-python"
+      ],
+      "groupName": "component jupyterlab-seqeyes",
+      "addLabels": [
+        "component:jupyterlab-seqeyes"
       ]
     },
     {

@@ -1,7 +1,12 @@
 import { MainAreaWidget } from "@jupyterlab/apputils";
 import { PageConfig } from "@jupyterlab/coreutils";
-import { ABCWidgetFactory, DocumentWidget } from "@jupyterlab/docregistry";
+import {
+  ABCWidgetFactory,
+  DocumentWidget,
+  TextModelFactory,
+} from "@jupyterlab/docregistry";
 import { IFileBrowserFactory } from "@jupyterlab/filebrowser";
+import { IImageTracker } from "@jupyterlab/imageviewer";
 import { ILauncher } from "@jupyterlab/launcher";
 import { LabIcon } from "@jupyterlab/ui-components";
 import { Widget } from "@lumino/widgets";
@@ -73,6 +78,57 @@ function buildLayerState(sourceUrl, layerName) {
   };
 }
 
+const TIFF_NAME = /\.(tiff?|svs|ndpi)$/i;
+
+const RGB_SHADER = `void main() {
+  emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2))));
+}`;
+
+/** The opening view of a TIFF: the whole image, middle slice, first time point. */
+async function buildTiffState(relPath, name, node) {
+  const baseUrl = PageConfig.getBaseUrl();
+  const url = new URL(
+    `${baseUrl}neuroglancer-tiff/${encodePath(relPath)}/-/`,
+    window.location.origin,
+  ).href;
+  const resp = await fetch(`${url}zarr.json`, { credentials: "same-origin" });
+  if (!resp.ok) {
+    const answer = await resp.json().catch(() => ({}));
+    throw new Error(answer.message || `The server answered ${resp.status}.`);
+  }
+  const { axes, shape, micrometers, rgb } = (await resp.json()).attributes
+    .scidesktop;
+  const unit = (i) => (micrometers[i] ? [micrometers[i] * 1e-6, "m"] : [1, ""]);
+  const size = Object.fromEntries(axes.map((axis, i) => [axis, shape[i]]));
+  // Without an order Neuroglancer may draw time across the screen.
+  const shown = ["x", "y", "z", "t"].filter((axis) => axis in size);
+  const source = { url: `${url}|zarr3:` };
+  let layer = { type: "auto", source, name };
+  if (rgb) {
+    // One colour layer; as separate channels each would be stretched.
+    source.transform = {
+      outputDimensions: Object.fromEntries(
+        axes.map((axis, i) => (axis === "s" ? ["c^", [1, ""]] : [axis, unit(i)])),
+      ),
+    };
+    layer = { type: "image", source, name, shader: RGB_SHADER };
+  }
+  return {
+    layers: [layer],
+    layout: "xy",
+    dimensions: Object.fromEntries(
+      shown.map((axis) => [axis, unit(axes.indexOf(axis))]),
+    ),
+    position: shown.map((axis) => (axis === "t" ? 0.5 : size[axis] / 2)),
+    // Fits the image beside Neuroglancer's bars and its contrast panel.
+    crossSectionScale: Math.max(
+      size.x / Math.max(200, node.clientWidth - (rgb ? 20 : 340)),
+      size.y / Math.max(200, node.clientHeight - 80),
+    ),
+    ...(rgb ? { crossSectionBackgroundColor: "#ffffff", showAxisLines: false } : {}),
+  };
+}
+
 async function detectDirectoryProtocol(app, dirPath) {
   const lower = dirPath.toLowerCase();
   try {
@@ -137,6 +193,14 @@ class NeuroglancerIFrameWidget extends Widget {
     this._iframe.src = url;
   }
 
+  setMessage(text) {
+    const message = document.createElement("p");
+    message.className = "jp-NeuroglancerWidget-message";
+    message.setAttribute("role", "alert");
+    message.textContent = text;
+    this.node.replaceChildren(message);
+  }
+
   dispose() {
     if (this._iframe) {
       this._iframe.src = "about:blank";
@@ -174,12 +238,30 @@ class NeuroglancerDocWidget extends NeuroglancerIFrameWidget {
       this.setUrl(getViewerBaseUrl());
       return;
     }
+    if (TIFF_NAME.test(relPath)) {
+      try {
+        this.setUrl(buildStateUrl(await buildTiffState(relPath, name, this.node)));
+      } catch (err) {
+        this.setMessage(`Neuroglancer cannot show ${name}. ${err.message}`);
+      }
+      return;
+    }
     const protocol = protocolForFile(relPath);
     if (protocol) {
       this.setUrl(buildStateUrl(buildLayerState(`${protocol}://${fileUrl}`, name)));
     } else {
       this.setUrl(getViewerBaseUrl());
     }
+  }
+}
+
+/** Neuroglancer fetches the file itself; JupyterLab must not load it as text. */
+class UnloadedModelFactory extends TextModelFactory {
+  get name() {
+    return "neuroglancer-unloaded";
+  }
+  get fileFormat() {
+    return null;
   }
 }
 
@@ -218,10 +300,12 @@ async function openDirectoryInNeuroglancer(app, dirPath) {
 const plugin = {
   id: "jupyterlab-neuroglancer:plugin",
   description:
-    "View OME-Zarr, N5, Precomputed, NIfTI and mesh datasets in Neuroglancer",
+    "View TIFF, OME-Zarr, N5, Precomputed, NIfTI and mesh datasets in Neuroglancer",
   autoStart: true,
   requires: [IFileBrowserFactory],
-  optional: [ILauncher],
+  // JupyterLab's image viewer claims TIFF too, and the last to claim a type
+  // is its default: waiting for that viewer makes this one the last.
+  optional: [ILauncher, IImageTracker],
   activate: (app, browserFactory, launcher) => {
     const fileTypes = [
       {
@@ -260,6 +344,12 @@ const plugin = {
         extensions: [".swc"],
         mimeTypes: ["text/plain"],
       },
+      {
+        name: "neuroglancer-slide",
+        displayName: "Whole-Slide Image",
+        extensions: [".svs", ".ndpi"],
+        mimeTypes: ["image/tiff"],
+      },
     ];
 
     for (const ft of fileTypes) {
@@ -269,10 +359,13 @@ const plugin = {
       });
     }
 
+    app.docRegistry.addModelFactory(new UnloadedModelFactory());
     const factory = new NeuroglancerDocFactory({
       name: FACTORY_NAME,
-      fileTypes: fileTypes.map((ft) => ft.name),
-      defaultFor: ["ngstate"],
+      // "tiff" is JupyterLab's own file type.
+      fileTypes: [...fileTypes.map((ft) => ft.name), "tiff"],
+      defaultFor: ["ngstate", "neuroglancer-slide", "tiff"],
+      modelName: "neuroglancer-unloaded",
       readOnly: true,
     });
     app.docRegistry.addWidgetFactory(factory);

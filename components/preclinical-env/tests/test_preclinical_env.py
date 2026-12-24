@@ -1,9 +1,12 @@
 """The preclinical-env component, in a session with EESSI mounted.
 
 The preclinical kernel: NIfTI (nibabel), SimpleITK resampling, a DICOM
-roundtrip (pydicom), brkraw import and ipyniivue widget creation. The default
-python3 kernel stays on /opt/conda, and Applications includes napari.
+roundtrip (pydicom), brkraw import and ipyniivue widget creation. JupyterLab has
+ipympl's front end; test/browser-check.mjs draws with it. The default python3
+kernel stays on /opt/conda, and Applications includes napari.
 """
+import re
+
 from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
 
 KERNEL_CODE = """
@@ -67,6 +70,11 @@ def test_preclinical_kernel(eessi_session):
     out, base = run_kernels(eessi_session, ("preclinical", KERNEL_CODE), ("python3", "import sys; print(sys.executable)"))
     assert "PRECLIN_OK" in out, out
     assert base.startswith("/opt/conda/"), base
+
+
+def test_ipympl_front_end_is_enabled(eessi_session):
+    run = eessi_session.sh("jupyter labextension list 2>&1")
+    assert re.search(r"jupyter-matplotlib v\S+ .*enabled.*OK", run.stdout), run.stdout
 
 
 def test_eessi_launcher_registers(eessi_session):

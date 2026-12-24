@@ -13,7 +13,7 @@ ARG NODE_VERSION
 ARG UBUNTU_IMAGE
 
 # Federated JupyterLab file-browser extension built against jupyter-env's JupyterLab.
-FROM docker.io/library/node:${NODE_VERSION} AS build-lab
+FROM mirror.gcr.io/library/node:${NODE_VERSION} AS build-lab
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY labextension /src/labextension
 # npm installs exactly the lock and runs no install script; the build has no network.
