@@ -33,10 +33,17 @@ version() {
     printf '%s\n' "$output"
 }
 
+# Codex runs model tool calls in the code-mode host beside its resolved
+# executable, so a copy without one cannot run any tool.
+complete() {
+    [[ $agent != codex || -x $(dirname "$(readlink -f "$1")")/codex-code-mode-host ]]
+}
+
 # The build already verified the bundled version. Only probe the mutable copy.
 current=@IMAGE_VERSION@
 selected=$bundled
 if [[ -f $candidate && -x $candidate && ! $candidate -ef $0 ]] &&
+    complete "$candidate" &&
     local_version=$(version "$candidate") &&
     dpkg --compare-versions "$local_version" gt "$current"; then
     selected=$candidate
@@ -77,6 +84,9 @@ case "$agent" in
         digest=$(jq -er --arg asset "$member.tar.gz" '.assets[] | select(.name == $asset) |
             .digest | capture("^sha256:(?<hash>[a-f0-9]{64})$").hash' "$metadata")
         url="https://github.com/openai/codex/releases/download/rust-v$release/$member.tar.gz"
+        host="codex-code-mode-host-$machine-unknown-linux-musl"
+        host_digest=$(jq -er --arg asset "$host.tar.gz" '.assets[] | select(.name == $asset) |
+            .digest | capture("^sha256:(?<hash>[a-f0-9]{64})$").hash' "$metadata")
         ;;
     claude)
         base=https://downloads.claude.ai/claude-code-releases
@@ -111,5 +121,27 @@ else
 fi
 chmod 700 "$stage/$agent"
 [[ $(version "$stage/$agent") == "$release" ]]
+if [[ $agent == codex ]]; then
+    download "${url%/*}/$host.tar.gz" "$stage/host.tar.gz"
+    printf '%s  %s\n' "$host_digest" "$stage/host.tar.gz" | sha256sum --check --status
+    # One directory per release, so replacing the link switches both programs
+    # at once and running sessions keep the host that matches them.
+    mkdir "$stage/release"
+    mv "$stage/codex" "$stage/release/codex"
+    tar -xOzf "$stage/host.tar.gz" "$host" > "$stage/release/codex-code-mode-host"
+    chmod 700 "$stage/release/codex-code-mode-host"
+    previous=$(readlink "$candidate" || true)
+    rm -rf "$directory/codex-$release"
+    mv -T "$stage/release" "$directory/codex-$release"
+    ln -s "codex-$release/codex" "$stage/codex"
+fi
 mv -fT "$stage/$agent" "$candidate"
+if [[ $agent == codex ]]; then
+    # Keep the release just replaced for sessions still running it.
+    for old in "$directory"/codex-*/; do
+        old=$(basename "$old")
+        [[ ! ${old#codex-} =~ $stable || $old == "codex-$release" || $old == "${previous%/*}" ]] ||
+            rm -rf "${directory:?}/$old"
+    done
+fi
 echo "Installed $agent $release for this user. Start a new chat to use it."

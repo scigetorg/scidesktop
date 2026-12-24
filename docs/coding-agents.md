@@ -37,14 +37,18 @@ agy update
 ```
 
 The launchers verify the download digest and executable version before
-replacing the file at `~/.local/share/scidesktop/agents/<command>`. The
-upgrade persists with the home directory. Refresh the provider in **Settings →
-Providers** and start a new chat. Running processes keep their version.
+replacing the file at `~/.local/share/scidesktop/agents/<command>`. For Codex
+that file is a link into `codex-<version>/`, which holds `codex` and the
+`codex-code-mode-host` it runs tools with. The previous version's directory is
+kept for running sessions. The upgrade persists with the home directory.
+Refresh the provider in **Settings → Providers** and start a new chat.
+Running processes keep their version.
 User-configured provider paths take precedence.
 
-An older, prerelease, unresponsive or unreadable user binary falls back to
-the image. To return to the tested image version after an incompatible
-upgrade, move the corresponding file out of that directory. Jupyter AI's
+An older, prerelease, unresponsive or unreadable user binary, or a Codex
+without its `codex-code-mode-host`, falls back to the image. To return to the
+tested image version after an incompatible upgrade, move the corresponding
+file out of that directory. Jupyter AI's
 Codex and Claude adapters use the same launchers. The build verifies those
 adapters against the bundled versions.
 
@@ -250,7 +254,7 @@ updated:
 
 | Tool | Where the checksums come from |
 | --- | --- |
-| Codex | the `sha256` digests of `codex-{x86_64,aarch64}-unknown-linux-musl.tar.gz` on the GitHub release `rust-v<version>` |
+| Codex | the `sha256` digests of `codex-{x86_64,aarch64}-unknown-linux-musl.tar.gz` and `codex-code-mode-host-{x86_64,aarch64}-unknown-linux-musl.tar.gz` on the GitHub release `rust-v<version>` |
 | Claude Code | `platforms.linux-{x64,arm64}.checksum` in `https://downloads.claude.ai/claude-code-releases/<version>/manifest.json` |
 | OpenCode | `sha256sum` of `https://registry.npmjs.org/@opencode/cli-linux-{x64,arm64}/-/cli-linux-{x64,arm64}-<version>.tgz` |
 | Antigravity | Google's [amd64](https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json) and [arm64](https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json) manifests. Verify each archive's SHA-512, record its SHA-256 and pin the version with its build ID from the URL. |
@@ -267,8 +271,8 @@ A T3 Code update whose web client moved an anchor fails `t3-code-test` with
 the anchor's name. Find the new spelling in the bundle under
 `/opt/t3-code/app/client/assets` and update the anchor in `t3_code_proxy.py`.
 The T3 component also runs an offline Codex turn against a loopback Responses
-fixture with managed account restrictions. It checks both new and legacy
-provider settings and verifies that Claude and Antigravity offer sign-in.
+fixture with managed account restrictions. The turn includes a tool call. It
+checks both new and legacy provider settings and verifies that Claude and Antigravity offer sign-in.
 
 ## Licences
 
