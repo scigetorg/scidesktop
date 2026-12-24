@@ -6,6 +6,7 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import socket
 import sys
 import tempfile
@@ -18,11 +19,9 @@ sys.path.insert(0, str(REPO / "components" / "launcher-links"))
 
 from scidesktop_launcher_links.links import (  # noqa: E402
     DEFAULT_WEBAPPS,
-    FLAVOUR_WEBAPPS,
     _ConnectivityCache,
     _probe_url_once,
     collect_links,
-    resolve_webapps_target,
 )
 
 
@@ -52,20 +51,20 @@ def _start_server(status_code: int, extra_headers: dict[str, str] | None = None)
     return server, f"http://127.0.0.1:{server.server_port}/"
 
 
-class TestFlavourWebappsMapping(unittest.TestCase):
-    def test_every_image_in_repo_is_mapped(self):
-        images_dir = REPO / "images"
-        flavours = sorted(p.name for p in images_dir.iterdir() if p.is_dir())
-        self.assertGreaterEqual(len(flavours), 10)
-        for flavour in flavours:
-            self.assertIn(flavour, FLAVOUR_WEBAPPS, f"missing FLAVOUR_WEBAPPS entry for {flavour}")
-            resolved = resolve_webapps_target({"SCIDESKTOP_FLAVOUR": flavour})
-            self.assertIsNotNone(resolved)
-            url, caption, require_conn = resolved
-            self.assertTrue(url.startswith("https://"), (flavour, url))
-            self.assertTrue(caption)
-            self.assertTrue(require_conn)
+def _domain_links_dir(flavour):
+    dockerfile = (REPO / "images" / flavour / "Dockerfile").read_text()
+    owners = []
+    for component in re.findall(r"^COPY --link --from=(\S+)", dockerfile, re.MULTILINE):
+        directory = REPO / "components" / component / "rootfs/etc/scidesktop/launcher-links.d"
+        if (directory / "domain-webapps.json").is_file():
+            owners.append(directory)
+    if not owners:
+        return None
+    directory, = owners
+    return directory
 
+
+class TestWebappsDefaults(unittest.TestCase):
     def test_expected_domain_catalogue_urls(self):
         expected = {
             "omopdesktop": "https://omopapps.sciget.org/",
@@ -75,25 +74,40 @@ class TestFlavourWebappsMapping(unittest.TestCase):
             "dermdesktop": "https://dermatologyapps.sciget.org/",
             "genomicsdesktop": "https://genomicsapps.sciget.org/",
             "preclinicaldesktop": "https://preclinicalapps.sciget.org/",
-            "scidesktop": "https://webapps.sciget.org/",
-            "ecodesktop": "https://webapps.sciget.org/",
-            "moleculardesktop": "https://webapps.sciget.org/",
-            "mrseqdesktop": "https://webapps.sciget.org/",
         }
-        for flavour, url in expected.items():
-            links = collect_links(
-                environ={"SCIDESKTOP_FLAVOUR": flavour},
-                links_dir=None,
-                connectivity_check=lambda _u: True,
-            )
+        flavours = {p.parent.name for p in (REPO / "images").glob("*/Dockerfile")}
+        self.assertGreaterEqual(len(flavours), 10)
+        self.assertTrue(expected.keys() <= flavours)
+        for flavour in sorted(flavours):
+            url = expected.get(flavour, "https://webapps.sciget.org/")
+            directory = _domain_links_dir(flavour)
+            env = {"SCIDESKTOP_FLAVOUR": flavour}
+            online = collect_links(env, links_dir=directory, connectivity_check=lambda _: True)
+            offline = collect_links(env, links_dir=directory, connectivity_check=lambda _: False)
+            self.assertEqual(offline, [link for link in online if link["id"] != "webapps"])
+            links = [link for link in online if link["id"] == "webapps"]
             self.assertEqual(len(links), 1, (flavour, links))
             item = links[0]
             self.assertEqual(item["id"], "webapps")
             self.assertEqual(item["title"], "Webapps")
             self.assertEqual(item["category"], "Scidesktop")
             self.assertEqual(item["icon"], "webapps")
+            self.assertTrue(item["caption"].endswith(" Webapps in a new browser tab"))
             self.assertEqual(item["rank"], 15)
             self.assertEqual(item["url"], url)
+
+    def test_invalid_domain_default_falls_back_to_hub(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for bad in ("{", '[]', '{"caption":"Example","url":"javascript:alert(1)"}'):
+                (Path(tmp) / "domain-webapps.json").write_text(bad)
+                probed = []
+                links = collect_links(
+                    {"SCIDESKTOP_FLAVOUR": "example"},
+                    links_dir=tmp,
+                    connectivity_check=lambda url: probed.append(url) or True,
+                )
+                self.assertEqual(probed, [DEFAULT_WEBAPPS[0]])
+                self.assertEqual([link["url"] for link in links], probed)
 
     def test_unknown_future_flavour_falls_back_to_hub(self):
         links = collect_links(
@@ -120,7 +134,7 @@ class TestWebappsVisibilityAndOverrides(unittest.TestCase):
         probed = []
         links = collect_links(
             environ={"SCIDESKTOP_FLAVOUR": "omopdesktop"},
-            links_dir=None,
+            links_dir=_domain_links_dir("omopdesktop"),
             connectivity_check=lambda u: (probed.append(u), False)[1],
         )
         self.assertEqual(links, [])
@@ -134,7 +148,7 @@ class TestWebappsVisibilityAndOverrides(unittest.TestCase):
                     "SCIDESKTOP_FLAVOUR": "omopdesktop",
                     "SCIDESKTOP_WEBAPPS_URL": token,
                 },
-                links_dir=None,
+                links_dir=_domain_links_dir("omopdesktop"),
                 connectivity_check=lambda u: (probed.append(u), True)[1],
             )
             self.assertEqual(links, [], token)
@@ -147,7 +161,7 @@ class TestWebappsVisibilityAndOverrides(unittest.TestCase):
                 "SCIDESKTOP_FLAVOUR": "omopdesktop",
                 "SCIDESKTOP_WEBAPPS_URL": "https://mirror.internal/omopapps/",
             },
-            links_dir=None,
+            links_dir=_domain_links_dir("omopdesktop"),
             connectivity_check=lambda u: (probed.append(u), False)[1],
         )
         self.assertEqual(len(links), 1)
@@ -168,7 +182,7 @@ class TestWebappsVisibilityAndOverrides(unittest.TestCase):
                     "SCIDESKTOP_FLAVOUR": "omopdesktop",
                     "SCIDESKTOP_WEBAPPS_URL": bad,
                 },
-                links_dir=None,
+                links_dir=_domain_links_dir("omopdesktop"),
                 connectivity_check=lambda u: (probed.append(u), True)[1],
             )
             self.assertEqual(links, [], bad)

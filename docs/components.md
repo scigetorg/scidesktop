@@ -157,6 +157,7 @@ Components meet in a few shared folders. Each file in them has one owner.
 | `/usr/local/share/code-server/extensions/` | VS Code extensions for every user of an image with code-server: `code-server` links its release's own here and starts on this folder; other components add theirs with `components/code-server/install-extension` ([neurodesktop.md](neurodesktop.md#vs-code)) | `<publisher>.<name>-<version>/` |
 | `/etc/sciget/` | sciget's system layer: `config.json` is `sciget`'s, `catalogs.json` comes from `sciget-all` in `scidesktop` and may be narrowed by a domain `sciget-*` catalog component ([images.md](images.md#tool-catalogs)) | sciget's file names |
 | `/opt/scidesktop/` | scidesktop's own helpers (`run-as-user`, `stop_supervisor.py`, `resource-limits`, owned by `startup`) and `manifest.d/<component>.json` | `<component>.json` |
+| `/etc/scidesktop/launcher-links.d/` | JupyterLab launcher tiles | `*.json` for links, with `domain-webapps.json` reserved for the image's default Webapps `url` and `caption` |
 | `/etc/scidesktop/modulepath.d/` | executables that print module folders to add to `MODULEPATH`, one per line; run as the user by every shell and at server start, so keep them fast | `NN-<component>`: order of the folders on the path |
 | `/etc/scidesktop/home-defaults/` | files copied into each user's home at start, never overwriting the user's own (derived images' default settings) | the path the file should have in the home |
 
