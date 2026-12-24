@@ -3,8 +3,7 @@
     ai_ready_services.py run   start the services; stay until one exits or SIGTERM
     ai_ready_services.py env   print the exports notebooks and terminals need
 
-Everything listens on loopback. Jupyter Server Proxy is the only way in, so
-each request passes the notebook server's login first. State (databases,
+Jupyter proxies the web interfaces over per-session Unix sockets. State (databases,
 Airflow logs, MLflow artifacts, generated credentials) lives in ~/.ai-ready.
 """
 
@@ -30,8 +29,6 @@ AIRFLOW_BIN = PREFIX / "airflow/bin"
 UPSTREAM = PREFIX / "upstream"
 
 POSTGRES_PORT = 5432
-MLFLOW_PORT = 5000
-AIRFLOW_PORT = 8080
 POSTGRES_USER = "aiready"
 DATABASES = ("airflow", "mlflow")
 
@@ -46,6 +43,7 @@ class Session(NamedTuple):
     content: Path
     origin: str
     base_path: str
+    runtime: Path
 
     @classmethod
     def from_environ(cls):
@@ -59,6 +57,7 @@ class Session(NamedTuple):
             else:
                 origin = "http://127.0.0.1:8888"
         return cls(
+            runtime=Path(os.environ["AI_READY_RUNTIME"]),
             state=home / ".ai-ready",
             content=home / "ai-ready",
             origin=origin.rstrip("/"),
@@ -91,26 +90,22 @@ def log(message):
 def notebook_env(session):
     """What notebooks, terminals and DAG tasks read to find MLflow."""
     return {
-        "MLFLOW_TRACKING_URI": f"http://127.0.0.1:{MLFLOW_PORT}{session.mlflow_path}",
+        "MLFLOW_TRACKING_URI": database_url(session.runtime, "mlflow"),
+        "_MLFLOW_SERVER_ARTIFACT_ROOT": (session.state / "mlflow-artifacts").as_uri(),
+        "PGPASSFILE": str(session.state / "pgpass"),
         "MLFLOW_EXTERNAL_URL": session.origin + session.mlflow_path,
     }
 
 
-def database_url(credentials, database):
-    return (f"postgresql+psycopg2://{POSTGRES_USER}:{credentials['postgres']}"
-            f"@127.0.0.1:{POSTGRES_PORT}/{database}")
+def database_url(runtime, database):
+    return f"postgresql+psycopg2://{POSTGRES_USER}@/{database}?host={runtime}"
 
 
-def passwordless_database_url(database):
-    """PostgreSQL URI without an embedded password (authenticated via PGPASSFILE)."""
-    return f"postgresql+psycopg2://{POSTGRES_USER}@127.0.0.1:{POSTGRES_PORT}/{database}"
-
-
-def write_pgpass(state, credentials):
+def write_pgpass(state, credentials, runtime):
     """Write a mode-0600 libpq pgpass file so CLI arguments never carry passwords."""
     pgpass = state / "pgpass"
     escaped = credentials["postgres"].replace("\\", "\\\\").replace(":", "\\:")
-    line = f"127.0.0.1:{POSTGRES_PORT}:*:{POSTGRES_USER}:{escaped}\n"
+    line = f"{runtime}:{POSTGRES_PORT}:*:{POSTGRES_USER}:{escaped}\n"
     fd, tmp_name = tempfile.mkstemp(prefix=".pgpass.", dir=state)
     tmp = Path(tmp_name)
     try:
@@ -125,8 +120,8 @@ def write_pgpass(state, credentials):
     return pgpass
 
 
-def service_env(session, credentials, pgpass=None):
-    env = {
+def service_env(session, credentials):
+    return {
         **os.environ,
         **notebook_env(session),
         "PATH": f"{AIRFLOW_BIN}:{ENV_BIN}:{os.environ.get('PATH', '')}",
@@ -143,57 +138,52 @@ def service_env(session, credentials, pgpass=None):
         # One task at a time bounds the memory the background services use.
         "AIRFLOW__CORE__PARALLELISM": "1",
         "AIRFLOW__CORE__MAX_ACTIVE_RUNS_PER_DAG": "1",
-        # The notebook server's login is the only gate; its owner administers
-        # their own Airflow.
+        # The session owner administers their own Airflow.
         "AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS": "true",
+        # The SDK needs a URL for the request path. airflow_worker.py selects the socket.
         "AIRFLOW__CORE__EXECUTION_API_SERVER_URL":
-            f"http://127.0.0.1:{AIRFLOW_PORT}{session.airflow_path}/execution/",
-        "AIRFLOW__DATABASE__SQL_ALCHEMY_CONN": database_url(credentials, "airflow"),
+            f"http://airflow.invalid{session.airflow_path}/execution/",
+        "AIRFLOW__DATABASE__SQL_ALCHEMY_CONN": database_url(session.runtime, "airflow"),
         "AIRFLOW__API__BASE_URL": session.origin + session.airflow_path,
         "AIRFLOW__API__SECRET_KEY": credentials["api"],
         "AIRFLOW__API_AUTH__JWT_SECRET": credentials["jwt"],
         "AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES": "1",
+        "AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK": "false",
     }
-    if pgpass is not None:
-        env["PGPASSFILE"] = str(pgpass)
-    return env
 
 
-def services(session, credentials, socket_dir):
+def services(session):
     """Every service in start order. PostgreSQL is first: the others need it.
 
     They stop in reverse. SIGINT is PostgreSQL's fast shutdown: it ends open
     connections and writes a checkpoint, where SIGTERM would wait for clients.
     """
     airflow = str(AIRFLOW_BIN / "airflow")
+    workers = [str(AIRFLOW_BIN / "python"), str(PREFIX / "lib/airflow_worker.py")]
     return [
         Service("PostgreSQL", [
             str(ENV_BIN / "postgres"), "-D", str(session.state / "postgres"),
-            "-h", "127.0.0.1", "-p", str(POSTGRES_PORT), "-k", socket_dir,
+            "-h", "", "-p", str(POSTGRES_PORT), "-k", str(session.runtime),
             "-c", "shared_buffers=64MB", "-c", "max_connections=40",
         ], signal.SIGINT),
         Service("MLflow", [
-            str(ENV_BIN / "mlflow"), "server", "--host", "127.0.0.1",
-            "--port", str(MLFLOW_PORT), "--workers", "1",
+            str(ENV_BIN / "mlflow"), "server", "--workers", "1",
+            f"--uvicorn-opts=--uds {session.runtime}/mlflow.sock",
             "--static-prefix", session.mlflow_path,
-            "--allowed-hosts", ",".join((f"127.0.0.1:{MLFLOW_PORT}", f"localhost:{MLFLOW_PORT}",
-                                         urlsplit(session.origin).netloc)),
-            # A browser's writes carry its Origin, which MLflow checks against
-            # this list, separately from the hosts above. Loopback origins
-            # are always allowed.
+            "--allowed-hosts", urlsplit(session.origin).netloc,
             "--cors-allowed-origins", session.origin,
-            "--backend-store-uri", passwordless_database_url("mlflow"),
-            "--artifacts-destination", str(session.state / "mlflow-artifacts"),
+            "--backend-store-uri", database_url(session.runtime, "mlflow"),
+            "--no-serve-artifacts", "--default-artifact-root", (session.state / "mlflow-artifacts").as_uri(),
         ], signal.SIGTERM),
         Service("Airflow API", [
-            airflow, "api-server", "--host", "127.0.0.1", "--port", str(AIRFLOW_PORT),
-            "--workers", "1", "--proxy-headers",
+            str(AIRFLOW_BIN / "uvicorn"), "airflow.api_fastapi.main:app",
+            "--uds", str(session.runtime / "airflow.sock"), "--proxy-headers",
         ], signal.SIGTERM),
         # The scheduler and triggerer would each serve task logs on every
         # interface for remote API servers. This one reads the files directly.
-        Service("Airflow scheduler", [airflow, "scheduler", "--skip-serve-logs"], signal.SIGTERM),
+        Service("Airflow scheduler", [*workers, "scheduler", "--skip-serve-logs"], signal.SIGTERM),
         Service("Airflow DAG processor", [airflow, "dag-processor"], signal.SIGTERM),
-        Service("Airflow triggerer", [airflow, "triggerer", "--skip-serve-logs"], signal.SIGTERM),
+        Service("Airflow triggerer", [*workers, "triggerer", "--skip-serve-logs"], signal.SIGTERM),
     ]
 
 
@@ -245,7 +235,7 @@ def create_cluster(pgdata, credentials):
         subprocess.run([
             str(ENV_BIN / "initdb"), "-D", str(new), "-U", POSTGRES_USER,
             "--encoding=UTF8", "--locale=C",
-            "--auth-local=trust", "--auth-host=scram-sha-256", f"--pwfile={password.name}",
+            "--auth-local=scram-sha-256", "--auth-host=scram-sha-256", f"--pwfile={password.name}",
         ], check=True, stdout=subprocess.DEVNULL)
     new.rename(pgdata)
 
@@ -286,7 +276,7 @@ def check(running):
             raise RuntimeError(f"{service.name} exited with status {process.returncode}")
 
 
-def create_databases(credentials, running):
+def create_databases(runtime, credentials, running):
     import psycopg2
     from psycopg2 import sql
 
@@ -294,7 +284,7 @@ def create_databases(credentials, running):
         check(running)
         try:
             connection = psycopg2.connect(
-                host="127.0.0.1", port=POSTGRES_PORT, user=POSTGRES_USER,
+                host=str(runtime), port=POSTGRES_PORT, user=POSTGRES_USER,
                 password=credentials["postgres"], dbname="postgres", connect_timeout=2)
             break
         except psycopg2.OperationalError:
@@ -326,25 +316,24 @@ def serve(session, running):
     session.state.mkdir(mode=0o700, exist_ok=True)
     os.chmod(session.state, 0o700)
     credentials = load_credentials(session.state)
-    pgpass = write_pgpass(session.state, credentials)
+    write_pgpass(session.state, credentials, session.runtime)
     pgdata = session.state / "postgres"
     create_cluster(pgdata, credentials)
     remove_stale_lock(pgdata)
-    env = service_env(session, credentials, pgpass=pgpass)
-    with tempfile.TemporaryDirectory(prefix="ai-ready-postgres-") as socket_dir:
-        database, *dependents = services(session, credentials, socket_dir)
-        try:
-            start(database, env, running)
-            create_databases(credentials, running)
-            prepare_airflow(session, env)
-            for service in dependents:
-                start(service, env, running)
-            log("services started")
-            while True:
-                check(running)
-                time.sleep(1)
-        finally:
-            stop(running)
+    env = service_env(session, credentials)
+    database, *dependents = services(session)
+    try:
+        start(database, env, running)
+        create_databases(session.runtime, credentials, running)
+        prepare_airflow(session, env)
+        for service in dependents:
+            start(service, env, running)
+        log("services started")
+        while True:
+            check(running)
+            time.sleep(1)
+    finally:
+        stop(running)
 
 
 def stop(running):
@@ -390,7 +379,14 @@ def run():
     signal.signal(signal.SIGINT, on_signal)
     os.umask(0o077)
     try:
-        serve(Session.from_environ(), [])
+        session = Session.from_environ()
+        try:
+            serve(session, [])
+        finally:
+            for name in ("mlflow.sock", "airflow.sock"):
+                (session.runtime / name).unlink(missing_ok=True)
+            with suppress(OSError):
+                session.runtime.rmdir()
     except Stop as reason:
         log(f"stopped by {reason}")
         return 0

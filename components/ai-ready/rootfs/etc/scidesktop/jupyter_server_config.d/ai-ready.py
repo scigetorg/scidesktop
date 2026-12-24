@@ -1,6 +1,7 @@
 # AI Ready's part of the notebook server's configuration: the Airflow and
 # MLflow tiles, the workshop page, and the wait for the services at shutdown.
 # Sessions still open JupyterLab; the workshop page is at /ai-ready/.
+import os
 import sys
 
 # The dashboard handler and the service definitions; Jupyter imports them
@@ -8,18 +9,16 @@ import sys
 for _dir in ("/opt/scidesktop", "/opt/ai-ready/lib"):
     if _dir not in sys.path:
         sys.path.append(_dir)
-from ai_ready_services import AIRFLOW_PORT, MLFLOW_PORT  # noqa: E402
 from proxy_hardening import make_request_headers, make_rewrite_response  # noqa: E402
 from stop_supervisor import register_supervisor_shutdown  # noqa: E402
 
-# Airflow and MLflow listen on loopback only. The proxy checks the notebook
-# server's login before it forwards a request, Airflow's admin UI included.
+# The start hook exports the directory containing both service sockets.
 # Mutating cookie-authenticated requests require a same-origin Origin header;
 # Airflow keeps its own session cookies while MLflow strips Jupyter cookies.
 # update() adds to the entries of other components.
 c.ServerProxy.servers.update({  # noqa: F821
     name: {
-        "port": port,
+        "unix_socket": os.path.join(os.environ.get("AI_READY_RUNTIME", "/nonexistent"), name + ".sock"),
         # Both serve under the session's own path, so the proxy keeps it.
         "absolute_url": True,
         "request_headers_override": make_request_headers(
@@ -34,9 +33,9 @@ c.ServerProxy.servers.update({  # noqa: F821
             "category": "AI Ready",
         },
     }
-    for name, title, port, strip_cookies in (
-        ("airflow", "Airflow", AIRFLOW_PORT, False),
-        ("mlflow", "MLflow", MLFLOW_PORT, True),
+    for name, title, strip_cookies in (
+        ("airflow", "Airflow", False),
+        ("mlflow", "MLflow", True),
     )
 })
 # Register the dashboard as a server extension (idempotent dict update) rather

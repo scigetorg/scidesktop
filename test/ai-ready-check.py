@@ -216,8 +216,10 @@ def kernel():
 
     from tornado.websocket import websocket_connect
 
-    code = ("import site, sys, mlflow, vep_pipeline\n"
+    code = ("import os, site, sys, mlflow, vep_pipeline\n"
             "assert site.ENABLE_USER_SITE is False, site.ENABLE_USER_SITE\n"
+            "assert mlflow.get_experiment_by_name('scidesktop-smoke') is not None\n"
+            "assert mlflow.get_tracking_uri().endswith('?host=' + os.environ['AI_READY_RUNTIME'])\n"
             "print('KERNEL', sys.executable, mlflow.get_tracking_uri(), vep_pipeline.__file__)")
     started = get_json("api/kernels", data={"name": "ai-ready"})
 
@@ -258,7 +260,7 @@ def kernel():
     finally:
         request(f"api/kernels/{started['id']}", method="DELETE")
     assert executable == "/opt/ai-ready/env/bin/python", executable
-    assert tracking == f"http://127.0.0.1:5000{BASE_PATH}mlflow", tracking
+    assert tracking.startswith("postgresql+psycopg2://aiready@/mlflow?host=/tmp/ai-ready-"), tracking
     assert module.endswith("/ai-ready/src/vep_pipeline.py"), module
     ok("a notebook kernel imports the workshop's modules and finds MLflow")
 
