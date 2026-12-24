@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 import zlib
+from unittest.mock import patch
 
 sys.path.append("/opt/jupyterlab-neuroglancer/lib")
 import imagecodecs
@@ -69,6 +70,26 @@ with tifffile.TiffWriter("slide.tif") as out:
 for level in (0, 1):
     check((read("slide.tif", level) == tifffile.imread("slide.tif", level=level)).all(), f"slide.tif: level {level}")
 check(tiff.open_image("slide.tif").levels[0].rgb, "slide.tif is a colour image")
+
+# A flat plane has no small image to request when zoomed out. The two
+# resolutions must cover the same area, including at odd-sized edges.
+pixels = rng.integers(0, 65535, (1031, 4101), "u2")
+for name, options in [("raw.tiff", {}), ("strips.tif", dict(rowsperstrip=17, compression="zlib")),
+                      ("tiles.tif", dict(tile=(256, 256), compression="zlib"))]:
+    tifffile.imwrite(name, pixels, **options)
+    image = tiff.open_image(name)
+    check(len(image.levels) > 1, f"{name}: a flat image has a reduced view")
+    preview = read(name, len(image.levels) - 1)
+    y, x = [((np.arange(n) + 0.5) * full / n).astype(int) for n, full in zip(preview.shape, pixels.shape)]
+    check(np.array_equal(preview, pixels[np.ix_(y, x)]), f"{name}: preview samples the right pixels")
+    check(np.array_equal(read(name), pixels), f"{name}: original pixels at full resolution")
+
+# Samples in a single overview tile can be megabytes apart on disk.
+tifffile.imwrite("wide.tif", shape=(2, 2**22), dtype="uint16")
+wide = tiff.open_image("wide.tif")
+with patch.object(wide, "read", wraps=wide.read) as reads:
+    wide.levels[-1].tile([0, 0])
+    check(max(call.args[1] for call in reads.call_args_list) <= 1 << 20, "wide.tif: bounded reads for the overview")
 
 # Decoded tiles outlive the image they came from. After other files have pushed
 # it out and it is opened again, each level must still get its own.

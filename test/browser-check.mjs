@@ -23,6 +23,7 @@ const HAS_DICOM_PHOTO = process.argv.includes("--has-dicom-photo");
 const HAS_GEOJSON = process.argv.includes("--has-geojson");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
+const ONLY_LARGE_TIFF = process.argv.includes("--only-large-tiff");
 const HAS_TABULAR_VIEWER = process.argv.includes("--has-tabular-viewer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
 const HAS_PRECLINICAL = process.argv.includes("--has-preclinical");
@@ -43,7 +44,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-geojson] [--has-freebrowse] [--seqeyes-peaks=x/y/z --seqeyes-hostile=file|file] [--has-neuroglancer] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-geojson] [--has-freebrowse] [--seqeyes-peaks=x/y/z --seqeyes-hostile=file|file] [--has-neuroglancer | --only-large-tiff] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -838,8 +839,8 @@ async function checkSeqEyes(cdp) {
   else pass("SeqEyes' extension had no uncaught errors");
 }
 
-// Double-clicks `name` in JupyterLab's file browser; false if it is not listed.
-async function openFromFileBrowser(tab, name) {
+// Double-click a file or choose a particular viewer from its Open With menu.
+async function openFromFileBrowser(tab, name, viewer) {
   await tab.eval(`(() => {
     const t = document.querySelector('.jp-SideBar [data-id="filebrowser"]');
     if (t && !t.classList.contains('lm-mod-current')) t.click();
@@ -857,8 +858,74 @@ async function openFromFileBrowser(tab, name) {
     fail(`${name} appeared in JupyterLab file browser`, JSON.stringify(items));
     return false;
   }
-  await tab.clickAt(pt.x, pt.y, 2);
+  if (!viewer) {
+    await tab.clickAt(pt.x, pt.y, 2);
+    return true;
+  }
+  await tab.clickAt(pt.x, pt.y, 1, "right");
+  for (const label of ["Open With", viewer]) {
+    const item = await tab.waitFor(`(() => {
+      const node = [...document.querySelectorAll('.lm-Menu-itemLabel')]
+        .find(n => n.textContent.trim() === ${JSON.stringify(label)});
+      const rect = node?.getBoundingClientRect();
+      return rect?.width && { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    })()`, 10000);
+    if (!item) {
+      fail(`${label} appeared in the menu for ${name}`);
+      return false;
+    }
+    await tab.clickAt(item.x, item.y);
+  }
   return true;
+}
+
+async function checkLargeTiff(cdp) {
+  const lab = await openTab(cdp);
+  await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
+  await lab.waitFor("document.querySelector('.jp-LauncherCard-label') !== null", 60000);
+  if (!await openFromFileBrowser(lab, "data")) return;
+  // JupyterLab requests the file model. Neuroglancer's worker requests
+  // pixels. Observe both so a whole-file read cannot hide behind a preview.
+  const chunks = new Map(), pending = new Map(), whole = [], errors = [];
+  cdp.on("Target.attachedToTarget", ({ sessionId, targetInfo }, sid) => {
+    if (sid === lab.sessionId && targetInfo.type === "worker") {
+      cdp.send("Network.enable", {}, sessionId).catch(() => {});
+    }
+  });
+  await cdp.send("Target.setAutoAttach", {
+    autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "worker" }],
+  }, lab.sessionId);
+  cdp.on("Network.requestWillBeSent", ({ requestId, request }) => {
+    if (!request.url.includes("smoke_large.tiff")) return;
+    if (request.url.includes("smoke_large.tiff/-/")) pending.set(requestId, request.url);
+    const { pathname, searchParams } = new URL(request.url);
+    if ((pathname.endsWith("/smoke_large.tiff") && searchParams.get("content") !== "0") ||
+        (pathname.endsWith("/checkpoints") && request.method === "POST")) whole.push(pathname);
+  });
+  cdp.on("Network.responseReceived", ({ requestId, response }) => {
+    if (!response.url.includes("smoke_large.tiff/-/")) return;
+    if (response.status !== 200) errors.push(`${response.status} ${response.url}`);
+    pending.set(requestId, response.url);
+  });
+  cdp.on("Network.dataReceived", ({ requestId, dataLength }) => {
+    const url = pending.get(requestId);
+    if (url?.includes("/c/")) chunks.set(url, (chunks.get(url) || 0) + dataLength);
+  });
+  cdp.on("Network.loadingFailed", ({ requestId, errorText }) => {
+    if (pending.has(requestId)) errors.push(errorText);
+  });
+  if (!await openFromFileBrowser(lab, "smoke_large.tiff")) return;
+  // The fitted 2048 x 2048 overview consists of 4 x 4 uint16 tiles.
+  const bytes = () => [...chunks.values()].reduce((sum, n) => sum + n, 0);
+  for (let i = 0; i < 150 && bytes() < 8 * 1024 * 1024 && !whole.length && !errors.length; i++) {
+    await new Promise(r => setTimeout(r, 200));
+  }
+  if (!whole.length && !errors.length && chunks.size === 16 &&
+      [...chunks].every(([url, size]) => size === 512 * 512 * 2 && url.includes("/-/3/c/"))) {
+    pass(`Neuroglancer opened a 512 MiB TIFF in ${chunks.size} overview tiles (${bytes()} bytes)`);
+  } else {
+    fail("Neuroglancer streamed a reduced view of a 512 MiB TIFF", JSON.stringify({ whole, errors, tiles: chunks.size, bytes: bytes() }));
+  }
 }
 
 async function main() {
@@ -872,6 +939,10 @@ async function main() {
   let cdp = null;
   try {
     ({ proc, cdp } = await launchChrome(browserBin, userDataDir));
+    if (ONLY_LARGE_TIFF) {
+      await checkLargeTiff(cdp);
+      return;
+    }
     if (ONLY_MRSEQ) {
       await checkMrseqNotebook(cdp);
       return;
@@ -1210,6 +1281,14 @@ async function main() {
         const items = await lab.eval(`[...document.querySelectorAll('.jp-DirListing-itemText')].map(n => n.textContent.trim())`);
         fail("smoke_brain.nii.gz appeared in JupyterLab file browser", JSON.stringify(items));
       }
+      if (await openFromFileBrowser(lab, "smoke_calibrated.tif", "NiiVue Viewer")) {
+        const spacing = await lab.waitFor(`(() => {
+          const frame = [...document.querySelectorAll('.jp-NiivueWidget iframe')].find(el => el.clientWidth);
+          return frame?.contentDocument.body.innerText.match(/64 x 64 x 8, voxelsize: ([^\\n]+)/)?.[1];
+        })()`, 30000);
+        if (spacing?.split(" x ").map(Number).join() === "100,100,200") pass("NiiVue preserves ImageJ voxel spacing in micrometres");
+        else fail("NiiVue preserved 100 x 100 x 200 micrometre spacing", spacing);
+      }
     }
 
     // Upstream's extension does not register tractograms, and lays CIFTI data out
@@ -1335,18 +1414,7 @@ async function main() {
       }
 
       // A double-click opens a colour TIFF as one colour layer, and says why a broken file cannot be shown.
-      const openByName = async (name) => {
-        const pt = await lab.waitFor(`(() => {
-          const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
-            .find(n => (n.textContent || '').trim() === '${name}');
-          if (!node) return null;
-          node.scrollIntoView({ block: 'center' });
-          const r = node.getBoundingClientRect();
-          return r.width > 0 && r.height > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
-        })()`, 30000);
-        if (pt) await lab.clickAt(pt.x, pt.y, 2);
-      };
-      await openByName("smoke_rgb.tif");
+      await openFromFileBrowser(lab, "smoke_rgb.tif");
       const tiffRect = await lab.waitFor(`(() => {
         const el = [...document.querySelectorAll('.jp-NeuroglancerWidget iframe')]
           .find(n => n.src.includes('/neuroglancer-tiff/smoke_rgb.tif') || decodeURIComponent(n.src).includes('/neuroglancer-tiff/smoke_rgb.tif'));
@@ -1356,7 +1424,8 @@ async function main() {
       })()`, 30000);
       if (tiffRect) await pollRenderedPixels(lab, tiffRect, "Neuroglancer rendered a TIFF on double-click");
       else fail("Neuroglancer opened smoke_rgb.tif on double-click");
-      await openByName("smoke_cut.svs");
+
+      await openFromFileBrowser(lab, "smoke_cut.svs");
       const message = await lab.waitFor(`document.querySelector('.jp-NeuroglancerWidget-message')?.textContent`, 30000);
       if (message?.includes("incomplete")) pass(`Neuroglancer explains a broken slide ("${message}")`);
       else fail("Neuroglancer explained why smoke_cut.svs cannot be shown", JSON.stringify(message));

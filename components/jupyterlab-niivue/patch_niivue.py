@@ -4,7 +4,7 @@ without saying so.
 
     patch_niivue.py <folder jupyterlab-niivue is installed in>
 
-jupyterlab-niivue 0.4.0 draws tractograms but does not tell JupyterLab, so a
+jupyterlab-niivue 0.5.0 draws tractograms but does not tell JupyterLab, so a
 double-click ends in "not UTF-8 encoded". And three of its failures mislead:
 
 - CIFTI data added to a surface is laid out in file order, ignoring the vertex
@@ -44,24 +44,24 @@ VIEWER = [  # in the viewer
      "throw Error(`${t}: an RGB volume has no scalar per voxel`);"
      f'if(Math.floor(g.intent_code/100)===30)throw Error("{CIFTI}");', 1),
     # A saved document can hold a layer's values without the file: go by the name.
-    ("if(!i.data)continue;let A=uh(",
+    ("if(!i.data)continue;let A=Wh(",
      "if(!i.data)continue;if(/\\.[dp](scalar|tseries|label|conn)\\.nii/i.test(i.name??i.url))"
-     f'throw Error("{CIFTI}");let A=uh(', 1),
+     f'throw Error("{CIFTI}");let A=Wh(', 1),
     # A mesh that fails is only logged, in two places; the tile would show no reason.
-    ("b.error(`Failed to load mesh: ${i}`,e)", 'if(/CIFTI/.test(e.message))throw e;b.error(`Failed to load mesh: ${i}`,e)', 1),
-    ("b.warn(`Failed to load mesh ${e.name??e.url}:`,A)",
-     'if(/CIFTI/.test(A.message))throw A;b.warn(`Failed to load mesh ${e.name??e.url}:`,A)', 1),
+    ("H.error(`Failed to load mesh: ${i}`,e)", 'if(/CIFTI/.test(e.message))throw e;H.error(`Failed to load mesh: ${i}`,e)', 1),
+    ("H.warn(`Failed to load mesh ${A.name??A.url}:`,e)",
+     'if(/CIFTI/.test(e.message))throw e;H.warn(`Failed to load mesh ${A.name??A.url}:`,e)', 1),
     # An added layer that fails is not even logged there.
     ("A.isColorbarVisible=!0,await A.addMeshLayer(0,", "A.isColorbarVisible=!0;const l=await A.addMeshLayer(0,", 1),
-    ("calMax:g.calMax});const n=A.meshes[0].layers.length-1;",
+    ("calMax:g.calMax});const a=A.meshes[0].layers.length-1;",
      "calMax:g.calMax}).catch(A=>A);if(l instanceof Error){A.loadError=l.message;return}"
-     "const n=A.meshes[0].layers.length-1;", 1),
+     "const a=A.meshes[0].layers.length-1;", 1),
     # Asking for the error waits for the upload, so only after a large one.
-    ("A.bindBuffer(A.ARRAY_BUFFER,I),A.bufferData(A.ARRAY_BUFFER,i,A.STATIC_DRAW);let n=Ji.get(A);",
+    ("A.bindBuffer(A.ARRAY_BUFFER,I),A.bufferData(A.ARRAY_BUFFER,i,A.STATIC_DRAW);let a=Yi.get(A);",
      "A.bindBuffer(A.ARRAY_BUFFER,I);const s=i.byteLength>2**28;if(s)while(A.getError());A.bufferData(A.ARRAY_BUFFER,i,A.STATIC_DRAW);"
      'if(s&&A.getError())throw A.bindVertexArray(null),Error("This file is too large to display: it needs "+'
      '(i.byteLength/2**30).toFixed(1)+" GB of graphics memory in one piece. Open a subset, such as one bundle '
-     'or fewer streamlines.");let n=Ji.get(A);', 1),
+     'or fewer streamlines.");let a=Yi.get(A);', 1),
 ]
 
 

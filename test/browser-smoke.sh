@@ -303,6 +303,15 @@ with open("/home/jovyan/smoke_tract.trk", "wb") as f:
         for j in range(20):
             f.write(struct.pack("<3f", 12 + 2 * j, 22 + 2 * (i % 10), 26 + 2 * (i // 10)))
 open("/home/jovyan/smoke_tract_<b>.trk", "wb").close()
+
+# ImageJ gives the resolution in pixels per unit and states that unit in
+# the description. Without it the x and y spacing defaults to 1 micrometre.
+from PIL import Image
+from PIL.TiffImagePlugin import IFDRational
+planes = [Image.linear_gradient("L").resize((64, 64)) for _ in range(8)]
+planes[0].save("/home/jovyan/smoke_calibrated.tif", save_all=True, append_images=planes[1:], tiffinfo={
+    270: "ImageJ=1.54\nimages=8\nslices=8\nunit=mm\nspacing=0.2\n",
+    282: IFDRational(10), 283: IFDRational(10), 296: 1})
 PY
     args+=("--has-niivue")
 fi
@@ -376,6 +385,7 @@ fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-freebrowse.json 2>/dev/null; then
     args+=("--has-freebrowse")
 fi
+has_neuroglancer=no
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-neuroglancer.json 2>/dev/null; then
     # Seed a synthetic 32x32x32 uint8 OME-Zarr v0.4 volume so Neuroglancer
     # renders real 3D microscopy slices from /files/ behind Jupyter's login.
@@ -441,6 +451,7 @@ tiff = b"II*\0" + struct.pack("<I", 8) + directory.ljust(194, b"\0") + pixels
 (root.parent / "smoke_rgb.tif").write_bytes(tiff)
 (root.parent / "smoke_cut.svs").write_bytes(tiff[:-1000])
 PY
+    has_neuroglancer=yes
     args+=("--has-neuroglancer")
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-tabular-viewer.json 2>/dev/null; then
@@ -683,10 +694,10 @@ fi
 rc=0
 node "${node_flags[@]}" "${HERE}/browser-check.mjs" "${args[@]}" || rc=1
 
-if [ "${has_mrseq}" = yes ]; then
-    # The same notebook at a JupyterHub user's URL, which TensorBoard's address
-    # has to follow.
+if [ "${has_mrseq}" = yes ] || [ "${has_neuroglancer}" = yes ]; then
+    # JupyterHub routes email-style usernames with a literal @ in the path.
     hub_url="/user/browser-smoke/"
+    if [ "${has_neuroglancer}" = yes ]; then hub_url="/user/browser.smoke@example.org/"; fi
     hub_port="$((PORT + 1))"
     echo "browser smoke: ${IMAGE} at ${hub_url}"
     docker run -d --name "${NAME}-hub" -p "127.0.0.1:${hub_port}:8888" --shm-size=2g \
@@ -697,7 +708,28 @@ if [ "${has_mrseq}" = yes ]; then
     curl -fsS -o /dev/null --retry 120 --retry-delay 1 --retry-all-errors \
         "http://127.0.0.1:${hub_port}${hub_url}api" 2>/dev/null \
         || { echo "  FAIL  jupyter did not respond"; exit 1; }
-    seed_mrseq "${NAME}-hub"
-    node "${node_flags[@]}" "${HERE}/browser-check.mjs" "http://127.0.0.1:${hub_port}${hub_url}" "${TOKEN}" --only-mrseq || rc=1
+    hub_args=("${node_flags[@]}" "${HERE}/browser-check.mjs" "http://127.0.0.1:${hub_port}${hub_url}" "${TOKEN}")
+    if [ "${has_mrseq}" = yes ]; then
+        seed_mrseq "${NAME}-hub"
+        node "${hub_args[@]}" --only-mrseq || rc=1
+    fi
+    if [ "${has_neuroglancer}" = yes ]; then
+        docker exec -i -u jovyan "${NAME}-hub" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed smoke_large.tiff"; exit 1; }
+# A 512 MiB single-plane TIFF without a pyramid. Keep the fixture sparse
+# by writing a gradient only in the centre.
+import pathlib, struct, sys
+sys.path.append("/opt/jupyterlab-neuroglancer/lib")
+import tifffile
+large = pathlib.Path("/home/jovyan/data/smoke_large.tiff")
+large.parent.mkdir(exist_ok=True)
+offset, _ = tifffile.imwrite(large, shape=(16384, 16384), dtype="uint16", returnoffset=True)
+with large.open("r+b") as f:
+    row = struct.pack("<2048H", *range(0, 65536, 32))
+    for y in range(7168, 9216):
+        f.seek(offset + 2 * (16384 * y + 7168))
+        f.write(row)
+PY
+        node "${hub_args[@]}" --only-large-tiff || rc=1
+    fi
 fi
 exit "${rc}"

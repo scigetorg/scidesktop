@@ -41,8 +41,10 @@ In NiiVue:
   Dropping such a file on a surface can open it as a separate, meaningless 1 x 1 x 1 volume.
 - **Large tractograms** need about 16 times their file size in graphics memory. One of 36 MB loaded in our test and one of
   72 MB was refused with a message. Open one bundle, or fewer streamlines.
-- **TIFF** is under **Open With** because calibrated ImageJ stacks are drawn with the wrong voxel size: a 0.1 x 0.1 x 0.2 mm
-  stack is stretched along z.
+- **TIFF stacks** open through **Open With** → **NiiVue Viewer**. Version 0.5.0 reads
+  ImageJ calibration in millimetres and micrometres. The JupyterLab extension loads
+  the whole file into the browser. For large TIFFs use Neuroglancer on
+  `microdesktop` or `dermdesktop`.
 
 **A DICOM whole-slide image is not shown as a slide.** NiiVue reads the frames
 of a file as the slices of a volume. The frames of a whole-slide image
@@ -78,8 +80,17 @@ about 20 seconds for 1 million cells.
 
 ### TIFF images and slides
 
-Neuroglancer cannot read TIFF. The component's server extension decodes only the tiles on
-screen, so a slide of many gigabytes opens as fast as a small image.
+On `microdesktop` and `dermdesktop`, double-click a TIFF in JupyterLab or choose
+**Open With** → **Neuroglancer**. If that entry is missing, check the image running
+your session. Older images can have the Neuroglancer launcher without the TIFF reader.
+
+The notebook server presents the TIFF to Neuroglancer as OME-Zarr tiles.
+Opening it in this read-only viewer creates no JupyterLab checkpoint copy.
+The browser requests the visible area at the current zoom, slice and time point.
+For a large image without a pyramid, the server samples pixels to make smaller
+tiles on demand. Zoom in for the original pixels. A compressed image without a
+pyramid can take longer to open because the server may need to decode every
+block of the visible plane to draw the overview.
 
 - **Fluorescence and other grey images** get one layer per channel, each with its own colour and contrast. The contrast starts from the middle plane. Change z and time in the bar at the top.
 - **Colour images and slides** open as one layer in their own colours, on white, with the whole image in view.
@@ -205,6 +216,12 @@ files and so does NiiVue. The FreeBrowse build changes its registration to
 `.nvd` only. The build stops if upstream moves that line. NiiVue claims `.nvd`
 as well, and in the image a double-click opens NiiVue; FreeBrowse is under
 **Open With**.
+
+**The Neuroglancer patch.** JupyterHub routes email-style usernames with a
+literal `@`. The [upstream URL encoder](https://github.com/google/neuroglancer/pull/696)
+changes it to `%40`, so tile requests get a 404. The component build preserves
+`@` in same-origin paths. Drop the patch when the large TIFF browser check
+passes without it at a JupyterHub user URL.
 
 **The NiiVue patch.** `components/jupyterlab-niivue/patch_niivue.py` changes the
 wheel's built JavaScript. It registers the tractography types, which upstream
