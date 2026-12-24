@@ -1444,17 +1444,22 @@ async function main() {
         const tab = document.querySelector('.jp-SideBar [data-id="filebrowser"]');
         if (tab && !tab.classList.contains('lm-mod-current')) tab.click();
       })()`);
-      const filePt = await lab.waitFor(`(() => {
-        const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
-          .find(n => (n.textContent || '').trim() === 'smoke_table.parquet');
-        if (!node) return null;
-        node.scrollIntoView({ block: 'center' });
-        const r = node.getBoundingClientRect();
-        if (r.width === 0 || r.height === 0) return null;
-        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
-      })()`, 30000);
-      if (filePt) {
-        await lab.clickAt(filePt.x, filePt.y, 2);
+      const openTable = async (name) => {
+        const filePt = await lab.waitFor(`(() => {
+          const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+            .find(n => (n.textContent || '').trim() === '${name}');
+          if (!node) return null;
+          node.scrollIntoView({ block: 'center' });
+          const r = node.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) return null;
+          return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+        })()`, 30000);
+        if (filePt) await lab.clickAt(filePt.x, filePt.y, 2);
+        else fail(`${name} appeared in JupyterLab file browser`);
+        return filePt;
+      };
+      const shown = `[...document.querySelectorAll('.jp-TabularDataViewer')].find(n => n.getBoundingClientRect().width > 0)`;
+      if (await openTable("smoke_table.parquet")) {
         const cells = await lab.waitFor(`(() => {
           const text = [...document.querySelectorAll('.jp-TabularDataViewer-cell')].map(n => n.textContent.trim());
           return text.includes('9007199254740993') && text.includes('Karawatha') ? text : null;
@@ -1462,8 +1467,24 @@ async function main() {
         if (cells) pass("tabular viewer shows a Parquet file's values on double-click");
         else fail("tabular viewer shows a Parquet file's values on double-click", await lab.eval(
           `document.querySelector('.jp-TabularDataViewer')?.innerText.slice(0, 300) ?? 'no viewer opened'`));
-      } else {
-        fail("smoke_table.parquet appeared in JupyterLab file browser");
+      }
+      if (await openTable("smoke_tables.sqlite")) {
+        // The grid is 60 pixels wide with no columns, too narrow to read the error in.
+        const widths = await lab.waitFor(`(() => {
+          const error = ${shown}?.querySelector('.jp-TabularDataViewer-error');
+          return error?.textContent.includes('too large to preview')
+            ? [error.getBoundingClientRect().width, ${shown}.getBoundingClientRect().width] : null;
+        })()`, 60000);
+        if (widths && widths[0] > widths[1] / 2) pass("tabular viewer says across its width that a table is too large");
+        else fail("tabular viewer says across its width that a table is too large", widths
+          ? `${widths[0]} of ${widths[1]} pixels`
+          : await lab.eval(`${shown}?.innerText.slice(0, 300) ?? 'no viewer opened'`));
+        await lab.eval(`[...(${shown}?.querySelectorAll('button') ?? [])].find(n => n.textContent.trim() === 'small')?.click()`);
+        const small = await lab.waitFor(`[...(${shown}?.querySelectorAll('.jp-TabularDataViewer-cell') ?? [])]
+          .some(n => n.textContent.trim() === 'Boondall')`, 30000);
+        if (small) pass("tabular viewer opens the other table of a database whose first is too large");
+        else fail("tabular viewer opens the other table of a database whose first is too large", await lab.eval(
+          `${shown}?.innerText.slice(0, 300) ?? 'no viewer opened'`));
       }
     }
 
