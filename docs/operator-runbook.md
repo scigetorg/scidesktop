@@ -180,6 +180,28 @@ narrow that file to their community (`neuroimaging` in `neurodesktop`,
 `molecular-imaging` in `moleculardesktop`;
 [images.md](images.md#tool-catalogs)).
 
+On arm64, tools built only for x86_64 are listed, by sciget and as CVMFS
+modules, only where they can run. That needs QEMU or Rosetta in the host's
+kernel, as Docker Desktop sets up, and unpacked containers
+(`<tool>_<version>_<date>/<tool>_<version>_<date>.simg/`) in the `dir` of every
+catalog the user has in use, so `/cvmfs` mounted before the session starts:
+Apptainer refuses a downloaded x86_64 `.simg` on arm64. One catalog without them
+hides all x86_64 tools, because the setting covers every catalog, and so does
+one with a `layout` of its own. Each session start checks both and logs
+`[sciget] x86_64 tools run on this arm64 machine: true` (or `false`).
+
+The checks hold up the start for about 20 seconds at most. On x86_64 there are none, and
+`/etc/sciget/config.json` is an ordinary file of root.
+
+The answer is a link from `/etc/sciget/config.json` to one of two files of the
+image. A session that starts as the notebook user keeps that choice in
+`/opt/scidesktop/sciget/`, which the user can change, so do not run `sciget` as
+root in such a container. A session that starts as root links straight to the
+file. Your own `/etc/sciget/config.json`, mounted or written by `sciget config set
+--system`, is left alone: set `arch_arm64` there yourself. A user's own setting
+wins over both. If the link cannot be changed (a read-only image, another user
+ID), the log has a warning and the setting stays as it is.
+
 ## Deployment check
 
 1. Start a single-user server. In its log, read the `[apptainer]` line (`user
