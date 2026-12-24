@@ -31,6 +31,7 @@ const HAS_MRSEQ = process.argv.includes("--has-mrseq");
 const ONLY_MRSEQ = process.argv.includes("--only-mrseq");
 const HAS_ECOLOGY = process.argv.includes("--has-ecology");
 const PLOTLY_KERNELS = (process.argv.find((a) => a.startsWith("--plotly-kernels=")) || "=").split("=")[1].split(",").filter(Boolean);
+const HAS_SCATTER = process.argv.includes("--has-scatter");
 const HAS_OFFLINE_ALTAIR = process.argv.includes("--has-offline-altair");
 const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
@@ -43,7 +44,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-geojson] [--has-freebrowse] [--seqeyes-peaks=x/y/z --seqeyes-hostile=file|file] [--has-neuroglancer] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-geojson] [--has-freebrowse] [--seqeyes-peaks=x/y/z --seqeyes-hostile=file|file] [--has-neuroglancer] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-scatter] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -240,6 +241,19 @@ async function attachTab(cdp, targetId) {
         }, sessionId);
         if (i < clicks) await new Promise((r) => setTimeout(r, 60));
       }
+    },
+    async dragAlong(points) {
+      const mouse = (type, [x, y], button = "left") => cdp.send("Input.dispatchMouseEvent",
+        { type, x, y, button, buttons: button === "left" ? 1 : 0, clickCount: type === "mouseMoved" ? 0 : 1 }, sessionId);
+      await mouse("mouseMoved", points[0], "none");
+      await mouse("mousePressed", points[0]);
+      for (let i = 1; i < points.length; i++) {
+        for (let step = 1; step <= 6; step++) {
+          await mouse("mouseMoved", [0, 1].map((k) => points[i - 1][k] + (points[i][k] - points[i - 1][k]) * step / 6));
+          await new Promise((r) => setTimeout(r, 30));
+        }
+      }
+      await mouse("mouseReleased", points.at(-1));
     },
     async typeAtSign() {
       await cdp.send("Input.dispatchKeyEvent", {
@@ -2602,7 +2616,43 @@ async function main() {
       await plotTab.close();
     }
 
-    // 12. Altair in the omop kernel, outside hosts blocked: a chart as the last
+    // 12. Points circled with the lasso in a jupyter-scatter plot reach the
+    // genomics kernel. Outside hosts are blocked.
+    if (HAS_SCATTER) {
+      const label = "jupyter-scatter lasso around the left group reached the genomics kernel";
+      const scatterTab = await openTab(cdp);
+      const outside = await blockOutsideHosts(cdp, scatterTab);
+      await scatterTab.goto(`${BASE_URL}/lab/tree/smoke_scatter.ipynb?reset&token=${encodeURIComponent(TOKEN)}`);
+      if (await scatterTab.waitFor(`document.querySelectorAll('.jp-Notebook .jp-CodeCell').length === 1`, 60000)) {
+        const ran = await runAllCells(scatterTab, "smoke_scatter.ipynb");
+        const rectOf = (selector) => `(() => {
+          const r = document.querySelector('.jp-OutputArea ${selector}')?.getBoundingClientRect();
+          return r?.width > 10 && r.height > 10 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+        })()`;
+        const lasso = await scatterTab.waitFor(rectOf('button[title*="asso"]'), 90000, 400);
+        let circled = null;
+        if (lasso) {
+          await new Promise((r) => setTimeout(r, 1500));
+          await scatterTab.clickAt(lasso.x + lasso.width / 2, lasso.y + lasso.height / 2, 1);
+          const c = await scatterTab.eval(rectOf("canvas"));
+          // The left half of the plot, inside its edges.
+          const corners = [[0.02, 0.03], [0.5, 0.03], [0.5, 0.97], [0.02, 0.97], [0.02, 0.06]];
+          await scatterTab.dragAlong(corners.map(([fx, fy]) => [c.x + fx * c.width, c.y + fy * c.height]));
+          circled = await scatterTab.waitFor(`document.querySelector('.jp-OutputArea')?.textContent.match(/CIRCLED \\{.*?\\}/)?.[0]`, 20000);
+        }
+        if (circled === "CIRCLED {'left': 300, 'right': 0}" && outside.size === 0) {
+          pass(`${label} (300 of 800 points)`);
+        } else {
+          const dom = await scatterTab.eval(`[...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim()).join(' ').slice(0, 300)`);
+          fail(label, `ran=${ran} lasso=${JSON.stringify(lasso)} circled=${circled} outside=${[...outside].join(", ")} output=${dom}`);
+        }
+      } else {
+        fail(label, "smoke_scatter.ipynb did not open");
+      }
+      await scatterTab.close();
+    }
+
+    // 13. Altair in the omop kernel, outside hosts blocked: a chart as the last
     // value of a cell, chart.show(), and an interactive chart that zooms. The
     // charts are still there when the saved notebook is opened without its kernel.
     // Their title is "</script>", which must not end the script that draws them.
