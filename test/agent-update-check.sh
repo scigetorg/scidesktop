@@ -32,7 +32,11 @@ esac
 cat > new <<SH
 #!/bin/bash
 if [[ $agent == agy && \$AGY_CLI_DISABLE_AUTO_UPDATE != 1 ]]; then exit 1; fi
-if [[ \$1 == --version ]]; then echo '$version'; else echo "new \$*"; cat; fi
+if [[ \$1 == --version ]]; then
+    # An agent may leave a helper running, which must not hold the update lock.
+    sleep 3 </dev/null >/dev/null 2>&1 &
+    echo '$version'
+else echo "new \$*"; cat; fi
 SH
 case "$agent" in
     codex)
@@ -85,6 +89,11 @@ fi
 # A second update must succeed without trying to fetch the archive again.
 mv payload unavailable
 [ "$("$agent" update)" = "$agent 99.0.0 is up to date." ]
+exec 8> "$HOME/.local/share/scidesktop/agents/.update-$agent.lock"
+flock 8
+if "$agent" update 2>busy; then echo "ignored a running update" >&2; exit 1; fi
+grep -Fxq "Another $agent update is running." busy
+exec 8>&-
 if "$agent" update --force </dev/null 2>usage; then echo "forwarded update flags" >&2; exit 1; fi
 grep -Fxq "Usage: $agent update" usage
 candidate="$HOME/.local/share/scidesktop/agents/$agent"

@@ -22,7 +22,8 @@ stable='^[0-9]+\.[0-9]+\.[0-9]+$'
 
 version() {
     local output
-    output=$(timeout -k 1 5 "$1" --version </dev/null 2>/dev/null) || return 1
+    # Descriptor 9 is the update lock; a helper the agent leaves running must not hold it.
+    output=$(timeout -k 1 5 "$1" --version </dev/null 2>/dev/null 9>&-) || return 1
     case "$agent:$output" in
         "codex:codex-cli "*) output=${output#codex-cli } ;;
         claude:*" (Claude Code)") output=${output% (Claude Code)} ;;
@@ -82,7 +83,7 @@ trap 'echo "Could not verify or install the $agent update. The previous version 
 stage=$(mktemp -d "$directory/.update-$agent.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 download() {
-    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "$2" "$1"
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "$2" "$1" 9>&-
 }
 arch=@TARGETARCH@
 case "$arch" in
@@ -158,7 +159,7 @@ if [[ $agent == codex && -n $previous ]]; then
     # Keep the release just replaced for sessions still running it.
     for old in "$directory"/codex-*/; do
         old=$(basename "$old")
-        [[ ! $old =~ ^codex-[0-9]+\.[0-9]+\.[0-9]+\.[A-Za-z0-9]{8}$ || $old == "$install" || $old == "${previous%/*}" ]] ||
+        [[ ! $old =~ ^codex-[0-9]+\.[0-9]+\.[0-9]+\.[A-Za-z0-9]{8}$ || $old == "$install" || $old == "$(basename "${previous%/*}")" ]] ||
             rm -rf "${directory:?}/$old" || echo "Could not remove the old $old." >&2
     done
 fi
