@@ -68,7 +68,8 @@ than leaving one-off shell history behind:
   provides `anndata`, `scanpy`, `mudata` (for OpenPipelines `.h5mu`/`.h5ad`
   outputs), `biopython`, `polars`, `pyarrow`, `h5py`, `zarr`, `dask`, `xarray`,
   `scikit-learn`, `statsmodels`, `umap-learn`, `igraph`, `leidenalg`, `pyyaml`,
-  `jsonschema`, and `nf-core`. Do not install packages into `/opt/conda` or
+  `jsonschema`, `jupyter-scatter` (`import jscatter`: large embeddings with a
+  lasso; `plot.selection()` returns the circled rows) and `nf-core`. Do not install packages into `/opt/conda` or
   `/opt/genomics-env`; create per-project environments under `~/envs/<name>`
   (`mamba create -p ~/envs/<name> ...` or `uv venv`).
 - When `/cvmfs/software.eessi.io` is mounted, load pinned bioinformatics tools
