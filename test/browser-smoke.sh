@@ -167,7 +167,8 @@ if [ "${flavour}" = "dermdesktop" ]; then
     docker exec -i -u jovyan "${NAME}" /opt/dermatology-env/bin/python - <<'PY' || { echo "  FAIL  could not seed smoke_photo.dcm"; exit 1; }
 import numpy as np
 from pydicom.dataset import FileDataset, FileMetaDataset
-from pydicom.uid import ExplicitVRLittleEndian, VLPhotographicImageStorage, generate_uid
+from pydicom.uid import (ExplicitVRLittleEndian, VLPhotographicImageStorage, VLWholeSlideMicroscopyImageStorage,
+                         generate_uid)
 
 photo = np.zeros((256, 256, 3), np.uint8)
 photo[:128, :128], photo[:128, 128:] = (210, 165, 140), (90, 50, 35)
@@ -185,6 +186,15 @@ ds.PhotometricInterpretation, ds.PixelRepresentation = "RGB", 0
 ds.BitsAllocated, ds.BitsStored, ds.HighBit = 8, 8, 7
 ds.PixelData = photo.tobytes()
 ds.save_as("/home/jovyan/smoke_photo.dcm", enforce_file_format=True)
+
+# A whole-slide image as DICOM: four tiles, one a frame.
+meta.MediaStorageSOPClassUID = VLWholeSlideMicroscopyImageStorage
+meta.MediaStorageSOPInstanceUID = generate_uid()
+ds.SOPClassUID, ds.SOPInstanceUID = meta.MediaStorageSOPClassUID, meta.MediaStorageSOPInstanceUID
+ds.SeriesInstanceUID, ds.Modality, ds.NumberOfFrames = generate_uid(), "SM", 4
+ds.TotalPixelMatrixColumns = ds.TotalPixelMatrixRows = 512
+ds.PixelData = photo.tobytes() * 4
+ds.save_as("/home/jovyan/smoke_tiles.dcm", enforce_file_format=True)
 PY
     args+=("--has-dicom-photo")
 fi

@@ -149,8 +149,8 @@ variable "JUPYTERLAB_GEOJSON_SHA256" { default = "56d9bed9253d0a3b4c6e5ae8ac0685
 # The NiiVue viewer for JupyterLab (components/jupyterlab-niivue): the wheel
 # on PyPI, one file for every architecture.
 # renovate: datasource=pypi depName=jupyterlab-niivue
-variable "JUPYTERLAB_NIIVUE_VERSION" { default = "0.4.0" }
-variable "JUPYTERLAB_NIIVUE_SHA256" { default = "52a824ffa0fa7fc6171349e40660ee7ceb37c73fdc231909c7d9e2b88193c9fe" }
+variable "JUPYTERLAB_NIIVUE_VERSION" { default = "0.5.0" }
+variable "JUPYTERLAB_NIIVUE_SHA256" { default = "cdca85f336dd938a66998a65eae03959d9b081cf8b50202846462032568772e7" }
 
 # The SeqEyes viewer for Pulseq files (components/jupyterlab-seqeyes): the
 # wheel on PyPI, one file for every architecture, and the commit of the same
