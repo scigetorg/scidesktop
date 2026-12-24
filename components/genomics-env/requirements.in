@@ -4,3 +4,6 @@ nf-core==4.2.2
 watermark==2.6.0
 # conda-forge's build of ipycanvas also requires orjson; PyPI's does not.
 ipycanvas==0.14.3
+# Large scatter plots in a notebook: circle cells on an embedding and get their
+# rows back.
+jupyter-scatter==1.0.1

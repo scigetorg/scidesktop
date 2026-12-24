@@ -21,15 +21,26 @@ FROM build AS codex
 ARG CODEX_VERSION
 ARG CODEX_SHA256_AMD64
 ARG CODEX_SHA256_ARM64
+ARG CODEX_CODE_MODE_HOST_SHA256_AMD64
+ARG CODEX_CODE_MODE_HOST_SHA256_ARM64
+# Codex runs model tool calls in codex-code-mode-host, which it looks for
+# beside its own executable.
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     : "${CODEX_VERSION:?}" "${CODEX_SHA256_AMD64:?}" "${CODEX_SHA256_ARM64:?}" \
+        "${CODEX_CODE_MODE_HOST_SHA256_AMD64:?}" "${CODEX_CODE_MODE_HOST_SHA256_ARM64:?}" \
     && sha256="CODEX_SHA256_${TARGETARCH^^}" \
     && release="codex-$(target-arch uname)-unknown-linux-musl" \
     && fetch "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/${release}.tar.gz" \
         "${!sha256}" /tmp/codex.tar.gz \
     && tar -xzf /tmp/codex.tar.gz -C /tmp --no-same-owner "${release}" \
     && install -m 0755 "/tmp/${release}" /opt/coding-agents/libexec/codex \
+    && host_sha256="CODEX_CODE_MODE_HOST_SHA256_${TARGETARCH^^}" \
+    && host="codex-code-mode-host-$(target-arch uname)-unknown-linux-musl" \
+    && fetch "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/${host}.tar.gz" \
+        "${!host_sha256}" /tmp/codex-code-mode-host.tar.gz \
+    && tar -xzf /tmp/codex-code-mode-host.tar.gz -C /tmp --no-same-owner "${host}" \
+    && install -m 0755 "/tmp/${host}" /opt/coding-agents/libexec/codex-code-mode-host \
     && test "$(/opt/coding-agents/libexec/codex --version)" = "codex-cli ${CODEX_VERSION}" \
     && for file in LICENSE NOTICE; do \
         curl -fsSL --retry 5 -o "/opt/coding-agents/licenses/codex-${file}" \

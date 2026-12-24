@@ -29,7 +29,7 @@ in their own `/opt/<component>` folders outside `/opt/conda` (with
 In NiiVue:
 
 - **More than one file:** open the first, then use **Overlay** for a map on an image, a tractogram on an image, or a
-  `.annot` or `.curv` file on a surface. Those last two do not open on their own.
+  `.annot`, `.curv` or `.label` file on a surface. Those last three do not open on their own.
 - **A DICOM series:** a double-click shows that one slice. Use **Add Image > DICOM Folder** for the whole series. It reads the
   files directly in the folder, not in its subfolders. For dynamic PET, **View > Multiplanar + Timeseries** adds the curve of one voxel.
 - **PET over CT:** convert both to NIfTI first. A DICOM file chosen under **Overlay** fails without a message.
@@ -43,15 +43,16 @@ In NiiVue:
 - **Large tractograms** need about 16 times their file size in graphics memory. One of 36 MB loaded in our test and one of
   72 MB was refused with a message. Open one bundle, or fewer streamlines.
 - **TIFF stacks** open through **Open With** → **NiiVue Viewer**. Version 0.5.0 reads
-  ImageJ calibration in millimetres and micrometres. The JupyterLab extension loads
-  the whole file into the browser. For large TIFFs use Neuroglancer on
-  `microdesktop` or `dermdesktop`.
+  ImageJ calibration in millimetres and micrometres. NiiVue reports positions
+  in micrometres even though the label says `mm`. It loads the whole file into
+  the browser. For large TIFFs use Neuroglancer on `microdesktop` or `dermdesktop`.
 
-**A DICOM whole-slide image is not shown as a slide.** NiiVue reads the frames
-of a file as the slices of a volume. The frames of a whole-slide image
-(modality `SM`) are tiles, so it draws the tiles as a stack, without a
-warning. Convert the slide to OME-Zarr and open it in Neuroglancer, or read it
-with `openslide` or `pydicom` in the Dermatology kernel.
+**A DICOM whole-slide image is refused, with a message.** NiiVue would draw its
+tiles as a stack of slices, which looks like a volume. Files with a single
+image, such as a slide's label or overview, still open. In a folder that also
+has other DICOM files, those still open. On `dermdesktop`, try
+[jupyter-islide](#slides-in-a-notebook), or convert the slide to OME-Zarr and
+open it in Neuroglancer.
 
 All viewers draw in the browser (NiiVue, FreeBrowse and Neuroglancer with
 WebGL2) and keep local data behind the notebook server's login.

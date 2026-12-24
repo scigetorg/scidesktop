@@ -13,6 +13,7 @@
 #   - VS Code (code-server) workbench when present in the image
 #   - a Plotly chart in each kernel that has Plotly (datadesktop, omopdesktop, genomicsdesktop)
 #   - Altair charts in the omop kernel (omopdesktop)
+#   - points circled in a jupyter-scatter plot reaching the kernel (genomicsdesktop)
 #   - mrseq kernel: `%matplotlib widget` and `%tensorboard`, at the root URL and
 #     at a JupyterHub user's URL
 #
@@ -166,7 +167,8 @@ if [ "${flavour}" = "dermdesktop" ]; then
     docker exec -i -u jovyan "${NAME}" /opt/dermatology-env/bin/python - <<'PY' || { echo "  FAIL  could not seed smoke_photo.dcm"; exit 1; }
 import numpy as np
 from pydicom.dataset import FileDataset, FileMetaDataset
-from pydicom.uid import ExplicitVRLittleEndian, VLPhotographicImageStorage, generate_uid
+from pydicom.uid import (ExplicitVRLittleEndian, VLPhotographicImageStorage, VLWholeSlideMicroscopyImageStorage,
+                         generate_uid)
 
 photo = np.zeros((256, 256, 3), np.uint8)
 photo[:128, :128], photo[:128, 128:] = (210, 165, 140), (90, 50, 35)
@@ -184,6 +186,15 @@ ds.PhotometricInterpretation, ds.PixelRepresentation = "RGB", 0
 ds.BitsAllocated, ds.BitsStored, ds.HighBit = 8, 8, 7
 ds.PixelData = photo.tobytes()
 ds.save_as("/home/jovyan/smoke_photo.dcm", enforce_file_format=True)
+
+# A whole-slide image as DICOM: four tiles, one a frame.
+meta.MediaStorageSOPClassUID = VLWholeSlideMicroscopyImageStorage
+meta.MediaStorageSOPInstanceUID = generate_uid()
+ds.SOPClassUID, ds.SOPInstanceUID = meta.MediaStorageSOPClassUID, meta.MediaStorageSOPInstanceUID
+ds.SeriesInstanceUID, ds.Modality, ds.NumberOfFrames = generate_uid(), "SM", 4
+ds.TotalPixelMatrixColumns = ds.TotalPixelMatrixRows = 512
+ds.PixelData = photo.tobytes() * 4
+ds.save_as("/home/jovyan/smoke_tiles.dcm", enforce_file_format=True)
 PY
     args+=("--has-dicom-photo")
 fi
@@ -670,6 +681,28 @@ PY
 done
 if [ "${#plotly_kernels[@]}" -gt 0 ]; then
     args+=("--plotly-kernels=$(IFS=,; echo "${plotly_kernels[*]}")")
+fi
+
+if [ "${flavour}" = genomicsdesktop ]; then
+    # Two groups of cells far apart, 300 on the left and 500 on the right.
+    docker exec -i -u jovyan "${NAME}" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed smoke_scatter.ipynb"; exit 1; }
+import nbformat
+
+cell = nbformat.v4.new_code_cell("""import jscatter, numpy as np, pandas as pd
+from ipywidgets import Label, VBox
+rng = np.random.default_rng(0)
+group = np.repeat(["left", "right"], [300, 500])
+cells = pd.DataFrame({"x": rng.random(800) + 9 * (group == "right"), "y": rng.random(800), "group": pd.Categorical(group)})
+plot = jscatter.Scatter(data=cells, x="x", y="y", x_scale=(-5, 15), y_scale=(-1, 2), color_by="group", height=300)
+label = Label()
+def show(change):
+    label.value = f"CIRCLED {cells.group.iloc[plot.selection()].value_counts().to_dict()}"
+plot.widget.observe(show, "selection")
+VBox([plot.show(), label])""")
+nb = nbformat.v4.new_notebook(cells=[cell], metadata={"kernelspec": {"display_name": "genomics", "language": "python", "name": "genomics"}})
+nbformat.write(nb, "/home/jovyan/smoke_scatter.ipynb")
+PY
+    args+=("--has-scatter")
 fi
 
 if [ "${flavour}" = omopdesktop ]; then

@@ -5,8 +5,10 @@ without saying so.
     patch_niivue.py <folder jupyterlab-niivue is installed in>
 
 jupyterlab-niivue 0.5.0 draws tractograms but does not tell JupyterLab, so a
-double-click ends in "not UTF-8 encoded". And three of its failures mislead:
+double-click ends in "not UTF-8 encoded". And four of its failures mislead:
 
+- A DICOM whole-slide image is drawn as a stack of its tiles, which looks like
+  a volume. It is refused; other files of the same folder still open.
 - CIFTI data added to a surface is laid out in file order, ignoring the vertex
   numbers in the file: a scrambled map that looks like data. It is refused.
 - A tractogram too large for the graphics card leaves an empty tile, because
@@ -38,7 +40,19 @@ EXTENSION = [  # (old, new, count) in the JupyterLab half
 
 CIFTI = ("This viewer cannot place CIFTI data on a surface correctly. "
          "In a notebook, ipyniivue can (NiiVue().load_meshes with layers).")
+SLIDE = ("This DICOM file is a whole-slide image. This viewer would show its tiles as a stack, not the slide. "
+         "In a notebook on dermdesktop, jupyter-islide opens some of these slides.")
+# Whole Slide Microscopy and Confocal Microscopy Tiled Pyramidal, by the class
+# in the header after the 128-byte preamble. With one frame (a label or an overview) there is no stack.
+IS_SLIDE = (r'(A=>(A=new TextDecoder("latin1").decode(A.data?.slice(128,65536)),'
+            r'/\x02\0\x02\0UI\x1e\x001\.2\.840\.10008\.5\.1\.4\.1\.1\.77\.1\.[69]/.test(A)&&!/\(\0\x08\0IS[\x02-\x0c]\0 *0*1 *(?!\d)/.test(A)))')
 VIEWER = [  # in the viewer
+    # Every DICOM file passes here, alone or with its folder.
+    ("a=g.map((A,e)=>({data:Mg(I[e]),name:A})),n=await SZ(a);",
+     f"s=g.map((A,e)=>({{data:Mg(I[e]),name:A}})),l={IS_SLIDE},a=s.filter(A=>!l(A)),c=s.find(l);"
+     f'if(c&&!a.length)throw Error("{SLIDE}");'
+     f'if(c)window.postMessage({{type:"addImage",body:{{uri:c.name,loadError:"{SLIDE}"}}}});'
+     "const n=await SZ(a);", 1),
     # Every layer that is read from a file, by CIFTI's intent codes, 3000 to 3099.
     ("throw Error(`${t}: an RGB volume has no scalar per voxel`);",
      "throw Error(`${t}: an RGB volume has no scalar per voxel`);"

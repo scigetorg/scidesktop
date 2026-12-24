@@ -26,18 +26,33 @@ class Responses(http.server.BaseHTTPRequestHandler):
         if self.path != "/v1/responses":
             self.send_error(404)
             return
-        self.rfile.read(int(self.headers["Content-Length"]))
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        results = [item["output"] for item in request["input"] if item.get("type") == "custom_tool_call_output"]
+        if not results:
+            # Codex runs this script in its separate codex-code-mode-host program.
+            self.reply({"type": "custom_tool_call", "id": "ctc_local", "call_id": "call_local", "name": "exec",
+                        "status": "completed", "input": 'text("TOOL_" + (40 + 2))'})
+            return
+        if "TOOL_42" not in json.dumps(results[-1]):
+            print("Codex tool call failed:", results[-1], file=sys.stderr, flush=True)
+            self.send_error(400, "tool call failed")
+            return
         message = {"type": "message", "id": "msg_local", "role": "assistant", "status": "completed",
                    "content": [{"type": "output_text", "text": "CODEX_OK", "annotations": []}]}
-        events = [
-            {"type": "response.created", "response": {"id": "resp_local", "status": "in_progress", "output": []}},
+        self.reply(message, [
             {"type": "response.output_item.added", "output_index": 0,
              "item": {**message, "status": "in_progress", "content": []}},
             {"type": "response.output_text.delta", "item_id": message["id"], "output_index": 0,
              "content_index": 0, "delta": "CODEX_OK"},
-            {"type": "response.output_item.done", "output_index": 0, "item": message},
+        ])
+
+    def reply(self, item, progress=()):
+        events = [
+            {"type": "response.created", "response": {"id": "resp_local", "status": "in_progress", "output": []}},
+            *progress,
+            {"type": "response.output_item.done", "output_index": 0, "item": item},
             {"type": "response.completed", "response": {"id": "resp_local", "status": "completed",
-             "output": [message], "usage": {"input_tokens": 42, "output_tokens": 4, "total_tokens": 46}}},
+             "output": [item], "usage": {"input_tokens": 42, "output_tokens": 4, "total_tokens": 46}}},
         ]
         data = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
         self.send_response(200)
@@ -97,6 +112,41 @@ def check_turn(ws, home, profile):
                 return
         time.sleep(0.2)
     raise AssertionError("Codex did not complete a local turn")
+
+
+def check_claude_sign_in(ws):
+    """A browser on another machine must get Claude's sign-in link and a field for the code."""
+    subscription, start = str(uuid.uuid4()), str(uuid.uuid4())
+    ws.send(json.dumps({"_tag": "Request", "id": subscription, "tag": "provider.auth.subscribe",
+                        "payload": {"instanceId": "claudeAgent"}, "headers": []}))
+    ws.send(json.dumps({"_tag": "Request", "id": start, "tag": "provider.auth.start",
+                        "payload": {"instanceId": "claudeAgent", "methodId": "claudeai",
+                                    "callbackMode": "client"}, "headers": []}))
+    deadline = time.monotonic() + 60
+    state = {}
+    while state.get("phase") != "waiting":
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, f"Claude sign-in stopped at: {state.get('message')}"
+        ws.settimeout(remaining)
+        try:
+            msg = json.loads(ws.recv())
+        except websocket.WebSocketTimeoutException:
+            continue
+        if msg["_tag"] == "Ping":
+            ws.send(json.dumps({"_tag": "Pong"}))
+        if msg.get("requestId") == start:
+            assert msg["exit"]["_tag"] == "Success", "Claude sign-in did not start"
+        if msg.get("requestId") == subscription:
+            assert msg["_tag"] == "Chunk", "Claude sign-in subscription ended"
+            ws.send(json.dumps({"_tag": "Ack", "requestId": subscription}))
+            state = msg["values"][-1]
+            assert state["phase"] in ("idle", "starting", "waiting"), state["message"]
+    # The adapter opens only this exact page outside JupyterLab's sandbox.
+    address = state["interaction"]["url"].split("?")[0]
+    assert address == "https://claude.com/cai/oauth/authorize", f"unexpected sign-in address: {address}"
+    assert state["interaction"]["acceptsCallback"], "no field for the sign-in code"
+    call(ws, "provider.auth.cancel", instanceId="claudeAgent", flowId=state["flowId"])
+    print("Claude sign-in shows its link and code field")
 
 
 def probe(home, endpoint, profile):
@@ -182,6 +232,8 @@ def probe(home, endpoint, profile):
                         assert agent["setup"]["canAuthenticate"], name
                         assert agent["status"] == "warning" and "installed" in agent["message"], agent
                     print(name, agent["version"], "installed")
+            if profile == "fresh":
+                check_claude_sign_in(ws)
             print("Codex turn completed with", profile, "provider settings")
         finally:
             ws.close()

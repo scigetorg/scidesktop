@@ -28,8 +28,8 @@ def printed(ref):
     """What the session printed: its lines, and the component's manifest entry."""
     run = run_once(ref, SESSION)
     lines = run.stdout.splitlines()
-    start = next((i for i, line in enumerate(lines) if line.startswith("{")), len(lines))
-    return lines[:start], json.loads("\n".join(lines[start:]) or "{}")
+    # Only the entry's own line: a service that starts late can print after it.
+    return lines, json.loads(next((line for line in lines if line.startswith("{")), "{}"))
 
 
 def test_session_runs_as_the_notebook_user(printed):

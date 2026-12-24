@@ -80,6 +80,8 @@ variable "SCIGET_GO_VERSION" { default = "1.27.5-bookworm@sha256:d545147393d9f53
 variable "CODEX_VERSION" { default = "0.177.4" }
 variable "CODEX_SHA256_AMD64" { default = "ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c" }
 variable "CODEX_SHA256_ARM64" { default = "191243322a421a9d6004051abae7258438566b726ac748d91a10c6aaf01bfeff" }
+variable "CODEX_CODE_MODE_HOST_SHA256_AMD64" { default = "cef25d7c09536ee5cf7584e8fb0ace45c8ea589079919c6fcdc1dcca9a8190ae" }
+variable "CODEX_CODE_MODE_HOST_SHA256_ARM64" { default = "5137c24c435d6f1b1bc6961eb76774633e9672d4ae0ae4df915d021f2dac4dc4" }
 # Set to the exact CODEX_VERSION only for a deliberate out-of-range codex-acp
 # pairing; verify with CODEX_ACP_RANGE_EXCEPTION=<version> docker buildx bake acp-adapters-test.
 variable "CODEX_ACP_RANGE_EXCEPTION" { default = "" }
@@ -102,9 +104,9 @@ variable "NODE_VERSION" { default = "24.22.3-bookworm-slim@sha256:873f586f3794f5
 # T3 Code (components/t3-code). Its base-path adapter is written against the
 # web client of this release; the component's test says when a bump moves it.
 # renovate: datasource=github-releases depName=pingdotgg/t3code extractVersion=^v(?<version>.*)$
-variable "T3_CODE_VERSION" { default = "0.1.16" }
-variable "T3_CODE_SHA256_AMD64" { default = "f1ba7ef3a640126cfdffd328e2ddbc3d634aa251189889f10b2242a481d413ca" }
-variable "T3_CODE_SHA256_ARM64" { default = "44663d582c950774ef9fb1507349d96102dd3e71f5b728a88e20acf67b447c04" }
+variable "T3_CODE_VERSION" { default = "0.1.17" }
+variable "T3_CODE_SHA256_AMD64" { default = "bf4f5fb427ccc44d980f67884252febc8f34f5902ac07734c1cac2b2b33f332e" }
+variable "T3_CODE_SHA256_ARM64" { default = "16e3f22dcad0a3263d8c8908961ab085a7ccdfcbc69abd9400f262a7def0f931" }
 
 # Google Antigravity ACP server for Gemini models in T3 Code (components/antigravity-acp).
 # Google publishes the native CLI under a version and build ID.
@@ -987,15 +989,17 @@ target "coding-agents" {
   context  = "components/coding-agents"
   target   = "component"
   args = {
-    CODEX_VERSION            = CODEX_VERSION
-    CODEX_SHA256_AMD64       = CODEX_SHA256_AMD64
-    CODEX_SHA256_ARM64       = CODEX_SHA256_ARM64
-    CLAUDE_CODE_VERSION      = CLAUDE_CODE_VERSION
-    CLAUDE_CODE_SHA256_AMD64 = CLAUDE_CODE_SHA256_AMD64
-    CLAUDE_CODE_SHA256_ARM64 = CLAUDE_CODE_SHA256_ARM64
-    OPENCODE_VERSION         = OPENCODE_VERSION
-    OPENCODE_SHA256_AMD64    = OPENCODE_SHA256_AMD64
-    OPENCODE_SHA256_ARM64    = OPENCODE_SHA256_ARM64
+    CODEX_VERSION                     = CODEX_VERSION
+    CODEX_SHA256_AMD64                = CODEX_SHA256_AMD64
+    CODEX_SHA256_ARM64                = CODEX_SHA256_ARM64
+    CODEX_CODE_MODE_HOST_SHA256_AMD64 = CODEX_CODE_MODE_HOST_SHA256_AMD64
+    CODEX_CODE_MODE_HOST_SHA256_ARM64 = CODEX_CODE_MODE_HOST_SHA256_ARM64
+    CLAUDE_CODE_VERSION               = CLAUDE_CODE_VERSION
+    CLAUDE_CODE_SHA256_AMD64          = CLAUDE_CODE_SHA256_AMD64
+    CLAUDE_CODE_SHA256_ARM64          = CLAUDE_CODE_SHA256_ARM64
+    OPENCODE_VERSION                  = OPENCODE_VERSION
+    OPENCODE_SHA256_AMD64             = OPENCODE_SHA256_AMD64
+    OPENCODE_SHA256_ARM64             = OPENCODE_SHA256_ARM64
   }
 }
 
