@@ -54,8 +54,8 @@ More about the viewer: [docs/viewers.md](../../docs/viewers.md).
   **nodeodm** opened with it, leave that terminal open: closing it stops
   NodeODM and the running job without asking. To stop NodeODM yourself, run
   `module load nodeodm`, then `nodeodm --stop` in a terminal. On an arm64
-  computer the module is `nodeodm_arm64`. Finished results are kept. Start a
-  job that was stopped again as a new task.
+  computer the module is `nodeodm_arm64`. Finished results are kept. If you
+  stopped a job, start it again as a new task.
 - **CloudCompare** compresses lidar only if the file name ends in lowercase
   `.laz`. A file that ends in `.LAZ` is not compressed.
 
