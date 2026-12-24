@@ -139,6 +139,15 @@ def instructions(dockerfile):
     return lines
 
 
+def _strings(value):
+    """Every string inside nested lists and mappings."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        value = value.values()
+    return [text for item in value for text in _strings(item)] if hasattr(value, "__iter__") else []
+
+
 def rel(path):
     return path.relative_to(ROOT)
 
@@ -611,6 +620,21 @@ def static():
         for step in job.get("steps") or []:
             if other in f"{step.get('if')} {step.get('run')}":
                 fail("S7", f"{rel(CI_BUILD)}: jobs.{name} step {step.get('name')!r} names {other}, which never runs this job")
+
+    # Code from a fork never runs on our own machines. The comparison above
+    # cannot see a mistake made in the build and the smoke expression alike.
+    labels = "|".join(map(re.escape, yaml.safe_load((ROOT / ".github/actionlint.yaml").read_text())["self-hosted-runner"]["labels"]))
+    guarded = re.compile(
+        r"\$\{\{ [^|()]+ && "
+        r"\(github\.event_name != 'pull_request' \|\| github\.event\.pull_request\.head\.repo\.full_name == github\.repository\) && "
+        rf"'(?:{labels})' \|\| 'ubuntu-[^']+' \}}\}}")
+    for path in sorted(CI.parent.glob("*.yml")):
+        for name, job in ((yaml.safe_load(path.read_text()) or {}).get("jobs") or {}).items():
+            matrix = (job.get("strategy") or {}).get("matrix") or {}
+            for text in _strings([job.get("runs-on"), matrix]):
+                text = " ".join(text.split())
+                if re.search(rf"self-hosted|{labels}", text) and not guarded.fullmatch(text):
+                    fail("S7", f"{rel(path)}: jobs.{name} can run a fork's code on a self-hosted runner: {text[:90]}")
 
     # PR build job must hold read-only package permissions and never write cache or candidates.
     pr_job = jobs.get("build-pr") or {}
