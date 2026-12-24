@@ -24,7 +24,8 @@ and what to change.
 
 ### Where things go
 
-1. **Everything that can be a component is a component.** Software that installs into its
+1. **Everything that belongs here and can be a component is a component.**
+   [design.md](design.md) decides what belongs here. Software that installs into its
    own folder (a prefix such as `/opt/apptainer`) is a component, with the files
    that wire it in: startup hooks, command links, shell setup, its Jupyter
    config, its manifest entry.

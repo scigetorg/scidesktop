@@ -196,9 +196,9 @@ A new domain there becomes an image here with a component like
 
 ## What a domain image may do
 
-Anything a Dockerfile can, inside its own folder: install packages,
-configuration, branding and hooks. What can be a component is better as
-one: the images here only assemble, and their tool catalog is a component
+Choose components and add configuration, branding and hooks for its community,
+within [design.md](design.md), which decides what software belongs here. What can
+be a component is better as one: the images here only assemble, and their tool catalog is a component
 ([Tool catalogs](#tool-catalogs)). The base is built as the notebook
 user, so switch to `USER root` for system changes and end with `USER ${NB_UID}`.
 
