@@ -124,7 +124,19 @@ case "${raw_arch}" in
     *) arch="${raw_arch}" ;;
 esac
 
-root_hash="$(printf '%s' "${CVMFS_ROOT}" | sha256sum | cut -c1-12)"
+# On arm64, the names of the CPUs whose tools run here, as in sciget (runsHere in
+# its catalog.go): the user's arch_arm64, the system's or sciget's default. Its
+# hidden settings arch_amd64, arch_any and arch_from_names are not read here.
+here="" system_here=""
+if [ "${arch}" = aarch64 ]; then
+    arch_arm64() { jq -c '.arch_arm64 // empty | map(ascii_downcase)' "$1" 2>/dev/null || true; }
+    system_here="$(arch_arm64 "${SYS_CONFIG}")"
+    here="$(arch_arm64 "${USER_CONFIG}")"
+    here="${here:-${system_here:-[\"aarch64\",\"arm64\"]}}"
+fi
+# The system's list differs between machines that share a home, so each list has
+# its own views. The user's is in that home: it changes the views in place.
+root_hash="$(printf '%s' "${CVMFS_ROOT}${system_here}" | sha256sum | cut -c1-12)"
 arch_scope="${arch}-${root_hash}"
 state_dir="${view_base}/.state/${arch_scope}"
 mkdir -p "${state_dir}" 2>/dev/null || exit 0
@@ -221,7 +233,7 @@ sync_catalog() {
     local apps_hash want_stamp
     apps_hash="$(sha256sum "${apps_json}" 2>/dev/null | cut -d ' ' -f 1)"
     [ -n "${apps_hash}" ] || return 0
-    want_stamp="${arch}|${cvmfs_modules}|${cvmfs_state}|${apps_json}|${apps_hash}"
+    want_stamp="${arch}${here}|${cvmfs_modules}|${cvmfs_state}|${apps_json}|${apps_hash}"
     if [ "${MODE}" != "sync" ] && [ -r "${stamp_file}" ] && [ -f "${view_dir}/.scidesktop-categories" ] \
         && [ "$(cat "${stamp_file}" 2>/dev/null)" = "${want_stamp}" ]; then
         return 0
@@ -244,7 +256,7 @@ sync_catalog() {
 
         apps_hash="$(sha256sum "${snapshot}" 2>/dev/null | cut -d ' ' -f 1)"
         [ -n "${apps_hash}" ] || exit 0
-        want_stamp="${arch}|${cvmfs_modules}|${cvmfs_state}|${apps_json}|${apps_hash}"
+        want_stamp="${arch}${here}|${cvmfs_modules}|${cvmfs_state}|${apps_json}|${apps_hash}"
         if [ "${MODE}" != "sync" ] && [ -r "${stamp_file}" ] && [ -f "${view_dir}/.scidesktop-categories" ] \
             && [ "$(cat "${stamp_file}" 2>/dev/null)" = "${want_stamp}" ]; then
             exit 0
@@ -254,7 +266,7 @@ sync_catalog() {
         # zero-byte, malformed, multi-document, or non-object apps.json preserves
         # the last good view while a valid empty `{}` object prunes cleanly.
         local jq_out
-        if ! jq_out="$(jq -rs --arg host_arch "${arch}" '
+        if ! jq_out="$(jq -rs --arg host_arch "${arch}" --argjson here "${here:-null}" '
             def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
             def normalize_arch:
                 (ascii_downcase | trim) as $raw
@@ -287,6 +299,13 @@ sync_catalog() {
                   elif ($x86 and ($arm | not)) then "x86_64"
                   else ""
                   end;
+            def has_word($word): $word != "" and test("(^|[^a-z0-9])"
+                + ($word | gsub("(?<c>[^a-z0-9])"; "\\\(.c)")) + "($|[^a-z0-9])"; "i");
+            def runs_here($arch; $names):
+                def named($words): any($words[]; . as $word | any($names[]; has_word($word)));
+                if $arch != "" then $arch | IN($here[], "any", "all", "noarch")
+                else named($here) or (named(["x86_64", "amd64", "x64", "x86-64"]) | not)
+                end;
             if length != 1 or (.[0] | type) != "object" then
                 error("catalog must be a single JSON object")
             else .[0] end
@@ -308,6 +327,8 @@ sync_catalog() {
                 | select($img != "" and ($img | startswith($tool + "_")))
                 | ($img[($tool | length) + 1:]) as $ver
                 | select($ver != "")
+                | select($here == null
+                    or runs_here($app.architecture // "" | ascii_downcase; [$tool, $app_key, $img]))
                 | {
                     tool: $tool,
                     category: $category,
@@ -322,7 +343,8 @@ sync_catalog() {
             | .[0].img as $img
             | .[0].ver as $ver
             | ([ .[] | select(.arch != "") | .arch ] | unique) as $explicit
-            | if ($explicit | length) > 1 then empty
+            | if $here != null then [$tool, $img, .[0].category] | @tsv
+              elif ($explicit | length) > 1 then empty
               else
                 (if ($explicit | length) == 1 then $explicit[0]
                  else infer_arch($tool; $ver)

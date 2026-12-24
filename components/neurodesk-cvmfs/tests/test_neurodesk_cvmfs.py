@@ -108,7 +108,7 @@ def test_a_terminal_lists_the_modules(synced):
     minimum = 100 if "neuroimaging" in cats else 1
     assert modules >= minimum, f"a terminal lists {modules} modules for {cats}"
     if "microscopy" not in cats:
-        foreign = [line for line in listed if re.match(r"(nextpyp|cellpose)/", line)]
+        foreign = [line for line in listed if re.match(r"(nextpyp|cellpose)(_arm64)?/", line)]
         assert not foreign, f"non-active CVMFS modules leaked into Lmod: {foreign[:5]}"
 
 
