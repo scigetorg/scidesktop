@@ -1016,6 +1016,40 @@ class ApplicationsTest(unittest.TestCase):
         self.assertEqual(spawn_cmds[0][:3], ["/opt/selkies/bin/python", da.LAUNCH_STATUS, "gui-spinner"])
         self.assertEqual(spawn_cmds[1][:3], ["/opt/selkies/bin/python", da.LAUNCH_STATUS, "gui-error"])
 
+    def test_direct_python_app_with_pidless_window_reaches_running(self):
+        da = _import_desktop_app()
+        fake_proc = self.root / "proc"
+        (fake_proc / "100").mkdir(parents=True)
+        (fake_proc / "100/stat").write_text("100 (python3) S 1 100 100 0 0 0 0 0 0 0 5 2 0 0 20 0 1 0 100\n")
+
+        def watch(others=()):
+            states = []
+            proc = types.SimpleNamespace(pid=100, returncode=None, poll=lambda: None)
+            launch = da.Launch(
+                launch_id="1" * 32, action_key="d" + "6" * 64, proc=proc,
+                started=time.monotonic(), label="Tk app", log_path=str(self.root / "tk.log"),
+                is_terminal=False,
+                tracker=launch_status.ProcessTracker(100, label="Tk app", proc_root=fake_proc),
+            )
+            proc.wait = lambda timeout=None: states.append(launch.state)
+            display = types.SimpleNamespace(flush=lambda: None, close=lambda: None)
+            with patch.object(da, "WINDOW_WAIT_S", 0.3), \
+                 patch.dict(da.running, {str(i): item for i, item in enumerate((launch, *others))}, clear=True), \
+                 patch.object(da, "session_display", return_value=":20"), \
+                 patch.object(da.xdisplay, "Display", return_value=display), \
+                 patch.object(da, "client_list", return_value=[7]), \
+                 patch.object(da, "is_internal_window", return_value=False), \
+                 patch.object(da, "is_main_window", return_value=True), \
+                 patch.object(da, "window_pid", return_value=None), \
+                 patch.object(da, "maximise"), patch.object(da, "activate"):
+                da.watch_for_window(set(), launch)
+            return states
+
+        self.assertEqual(watch(), ["running"])
+        # Another launch still starting could own the window.
+        other = types.SimpleNamespace(state="starting", proc=types.SimpleNamespace(poll=lambda: None))
+        self.assertEqual(watch([other]), ["timed_out"])
+
     def test_tiny_terminal_spinner_clamps_width_and_height(self):
         import io
         import shutil as _shutil

@@ -403,8 +403,9 @@ def _is_ambiguous_pid_candidate(d, wid):
 
 
 def _allow_ambiguous_fallback(launch):
-    """Require corroborating activity before accepting PID-less/namespaced
-    windows, so an unrelated desktop app opened mid-download is not stolen."""
+    """Accept a PID-less/namespaced window only while no other launch is starting
+    and the application itself is starting: reported by a runner, seen in the
+    process tree for EESSI. An app opened during a download is not stolen."""
     if _competing_starts(launch):
         return False
     if launch.has_runner:
@@ -418,8 +419,8 @@ def _allow_ambiguous_fallback(launch):
             or marker.startswith("Starting ")
             or marker.startswith("Verifying ")
         )
-    if launch.tracker is not None and not launch.tracker.has_app_activity():
-        return False
+    if launch.is_eessi and launch.tracker is not None:
+        return launch.tracker.has_app_activity()
     return True
 
 
