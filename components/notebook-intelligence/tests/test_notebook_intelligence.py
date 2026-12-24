@@ -60,6 +60,11 @@ def test_capabilities_are_valid_json(nbi):
     assert code == 200 and isinstance(capabilities, dict) and capabilities, f"HTTP {code}: {body[:120]}"
 
 
+def test_welcome_tour_does_not_open_by_itself(nbi):
+    code, body = get(nbi[1], "/notebook-intelligence/capabilities")
+    assert code == 200 and json.loads(body)["tour_disabled"] is True, f"HTTP {code}: {body[:120]}"
+
+
 def test_vendored_claude_binary_is_removed(nbi):
     bundled = "/opt/notebook-intelligence/lib/claude_agent_sdk/_bundled"
     assert nbi[0].exec("test", "-e", bundled, user=None).returncode != 0, f"{bundled} still present"
