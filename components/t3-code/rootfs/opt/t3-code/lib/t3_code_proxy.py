@@ -54,8 +54,8 @@ PRELOAD_ANCHOR = "return`/`+e"
 FILE_URL_ANCHOR = "try{return new URL(t,e).toString()}catch{return null}"
 # Match through the link destination so a renamed URL argument fails the build.
 EXTERNAL_POPUP = (
-    "let t=window.open(``,`_blank`);if(!t)throw Error(aP(O(`Unable to open link.`)));"
-    "t.opener=null;let n=t.document.createElement(`a`);n.href=e,n.rel=`noreferrer`,t.document.body.append(n),n.click()"
+    "let n=window.open(``,`_blank`);if(!n)throw Error(t(D(`Unable to open link.`)));"
+    "n.opener=null;let r=n.document.createElement(`a`);r.href=e,r.rel=`noreferrer`,n.document.body.append(r),r.click()"
 )
 
 
@@ -83,7 +83,7 @@ def rewrite_client(body, content_type, path, prefix):
                                  "basepath:" + json.dumps(prefix[:-1]) + "," + ROUTER_ANCHOR, "router")
         if re.fullmatch(r"/assets/preload-helper-[\w-]+\.js", path):
             text = _replace_once(text, PRELOAD_ANCHOR, "return" + json.dumps(prefix) + "+e", "asset loader")
-        if re.fullmatch(r"/assets/diffRendering-[\w-]+\.js", path):
+        if re.fullmatch(r"/assets/ownerWindow-[\w-]+\.js", path):
             text = _replace_once(
                 text, FILE_URL_ANCHOR,
                 "try{return window.__t3CodeTarget(new URL(t,e).toString()).url}catch{return null}",

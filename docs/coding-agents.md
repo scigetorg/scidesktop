@@ -94,6 +94,13 @@ app, through T3's relay) is the `t3-connect` component, also included in
 `scidesktop`. It is off until the user sets it up; see
 [t3-connect.md](t3-connect.md).
 
+### Signing in to Claude
+
+In **Settings → Providers → Claude**, choose **Sign in**, then **Open
+browser**. Approve access in the new tab, copy the code it shows and paste
+it into T3 Code. Keep the link and the code private. If the browser blocks
+the popup, follow the steps under [Signing in to Gemini](#signing-in-to-gemini).
+
 ### Signing in to Gemini
 
 When `antigravity-acp` is installed, Antigravity is on by default. In
@@ -182,8 +189,8 @@ at `<session URL>/t3-code`, and adds a small script
 to the same place. Nothing in `/opt/t3-code/app` is modified.
 
 JupyterLab's sandbox restrictions follow popups opened by the proxy iframe.
-When Antigravity opens Google's OAuth authorization page through T3's
-external link handler, the adapter asks the same-origin notebook window
+When T3's external link handler opens Google's or Claude's OAuth
+authorization page, the adapter asks the same-origin notebook window
 to open a blank tab. T3 clears the opener and follows a link in that tab
 without sending a referrer. Other destinations keep the iframe's normal
 popup restrictions.

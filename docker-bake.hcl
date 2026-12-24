@@ -104,9 +104,9 @@ variable "NODE_VERSION" { default = "24.22.3-bookworm-slim@sha256:873f586f3794f5
 # T3 Code (components/t3-code). Its base-path adapter is written against the
 # web client of this release; the component's test says when a bump moves it.
 # renovate: datasource=github-releases depName=pingdotgg/t3code extractVersion=^v(?<version>.*)$
-variable "T3_CODE_VERSION" { default = "0.1.16" }
-variable "T3_CODE_SHA256_AMD64" { default = "f1ba7ef3a640126cfdffd328e2ddbc3d634aa251189889f10b2242a481d413ca" }
-variable "T3_CODE_SHA256_ARM64" { default = "44663d582c950774ef9fb1507349d96102dd3e71f5b728a88e20acf67b447c04" }
+variable "T3_CODE_VERSION" { default = "0.1.17" }
+variable "T3_CODE_SHA256_AMD64" { default = "bf4f5fb427ccc44d980f67884252febc8f34f5902ac07734c1cac2b2b33f332e" }
+variable "T3_CODE_SHA256_ARM64" { default = "16e3f22dcad0a3263d8c8908961ab085a7ccdfcbc69abd9400f262a7def0f931" }
 
 # Google Antigravity ACP server for Gemini models in T3 Code (components/antigravity-acp).
 # Google publishes the native CLI under a version and build ID.

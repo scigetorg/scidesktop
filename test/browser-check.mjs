@@ -514,12 +514,12 @@ async function checkGooglePopup(tab) {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const url = `http://127.0.0.1:${server.address().port}/consent`;
-    // Sw is the local API getter in the pinned T3 bundle. Import in the
+    // CD is the local API getter in the pinned T3 bundle. Import in the
     // iframe's JS context so its sandbox applies. Only host selection sees
     // the Google URL. The real openExternal handler navigates to loopback.
     await tab.eval(`(async () => {
       const app = document.querySelector('iframe[src*="t3-code"]').contentWindow;
-      const prefix = app.__t3CodeTarget('/assets/diffRendering-').url;
+      const prefix = app.__t3CodeTarget('/assets/ownerWindow-').url;
       const asset = app.performance.getEntriesByType('resource')
         .find(entry => entry.name.startsWith(prefix) && entry.name.endsWith('.js'));
       if (!asset) throw Error('T3 external link bundle missing');
@@ -528,7 +528,7 @@ async function checkGooglePopup(tab) {
       const fixture = ${JSON.stringify(url)};
       app.__t3CodePopupHost = value => host(value === fixture ? 'https://accounts.google.com/o/oauth2/auth' : value);
       try {
-        await client.Sw().shell.openExternal(fixture);
+        await client.CD().shell.openExternal(fixture);
       } finally {
         app.__t3CodePopupHost = host;
       }
@@ -1613,20 +1613,22 @@ async function main() {
       if (iframeOk) {
         pass(`scigent.ai tile rendered T3 Code inside JupyterLab iframe (${iframeOk.len} chars)`);
         // Use the real proxy frame and adapter without sending a sign-in request.
-        const googlePopup = await scigentLab.eval(`(() => {
+        const signInPopup = await scigentLab.eval(`(() => {
           const app = document.querySelector('iframe[src*="t3-code"]').contentWindow;
           const host = app.__t3CodePopupHost;
           const auth = 'https://accounts.google.com/o/oauth2/auth';
           return typeof host === 'function' && host(auth + '?state=fixture') === window &&
-            host('https://accounts.google.com/o/oauth2/v2/auth') === window &&
-            [auth.replace('https:', 'http:'), auth.replace('.com/', '.com.example.org/'),
+            ['https://accounts.google.com/o/oauth2/v2/auth', 'https://claude.com/cai/oauth/authorize?code=true',
+             'https://platform.claude.com/oauth/authorize'].every(url => host(url) === window) &&
+            ['https://claude.com/', 'https://claude.com.example.org/cai/oauth/authorize',
+             auth.replace('https:', 'http:'), auth.replace('.com/', '.com.example.org/'),
              auth.replace('.com/', '.com:8443/'), auth.replace('accounts', 'user@accounts'),
              auth + '/other', '/user/test/', 'about:blank'].every(url => host(url) === app);
         })()`);
-        if (googlePopup) {
-          pass("only Google authorization uses the JupyterLab window for its popup");
+        if (signInPopup) {
+          pass("only Google and Claude authorization use the JupyterLab window for its popup");
           await checkGooglePopup(scigentLab);
-        } else fail("Google authorization popup routing in the SciGent iframe");
+        } else fail("provider authorization popup routing in the SciGent iframe");
 
         // Exercise the T3 Connect sidebar button from inside the sandboxed
         // JupyterLab iframe: it must escape the iframe sandbox so external
