@@ -15,8 +15,8 @@ images/
                    astra-viewer, VirtualGL, scigethelpers-cli, coding agents,
                    ACP adapters, Notebook Intelligence, T3 Code and T3 Connect
   microdesktop/    FROM scidesktop, plus sciget-microscopy,
-                   jupyterlab-neuroglancer, microscopy-env, clowder and
-                   jupyterlab-clowder: microscopy
+                   jupyterlab-neuroglancer, jupyterlab-niivue, microscopy-env,
+                   clowder and jupyterlab-clowder: microscopy
   datadesktop/     FROM scidesktop, plus sciget-datascience,
                    datascience-env, jupyterlab-tabular-viewer and ai-ready:
                    general data science and the AI Ready workshop
@@ -68,7 +68,7 @@ images/
 | `sciget-molecular-imaging`, `molecular-imaging-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | yes | no | no | no | no |
 | `sciget-genomics`, `viash-hub`, `genomics-env`, `genomics-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | yes | no | no | no |
 | `sciget-omop`, `omop-env`, `omop-runtime`, `omop-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | no | yes | no | no |
-| `jupyterlab-niivue` ([viewers.md](viewers.md)) | no | no | no | yes | no | yes | yes | no | no | yes | yes |
+| `jupyterlab-niivue` ([viewers.md](viewers.md)) | no | yes | no | yes | no | yes | yes | no | no | yes | yes |
 | `vscode-niivue` ([viewers.md](viewers.md)) | no | no | no | no | no | yes | yes | no | no | yes | yes |
 | `jupyterlab-tabular-viewer` ([viewers.md](viewers.md)) | no | no | yes | no | no | no | no | no | yes | no | no |
 | `ai-ready` ([ai-ready.md](ai-ready.md)) | no | no | yes | no | no | no | no | no | no | no | no |

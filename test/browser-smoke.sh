@@ -314,6 +314,9 @@ planes[0].save("/home/jovyan/smoke_calibrated.tif", save_all=True, append_images
     282: IFDRational(10), 283: IFDRational(10), 296: 1})
 PY
     args+=("--has-niivue")
+elif [ "${flavour}" = microdesktop ] || [ "${flavour}" = dermdesktop ]; then
+    echo "  FAIL  TIFF files need NiiVue in the Open With menu on ${flavour}"
+    exit 1
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-seqeyes.json 2>/dev/null; then
     # A gradient echo sequence written by the image's PyPulseq, whose peak
@@ -453,6 +456,9 @@ tiff = b"II*\0" + struct.pack("<I", 8) + directory.ljust(194, b"\0") + pixels
 PY
     has_neuroglancer=yes
     args+=("--has-neuroglancer")
+elif [ "${flavour}" = microdesktop ] || [ "${flavour}" = dermdesktop ]; then
+    echo "  FAIL  TIFF files need Neuroglancer on double-click on ${flavour}"
+    exit 1
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-tabular-viewer.json 2>/dev/null; then
     # Written with the data kernel, as a user's notebook would.
