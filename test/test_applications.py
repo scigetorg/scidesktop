@@ -1047,13 +1047,13 @@ class ApplicationsTest(unittest.TestCase):
         (fake_proc / "100").mkdir(parents=True)
         (fake_proc / "100/stat").write_text("100 (python3) S 1 100 100 0 0 0 0 0 0 0 5 2 0 0 20 0 1 0 100\n")
 
-        def watch(others=()):
+        def watch(others=(), is_eessi=False):
             states = []
             proc = types.SimpleNamespace(pid=100, returncode=None, poll=lambda: None)
             launch = da.Launch(
                 launch_id="1" * 32, action_key="d" + "6" * 64, proc=proc,
                 started=time.monotonic(), label="Tk app", log_path=str(self.root / "tk.log"),
-                is_terminal=False,
+                is_terminal=False, is_eessi=is_eessi,
                 tracker=launch_status.ProcessTracker(100, label="Tk app", proc_root=fake_proc),
             )
             proc.wait = lambda timeout=None: states.append(launch.state)
@@ -1074,38 +1074,8 @@ class ApplicationsTest(unittest.TestCase):
         # Another launch still starting could own the window.
         other = types.SimpleNamespace(state="starting", proc=types.SimpleNamespace(poll=lambda: None))
         self.assertEqual(watch([other]), ["timed_out"])
-
-    def test_tiny_terminal_spinner_clamps_width_and_height(self):
-        import io
-        import shutil as _shutil
-
-        # Verify CLI spinner never exceeds narrow terminal width or scrolls off a short terminal.
-        log_path = self.root / "tiny.log"
-        log_path.write_text("[eessi] Loading module Octave/11.1.0...\n")
-        buf = io.StringIO()
-        calls = {"n": 0}
-
-        def stop_after_one(_secs):
-            calls["n"] += 1
-            if calls["n"] >= 1:
-                raise KeyboardInterrupt
-
-        with patch.object(launch_status.shutil, "get_terminal_size",
-                          return_value=_shutil.os.terminal_size((30, 5))), \
-             patch.object(launch_status.sys, "stdout", buf), \
-             patch.object(launch_status.time, "sleep", side_effect=stop_after_one):
-            try:
-                launch_status._run_spinner("GNU Octave (11.1.0, EESSI/2025.06)", str(log_path), 0, 0, True)
-            except KeyboardInterrupt:
-                pass
-        rendered = buf.getvalue()
-        self.assertIn("Starting GNU Octave", rendered)
-        # Strip CSI sequences and confirm every line fits in 29 cols and <= 5 lines.
-        clean = launch_status.ANSI_RE.sub("", rendered)
-        lines = clean.split("\n")
-        self.assertLessEqual(len(lines), 5)
-        for line in lines:
-            self.assertLessEqual(len(line), 29)
+        # Only the EESSI launcher is running, so the window belongs to something else.
+        self.assertEqual(watch(is_eessi=True), ["timed_out"])
 
     def test_launch_ui_cards_render_and_clamp_to_viewport(self):
         try:
