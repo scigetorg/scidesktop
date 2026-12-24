@@ -30,9 +30,14 @@ else
 fi
 
 start_registry() {
-    local container="$1" addr
-    docker run --detach --name "${container}" --publish 127.0.0.1::5000 \
-        mirror.gcr.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
+    local container="$1" addr attempt
+    # Rootless Docker can pick a host port that is already in use.
+    for attempt in 1 2 3; do
+        docker run --detach --name "${container}" --publish 127.0.0.1::5000 \
+            mirror.gcr.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null && break
+        [ "${attempt}" -lt 3 ] || return 1
+        docker rm --force --volumes "${container}" >/dev/null
+    done
     addr="$(docker port "${container}" 5000/tcp | head -n 1)"
     addr="localhost:${addr##*:}"
     for _ in $(seq 30); do
