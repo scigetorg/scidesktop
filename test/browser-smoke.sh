@@ -52,11 +52,8 @@ if [ -z "${BROWSER_BIN:-}" ] && ! command -v google-chrome >/dev/null 2>&1 \
 fi
 
 echo "browser smoke: ${IMAGE}"
-# Notebook Intelligence opens its welcome tour by itself in a new browser profile.
-# It covers the page and takes every click.
 docker run -d --name "${NAME}" -p "127.0.0.1:${PORT}:8888" --shm-size=2g \
     -e JUPYTER_TOKEN="${TOKEN}" \
-    -e NBI_TOUR_DISABLED=true \
     -e SCIDESKTOP_WEBKNOSSOS_URL="https://webknossos.example.org/jh-auth/login" \
     -e SCIDESKTOP_OPENMETADATA_URL="https://openmetadata.example.org" \
     -e SCIDESKTOP_ATLAS_URL="https://atlas.example.org/atlas" \
@@ -693,7 +690,7 @@ if [ "${has_mrseq}" = yes ]; then
     hub_port="$((PORT + 1))"
     echo "browser smoke: ${IMAGE} at ${hub_url}"
     docker run -d --name "${NAME}-hub" -p "127.0.0.1:${hub_port}:8888" --shm-size=2g \
-        -e NBI_TOUR_DISABLED=true -e JUPYTER_TOKEN="${TOKEN}" -e JUPYTERHUB_SERVICE_PREFIX="${hub_url}" \
+        -e JUPYTER_TOKEN="${TOKEN}" -e JUPYTERHUB_SERVICE_PREFIX="${hub_url}" \
         "${IMAGE}" start-notebook.py "--ServerApp.base_url=${hub_url}" \
         '--ServerApp.tornado_settings={"headers":{"Content-Security-Policy":"frame-ancestors '\''none'\''; report-uri /hub/security/csp-report"}}' >/dev/null \
         || { echo "  FAIL  container did not start"; exit 1; }
