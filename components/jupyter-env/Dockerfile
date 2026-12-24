@@ -120,8 +120,11 @@ RUN set -e \
     && python -c 'import inspect, jupyterlab_rise.app as a; assert "scidesktop-rise-extension-isolation" in inspect.getsource(a)' \
     # The desktop's readiness poll is capped (patches/simpervisor_ready_backoff.py).
     && python -c 'import inspect, simpervisor.process as p; assert "min(2 * wait_time, 0.1)" in inspect.getsource(p)' \
-    # jupyterlmod leaves server-proxy to its own extension (patches/jupyterlmod_single_server_proxy.py).
+    # jupyterlmod leaves server-proxy to its own extension and survives a lost
+    # request (patches/jupyterlmod_single_server_proxy.py).
     && grep -qF 'e.hasPlugin(p.default.id)||p.default.activate(' /opt/conda/share/jupyter/labextensions/@cmd-ntrf/jupyterlab-lmod/static/980.*.js \
+    && grep -qF 'try{const o=await fetch(u.PageConfig.getBaseUrl()+"module/launcher-pins"' /opt/conda/share/jupyter/labextensions/@cmd-ntrf/jupyterlab-lmod/static/980.*.js \
+    && grep -qF 'try{const a=await fetch(u.PageConfig.getBaseUrl()+"module/launcher-module-map"' /opt/conda/share/jupyter/labextensions/@cmd-ntrf/jupyterlab-lmod/static/980.*.js \
     # Execute a real Bash kernel cell and a Papermill notebook end-to-end.
     && python -c 'import json, tempfile, subprocess, pathlib; d = pathlib.Path(tempfile.mkdtemp()); nb = {"cells": [{"cell_type": "code", "execution_count": None, "metadata": {}, "outputs": [], "source": ["echo BASH_KERNEL_OK\n"]}], "metadata": {"kernelspec": {"display_name": "Bash", "language": "bash", "name": "bash"}}, "nbformat": 4, "nbformat_minor": 5}; src = d / "in.ipynb"; dst = d / "out.ipynb"; src.write_text(json.dumps(nb)); subprocess.run(["papermill", "--no-progress-bar", str(src), str(dst)], check=True); out = json.loads(dst.read_text()); assert "BASH_KERNEL_OK" in "".join("".join(o.get("text", "")) for o in out["cells"][0]["outputs"]), out' \
     # Shared-home compatibility: scidesktop_page_config chains after any existing

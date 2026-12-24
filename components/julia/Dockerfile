@@ -2,7 +2,7 @@
 # Julia 1.14 and KomaMRI at /opt/julia: the official Julia binary, a precompiled
 # KomaMRI + IJulia environment at /opt/julia/env (matching day2/simulation/setup.jl's
 # Pkg.activate("/opt/julia/env")) and depot at /opt/julia/depot, the Julia 1.14
-# Jupyter kernel, and a jupyter-server-proxy tile for KomaUI on port 9384.
+# Jupyter kernel, and a jupyter-server-proxy tile for KomaUI.
 # Optional component; copied by mrseqdesktop.
 
 ARG UBUNTU_IMAGE

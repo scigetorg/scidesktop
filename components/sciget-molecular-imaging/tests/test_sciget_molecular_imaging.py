@@ -5,3 +5,4 @@ from harness.catalog import CatalogChecks
 
 class TestScigetMolecularImaging(CatalogChecks):
     catalog, offered, other = "molecular-imaging", "stir", "qupath"
+    offered_arm64 = "amide"

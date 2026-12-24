@@ -186,6 +186,7 @@ add_module() {
 print_session_dirs() {
     local apps="$1" catalog="${2:-}" dir stack mod version gpu task f line categories=""
     local -A modules=()
+    local LC_ALL=C  # every name is ASCII, and bash matches and cuts bytes faster
     [ -d "${apps}" ] || return 0
     printf '%s\n' "${apps}"
     [ "${cmd}" = session-dirs ] || return 0
@@ -205,7 +206,7 @@ print_session_dirs() {
             | select(.arch == null or (.arch | type == "array" and index($arch) != null))
             | select(.module | type == "string" and contains("/"))
             | [.stack, .module, (.software_version // (.module | split("/")[1])),
-               (.gpu // false), $task] | @tsv
+               (.gpu // false), $task] | map(tostring) | @tsv
         ' "${catalog}")
     fi
 
@@ -226,7 +227,8 @@ print_session_dirs() {
     done
     if [ "${#modules[@]}" -gt 0 ]; then
         local -a names=("${!modules[@]}")
-        (cd "${dir}" && mkdir -p -- "${names[@]%/*}")
+        # xargs, because a large catalog can outgrow one command's arguments.
+        printf '%s\0' "${names[@]%/*}" | (cd "${dir}" && xargs -0 mkdir -p --)
         for f in "${names[@]}"; do
             printf '%s' "${modules[${f}]}" > "${dir}/${f}"
         done

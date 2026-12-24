@@ -1,3 +1,4 @@
 self-hosted-runner:
   labels:
     - ibm-arm-scidesktop
+    - ibm-arm-sci-smoke

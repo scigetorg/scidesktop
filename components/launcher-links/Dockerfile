@@ -221,45 +221,22 @@ with tempfile.TemporaryDirectory() as tmp:
     assert got_wk[3]["url"] == "https://openmetadata.example.org"
     assert got_wk[3]["icon"] == "openmetadata"
 
-# Domain Webapps mapping + offline gating + explicit override/opt-out.
-for flavour, expected_url in [
-    ("omopdesktop", "https://omopapps.sciget.org/"),
-    ("neurodesktop", "https://webapps.neurodesk.org/"),
-    ("microdesktop", "https://microscopyapps.sciget.org/"),
-    ("datadesktop", "https://datascienceapps.sciget.org/"),
-    ("dermdesktop", "https://dermatologyapps.sciget.org/"),
-    ("genomicsdesktop", "https://genomicsapps.sciget.org/"),
-    ("preclinicaldesktop", "https://preclinicalapps.sciget.org/"),
-    ("scidesktop", "https://webapps.sciget.org/"),
-    ("ecodesktop", "https://webapps.sciget.org/"),
-    ("moleculardesktop", "https://webapps.sciget.org/"),
-    ("mrseqdesktop", "https://webapps.sciget.org/"),
-]:
-    online = collect_links(
-        environ={"SCIDESKTOP_FLAVOUR": flavour},
-        links_dir=None,
-        connectivity_check=lambda url: True,
-    )
-    assert len(online) == 1 and online[0]["id"] == "webapps" and online[0]["title"] == "Webapps", online
-    assert online[0]["url"] == expected_url and online[0]["icon"] == "webapps", online
-    offline = collect_links(
-        environ={"SCIDESKTOP_FLAVOUR": flavour},
-        links_dir=None,
-        connectivity_check=lambda url: False,
-    )
-    assert offline == [], (flavour, offline)
+# An image can supply its own Webapps default. Only defaults are probed.
+with tempfile.TemporaryDirectory() as tmp:
+    env = {"SCIDESKTOP_FLAVOUR": "example"}
+    def webapps(online):
+        return collect_links(environ=env, links_dir=tmp, connectivity_check=lambda url: online)
 
-assert collect_links(
-    environ={"SCIDESKTOP_FLAVOUR": "omopdesktop", "SCIDESKTOP_WEBAPPS_URL": "no"},
-    links_dir=None,
-    connectivity_check=lambda url: True,
-) == []
-override = collect_links(
-    environ={"SCIDESKTOP_FLAVOUR": "omopdesktop", "SCIDESKTOP_WEBAPPS_URL": "https://mirror.example.org/apps"},
-    links_dir=None,
-    connectivity_check=lambda url: False,
-)
-assert len(override) == 1 and override[0]["url"] == "https://mirror.example.org/apps", override
+    assert webapps(True)[0]["url"] == "https://webapps.sciget.org/"
+    (pathlib.Path(tmp) / "domain-webapps.json").write_text(json.dumps({
+        "url": "https://apps.example.org/", "caption": "Example catalogue",
+    }))
+    assert webapps(True)[0]["url"] == "https://apps.example.org/"
+    assert webapps(False) == []
+    env["SCIDESKTOP_WEBAPPS_URL"] = "no"
+    assert webapps(True) == []
+    env["SCIDESKTOP_WEBAPPS_URL"] = "https://mirror.example.org/apps"
+    assert webapps(False)[0]["url"] == "https://mirror.example.org/apps"
 PY
 test -r /opt/scidesktop/manifest.d/launcher-links.json
 test -d /etc/scidesktop/launcher-links.d

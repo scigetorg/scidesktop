@@ -1,0 +1,106 @@
+#!/bin/bash
+# On arm64, sciget lists x86_64 tools only if they can run here:
+# - The machine runs x86_64 programs (QEMU or Rosetta, set up in the host's
+#   kernel). The container cannot see that setup, so this starts a small one.
+# - Every catalog the user has in use has a folder with unpacked containers, as
+#   on CVMFS. Apptainer refuses to run a downloaded x86_64 .simg on arm64.
+# The answer goes to sciget's system settings, where a user's own arch_arm64
+# still wins. The CVMFS modules follow the same setting (cvmfs-domain-modules).
+#
+# Runs after the CVMFS hooks and before 30-sciget, which starts using the
+# setting. Every start decides again: a stopped container can start on another
+# machine. It holds up the start for about 20 seconds at most.
+set -u
+
+system=/etc/sciget/config.json
+# The image's settings, and the same with both CPUs in arch_arm64. Root's.
+native=/opt/scidesktop/sciget-config.json
+emulated=/opt/scidesktop/sciget-config-emulated.json
+# A link to one of them that the notebook user can change. The system file links
+# to it until a session starts as root, which links straight to one of them:
+# nothing with more rights then reads what the user can change.
+choice=/opt/scidesktop/sciget/config.json
+
+# Only arm64 images have it.
+probe=/opt/scidesktop/x86_64-probe
+[ -x "${probe}" ] || exit 0
+
+if [ "${1:-}" != limited ]; then
+    timeout -k 1 20 "$0" limited \
+        || echo "[sciget] WARNING: the check for x86_64 tools did not finish; they follow ${system}"
+    exit 0
+fi
+
+is_ours() { [ "$1" = "${native}" ] || [ "$1" = "${emulated}" ]; }
+
+operators() { echo "[sciget] ${system} is not the image's; its arch_arm64 stays"; exit 0; }
+
+# The operator's settings: a file or link instead of ours, or one mounted over any
+# of these files. The user's own file at the choice counts too, but not for a
+# session of root.
+link="$(readlink "${system}")"
+if { [ "${link}" != "${choice}" ] && ! is_ours "${link}"; } \
+    || { [ "$(id -u)" -ne 0 ] && [ "${link}" = "${choice}" ] && [ ! -L "${choice}" ] && [ -f "${choice}" ]; } \
+    || grep -qE ' (/etc/sciget/config|/opt/scidesktop/sciget(/config|-config|-config-emulated))\.json ' /proc/self/mountinfo; then
+    operators
+fi
+
+# Points the link at $1, in one step.
+choose() {
+    [ "$(readlink "${link}")" != "$1" ] || return 0
+    { ln -sfn "$1" "${link}.new" && mv -fT "${link}.new" "${link}"; } 2>/dev/null && return
+    echo "[sciget] WARNING: cannot change ${link}; x86_64 tools follow its settings"
+    exit 0
+}
+
+# First, so that the settings are readable, and root's in a session of root,
+# whatever happens next: a pipe in their place would hang all that reads them.
+if [ "$(id -u)" -eq 0 ]; then
+    link="${system}"
+else
+    link="${choice}"
+    if ! is_ours "$(readlink "${choice}")"; then
+        chmod u+rwx "${choice%/*}" 2>/dev/null
+        rm -rf "${choice}"
+    fi
+fi
+is_ours "$(readlink "${link}")" || choose "${native}"
+
+# An image built on this one with other settings.
+if [ "$(jq -S . "${native}")" != "$(jq -S 'del(.arch_arm64)' "${emulated}")" ]; then
+    choose "${native}"
+    operators
+fi
+
+# The user's catalogs and folders, read as the user.
+as_user=()
+[ ! -x /opt/scidesktop/run-as-user ] || as_user=(/opt/scidesktop/run-as-user)
+
+# Succeeds if every catalog in use has a folder with a container named as
+# sciget's default container_layout names it, and no layout of its own.
+# shellcheck disable=SC2016
+containers_everywhere='
+    set -o pipefail
+    user="$(dirname "${SCIGET_CONFIG:-${XDG_CONFIG_HOME:-${HOME}/.config}/sciget/config.json}")"
+    dirs="$(sciget catalog list | while IFS="$(printf "\t")" read -r name order source _ dir; do
+        [ "${order}" != - ] || continue
+        file="${user}/catalogs.json"
+        [ "${source}" = user ] || file=/etc/sciget/catalogs.json
+        jq -e --arg name "${name}" "all(.[]; .name != \$name or (.layout // \"\") == \"\")" \
+            "${file}" >/dev/null || dir=""
+        printf "%s\n" "${dir:--}"
+    done)" && [ -n "${dirs}" ] || exit 1
+    sort -u <<<"${dirs}" | while IFS= read -r dir; do
+        [ "${dir}" != - ] && [ -n "$(find "${dir}/" -mindepth 2 -maxdepth 2 -type d \
+            -regextype posix-extended -regex ".*/([^/_][^/]*_[^/]+_[^/]+)/\1\.simg" -print -quit)" ] || exit 1
+    done'
+
+runs=false
+# By its output: a shell can take a program it cannot start for a script.
+if [ "$(timeout -k 1 5 "${probe}" 2>/dev/null)" = x86_64 ] \
+    && timeout -k 1 12 "${as_user[@]}" bash -c "${containers_everywhere}" >/dev/null 2>&1; then
+    runs=true
+fi
+
+if [ "${runs}" = true ]; then choose "${emulated}"; else choose "${native}"; fi
+echo "[sciget] x86_64 tools run on this arm64 machine: ${runs}"

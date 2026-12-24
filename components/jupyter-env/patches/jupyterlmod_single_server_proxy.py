@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Stop jupyterlmod from activating jupyter-server-proxy a second time.
+"""Fix two start-up faults in jupyterlmod's JupyterLab extension.
+
+1. A second activation of jupyter-server-proxy.
 
 The JupyterLab extension of jupyterlmod 5.3.2 bundles a copy of the
 jupyter-server-proxy plugin and always activates it, so that launcher cards
@@ -11,6 +13,15 @@ longer accepts trackers.
 The patched extension activates its copy only when JupyterLab has no
 server-proxy plugin of its own. A deployment that disables
 @jupyterhub/jupyter-server-proxy still gets the cards that follow the modules.
+
+2. No Software Modules tab after one lost request.
+
+The extension asks the server for its launcher pins and module map before it
+adds the tab. It handles an HTTP error, but not a request that fails, for
+example because the network changes while the page loads. The patched extension
+then continues with the same empty defaults as after an HTTP error. Drop this
+part with the first release that has
+https://github.com/cmd-ntrf/jupyter-lmod/pull/89.
 
 JupyterLab lets browsers keep extension files for a year, so the two files that
 change are renamed after their new contents, as webpack does. Otherwise a
@@ -32,8 +43,22 @@ EXTENSION = "share/jupyter/labextensions/@cmd-ntrf/jupyterlab-lmod"
 CHUNK_SHA256 = "21dbb1daf38bcc4b9a3bdcb0b716dead79d2135987a1a1d740b358b9a24ce24e"
 ENTRY_SHA256 = "f16cc41636f997010d23fb83cf039d333d3309ab5dda331ed5042eb5b465bca0"
 
-BEFORE = "return p.default.activate(e,i,t),n}"
-AFTER = "return e.hasPlugin(p.default.id)||p.default.activate(e,i,t),n}"
+NO_API = 'console.log("jupyter-{lmod/tmod}: could not communicate with jupyter-{lmod/tmod} API.")'
+PINS = (
+    'const o=await fetch(u.PageConfig.getBaseUrl()+"module/launcher-pins",{headers:y._head_auth});'
+    f"o.ok?s=(await o.json()).launcher_pins.map((e=>e.toLowerCase())):{NO_API};"
+)
+MODULE_MAP = (
+    'const a=await fetch(u.PageConfig.getBaseUrl()+"module/launcher-module-map",{headers:y._head_auth});'
+    f"a.ok?n=(await a.json()).launcher_module_map:({NO_API},n={{}});"
+)
+LOST = NO_API[:-1] + ",e)"
+# (upstream code, patched code), each found once in the chunk.
+EDITS = (
+    ("return p.default.activate(e,i,t),n}", "return e.hasPlugin(p.default.id)||p.default.activate(e,i,t),n}"),
+    (PINS, f"try{{{PINS}}}catch(e){{{LOST}}}"),
+    (MODULE_MAP, f"try{{{MODULE_MAP}}}catch(e){{{LOST},n={{}}}}"),
+)
 
 
 def file_hash(sha256: str) -> str:
@@ -62,7 +87,10 @@ def patch_extension(extension: Path) -> None:
     package_path = extension / "package.json"
 
     # Check and build everything before writing anything.
-    chunk = replace(read_upstream(chunk_path, CHUNK_SHA256), BEFORE, AFTER, 1).encode("utf-8")
+    text = read_upstream(chunk_path, CHUNK_SHA256)
+    for old, new in EDITS:
+        text = replace(text, old, new, 1)
+    chunk = text.encode("utf-8")
     new_chunk = file_hash(hashlib.sha256(chunk).hexdigest())
     # The entry names the chunk in its path and in its ?v= query.
     entry = replace(read_upstream(entry_path, ENTRY_SHA256), old_chunk, new_chunk, 2).encode("utf-8")
@@ -83,7 +111,7 @@ def main() -> int:
     except (OSError, ValueError) as exc:
         print(f"ERROR: failed to patch jupyterlmod: {exc}", file=sys.stderr)
         return 1
-    print("jupyterlmod server-proxy activation patched")
+    print("jupyterlmod start-up patched")
     return 0
 
 

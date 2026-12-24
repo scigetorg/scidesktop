@@ -42,7 +42,8 @@ More about the viewer: [docs/viewers.md](../../docs/viewers.md).
 
 ## Tips for the apps
 
-- **QGIS and GRASS** are built for x86_64 (Intel and AMD) computers only.
+- **QGIS and GRASS** are built for x86_64 (Intel and AMD) computers. On an arm64
+  computer they need x86_64 emulation, and run from CVMFS only.
 - **GRASS** comes with QGIS and has no row of its own in **Applications**.
   Search for `grass`, or open the **•••** menu on the `qgis` row, then choose
   **Open grass**. GRASS creates `~/grassdata` for its projects. To change

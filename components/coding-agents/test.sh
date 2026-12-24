@@ -13,6 +13,9 @@ for agent in codex claude opencode; do
     "${agent}" --version
 done
 
+# Codex runs tools in the host beside its executable.
+grep -q '^Usage: codex-code-mode-host' <<< "$(/opt/coding-agents/libexec/codex-code-mode-host --help)"
+
 # The manifest names the versions that answer.
 manifest=/opt/scidesktop/manifest.d/coding-agents.json
 version() { sed -n "s/.*\"$1\": \"\([^\"]*\)\".*/\1/p" "${manifest}"; }

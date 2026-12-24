@@ -94,10 +94,11 @@ base alongside them, so nothing needs publishing first. To start a new one, or
 to build one for your own community in a fork, see [docs/images.md](docs/images.md).
 
 CI builds and tests every image on amd64 and arm64. In `scigetorg/scidesktop`,
-the native ARM64 build, component tests, layer checks, smoke tests and security
-scans share ten Fusion ARC slots (`ibm-arm-scidesktop`). Bake assembles the images
+the native ARM64 build, component tests, layer checks and security scans share
+the Fusion ARC slots of `ibm-arm-scidesktop`. Smoke tests use the smaller slots
+of `ibm-arm-sci-smoke`. Bake assembles the images
 together on one runner per architecture. After the builds finish, the ARM64
-candidate scan and twelve smoke jobs queue for those same slots. The daily
+candidate scan and twelve smoke jobs queue for their slots. The daily
 ARM64 scan of published images also uses Fusion. AMD64 jobs, forks and pull
 requests from forks use GitHub-hosted runners.
 
@@ -142,7 +143,7 @@ the sciget catalog to their domain; [which image has which](docs/images.md)):
 | Ecology Python | The `ecology` Jupyter kernel (`terndata.ecoplots`, `terndata.flux`, `geopandas`, `rasterio`, `rioxarray`, `xarray`, `netcdf4`, `cartopy`, `folium`, `ipyleaflet`, `scikit-learn`, `statsmodels`) at `/opt/ecology-env`, and launcher tiles for TERN's [EcoPlots](https://ecoplots.tern.org.au) portal and [tutorials](https://github.com/ternaustralia/TERN-Data-Skills) |
 | Preclinical Python | The `preclinical` Jupyter kernel (`nibabel`, `nilearn`, `SimpleITK`, `pydicom`, `brkraw`, `ipyniivue`, `ipympl`, `scikit-image`, `tifffile`, `zarr`, `dask`, `xarray`) at `/opt/preclinical-env` |
 | Molecular Imaging Python | The `molecular-imaging` Jupyter kernel (`nibabel`, `nilearn`, `SimpleITK`, `pydicom`, `highdicom`, `ipyniivue`, `scikit-image`, `scikit-learn`, `statsmodels`) at `/opt/molecular-imaging-env` |
-| Genomics & Viash Hub | The `genomics` Jupyter kernel (`anndata`, `scanpy`, `mudata`, `biopython`, `polars`, `pyarrow`, `h5py`, `zarr`, `dask`, `xarray`, `igraph`, `leidenalg`, `umap-learn`, `pyyaml`, `jsonschema`, `nf-core`) at `/opt/genomics-env`, the curated Viash Hub & OpenPipelines catalog (`viash-hub` / `viash-catalog`), and genomics coding-agent instructions (`genomics-agents`) |
+| Genomics & Viash Hub | The `genomics` Jupyter kernel (`anndata`, `scanpy`, `mudata`, `biopython`, `polars`, `pyarrow`, `h5py`, `zarr`, `dask`, `xarray`, `igraph`, `leidenalg`, `umap-learn`, `jupyter-scatter`, `pyyaml`, `jsonschema`, `nf-core`) at `/opt/genomics-env`, the curated Viash Hub & OpenPipelines catalog (`viash-hub` / `viash-catalog`), and genomics coding-agent instructions (`genomics-agents`) |
 | OMOP VRE | The `omop` Jupyter kernel (`duckdb`, `duckdb-engine`, `sqlalchemy`, `jupysql`, `psycopg`, `pyomop`, `sqlglot`, `pandas`, `polars`, `pyarrow`, `statsmodels`, `scikit-learn`, `plotly`, `altair`, `httpx`) at `/opt/omop-env`, shared read-only mount/PostgreSQL/WebAPI runtime wiring and OHDSI external launcher tiles (`omop-runtime`), and OMOP VRE coding-agent instructions + opt-in MCP scaffolding (`omop-agents`) |
 | Neuroimaging Python | The `neuroimaging` Jupyter kernel (`nibabel`, `nipype`, `niwrap`, `pydra`, `nipoppy`, `ipyniivue`, `datalad`, `xnat`, `nf-core`) at `/opt/neuroimaging-env` |
 | Neurodesk | Neurodesk's coding-agent defaults (`neurodesk-agents`) and FreeSurfer/nf-neuro compatibility (`neurodesk-compat`) |

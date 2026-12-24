@@ -668,6 +668,18 @@ awk '{ exit !($1 + $2 < 8) }' <<<"${large_cpu}" \
     || { echo "FAIL: staging a large catalog takes too much processor time" >&2; exit 1; }
 large_modules="$(tail -n 1 "${tmp}/large-dirs")"
 [ "$(find "${large_modules}" -path '*/Tool*-EESSI/*.lua' | wc -l)" -eq 1200 ]
+# Names that together outgrow one command's arguments (128 KiB with this stack
+# limit) are all staged, and an entry with a malformed version costs only itself.
+jq '.tools |= ({odd: (.["tool.0"] | .apps[] |= (.module = "Odd/1" | .software_version = ["1"]))} + .)
+    | .tools[].apps[].module |= "\("x" * 120)\(.)"' "${tmp}/large.eessi.json" > "${tmp}/long.eessi.json"
+(
+    export EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_CACHE_DIR="${tmp}/long-cache"
+    export EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" EESSI_CATALOG_FILES="${tmp}/long.eessi.json"
+    /usr/local/bin/eessi-catalog sync
+    ulimit -s 512
+    dir="$(/usr/local/bin/eessi-catalog session-dirs | tail -n 1)"
+    [ "$(find "${dir}" -path '*/xxx*-EESSI/*.lua' | wc -l)" -eq 1200 ]
+)
 runuser -u jovyan -- ln -sfn "${modules}" "${link}"
 hook_session_dir="${mounted_dirs#/opt/sciget/applications:}"
 [ "${mounted_dirs}" = "/opt/sciget/applications:${hook_session_dir}" ]

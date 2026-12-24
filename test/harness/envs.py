@@ -61,7 +61,10 @@ def execute(ws, code):
     }))
     out, err = [], []
     while True:
-        msg = json.loads(ws.recv())
+        raw = ws.recv()
+        if isinstance(raw, bytes):
+            continue  # A widget's arrays; output, errors and status come as text.
+        msg = json.loads(raw)
         if msg.get("parent_header", {}).get("msg_id") != msg_id:
             continue
         mtype = msg["msg_type"]

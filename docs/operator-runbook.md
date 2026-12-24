@@ -137,6 +137,8 @@ the launcher.
 
 ## Environment
 
+By default, the server contacts the domain's Webapps site to decide whether to show the tile. Set `SCIDESKTOP_WEBAPPS_URL=no` to stop this check and hide the tile.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SCIDESKTOP_APPTAINER_SETUID` | unused | Removed for security hardening: Apptainer is built `--without-suid` and `starter-suid` is not shipped. Setting `yes` logs a warning and leaves setuid disabled. |
@@ -158,7 +160,7 @@ the launcher.
 | `SELKIES_MODE`, `SELKIES_ENABLE_DUAL_MODE` | `websockets`, `false` | The desktop's streaming transport, and whether its sidebar may switch it. WebRTC also needs a UDP path or a TURN server from the browser to the container, outside the Jupyter proxy. |
 | `SELKIES_VIDEO_STREAMING_MODE` | `false` | Selkies' Turbo mode: encode every frame at the full frame rate, which keeps a CPU core busy while the desktop is still. Users can turn it on in the sidebar. |
 | `SCIDESKTOP_DISABLE_DOWNLOADS`, `NEURODESKTOP_DISABLE_DOWNLOADS` | unset | When truthy (`1`, `true`, `yes`, `on`), enforces server-side download restrictions in Selkies: strips `download` from `SELKIES_FILE_TRANSFERS` (defaulting to `none` and locking `SELKIES_UI_SIDEBAR_SHOW_FILES=false\|locked`), locks `SELKIES_PRINTING_ENABLED=false\|locked`, and locks `SELKIES_ENABLE_BINARY_CLIPBOARD=false\|locked` to block `file://` binary clipboard transfers. Text clipboard policy stays controlled by `SELKIES_ENABLE_CLIPBOARD` (set `in` or `false` if outbound text copy must also be blocked). |
-| `SCIDESKTOP_WEBAPPS_URL` | auto by `SCIDESKTOP_FLAVOUR` | Controls the **Webapps** tile under **Scidesktop** in JupyterLab's launcher (opened in a new browser tab). By default each image links to its domain catalogue (`https://omopapps.sciget.org/` in `omopdesktop`, `https://webapps.neurodesk.org/` in `neurodesktop`, `https://microscopyapps.sciget.org/` in `microdesktop`, `https://datascienceapps.sciget.org/` in `datadesktop`, `https://dermatologyapps.sciget.org/` in `dermdesktop`, `https://genomicsapps.sciget.org/` in `genomicsdesktop`, `https://preclinicalapps.sciget.org/` in `preclinicaldesktop`, and `https://webapps.sciget.org/` in `scidesktop`, `ecodesktop`, `moleculardesktop`, `mrseqdesktop`) and hides the tile automatically when the container has no internet connectivity. Set to `no`/`off`/`false`/`0`/`none` to disable explicitly, or to an `http`/`https` URL to override unconditionally. |
+| `SCIDESKTOP_WEBAPPS_URL` | image default | Controls the **Webapps** tile under **Scidesktop** in JupyterLab's launcher (opened in a new browser tab). By default each image links to its domain catalogue (`https://omopapps.sciget.org/` in `omopdesktop`, `https://webapps.neurodesk.org/` in `neurodesktop`, `https://microscopyapps.sciget.org/` in `microdesktop`, `https://datascienceapps.sciget.org/` in `datadesktop`, `https://dermatologyapps.sciget.org/` in `dermdesktop`, `https://genomicsapps.sciget.org/` in `genomicsdesktop`, `https://preclinicalapps.sciget.org/` in `preclinicaldesktop`, and `https://webapps.sciget.org/` in `scidesktop`, `ecodesktop`, `moleculardesktop`, `mrseqdesktop`) and hides the tile automatically when the container has no internet connectivity. Set to `no`/`off`/`false`/`0`/`none` to disable explicitly, or to an `http`/`https` URL to override unconditionally. |
 | `SCIDESKTOP_WEBKNOSSOS_URL` | unset | Optional URL for a **WEBKNOSSOS** tile on the `microdesktop` JupyterLab launcher (`components/microscopy-env` drop-in for `components/launcher-links`; ignored on other flavours), opened in a new browser tab (e.g. a cluster's JupyterHub OAuth2 bridge `https://webknossos.<domain>/jh-auth/login`). |
 | `SCIDESKTOP_OPENMETADATA_URL` | unset | Optional URL for an **OpenMetadata** tile on the `datadesktop` JupyterLab launcher (`components/datascience-env` drop-in for `components/launcher-links`; ignored on other flavours), opened in a new browser tab pointing at a shared OpenMetadata deployment (e.g. `https://openmetadata.<domain>`). |
 | `SCIDESKTOP_ATLAS_URL`, `SCIDESKTOP_ARES_URL`, `SCIDESKTOP_DATA2EVIDENCE_URL`, `SCIDESKTOP_HECATE_URL`, `SCIDESKTOP_SHINY_URL` | unset | Optional external OHDSI web service tiles (**ATLAS 3**, **Ares**, **Data2Evidence**, **Hecate**, **OHDSI Shiny**) on the `omopdesktop` JupyterLab launcher (`components/omop-runtime` drop-in; ignored on other flavours; credential-bearing URLs rejected). |
@@ -179,6 +181,28 @@ narrow that file to their community (`neuroimaging` in `neurodesktop`,
 `dermatology` in `dermdesktop`, `ecology` in `ecodesktop`, `preclinical` in `preclinicaldesktop`,
 `molecular-imaging` in `moleculardesktop`;
 [images.md](images.md#tool-catalogs)).
+
+On arm64, tools built only for x86_64 are listed, by sciget and as CVMFS
+modules, only where they can run. That needs QEMU or Rosetta in the host's
+kernel, as Docker Desktop sets up, and unpacked containers
+(`<tool>_<version>_<date>/<tool>_<version>_<date>.simg/`) in the `dir` of every
+catalog the user has in use, so `/cvmfs` mounted before the session starts:
+Apptainer refuses a downloaded x86_64 `.simg` on arm64. One catalog without them
+hides all x86_64 tools, because the setting covers every catalog, and so does
+one with a `layout` of its own. Each session start checks both and logs
+`[sciget] x86_64 tools run on this arm64 machine: true` (or `false`).
+
+The checks hold up the start for about 20 seconds at most. On x86_64 there are none, and
+`/etc/sciget/config.json` is an ordinary file of root.
+
+The answer is a link from `/etc/sciget/config.json` to one of two files of the
+image. A session that starts as the notebook user keeps that choice in
+`/opt/scidesktop/sciget/`, which the user can change, so do not run `sciget` as
+root in such a container. A session that starts as root links straight to the
+file. Your own `/etc/sciget/config.json`, mounted or written by `sciget config set
+--system`, is left alone: set `arch_arm64` there yourself. A user's own setting
+wins over both. If the link cannot be changed (a read-only image, another user
+ID), the log has a warning and the setting stays as it is.
 
 ## Deployment check
 

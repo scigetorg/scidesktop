@@ -115,7 +115,7 @@ import numpy as np
 import scipy, pandas, polars, pyarrow, h5py, zarr, dask, xarray, numba
 import sklearn, statsmodels, matplotlib, seaborn, plotly
 import Bio, anndata as ad, scanpy as sc, mudata as md, igraph, leidenalg, umap
-import yaml, jsonschema, nf_core, watermark
+import yaml, jsonschema, nf_core, jscatter, watermark
 from Bio import SeqIO
 
 assert sys.executable.startswith("/opt/genomics-env/"), sys.executable
@@ -151,7 +151,13 @@ mdata.write_h5mu(h5mu_path)
 reloaded_md = md.read_h5mu(h5mu_path)
 assert "rna" in reloaded_md.mod and reloaded_md.mod["rna"].shape == (40, 20)
 
-# 3. YAML + JSON Schema validation (Viash config / nextflow_schema inspection)
+# 3. jupyter-scatter takes the PCA of the AnnData and gives back the rows chosen
+points = adata.obs.assign(x=adata.obsm["X_pca"][:, 0], y=adata.obsm["X_pca"][:, 1])
+plot = jscatter.Scatter(data=points, x="x", y="y", color_by="leiden")
+plot.widget.selection = np.array([3, 7])  # what the browser sends for a lasso
+assert list(adata[plot.selection()].obs_names) == ["cell_3", "cell_7"], plot.selection()
+
+# 4. YAML + JSON Schema validation (Viash config / nextflow_schema inspection)
 cfg = yaml.safe_load("name: demo\\narguments:\\n  - name: --input\\n    type: file\\n")
 jsonschema.validate(cfg, {"type": "object", "required": ["name", "arguments"]})
 

@@ -31,6 +31,7 @@ const HAS_MRSEQ = process.argv.includes("--has-mrseq");
 const ONLY_MRSEQ = process.argv.includes("--only-mrseq");
 const HAS_ECOLOGY = process.argv.includes("--has-ecology");
 const PLOTLY_KERNELS = (process.argv.find((a) => a.startsWith("--plotly-kernels=")) || "=").split("=")[1].split(",").filter(Boolean);
+const HAS_SCATTER = process.argv.includes("--has-scatter");
 const HAS_OFFLINE_ALTAIR = process.argv.includes("--has-offline-altair");
 const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
@@ -43,7 +44,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-geojson] [--has-freebrowse] [--seqeyes-peaks=x/y/z --seqeyes-hostile=file|file] [--has-neuroglancer] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-geojson] [--has-freebrowse] [--seqeyes-peaks=x/y/z --seqeyes-hostile=file|file] [--has-neuroglancer] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-scatter] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -240,6 +241,19 @@ async function attachTab(cdp, targetId) {
         }, sessionId);
         if (i < clicks) await new Promise((r) => setTimeout(r, 60));
       }
+    },
+    async dragAlong(points) {
+      const mouse = (type, [x, y], button = "left") => cdp.send("Input.dispatchMouseEvent",
+        { type, x, y, button, buttons: button === "left" ? 1 : 0, clickCount: type === "mouseMoved" ? 0 : 1 }, sessionId);
+      await mouse("mouseMoved", points[0], "none");
+      await mouse("mousePressed", points[0]);
+      for (let i = 1; i < points.length; i++) {
+        for (let step = 1; step <= 6; step++) {
+          await mouse("mouseMoved", [0, 1].map((k) => points[i - 1][k] + (points[i][k] - points[i - 1][k]) * step / 6));
+          await new Promise((r) => setTimeout(r, 30));
+        }
+      }
+      await mouse("mouseReleased", points.at(-1));
     },
     async typeAtSign() {
       await cdp.send("Input.dispatchKeyEvent", {
@@ -514,12 +528,12 @@ async function checkGooglePopup(tab) {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const url = `http://127.0.0.1:${server.address().port}/consent`;
-    // Sw is the local API getter in the pinned T3 bundle. Import in the
+    // CD is the local API getter in the pinned T3 bundle. Import in the
     // iframe's JS context so its sandbox applies. Only host selection sees
     // the Google URL. The real openExternal handler navigates to loopback.
     await tab.eval(`(async () => {
       const app = document.querySelector('iframe[src*="t3-code"]').contentWindow;
-      const prefix = app.__t3CodeTarget('/assets/diffRendering-').url;
+      const prefix = app.__t3CodeTarget('/assets/ownerWindow-').url;
       const asset = app.performance.getEntriesByType('resource')
         .find(entry => entry.name.startsWith(prefix) && entry.name.endsWith('.js'));
       if (!asset) throw Error('T3 external link bundle missing');
@@ -528,7 +542,7 @@ async function checkGooglePopup(tab) {
       const fixture = ${JSON.stringify(url)};
       app.__t3CodePopupHost = value => host(value === fixture ? 'https://accounts.google.com/o/oauth2/auth' : value);
       try {
-        await client.Sw().shell.openExternal(fixture);
+        await client.CD().shell.openExternal(fixture);
       } finally {
         app.__t3CodePopupHost = host;
       }
@@ -1395,6 +1409,29 @@ async function main() {
         const seen = shares.map((s, i) => `rgb(${colours[i]}) ${(100 * s).toFixed(1)}%`).join(", ");
         if (shares.every((s) => s > 0.02)) pass(`NiiVue drew smoke_photo.dcm in its own colours (${seen})`);
         else fail("NiiVue drew smoke_photo.dcm in its own colours", seen);
+
+        // Tiles drawn as a stack look like a volume (components/jupyterlab-niivue/patch_niivue.py).
+        const visible = `[...document.querySelectorAll('.jp-NiivueWidget iframe')].find(f => f.getBoundingClientRect().width > 150)`;
+        const tiles = `${visible}?.contentDocument?.body?.innerText || ''`;
+        await openFromFileBrowser(lab, "smoke_tiles.dcm");
+        const refused = await lab.waitFor(`/is a whole-slide image/.test(${tiles}) || null`, 30000);
+        if (refused) pass("NiiVue refuses a DICOM whole-slide image");
+        else fail("NiiVue refuses a DICOM whole-slide image", await lab.eval(tiles));
+
+        // Add Image > DICOM Folder hands over all files at once.
+        await openFromFileBrowser(lab, "smoke_photo.dcm");
+        const folder = await lab.waitFor(`(async () => {
+          const f = ${visible};
+          if (!/matrix size/.test(f?.contentDocument?.body?.innerText || '')) return null;
+          const uri = ['smoke_tiles.dcm', 'smoke_photo.dcm'];
+          const data = await Promise.all(uri.map(n => fetch('${BASE_URL}/files/' + n).then(r => r.arrayBuffer())));
+          f.contentWindow.postMessage({ type: 'addImage', body: { uri, data } }, '*');
+          return true;
+        })()`, 30000);
+        const mixed = folder && await lab.waitFor(`(t => /is a whole-slide image/.test(t)
+          && t.match(/VAL\\s+\\d/g)?.length === 2 || null)(${tiles})`, 30000);
+        if (mixed) pass("NiiVue opens the other files of a DICOM folder that has a whole-slide image");
+        else fail("NiiVue opens the other files of a DICOM folder that has a whole-slide image", await lab.eval(tiles));
       } else {
         const dialog = await lab.eval(`document.querySelector('.jp-Dialog')?.innerText || ''`);
         fail("NiiVue opened smoke_photo.dcm on double-click", dialog);
@@ -1613,20 +1650,22 @@ async function main() {
       if (iframeOk) {
         pass(`scigent.ai tile rendered T3 Code inside JupyterLab iframe (${iframeOk.len} chars)`);
         // Use the real proxy frame and adapter without sending a sign-in request.
-        const googlePopup = await scigentLab.eval(`(() => {
+        const signInPopup = await scigentLab.eval(`(() => {
           const app = document.querySelector('iframe[src*="t3-code"]').contentWindow;
           const host = app.__t3CodePopupHost;
           const auth = 'https://accounts.google.com/o/oauth2/auth';
           return typeof host === 'function' && host(auth + '?state=fixture') === window &&
-            host('https://accounts.google.com/o/oauth2/v2/auth') === window &&
-            [auth.replace('https:', 'http:'), auth.replace('.com/', '.com.example.org/'),
+            ['https://accounts.google.com/o/oauth2/v2/auth', 'https://claude.com/cai/oauth/authorize?code=true',
+             'https://platform.claude.com/oauth/authorize'].every(url => host(url) === window) &&
+            ['https://claude.com/', 'https://claude.com.example.org/cai/oauth/authorize',
+             auth.replace('https:', 'http:'), auth.replace('.com/', '.com.example.org/'),
              auth.replace('.com/', '.com:8443/'), auth.replace('accounts', 'user@accounts'),
              auth + '/other', '/user/test/', 'about:blank'].every(url => host(url) === app);
         })()`);
-        if (googlePopup) {
-          pass("only Google authorization uses the JupyterLab window for its popup");
+        if (signInPopup) {
+          pass("only Google and Claude authorization use the JupyterLab window for its popup");
           await checkGooglePopup(scigentLab);
-        } else fail("Google authorization popup routing in the SciGent iframe");
+        } else fail("provider authorization popup routing in the SciGent iframe");
 
         // Exercise the T3 Connect sidebar button from inside the sandboxed
         // JupyterLab iframe: it must escape the iframe sandbox so external
@@ -2501,6 +2540,13 @@ async function main() {
       })()`;
       let slideRect = null;
       for (let attempt = 0; attempt < 3 && !slideRect; attempt++) {
+        // JupyterLab can drop a run just after the kernel connects, and still
+        // selects the next cell: select the slide's cell again each time.
+        const cellPt = await slideTab.waitFor(`(() => {
+          const r = document.querySelector('.jp-Notebook .jp-CodeCell .cm-content')?.getBoundingClientRect();
+          return r?.width > 0 ? { x: Math.round(r.x + 20), y: Math.round(r.y + 10) } : null;
+        })()`, 60000);
+        if (cellPt) await slideTab.clickAt(cellPt.x, cellPt.y, 1);
         const runPt = await slideTab.waitFor(`(() => {
           if (!document.querySelector('.jp-Notebook-ExecutionIndicator[data-status="idle"]')) return null;
           const r = document.querySelector('.jp-NotebookPanel-toolbar [data-command="notebook:run-cell-and-select-next"]')?.getBoundingClientRect();
@@ -2523,7 +2569,12 @@ async function main() {
         else fail("jupyter-islide drew smoke_slide.tif in its own colours", seen);
       } else {
         fail("jupyter-islide showed smoke_slide.tif in a notebook",
-          await slideTab.eval(`document.querySelector('.jp-OutputArea')?.innerText.slice(-300) || 'no output'`));
+          await slideTab.eval(`(() => {
+            const r = document.querySelector('.jp-NotebookPanel-toolbar [data-command="notebook:run-cell-and-select-next"]')?.getBoundingClientRect();
+            const top = r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            const over = top && !top.closest('.jp-NotebookPanel-toolbar') ? '; over the Run button: ' + (top.innerText || top.getAttribute('class') || top.tagName).slice(0, 200) : '';
+            return (document.querySelector('.jp-OutputArea')?.innerText.slice(-300) || 'no output') + over;
+          })()`));
       }
       await slideTab.close();
     }
@@ -2590,7 +2641,43 @@ async function main() {
       await plotTab.close();
     }
 
-    // 12. Altair in the omop kernel, outside hosts blocked: a chart as the last
+    // 12. Points circled with the lasso in a jupyter-scatter plot reach the
+    // genomics kernel. Outside hosts are blocked.
+    if (HAS_SCATTER) {
+      const label = "jupyter-scatter lasso around the left group reached the genomics kernel";
+      const scatterTab = await openTab(cdp);
+      const outside = await blockOutsideHosts(cdp, scatterTab);
+      await scatterTab.goto(`${BASE_URL}/lab/tree/smoke_scatter.ipynb?reset&token=${encodeURIComponent(TOKEN)}`);
+      if (await scatterTab.waitFor(`document.querySelectorAll('.jp-Notebook .jp-CodeCell').length === 1`, 60000)) {
+        const ran = await runAllCells(scatterTab, "smoke_scatter.ipynb");
+        const rectOf = (selector) => `(() => {
+          const r = document.querySelector('.jp-OutputArea ${selector}')?.getBoundingClientRect();
+          return r?.width > 10 && r.height > 10 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+        })()`;
+        const lasso = await scatterTab.waitFor(rectOf('button[title*="asso"]'), 90000, 400);
+        let circled = null;
+        if (lasso) {
+          await new Promise((r) => setTimeout(r, 1500));
+          await scatterTab.clickAt(lasso.x + lasso.width / 2, lasso.y + lasso.height / 2, 1);
+          const c = await scatterTab.eval(rectOf("canvas"));
+          // The left half of the plot, inside its edges.
+          const corners = [[0.02, 0.03], [0.5, 0.03], [0.5, 0.97], [0.02, 0.97], [0.02, 0.06]];
+          await scatterTab.dragAlong(corners.map(([fx, fy]) => [c.x + fx * c.width, c.y + fy * c.height]));
+          circled = await scatterTab.waitFor(`document.querySelector('.jp-OutputArea')?.textContent.match(/CIRCLED \\{.*?\\}/)?.[0]`, 20000);
+        }
+        if (circled === "CIRCLED {'left': 300, 'right': 0}" && outside.size === 0) {
+          pass(`${label} (300 of 800 points)`);
+        } else {
+          const dom = await scatterTab.eval(`[...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim()).join(' ').slice(0, 300)`);
+          fail(label, `ran=${ran} lasso=${JSON.stringify(lasso)} circled=${circled} outside=${[...outside].join(", ")} output=${dom}`);
+        }
+      } else {
+        fail(label, "smoke_scatter.ipynb did not open");
+      }
+      await scatterTab.close();
+    }
+
+    // 13. Altair in the omop kernel, outside hosts blocked: a chart as the last
     // value of a cell, chart.show(), and an interactive chart that zooms. The
     // charts are still there when the saved notebook is opened without its kernel.
     // Their title is "</script>", which must not end the script that draws them.
