@@ -33,7 +33,7 @@ RUN --network=none --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/
     && cd /src/neuroglancer \
     # google/neuroglancer#696 re-encodes @ in HTTP paths. JupyterHub routes
     # /user/name@host/ literally. Drop when upstream preserves @ on reads.
-    && grep -Fxq '  return base + encodePathForUrl(path) + queryAndFragment;' src/kvstore/url.ts \
+    && test "$(grep -Fxc '  return base + encodePathForUrl(path) + queryAndFragment;' src/kvstore/url.ts)" -eq 1 \
     && sed -i '/^  return base + encodePathForUrl(path) + queryAndFragment;$/i\  if (base === self.location.origin + "/") return base + encodePathForUrl(path).replaceAll("%40", "@") + queryAndFragment;' src/kvstore/url.ts \
     && static_dir=/out/opt/jupyterlab-neuroglancer/lib/jupyterlab_neuroglancer/static/neuroglancer \
     && install -d -m 0755 "${static_dir}" \

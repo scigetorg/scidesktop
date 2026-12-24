@@ -621,7 +621,9 @@ async function pollRenderedPixels(tab, rect, label) {
   let stats = null;
   for (let i = 0; i < 20; i++) {
     await new Promise((r) => setTimeout(r, 500));
-    const png = await tab.screenshotClip(rect);
+    const clip = typeof rect === "function" ? await rect() : rect;
+    if (!clip) continue;
+    const png = await tab.screenshotClip(clip);
     stats = pngColorStats(png);
     if (stats.distinctColors >= 4 && stats.bright > 20 && stats.dark > 20) {
       pass(`${label} (${stats.width}x${stats.height}, ${stats.distinctColors} tones, bright=${stats.bright}, dark=${stats.dark})`);
@@ -879,8 +881,7 @@ async function openFromFileBrowser(tab, name, viewer) {
   return true;
 }
 
-async function checkLargeTiff(cdp) {
-  const lab = await openTab(cdp);
+async function checkLargeTiff(cdp, lab) {
   await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
   await lab.waitFor("document.querySelector('.jp-LauncherCard-label') !== null", 60000);
   if (!await openFromFileBrowser(lab, "data")) return;
@@ -889,30 +890,33 @@ async function checkLargeTiff(cdp) {
   const chunks = new Map(), pending = new Map(), whole = [], errors = [];
   cdp.on("Target.attachedToTarget", ({ sessionId, targetInfo }, sid) => {
     if (sid === lab.sessionId && targetInfo.type === "worker") {
-      cdp.send("Network.enable", {}, sessionId).catch(() => {});
+      // Record the first request even when the worker starts immediately.
+      cdp.send("Network.enable", {}, sessionId)
+        .finally(() => cdp.send("Runtime.runIfWaitingForDebugger", {}, sessionId))
+        .catch(error => errors.push(error.message));
     }
   });
   await cdp.send("Target.setAutoAttach", {
-    autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "worker" }],
+    autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "worker" }],
   }, lab.sessionId);
-  cdp.on("Network.requestWillBeSent", ({ requestId, request }) => {
+  cdp.on("Network.requestWillBeSent", ({ requestId, request }, sid) => {
     if (!request.url.includes("smoke_large.tiff")) return;
-    if (request.url.includes("smoke_large.tiff/-/")) pending.set(requestId, request.url);
+    if (request.url.includes("smoke_large.tiff/-/")) pending.set(`${sid}:${requestId}`, request.url);
     const { pathname, searchParams } = new URL(request.url);
     if ((pathname.endsWith("/smoke_large.tiff") && searchParams.get("content") !== "0") ||
         (pathname.endsWith("/checkpoints") && request.method === "POST")) whole.push(pathname);
   });
-  cdp.on("Network.responseReceived", ({ requestId, response }) => {
+  cdp.on("Network.responseReceived", ({ requestId, response }, sid) => {
     if (!response.url.includes("smoke_large.tiff/-/")) return;
     if (response.status !== 200) errors.push(`${response.status} ${response.url}`);
-    pending.set(requestId, response.url);
+    pending.set(`${sid}:${requestId}`, response.url);
   });
-  cdp.on("Network.dataReceived", ({ requestId, dataLength }) => {
-    const url = pending.get(requestId);
+  cdp.on("Network.dataReceived", ({ requestId, dataLength }, sid) => {
+    const url = pending.get(`${sid}:${requestId}`);
     if (url?.includes("/c/")) chunks.set(url, (chunks.get(url) || 0) + dataLength);
   });
-  cdp.on("Network.loadingFailed", ({ requestId, errorText }) => {
-    if (pending.has(requestId)) errors.push(errorText);
+  cdp.on("Network.loadingFailed", ({ requestId, errorText }, sid) => {
+    if (pending.has(`${sid}:${requestId}`)) errors.push(errorText);
   });
   if (!await openFromFileBrowser(lab, "smoke_large.tiff")) return;
   // The fitted 2048 x 2048 overview consists of 4 x 4 uint16 tiles.
@@ -920,6 +924,17 @@ async function checkLargeTiff(cdp) {
   for (let i = 0; i < 150 && bytes() < 8 * 1024 * 1024 && !whole.length && !errors.length; i++) {
     await new Promise(r => setTimeout(r, 200));
   }
+  // Only the centre contains a gradient. The contrast controls can move
+  // the panel after the tiles arrive, so locate it for each screenshot.
+  const centre = () => lab.eval(`(() => {
+    const frame = document.querySelector('.jp-NeuroglancerWidget iframe');
+    const panel = frame?.contentDocument?.querySelector('.neuroglancer-rendered-data-panel')?.getBoundingClientRect();
+    if (!panel?.width || !panel.height) return null;
+    const f = frame.getBoundingClientRect();
+    return { x: Math.round(f.x + panel.x + panel.width / 2) - 60,
+             y: Math.round(f.y + panel.y + panel.height / 2) - 60, width: 120, height: 120 };
+  })()`);
+  await pollRenderedPixels(lab, centre, "Neuroglancer rendered the large TIFF gradient");
   if (!whole.length && !errors.length && chunks.size === 16 &&
       [...chunks].every(([url, size]) => size === 512 * 512 * 2 && url.includes("/-/3/c/"))) {
     pass(`Neuroglancer opened a 512 MiB TIFF in ${chunks.size} overview tiles (${bytes()} bytes)`);
@@ -940,7 +955,15 @@ async function main() {
   try {
     ({ proc, cdp } = await launchChrome(browserBin, userDataDir));
     if (ONLY_LARGE_TIFF) {
-      await checkLargeTiff(cdp);
+      const lab = await openTab(cdp);
+      try {
+        await checkLargeTiff(cdp, lab);
+        if (lab.errors.length || lab.server5xx.length) {
+          fail("Large TIFF opened without browser or server errors", [...lab.errors, ...lab.server5xx].join("\n"));
+        }
+      } finally {
+        await lab.close();
+      }
       return;
     }
     if (ONLY_MRSEQ) {
@@ -1284,7 +1307,7 @@ async function main() {
       if (await openFromFileBrowser(lab, "smoke_calibrated.tif", "NiiVue Viewer")) {
         const spacing = await lab.waitFor(`(() => {
           const frame = [...document.querySelectorAll('.jp-NiivueWidget iframe')].find(el => el.clientWidth);
-          return frame?.contentDocument.body.innerText.match(/64 x 64 x 8, voxelsize: ([^\\n]+)/)?.[1];
+          return frame?.contentDocument?.body?.innerText.match(/64 x 64 x 8, voxelsize: ([^\\n]+)/)?.[1];
         })()`, 30000);
         if (spacing?.split(" x ").map(Number).join() === "100,100,200") pass("NiiVue preserves ImageJ voxel spacing in micrometres");
         else fail("NiiVue preserved 100 x 100 x 200 micrometre spacing", spacing);

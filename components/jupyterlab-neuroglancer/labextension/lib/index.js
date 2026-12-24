@@ -270,7 +270,7 @@ class NeuroglancerDocFactory extends ABCWidgetFactory {
     // JupyterLab checks context.canSave before making an initial checkpoint,
     // even for a read-only widget. This context belongs only to our unloaded
     // model. A checkpoint would copy the entire image on first open.
-    Object.defineProperty(context, "canSave", { value: false });
+    Object.defineProperty(context, "canSave", { value: false, configurable: true });
     const content = new NeuroglancerDocWidget(context);
     const widget = new DocumentWidget({ content, context });
     widget.title.icon = neuroglancerIcon;

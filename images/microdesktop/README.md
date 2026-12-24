@@ -12,9 +12,11 @@ a locked Python bioimaging kernel.
 - **Viewers.** Double-click a TIFF image (`.tif`, `.ome.tif`) or a whole slide
   (`.svs`, `.ndpi`) to stream tiles in Neuroglancer. For a small TIFF stack,
   right-click the file and choose **Open With** → **NiiVue Viewer**. NiiVue
-  loads the whole file into the browser. OME-Zarr, N5, Precomputed, NIfTI
-  and mesh datasets open in Neuroglancer from the file browser's menu or
-  the launcher tile. See
+  loads the whole file into the browser. It also opens NIfTI, DICOM, Zeiss
+  LSM and NumPy (`.npy`, `.npz`) files on double-click. For NIfTI or mesh
+  files, use **Open With** → **Neuroglancer** to switch viewers. Open
+  OME-Zarr, N5 and Precomputed folders from the file browser's menu or
+  the Neuroglancer launcher tile. See
   [docs/viewers.md](../../docs/viewers.md). When `SCIDESKTOP_WEBKNOSSOS_URL` is
   configured by the operator, `microdesktop` also exposes a **WEBKNOSSOS**
   launcher tile (via `/etc/scidesktop/launcher-links.d/webknossos.json`).

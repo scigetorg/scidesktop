@@ -84,6 +84,26 @@ for name, options in [("raw.tiff", {}), ("strips.tif", dict(rowsperstrip=17, com
     check(np.array_equal(preview, pixels[np.ix_(y, x)]), f"{name}: preview samples the right pixels")
     check(np.array_equal(read(name), pixels), f"{name}: original pixels at full resolution")
 
+# A reduced view changes only the spatial grid of each plane.
+planes = rng.integers(0, 65535, (4, 16, 4096), "u2")
+tifffile.imwrite("calibrated.tif", planes, imagej=True, resolution=(10, 10),
+                 metadata={"axes": "ZYX", "unit": "mm", "spacing": 0.2})
+view = tiff.open_image("calibrated.tif").metadata()["attributes"]["scidesktop"]
+check(view["micrometers"] == [200, 100, 100], "ImageJ spacing in micrometres")
+check(np.array_equal(read("calibrated.tif", 1), planes[:, 1::2, 1::2]), "every slice keeps its own preview")
+
+# Use a distinct stored overview so a sample from the base page cannot pass.
+colour = rng.integers(0, 256, (32, 4096, 3), "u1")
+with tifffile.TiffWriter("pyramid.tif") as out:
+    out.write(np.zeros((64, 8192, 3), "u1"), photometric="rgb", subifds=1)
+    out.write(colour, photometric="rgb", tile=(1024, 1024), compression="zlib", subfiletype=1)
+tifffile.imwrite("tall.tif", planes[0, 0, :, None], tile=(256, 256), compression="zlib")
+for name, level, expected in [("pyramid.tif", 2, colour[1::2, 1::2]), ("tall.tif", 1, planes[0, 0, 1::2, None])]:
+    tiff.open_image(name)  # The opening check reads a stored tile.
+    before = tiff.BLOCKS.total
+    check(np.array_equal(read(name, level), expected), f"{name}: samples the smallest stored level")
+    check(tiff.BLOCKS.total == before, f"{name}: the preview does not fill the block cache")
+
 # Samples in a single overview tile can be megabytes apart on disk.
 tifffile.imwrite("wide.tif", shape=(2, 2**22), dtype="uint16")
 wide = tiff.open_image("wide.tif")

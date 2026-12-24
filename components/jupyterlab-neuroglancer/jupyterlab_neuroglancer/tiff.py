@@ -200,6 +200,7 @@ class Level:
                       ((axis, self.axes[:n].count(axis)) for n, axis in enumerate(self.axes))]
 
         self.block = (page.tilelength, page.tilewidth) if page.is_tiled else (min(page.rowsperstrip, self.height), self.width)
+        self.cache_blocks = True
         self.blocks = [-(-n // b) for n, b in zip((self.height, self.width), self.block)]
         # The file's own tiles where they are handy, else square ones.
         self.side = self.block if page.is_tiled and all(128 <= b <= 1024 for b in self.block) else (TILE, TILE)
@@ -240,6 +241,9 @@ class Level:
         level = copy.copy(self)
         level.height, level.width = (self.height + 1) // 2, (self.width + 1) // 2
         level.side = (TILE, TILE)
+        # A full tile at half resolution spans 2 * TILE source pixels per side.
+        # Keep strips and oversized tiles that adjacent requests can reuse.
+        level.cache_blocks = not self.page.is_tiled or max(self.block) > 2 * TILE
         return level
 
     def _check_data(self):
@@ -329,9 +333,7 @@ class Level:
             tables = {"jpegtables": page.jpegtables, "jpegheader": self.page.jpegheader}
             return self.page.decode(data, segment, **tables)[0][0]
 
-        # A zoomed-out view can touch thousands of separate tiles once.
-        # Strips, unlike small tiles, are shared by adjacent requests.
-        if self.page.is_tiled and self.width < self.page.imagewidth and max(self.block) <= TILE:
+        if not self.cache_blocks:
             return decode()
         return BLOCKS.get((self.image.key, self.number, number, segment), decode)
 
