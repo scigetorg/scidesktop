@@ -1,7 +1,8 @@
 """The dermatology-env component, in a session with EESSI mounted.
 
 The dermatology kernel: dermatology imaging, colorimetry (CIELAB/ITA), a
-DICOM-VL roundtrip, an OpenSlide tiled-TIFF read, OME-TIFF/OME-Zarr bioio
+DICOM-VL roundtrip, an OpenSlide tiled-TIFF read, the slide viewer and its
+memory limit, OME-TIFF/OME-Zarr bioio
 roundtrips and 3D surface mesh analysis. The default python3 kernel stays on
 /opt/conda, and Applications includes napari.
 """
@@ -10,7 +11,7 @@ from harness.envs import eessi_applications, run_kernels, terminal_launchers_wit
 KERNEL_CODE = """
 import math, pathlib, site, sys, tempfile
 import numpy as np
-import scipy, pandas, matplotlib, seaborn, sklearn, statsmodels, dask, xarray, imageio, tifffile, imagecodecs, zarr, openslide, pydicom, colour, trimesh, ome_zarr, bioio, watermark
+import scipy, pandas, matplotlib, seaborn, sklearn, statsmodels, dask, xarray, imageio, tifffile, imagecodecs, zarr, openslide, pydicom, colour, trimesh, ome_zarr, bioio, islide, watermark
 from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.uid import ExplicitVRLittleEndian, VLPhotographicImageStorage, generate_uid
 from skimage.filters import gaussian
@@ -80,6 +81,39 @@ assert np.array_equal(zimg.get_image_data("ZYX"), vol)
 # 5. 3D total-body photography surface mesh check via trimesh
 mesh = trimesh.creation.icosphere(subdivisions=2, radius=10.0)
 assert mesh.is_watertight and mesh.area > 0.0
+
+# 6. Slide viewer: regions equal OpenSlide's, and a read that would fill the
+# session's memory is refused with advice.
+def write_slide(path, sides):
+    tile = np.full((512, 512, 3), [200, 120, 160], dtype=np.uint8)
+    tile[:100, :200] = [60, 40, 120]
+    with tifffile.TiffWriter(path) as tif:
+        for level, side in enumerate(sides):
+            tif.write((tile for _ in range((side // 512) ** 2)), shape=(side, side, 3), dtype=np.uint8, tile=(512, 512),
+                      photometric="rgb", compression="zlib", subfiletype=int(level > 0))
+
+def refusal(read):
+    try:
+        read()
+    except ValueError as e:
+        return str(e)
+    raise AssertionError("a read of the whole slide was not refused")
+
+slide_path = str(work / "slide.tif")
+write_slide(slide_path, [10240, 2560, 512])
+viewer = islide.SlideViewer(slide_path)
+osr = openslide.OpenSlide(slide_path)
+for level, size in ((0, (700, 300)), (1, (175, 75))):
+    crop = viewer.read_crop((1000, 480, 1700, 780), level=level)
+    assert crop.size == size, crop.size
+    assert np.array_equal(np.asarray(crop), np.asarray(osr.read_region((1000, 480), level, size)))
+message = refusal(lambda: viewer.read_crop(viewer.viewport_bbox()))
+assert "Read a smaller region or a lower-resolution level" in message, message
+assert viewer.read_crop(viewer.viewport_bbox(), level=1).size == (2560, 2560)
+viewer.close()
+write_slide(work / "flat.tif", [10240])
+message = refusal(lambda: islide.SlideViewer(str(work / "flat.tif")))
+assert "no smaller overview level" in message, message
 
 print("DERM_OK", dims, round(ita, 1), round(float(mesh.area), 1))
 """

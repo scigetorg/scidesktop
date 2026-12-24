@@ -3,7 +3,7 @@
 `scidesktop` for general-purpose data science: narrows sciget to the
 `datascience` catalog (`sciget-datascience`) and adds a locked Python 3.13
 **Data Science** Jupyter kernel (`/opt/datascience-env`) with `numpy`, `scipy`,
-`pandas`, `polars`, `pyarrow`, `duckdb` (+ `jupysql` / `duckdb-engine`),
+`pandas` (+ `openpyxl` for Excel files), `polars`, `pyarrow`, `duckdb` (+ `jupysql` / `duckdb-engine`),
 `scikit-learn`, `statsmodels`, `xgboost`, `optuna`, `shap`,
 `matplotlib`, `seaborn`, `plotly`, `altair`, and `sqlalchemy`. It also carries
 Intersect Australia's
@@ -30,6 +30,7 @@ neurocontainer when publishing metadata or lineage from a session.
 | --- | --- |
 | `sciget-datascience` | narrows sciget to the datascience catalog |
 | `datascience-env` | locked Python 3.13 data science kernel (`/opt/datascience-env`) and optional OpenMetadata launcher tile (`SCIDESKTOP_OPENMETADATA_URL`) |
+| `jupyterlab-tabular-viewer` | Opens Parquet, `.xlsx` and SQLite files as tables in JupyterLab ([limits](../../docs/viewers.md#using-them)) |
 | `ai-ready` | AI Ready workshop: notebooks, kernel, Airflow, MLflow and PostgreSQL |
 
 ```sh

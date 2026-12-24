@@ -150,6 +150,15 @@ variable "JUPYTERLAB_GEOJSON_SHA256" { default = "56d9bed9253d0a3b4c6e5ae8ac0685
 variable "JUPYTERLAB_NIIVUE_VERSION" { default = "0.4.0" }
 variable "JUPYTERLAB_NIIVUE_SHA256" { default = "52a824ffa0fa7fc6171349e40660ee7ceb37c73fdc231909c7d9e2b88193c9fe" }
 
+# The SeqEyes viewer for Pulseq files (components/jupyterlab-seqeyes): the
+# wheel on PyPI, one file for every architecture, and the commit of the same
+# release's source, for the licence files the wheel leaves out.
+# renovate: datasource=pypi depName=seqeyes-python
+variable "SEQEYES_VERSION" { default = "0.4.4" }
+variable "SEQEYES_SHA256" { default = "74d27eb23f43c2fc6390975ea551c8d8fe3a4ab65f151881a0c7919c088996d7" }
+variable "SEQEYES_COMMIT" { default = "4d0bfca0ce4b61a4b78bfa8059dd0d93c4679cd7" }
+variable "SEQEYES_SRC" { default = "https://github.com/bughht/seqeyes_plugin.git#${SEQEYES_COMMIT}" }
+
 # Preinstalled VS Code extensions (components/vscode-core, vscode-niivue,
 # vscode-coding-agents), from Open VSX. Three are published per
 # platform and have a checksum per architecture; the others are one file.
@@ -359,8 +368,10 @@ group "test" {
     "eessi-cvmfs-test",
     "jupyterlab-geojson-test",
     "jupyterlab-niivue-test",
+    "jupyterlab-seqeyes-test",
     "jupyterlab-freebrowse-test",
     "jupyterlab-neuroglancer-test",
+    "jupyterlab-tabular-viewer-test",
     "micromamba-test",
     "ai-ready-test",
     "coding-agents-test",
@@ -412,8 +423,14 @@ group "test" {
   ]
 }
 
+# Docker Hub limits anonymous pulls, which fails builds on the ARM runners. Its
+# images come from Google's mirror instead, and so does the Dockerfile frontend:
+# BUILDKIT_SYNTAX replaces the "# syntax" line of every Dockerfile.
 target "_common" {
   platforms = PLATFORM == "" ? [] : [PLATFORM]
+  args = {
+    BUILDKIT_SYNTAX = "mirror.gcr.io/docker/dockerfile:1"
+  }
 }
 
 # --- OS layer ---------------------------------------------------------------
@@ -428,7 +445,7 @@ target "os-ubuntu" {
     components = "components"
   }
   args = {
-    UBUNTU_IMAGE             = "docker.io/library/ubuntu:${UBUNTU}"
+    UBUNTU_IMAGE             = "mirror.gcr.io/library/ubuntu:${UBUNTU}"
     APT_CACHE_ID             = "ubuntu-${regex("^[^@]+", UBUNTU)}"
     APT_SNAPSHOT             = APT_SNAPSHOT
     CVMFS_VERSION            = CVMFS_VERSION
@@ -459,7 +476,7 @@ target "os-ubuntu-test" {
 target "_component" {
   inherits = ["_common"]
   args = {
-    UBUNTU_IMAGE = "docker.io/library/ubuntu:${UBUNTU}"
+    UBUNTU_IMAGE = "mirror.gcr.io/library/ubuntu:${UBUNTU}"
     APT_CACHE_ID = "ubuntu-${regex("^[^@]+", UBUNTU)}"
   }
   contexts = {
@@ -480,7 +497,7 @@ target "micromamba" {
   context = "components/micromamba"
   target  = "component"
   args = {
-    UBUNTU_IMAGE            = "docker.io/library/ubuntu:${UBUNTU}"
+    UBUNTU_IMAGE            = "mirror.gcr.io/library/ubuntu:${UBUNTU}"
     APT_CACHE_ID            = "ubuntu-${regex("^[^@]+", UBUNTU)}"
     MICROMAMBA_VERSION      = MICROMAMBA_VERSION
     MICROMAMBA_SHA256_AMD64 = MICROMAMBA_SHA256_AMD64
@@ -837,6 +854,45 @@ target "jupyterlab-niivue-test" {
   output   = ["type=cacheonly"]
 }
 
+# Its versions are in components/jupyterlab-tabular-viewer/requirements.in.
+target "jupyterlab-tabular-viewer" {
+  inherits = ["_component"]
+  context  = "components/jupyterlab-tabular-viewer"
+  target   = "component"
+  contexts = { jupyter-env = "target:jupyter-env" }
+}
+
+target "jupyterlab-tabular-viewer-test" {
+  inherits = ["jupyterlab-tabular-viewer"]
+  target   = "test"
+  contexts = {
+    jupyter-env     = "target:jupyter-env"
+    datascience-env = "target:datascience-env"
+    omop-env        = "target:omop-env"
+  }
+  output = ["type=cacheonly"]
+}
+
+target "jupyterlab-seqeyes" {
+  inherits = ["_component"]
+  context  = "components/jupyterlab-seqeyes"
+  target   = "component"
+  contexts = {
+    jupyter-env = "target:jupyter-env"
+    seqeyes-src = SEQEYES_SRC
+  }
+  args = {
+    SEQEYES_VERSION = SEQEYES_VERSION
+    SEQEYES_SHA256  = SEQEYES_SHA256
+  }
+}
+
+target "jupyterlab-seqeyes-test" {
+  inherits = ["jupyterlab-seqeyes"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 target "jupyterlab-freebrowse" {
   inherits = ["_component"]
   context  = "components/jupyterlab-freebrowse"
@@ -857,8 +913,9 @@ target "jupyterlab-freebrowse-test" {
   output   = ["type=cacheonly"]
 }
 
-# Optional: Neuroglancer viewer for OME-Zarr, N5, Precomputed, NIfTI and mesh
-# datasets. Copied by microdesktop.
+# Optional: Neuroglancer viewer for TIFF, OME-Zarr, N5, Precomputed, NIfTI and
+# mesh datasets. Copied by microdesktop and dermdesktop. The versions of its
+# Python packages are in components/jupyterlab-neuroglancer/requirements.in.
 target "jupyterlab-neuroglancer" {
   inherits = ["_component"]
   context  = "components/jupyterlab-neuroglancer"
@@ -1556,7 +1613,7 @@ target "ecology-env-test" {
 
 # Optional: preclinical imaging Python analysis kernel (numpy, scipy,
 # scikit-image, scikit-learn, statsmodels, tifffile, zarr, pydicom, SimpleITK,
-# nibabel, nilearn, ipyniivue, brkraw, dask, xarray). Copied by preclinicaldesktop.
+# nibabel, nilearn, ipyniivue, ipympl, brkraw, dask, xarray). Copied by preclinicaldesktop.
 target "preclinical-env" {
   inherits = ["_component"]
   context  = "components/preclinical-env"
@@ -1874,10 +1931,11 @@ target "datadesktop" {
   inherits = ["_common"]
   context  = "images/datadesktop"
   contexts = {
-    scidesktop-base    = "target:scidesktop"
-    sciget-datascience = "target:sciget-datascience"
-    datascience-env    = "target:datascience-env"
-    ai-ready           = "target:ai-ready"
+    scidesktop-base           = "target:scidesktop"
+    sciget-datascience        = "target:sciget-datascience"
+    datascience-env           = "target:datascience-env"
+    jupyterlab-tabular-viewer = "target:jupyterlab-tabular-viewer"
+    ai-ready                  = "target:ai-ready"
   }
   tags   = [DATADESKTOP_IMAGE]
   output = ["type=docker"]
@@ -1890,6 +1948,7 @@ target "dermdesktop" {
     scidesktop-base         = "target:scidesktop"
     sciget-dermatology      = "target:sciget-dermatology"
     jupyterlab-neuroglancer = "target:jupyterlab-neuroglancer"
+    jupyterlab-niivue       = "target:jupyterlab-niivue"
     dermatology-env         = "target:dermatology-env"
   }
   tags   = [DERMDESKTOP_IMAGE]
@@ -1955,11 +2014,12 @@ target "omopdesktop" {
   inherits = ["_common"]
   context  = "images/omopdesktop"
   contexts = {
-    scidesktop-base = "target:scidesktop"
-    sciget-omop     = "target:sciget-omop"
-    omop-env        = "target:omop-env"
-    omop-runtime    = "target:omop-runtime"
-    omop-agents     = "target:omop-agents"
+    scidesktop-base           = "target:scidesktop"
+    sciget-omop               = "target:sciget-omop"
+    omop-env                  = "target:omop-env"
+    jupyterlab-tabular-viewer = "target:jupyterlab-tabular-viewer"
+    omop-runtime              = "target:omop-runtime"
+    omop-agents               = "target:omop-agents"
   }
   tags   = [OMOPDESKTOP_IMAGE]
   output = ["type=docker"]
@@ -1985,17 +2045,18 @@ target "neurodesktop" {
 }
 
 # scidesktop for MR sequence development: Pulseq, MRzero, KomaMRI (Julia),
-# BART, SigPy, FINUFFT, DIPY, ED_MRI/TADRED and NiiVue viewers.
+# BART, SigPy, FINUFFT, DIPY, ED_MRI/TADRED and the NiiVue and SeqEyes viewers.
 target "mrseqdesktop" {
   inherits = ["_common"]
   context  = "images/mrseqdesktop"
   contexts = {
-    scidesktop-base   = "target:scidesktop"
-    vscode-niivue     = "target:vscode-niivue"
-    jupyterlab-niivue = "target:jupyterlab-niivue"
-    bart              = "target:bart"
-    julia             = "target:julia"
-    mrseq-env         = "target:mrseq-env"
+    scidesktop-base    = "target:scidesktop"
+    vscode-niivue      = "target:vscode-niivue"
+    jupyterlab-niivue  = "target:jupyterlab-niivue"
+    jupyterlab-seqeyes = "target:jupyterlab-seqeyes"
+    bart               = "target:bart"
+    julia              = "target:julia"
+    mrseq-env          = "target:mrseq-env"
   }
   tags   = [MRSEQDESKTOP_IMAGE]
   output = ["type=docker"]

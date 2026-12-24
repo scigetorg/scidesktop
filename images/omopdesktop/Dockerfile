@@ -16,6 +16,9 @@
 #                  sqlalchemy, jupysql, psycopg, pyomop, sqlglot, pandas,
 #                  polars, pyarrow, statsmodels, scikit-learn, plotly, altair,
 #                  httpx, requests) + EESSI R + CRAN metadata
+#   jupyterlab-tabular-viewer
+#                  opens Parquet, .xlsx and SQLite files as tables in
+#                  JupyterLab, with omop-env's polars and pyarrow
 #   omop-runtime   OHDSI external launcher tiles (ATLAS 3, Ares, Data2Evidence,
 #                  Hecate, OHDSI Shiny), read-only shared mount validation and
 #                  Apptainer binding (Athena vocabularies, Usagi index, ETL
@@ -34,6 +37,7 @@ FROM scidesktop-base
 
 COPY --link --from=sciget-omop / /
 COPY --link --from=omop-env / /
+COPY --link --from=jupyterlab-tabular-viewer / /
 COPY --link --from=omop-runtime / /
 COPY --link --from=omop-agents / /
 

@@ -71,6 +71,8 @@ NOT_RENOVATED = {
     "NEURODESKTOP_IMAGE": "output tag",
     "MRSEQDESKTOP_IMAGE": "output tag",
     "SLURM_TAG": "tracked by its own Renovate rule (github-tags, regex versioning)",
+    "SEQEYES_COMMIT": "the source of SEQEYES_VERSION (the build checks they agree)",
+    "SEQEYES_SRC": "built from SEQEYES_COMMIT",
     "SCIGET_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
     "SCIGET_SRC": "built from SCIGET_COMMIT",
     "NEUROCONTAINERS_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
@@ -929,7 +931,8 @@ def static():
                        f"rootfs/{JUPYTER_PARTS}/{u}.py")
 
     # S9: a component that needs another at runtime says so in
-    # components/<component>/needs (one name per line), and every image that
+    # components/<component>/needs (one name per line, `a | b` when either
+    # will do), and every image that
     # holds it holds what it needs, so moving a component between images
     # cannot leave it without, say, the Node.js it runs on.
     names = set(component_names()) - {OS_COMPONENT}
@@ -937,14 +940,15 @@ def static():
     for f in sorted(COMPONENTS.glob("*/needs")):
         u = f.parent.name
         needs[u] = [w for w in (line.split("#", 1)[0].strip() for line in f.read_text().splitlines()) if w]
-        for n in needs[u]:
+        for n in (name for line in needs[u] for name in re.split(r"\s*\|\s*", line)):
             if n not in names:
                 fail("S9", f"{rel(f)}: needs {n}, which is not a component")
     for image in image_names():
         held = image_components(targets, image)
         for u in sorted(held & needs.keys()):
             for n in needs[u]:
-                if n in names and n not in held:
+                either = set(re.split(r"\s*\|\s*", n))
+                if either <= names and not either & held:
                     fail("S9", f"{image}: holds {u}, which needs {n} (components/{u}/needs), but not {n}")
 
     # S10: a component's end-to-end checks are pytest tests in

@@ -1,5 +1,6 @@
 """Offline checks for the shared application list, launch actions, and lifecycle."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -1086,6 +1087,7 @@ class NeurocontainerIconsTest(unittest.TestCase):
         png_32 = self._png_bytes(32, 32)
         png_other = self._png_bytes(48, 48)
         png_template = self._png_bytes(64, 64)
+        png_stock = self._png_bytes(40, 40)
         png_1x1 = self._png_bytes(1, 1)
         png_bad_crc = bytearray(png_32)
         png_bad_crc[-1] ^= 0xFF
@@ -1111,6 +1113,13 @@ class NeurocontainerIconsTest(unittest.TestCase):
                 f'icon: "data:image/png;base64,{base64.b64encode(png_template).decode()}"\n',
                 encoding="utf-8",
             )
+            # A known stock image is skipped; a logo two recipes share is not.
+            for name, png in (("stock", png_stock), ("sharedlogo", png_32)):
+                (src / "recipes" / name).mkdir(parents=True)
+                (src / "recipes" / name / "build.yaml").write_text(
+                    f'name: {name}\nicon: "data:image/png;base64,{base64.b64encode(png).decode()}"\n',
+                    encoding="utf-8",
+                )
             # Valid PNG recipe with variants (including one matching another exact recipe!).
             (src / "recipes/datalad").mkdir(parents=True)
             (src / "recipes/datalad/build.yaml").write_text(
@@ -1169,12 +1178,13 @@ class NeurocontainerIconsTest(unittest.TestCase):
             (src / "releases/nonobject").mkdir(parents=True)
             (src / "releases/nonobject/1.0.json").write_text("[]", encoding="utf-8")
 
-            summary = extract_mod.extract_icons(
-                src, out, commit="a" * 40, manifest_path=manifest,
-            )
-            self.assertEqual(summary["recipe_count"], 9)
-            self.assertEqual(summary["icon_count"], 3)
-            self.assertEqual(summary["skipped_count"], 6)
+            with patch.object(extract_mod, "PLACEHOLDER_SHA256", {hashlib.sha256(png_stock).hexdigest()}):
+                summary = extract_mod.extract_icons(
+                    src, out, commit="a" * 40, manifest_path=manifest,
+                )
+            self.assertEqual(summary["recipe_count"], 11)
+            self.assertEqual(summary["icon_count"], 4)
+            self.assertEqual(summary["skipped_count"], 7)
             self.assertTrue(manifest.is_file())
 
             index = json.loads((out / "index.json").read_text(encoding="utf-8"))
@@ -1183,7 +1193,8 @@ class NeurocontainerIconsTest(unittest.TestCase):
             self.assertEqual(index["datalad_own"], "datalad_own.png")
             self.assertEqual(index["datalad_custom"], "datalad.png")
             self.assertEqual(index["neurovue"], "neurovue.svg")
-            for skipped_name in ("template", "genericcopy", "dummy1x1", "badcrc", "truncated", "broken"):
+            self.assertEqual(index["sharedlogo"], "sharedlogo.png")
+            for skipped_name in ("template", "genericcopy", "stock", "dummy1x1", "badcrc", "truncated", "broken"):
                 self.assertNotIn(skipped_name, index)
 
             # Symlink inside icon dir must be refused by resolve_icon_file.

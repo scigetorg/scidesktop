@@ -24,7 +24,8 @@ and what to change.
 
 ### Where things go
 
-1. **Everything that can be a component is a component.** Software that installs into its
+1. **Everything that belongs here and can be a component is a component.**
+   [design.md](design.md) decides what belongs here. Software that installs into its
    own folder (a prefix such as `/opt/apptainer`) is a component, with the files
    that wire it in: startup hooks, command links, shell setup, its Jupyter
    config, its manifest entry.
@@ -152,7 +153,7 @@ Components meet in a few shared folders. Each file in them has one owner.
 | `/etc/scidesktop/jupyter_server_config.d/` | a component's part of the notebook server's configuration: launcher tiles, proxied services, handlers (S8) | `<component>.py`; it adds to shared settings (`c.ServerProxy.servers.update(...)`) and never assigns them |
 | `/usr/local/etc/jupyter/` | the loader of those parts, and server extension switches | `jupyter_server_config.py` is jupyter-env's and only loads the parts; `jupyter_server_config.d/<component>.json` only enables server extensions (Jupyter ignores other settings there) |
 | `/usr/local/share/jupyter/kernels/` | notebook kernels from components outside the Jupyter environment | `<component>/` |
-| `/usr/local/share/jupyter/labextensions/` | JupyterLab extensions from optional components, which cannot install into the Jupyter environment every image shares; a link into the component's prefix. A server extension that comes with one is imported from the prefix and switched on in the component's part of the server configuration | the extension's own name |
+| `/usr/local/share/jupyter/labextensions/` | JupyterLab extensions from optional components, which cannot install into the Jupyter environment every image shares; a link into the component's prefix. A kernel with Plotly links its `jupyterlab-plotly` here and carries `nbformat`; without both, Plotly does not draw in a notebook. A kernel's widget package brings its JupyterLab half in the kernel's own prefix (`ipympl` in `preclinical-env`); link that copy, so the two halves always match. A server extension that comes with one is imported from the prefix and switched on in the component's part of the server configuration | the extension's own name |
 | `/usr/local/share/code-server/extensions/` | VS Code extensions for every user of an image with code-server: `code-server` links its release's own here and starts on this folder; other components add theirs with `components/code-server/install-extension` ([neurodesktop.md](neurodesktop.md#vs-code)) | `<publisher>.<name>-<version>/` |
 | `/etc/sciget/` | sciget's system layer: `config.json` is `sciget`'s, `catalogs.json` comes from `sciget-all` in `scidesktop` and may be narrowed by a domain `sciget-*` catalog component ([images.md](images.md#tool-catalogs)) | sciget's file names |
 | `/opt/scidesktop/` | scidesktop's own helpers (`run-as-user`, `stop_supervisor.py`, `resource-limits`, owned by `startup`) and `manifest.d/<component>.json` | `<component>.json` |
@@ -213,7 +214,8 @@ optional components out of the base. `test/image-smoke.sh` runs it first.
 ### What a component needs (S9)
 
 A component that only works with another in the same image lists it in
-`components/<component>/needs`, one name per line (`#` starts a comment):
+`components/<component>/needs`, one name per line (`a | b` when either will do;
+`#` starts a comment):
 `acp-adapters` runs on code-server's Node.js, `jupyterlab-slurm` shows the
 `slurm` queue. `python3 test/contract.py static` fails any image that holds a
 component without what it needs, so a component can move between images

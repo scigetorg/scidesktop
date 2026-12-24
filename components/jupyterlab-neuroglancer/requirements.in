@@ -1,0 +1,4 @@
+# Reads TIFF files for Neuroglancer (jupyterlab_neuroglancer/tiff.py).
+# numpy comes from /opt/conda. The build checks that nothing else is missing.
+tifffile==2026.12.12
+imagecodecs==2026.11.11
