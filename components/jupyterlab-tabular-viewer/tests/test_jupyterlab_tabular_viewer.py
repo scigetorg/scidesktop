@@ -66,6 +66,10 @@ for name, rows in (("under", 500_000), ("over", 500_001)):
     with sqlite3.connect(name + ".sqlite") as db:
         db.execute("CREATE TABLE t (" + ", ".join("abcdefghij") + ")")
         db.execute("INSERT INTO t " + numbers + " SELECT " + ", ".join("i" * 10) + " FROM n", (rows,))
+with sqlite3.connect("over-first.sqlite") as db:
+    db.execute("CREATE TABLE big (" + ", ".join("abcdefghij") + ")")
+    db.execute("INSERT INTO big " + numbers + " SELECT " + ", ".join("i" * 10) + " FROM n", (500_001,))
+    db.execute("CREATE TABLE small AS SELECT 7 AS n")
 # 256 MB: few cells of long text, a million characters each.
 for name, rows in (("under", 268), ("over", 269)):
     with sqlite3.connect(name + "-text.sqlite") as db:
@@ -194,6 +198,35 @@ class TestJupyterlabTabularViewer(ViewerChecks):
     def test_refuses_a_table_over_a_limit(self, tables, name, limit):
         for status, body in open_table(tables, name):
             assert status == 400 and "too large to preview" in body and limit in body, (status, body[:500])
+
+    def test_opens_the_other_tables_when_the_first_is_too_large(self, tables):
+        """The grid draws its tabs from the first answer, and shows the error in the second."""
+        metadata, data = open_table(tables, "over-first.sqlite")
+        assert metadata[0] == 200 and json.loads(metadata[1])["sheets"] == ["big", "small"], metadata
+        assert data[0] == 400 and "too large to preview" in data[1], data
+        [(status, body)] = ask(tables, (PREFIX + "data", {"path": "tabular/over-first.sqlite", "sheet": "small"}))
+        assert status == 200 and json.loads(body)["data"] == [{"__row_index__": 1, "n": 7}], body
+
+    def test_reads_the_rows_it_counted(self, tables):
+        """Another program adds a row between the size check and the read."""
+        run = tables.exec("/opt/conda/bin/python", "-c", f"""
+import sqlite3, sys
+sys.path.append("{LIB}")
+import scidesktop_tabular_viewer as viewer
+viewer.upstream_routes()
+import scidesktop_tabular_limits as limits
+from jupyterlab_tabular_data_viewer_extension import readers
+other = sqlite3.connect("/home/jovyan/tabular/live.sqlite", isolation_level=None)
+other.execute("PRAGMA journal_mode=WAL")
+other.execute("CREATE TABLE t AS SELECT 1 AS n")
+check = limits.check_sqlite
+def check_then_add(*args):
+    check(*args)
+    other.execute("INSERT INTO t VALUES (2)")
+limits.check_sqlite = check_then_add
+print(*[len(readers._read_sqlite("/home/jovyan/tabular/live.sqlite")) for _ in range(2)])
+""")
+        assert run.stdout.split() == ["1", "2"], run.stdout + run.stderr
 
     @pytest.mark.parametrize("name", ["over-text.parquet", "over-long-text.parquet", "over-nested-text.parquet",
                                       "over-row-groups.parquet"])

@@ -122,6 +122,9 @@ def read_parquet(path, served_type, json_text):
 
 def check_sqlite(connection, table, columns):
     """`table` and `columns` are quoted SQL names."""
+    # The viewer reads the table in the same transaction, so it reads the rows
+    # counted here and none that another program adds meanwhile.
+    connection.execute("BEGIN")
     rows = MAX_SQLITE_CELLS // len(columns)
     (found,) = connection.execute(f"SELECT count(*) FROM (SELECT 1 FROM {table} LIMIT {rows + 1})").fetchone()
     if found > rows:
