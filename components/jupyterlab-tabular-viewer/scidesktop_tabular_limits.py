@@ -3,8 +3,8 @@ into upstream's readers.
 
 The viewer reads a whole table into the notebook server's memory, so a file
 that is too large could end the session. Each limit is checked before, or
-while, the table is read. A refusal is a ValueError, which the viewer shows in
-the file's tab.
+while, the table is read. The viewer shows a ValueError such as TooLarge in the
+file's tab.
 """
 import os
 import zipfile
@@ -24,9 +24,13 @@ PARQUET_BATCH_ROWS = 65_536
 PARQUET_PIECE_BYTES = 16 * 1024**2
 
 
+class TooLarge(ValueError):
+    pass
+
+
 def too_large(what):
-    return ValueError(f"This table is too large to preview: it has {what}. "
-                      "Read it in a notebook instead, for example with DuckDB or Polars.")
+    return TooLarge(f"This table is too large to preview: it has {what}. "
+                    "Read it in a notebook instead, for example with DuckDB or Polars.")
 
 
 def check_bytes(size, limit=MAX_BYTES):

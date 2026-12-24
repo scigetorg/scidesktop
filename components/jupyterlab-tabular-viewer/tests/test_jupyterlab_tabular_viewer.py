@@ -77,6 +77,9 @@ for name, rows in (("under", 268), ("over", 269)):
         db.execute("INSERT INTO t " + numbers + " SELECT i FROM n", (rows,))
 
 openpyxl.Workbook().save("/tmp/tabular-outside/empty.xlsx")
+two = openpyxl.Workbook()
+two.create_sheet("Second")
+two.save("two-sheets.xlsx")
 
 def workbook(name, rows, dimension="", last=""):
     with zipfile.ZipFile("/tmp/tabular-outside/empty.xlsx") as empty, \\
@@ -206,6 +209,12 @@ class TestJupyterlabTabularViewer(ViewerChecks):
         assert data[0] == 400 and "too large to preview" in data[1], data
         [(status, body)] = ask(tables, (PREFIX + "data", {"path": "tabular/over-first.sqlite", "sheet": "small"}))
         assert status == 200 and json.loads(body)["data"] == [{"__row_index__": 1, "n": 7}], body
+
+    @pytest.mark.parametrize("name", ["over-first.sqlite", "two-sheets.xlsx"])
+    def test_refuses_a_table_the_file_does_not_have(self, tables, name):
+        body = {"path": f"tabular/{name}", "sheet": "missing"}
+        for status, answer in ask(tables, (PREFIX + "metadata", body), (PREFIX + "data", body)):
+            assert status == 400 and "missing" in answer, (status, answer[:500])
 
     def test_reads_the_rows_it_counted(self, tables):
         """Another program adds a row between the size check and the read."""

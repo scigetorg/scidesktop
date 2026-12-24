@@ -8,7 +8,7 @@ Version 1.8.10 reads a table of any size into the notebook server's memory. The
 limits are in scidesktop_tabular_limits.py; this puts the calls in. It also
 
 - lists the sheets of a workbook, or the tables of a database, when the one
-  asked for is refused: the grid showed no tabs, so the others could not be opened;
+  asked for is too large: the grid showed no tabs, so the others could not be opened;
 - raises the read cache to the largest table the viewer opens, or every page of
   a larger one would read the file again;
 - writes times with a time zone to .xlsx as text, as the grid shows them: Excel
@@ -33,7 +33,7 @@ READ_SHEET_OR_NONE = """\
                         table = read_as_arrow_table(
                             str(abs_path), sheet or (sheets[0] if sheets else None)
                         )
-                    except ValueError:
+                    except limits.TooLarge:
                         if len(sheets) < 2:
                             raise
                         # The grid needs this answer to draw the tabs. It asks
