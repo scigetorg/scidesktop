@@ -3,7 +3,7 @@
 #   - JupyterLab launcher tiles & WebGL2
 #   - NiiVue WebGL2 rendering of a synthetic 3D NIfTI volume and tractogram
 #   - FreeBrowse WebGL canvas
-#   - the tabular viewer showing a Parquet file
+#   - the tabular viewer showing a Parquet file, and a database with a table that is too large
 #   - SeqEyes with a PyPulseq sequence, and with hostile and broken files
 #   - GeoJSON map
 #   - Jupyter AI Chat UI & OpenCode/Codex/Claude personas
@@ -457,10 +457,16 @@ fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-tabular-viewer.json 2>/dev/null; then
     # Written with the data kernel, as a user's notebook would.
     docker exec -i -u jovyan "${NAME}" bash -c \
-        'for p in /opt/datascience-env /opt/omop-env; do [ -x $p/bin/python ] && exec $p/bin/python -; done' <<'PY' || { echo "  FAIL  could not seed smoke_table.parquet"; exit 1; }
+        'for p in /opt/datascience-env /opt/omop-env; do [ -x $p/bin/python ] && exec $p/bin/python -; done' <<'PY' || { echo "  FAIL  could not seed the tables"; exit 1; }
+import sqlite3
 import pyarrow as pa, pyarrow.parquet as pq
 
 pq.write_table(pa.table({"id": [2**53 + 1], "site": ["Karawatha"]}), "/home/jovyan/smoke_table.parquet")
+# 300 MB of text once read, which the viewer refuses, and a small table.
+with sqlite3.connect("/home/jovyan/smoke_tables.sqlite") as db:
+    db.execute("CREATE TABLE big (i, t TEXT AS (printf('%.*c', 1000000, 'x')) VIRTUAL)")
+    db.executemany("INSERT INTO big VALUES (?)", [(i,) for i in range(300)])
+    db.execute("CREATE TABLE small AS SELECT 'Boondall' AS site")
 PY
     args+=("--has-tabular-viewer")
 fi
