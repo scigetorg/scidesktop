@@ -4,21 +4,23 @@ as JupyterHub serves it. The checks of the session through the notebook
 server are in test/ai-ready-check.py; they run before and after a restart,
 and what the first run created must survive it.
 
-Each test is a chain of steps, in order, on a container of its own: each
+Each lifecycle test is a chain of steps, in order, on a container of its own: each
 stop, kill and restart is the state the next step checks. Both chains start
 with the first session, whose experiment and DAG run the later steps check.
-The two tests run in parallel, one per pytest-xdist worker (test/image-smoke.sh
+The two chains run in parallel, one per pytest-xdist worker (test/image-smoke.sh
 runs them with -n 2); together they take about 6 minutes.
 """
 import socket
 import subprocess
 import sys
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
-from harness.probes import external_ports
+from harness.probes import external_ports, http
 from harness.session import TOKEN, Session, SessionError, defer_sigterm, docker
 
 CHECK = Path(__file__).resolve().parents[3] / "test" / "ai-ready-check.py"
@@ -203,3 +205,39 @@ def test_ai_ready_stops(ai_ready):
     """The first session, then the notebook server's own shutdown, a kill,
     and a service that dies."""
     steps(ai_ready, first_session, server_shutdown, kill, service_dies)
+
+
+def test_session_listeners(ai_ready):
+    """The owner reaches the session through Jupyter and its private sockets."""
+    s, url = ai_ready
+    for name in ("airflow", "mlflow"):
+        for _ in range(150):
+            if http(s, f"/{name}/", "-L", "-H", f"Host: {urlsplit(url).netloc}")[0] == "200":
+                break
+            time.sleep(2)
+        else:
+            pytest.fail(f"{name} did not start")
+    other = "2001:100"
+    check_ports = s.exec("python3", "-c", """
+import errno, socket
+for port in (8080, 5000, 5432, 8793, 8794, 8974):
+    with socket.socket() as sock:
+        if sock.connect_ex(("127.0.0.1", port)) != errno.ECONNREFUSED:
+            print(port)
+""", user=other)
+    assert check_ports.returncode == 0, check_ports.stderr
+    assert not check_ports.stdout, f"other user reached ports {check_ports.stdout.split()}"
+    # PostgreSQL records its socket directory on line five.
+    runtime = s.out("sed -n '5p' ~/.ai-ready/postgres/postmaster.pid", login=False)
+    assert s.exec("stat", "-c", "%a", runtime).stdout.strip() == "700"
+    probe = """
+import socket, sys
+with socket.socket(socket.AF_UNIX) as sock:
+    sock.connect(sys.argv[1])
+"""
+    for name in ("airflow.sock", "mlflow.sock", ".s.PGSQL.5432"):
+        path = f"{runtime}/{name}"
+        owner = s.exec("python3", "-c", probe, path)
+        assert owner.returncode == 0, owner.stderr
+        denied = s.exec("python3", "-c", probe, path, user=other)
+        assert "PermissionError" in denied.stderr, (name, denied.stderr)

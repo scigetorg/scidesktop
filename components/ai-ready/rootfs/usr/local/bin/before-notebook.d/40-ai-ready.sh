@@ -11,7 +11,9 @@
 # notebook user code runs while this hook is root.
 _ai_ready=(/opt/scidesktop/run-as-user /opt/ai-ready/env/bin/python -I /opt/ai-ready/lib/ai_ready_services.py)
 
-# The supervisor owns these values; nothing is repeated here.
+# The proxy and services share a short socket path on a local filesystem.
+AI_READY_RUNTIME=$(/opt/scidesktop/run-as-user /usr/bin/mktemp -d /tmp/ai-ready-XXXXXXXX) || exit 1
+export AI_READY_RUNTIME
 eval "$("${_ai_ready[@]}" env)"
 
 "${_ai_ready[@]}" run </dev/null &
