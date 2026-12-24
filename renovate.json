@@ -462,7 +462,7 @@
       ]
     },
     {
-      "description": "Component coding-agents: its versions in docker-bake.hcl join the component's group. Each bump needs both *_SHA256 variables of that agent updated.",
+      "description": "Component coding-agents: its versions in docker-bake.hcl join the component's group. Each bump needs every *_SHA256 variable of that agent updated: Codex has two for codex and two for codex-code-mode-host.",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
@@ -662,7 +662,7 @@
         "component:acp-adapters"
       ],
       "prBodyNotes": [
-        "Update `CODEX_SHA256_{AMD64,ARM64}` in `docker-bake.hcl` and run `components/acp-adapters/lock`. If the build fails `verify_codex_acp_compatibility.cjs`, wait for a matching `codex-acp` release or test with `CODEX_ACP_RANGE_EXCEPTION=<candidate-version> docker buildx bake acp-adapters-test` and record the exception only if it passes."
+        "Update `CODEX_SHA256_{AMD64,ARM64}` and `CODEX_CODE_MODE_HOST_SHA256_{AMD64,ARM64}` in `docker-bake.hcl` and run `components/acp-adapters/lock`. If the build fails `verify_codex_acp_compatibility.cjs`, wait for a matching `codex-acp` release or test with `CODEX_ACP_RANGE_EXCEPTION=<candidate-version> docker buildx bake acp-adapters-test` and record the exception only if it passes."
       ]
     },
     {

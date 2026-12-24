@@ -26,18 +26,33 @@ class Responses(http.server.BaseHTTPRequestHandler):
         if self.path != "/v1/responses":
             self.send_error(404)
             return
-        self.rfile.read(int(self.headers["Content-Length"]))
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        results = [item["output"] for item in request["input"] if item.get("type") == "custom_tool_call_output"]
+        if not results:
+            # Codex runs this script in its separate codex-code-mode-host program.
+            self.reply({"type": "custom_tool_call", "id": "ctc_local", "call_id": "call_local", "name": "exec",
+                        "status": "completed", "input": 'text("TOOL_" + (40 + 2))'})
+            return
+        if "TOOL_42" not in json.dumps(results[-1]):
+            print("Codex tool call failed:", results[-1], file=sys.stderr, flush=True)
+            self.send_error(400, "tool call failed")
+            return
         message = {"type": "message", "id": "msg_local", "role": "assistant", "status": "completed",
                    "content": [{"type": "output_text", "text": "CODEX_OK", "annotations": []}]}
-        events = [
-            {"type": "response.created", "response": {"id": "resp_local", "status": "in_progress", "output": []}},
+        self.reply(message, [
             {"type": "response.output_item.added", "output_index": 0,
              "item": {**message, "status": "in_progress", "content": []}},
             {"type": "response.output_text.delta", "item_id": message["id"], "output_index": 0,
              "content_index": 0, "delta": "CODEX_OK"},
-            {"type": "response.output_item.done", "output_index": 0, "item": message},
+        ])
+
+    def reply(self, item, progress=()):
+        events = [
+            {"type": "response.created", "response": {"id": "resp_local", "status": "in_progress", "output": []}},
+            *progress,
+            {"type": "response.output_item.done", "output_index": 0, "item": item},
             {"type": "response.completed", "response": {"id": "resp_local", "status": "completed",
-             "output": [message], "usage": {"input_tokens": 42, "output_tokens": 4, "total_tokens": 46}}},
+             "output": [item], "usage": {"input_tokens": 42, "output_tokens": 4, "total_tokens": 46}}},
         ]
         data = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
         self.send_response(200)
