@@ -753,6 +753,7 @@ def _run_in_terminal(mode: str, label: str, argv: list[str]) -> int:
     spinner_drawn = False
     spinner_paused = False
     passthrough = False
+    typed_since_ready = False
     awaiting_download_confirm = False
     discard_confirm_echo = False
     gui_opened = False
@@ -897,6 +898,8 @@ def _run_in_terminal(mode: str, label: str, argv: list[str]) -> int:
                 if not user_bytes:
                     stdin_eof = True
                 else:
+                    if passthrough:
+                        typed_since_ready = True
                     if awaiting_download_confirm and (b"\r" in user_bytes or b"\n" in user_bytes):
                         awaiting_download_confirm = False
                         discard_confirm_echo = True
@@ -1095,6 +1098,9 @@ def _run_in_terminal(mode: str, label: str, argv: list[str]) -> int:
     if rc != 0 and not interactive_ready and not stop_requested:
         append_trusted_progress(progress_file, f"{EVENT_FAILED_PREFIX}Exited with code {rc}")
         _prompt_to_close(f"\nCould not start {safe_label} (exit code {rc}).\nPress Enter to close.")
+    elif rc != 0 and mode == "terminal" and passthrough and not typed_since_ready and not stop_requested:
+        # Nothing was typed after READY, so the output may be an unread startup error.
+        _prompt_to_close(f"\n{safe_label} exited with code {rc}.\nPress Enter to close.")
     elif mode == "terminal" and rc == 0 and not passthrough and not stop_requested:
         append_trusted_progress(progress_file, EVENT_READY)
     return rc

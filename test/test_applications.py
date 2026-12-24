@@ -340,6 +340,40 @@ class ApplicationsTest(unittest.TestCase):
         self.assertIn("Could not start BrokenApp (exit code 2).", text)
         self.assertEqual(launch_status.read_launch_event(progress_log), ("FAILED", "Exited with code 2"))
 
+    def test_terminal_runner_keeps_error_after_ready_until_user_types(self):
+        def run(name, script, typed=b""):
+            sent = {"typed": False, "closed": False}
+
+            def respond(buf, fd):
+                if typed and not sent["typed"] and b"Working" in buf:
+                    os.write(fd, typed)
+                    sent["typed"] = True
+                if not sent["closed"] and b"Press Enter to close." in buf:
+                    os.write(fd, b"\n")
+                    sent["closed"] = True
+
+            log = self.root / f"{name}.log"
+            rc, text, restored = _drive_runner_pty(
+                "terminal", name, [sys.executable, "-c", script], log, on_output=respond,
+            )
+            self.assertTrue(restored)
+            self.assertEqual(launch_status.read_launch_event(log), ("READY", ""))
+            return rc, text
+
+        start = "import sys, time; print('Working', flush=True); time.sleep(0.5); "
+        rc, text = run("LateFail", start + "print('cannot load library'); sys.exit(3)")
+        self.assertEqual(rc, 3)
+        self.assertIn("cannot load library", text)
+        self.assertIn("LateFail exited with code 3.\r\nPress Enter to close.", text)
+
+        rc, text = run("CleanExit", start)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("Press Enter to close.", text)
+
+        rc, text = run("UserExit", "import sys; print('Working', flush=True); input(); sys.exit(3)", typed=b"q\n")
+        self.assertEqual(rc, 3)
+        self.assertNotIn("Press Enter to close.", text)
+
     def test_gui_runner_split_download_prompt_stalled_bar_and_gui_open(self):
         progress_log = self.root / "progress-gui.log"
         # Simulate split download prompt, host:port bar stalled at 25%, then 100% + newline, then GUI_OPEN.
