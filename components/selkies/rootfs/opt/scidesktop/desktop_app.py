@@ -820,7 +820,8 @@ class ApplicationsHandler(APIHandler):
             status, launch_id = await asyncio.to_thread(launch_or_raise, key, commands[key], label)
         except Exception as exc:
             self.log.exception("Application launch failed")
-            raise web.HTTPError(500, "Could not start application: %s", str(exc)) from exc
+            # Jupyter sends the page this text without filling in arguments.
+            raise web.HTTPError(500, f"Could not start application: {exc}") from exc
         self.finish({"status": status, "launchId": launch_id})
 
 

@@ -1,10 +1,12 @@
 """Offline checks for the shared application list, launch actions, and lifecycle."""
 
+import asyncio
 import hashlib
 import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import subprocess
 import sys
@@ -1061,6 +1063,29 @@ class ApplicationsTest(unittest.TestCase):
         bx0, by0, bx1, by1 = err_boxes["button"]
         self.assertTrue(0 <= bx0 < bx1 <= err_img.size[0] and 0 <= by0 < by1 <= err_img.size[1])
         self.assertIn("close", err_boxes)
+
+    def test_failed_start_tells_the_page_the_reason(self):
+        da = _import_desktop_app()
+
+        class RecordedError(Exception):
+            pass
+
+        class Handler(da.ApplicationsHandler):
+            def __init__(self):
+                self.log = types.SimpleNamespace(exception=lambda *args: None)
+
+            def get_json_body(self):
+                return {"id": key}
+
+        key = "s0123456789abcdef"
+        with patch.object(da, "KEY_RE", re.compile(".*")), \
+                patch.object(da, "applications", return_value=({}, {key: ["true"]})), \
+                patch.object(da, "action_titles", return_value={}), \
+                patch.object(da, "launch_or_raise", side_effect=RuntimeError("already open")), \
+                patch.object(da.web, "HTTPError", RecordedError), \
+                self.assertRaises(RecordedError) as ctx:
+            asyncio.run(Handler().post())
+        self.assertEqual(ctx.exception.args, (500, "Could not start application: already open"))
 
 
 class NeurocontainerIconsTest(unittest.TestCase):
