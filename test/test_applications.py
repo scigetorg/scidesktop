@@ -758,7 +758,7 @@ class ApplicationsTest(unittest.TestCase):
                     pass
                 return list(self._last)
 
-            def flush(self):
+            def sync(self):
                 pass
 
             def close(self):
