@@ -393,8 +393,9 @@ domain image gets its own package, `ghcr.io/<owner>/<name>`.
 A renamed image keeps its old name for a while through `PUBLISH_ALIASES` in
 `image.yml` (`<old name>=<image>`). Each publish then gives the old name's
 package the same tags and digest as the new one, and mirrors it to Quay.io, so
-people who still pull the old name keep getting updates. The build attestation
-covers the digest, so it applies to both names.
+people who still pull the old name keep getting updates. GitHub looks up
+build attestations by digest, so `gh attestation verify` works for both names; the
+copies kept in the registry (`--bundle-from-oci`) are only in the new name's package.
 
 | Old name | Published as |
 | --- | --- |

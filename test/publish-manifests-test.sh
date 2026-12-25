@@ -38,6 +38,10 @@ done
 mkdir "${work}/bin"
 cat >"${work}/bin/docker" <<SHIM
 #!/bin/bash
+if [ -n "\${BAD_ALIAS_DIGEST:-}" ] && [[ "\$*" == *"imagetools inspect"*"/old:"* ]]; then
+    echo '"sha256:0"'
+    exit
+fi
 "${real_docker}" "\$@" || exit
 if [ -n "\${ADVANCE_AFTER:-}" ] && [[ "\$*" == *"\${ADVANCE_AFTER}"* ]] && [ ! -e "\${CASE_DIR}/advanced" ]; then
     touch "\${CASE_DIR}/advanced"
@@ -143,8 +147,19 @@ else
     failed=1
 fi
 
+# An alias with another digest stops the run before any rolling tag moves.
+BAD_ALIAS_DIGEST=1 publish mismatch >"${work}/mismatch.log" 2>&1 || true
+if grep -q '^publish-manifests: .*/old:.* is "sha256:0", not sha256:' "${work}/mismatch.log"; then
+    echo "ok: an alias with another digest is refused"
+else
+    echo "FAIL: an alias with another digest was accepted" >&2
+    failed=1
+fi
+expect "the alias has another digest: a has its short SHA" "mismatch/a:${short_sha}" "mismatch/a:${short_sha}"
+expect "the alias has another digest: a:latest stays" "mismatch/a:latest" none
+
 # A bad alias stops the run before anything is published.
-for alias in a=b old=missing; do
+for alias in a=b old=missing =a "old=a old=b"; do
     if PUBLISH_ALIASES="${alias}" GITHUB_SHA="$(git rev-parse HEAD)" "${script}" "${registry}/${name}" run a b 2>/dev/null; then
         echo "FAIL: PUBLISH_ALIASES=${alias} was accepted" >&2
         failed=1

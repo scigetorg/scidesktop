@@ -724,9 +724,12 @@ def static():
             fail("S6", f"{rel(CI_BUILD)}: env.PUBLISH ({build_publish_raw!r}) does not match {rel(CI)} ({publish_raw!r})")
 
         # An alias is a former name of a published image: not a folder in images/.
-        aliases = dict(p.partition("=")[::2] for p in str((ci_doc.get("env") or {}).get("PUBLISH_ALIASES") or "").split())
+        alias_pairs = [p.partition("=")[::2] for p in str((ci_doc.get("env") or {}).get("PUBLISH_ALIASES") or "").split()]
+        aliases = dict(alias_pairs)
+        if len(aliases) != len(alias_pairs):
+            fail("S6", f"{rel(CI)}: PUBLISH_ALIASES names an alias twice")
         for old, image in aliases.items():
-            if image not in pub_imgs or old in pub_imgs or (ROOT / "images" / old).exists():
+            if not old or image not in pub_imgs or old in pub_imgs or (ROOT / "images" / old).exists():
                 fail("S6", f"{rel(CI)}: PUBLISH_ALIASES entry {old}={image} must map a name no image has to an image in PUBLISH")
 
         # Attestations cover a digest, which an alias shares; Quay mirrors each name.
