@@ -98,6 +98,7 @@ mkdir -p "${work}/guard-home/.t3"
 echo '{"token": "guard-test"}' > "${work}/guard-home/.t3/jupyter-proxy-session.json"
 HOME="${work}/guard-home" PYTHONPATH="${lib}" "${python}" - <<'PYTHON'
 import contextvars
+import time
 from types import SimpleNamespace
 
 from jupyter_server.base.call_context import CallContext
@@ -134,6 +135,17 @@ for asking, serving, expected in ((own, foreign, HTTPError), (own, None, Runtime
     except expected:
         continue
     raise AssertionError(f"the proxy's credential was handed out: {headers}")
+
+# A request that came in before T3 moved still goes to the port T3 has left.
+proxy._moved = time.time() - 5
+for age, refused in ((1, False), (10, True)):
+    own.request.request_time = lambda: age
+    own.request.headers["Upgrade"] = "websocket"
+    try:
+        own.ask(own)
+        assert not refused, "a request was sent to the port T3 has left"
+    except HTTPError as error:
+        assert refused and error.status_code == 503, error
 print("the origin guard follows the request being served")
 PYTHON
 

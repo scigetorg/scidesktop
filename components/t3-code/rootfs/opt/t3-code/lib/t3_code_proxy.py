@@ -438,6 +438,7 @@ def reserve_port():
 _reservation = ()
 _verified = None
 _move = None
+_moved = 0
 
 # The addresses in /proc/net/tcp and tcp6 whose listener answers on 127.0.0.1:
 # itself, 0.0.0.0, :: and ::ffff:127.0.0.1, as little-endian words.
@@ -497,7 +498,7 @@ async def _move_server(state, process):
 
     The T3 stopped here never had its port, so it has served nobody.
     """
-    global _reservation, _move
+    global _reservation, _move, _moved
     try:
         while process.returncode != 0:
             try:
@@ -510,6 +511,7 @@ async def _move_server(state, process):
             held.close()
         state["port"] = _reservation[0].getsockname()[1]
         del state["proc"]
+        _moved = time.time()
     finally:
         _move = None
 
@@ -524,8 +526,11 @@ def require_own_server(handler):
     global _verified, _move
     from tornado.web import Finish, HTTPError
 
-    if _move is None:
-        process = handler.state.get("proc")  # None: it moved while this request waited.
+    # The proxy took the port for this request when it came in. One that waited
+    # while T3 moved would go to the port T3 has left.
+    waited = _moved and time.time() - handler.request.request_time() <= _moved
+    if _move is None and not waited:
+        process = handler.state.get("proc")
         if process is not None:
             pid = process.pid
             if pid is not None and pid == _verified and _proc_state_and_ppid(pid)[0] not in (None, "Z"):
