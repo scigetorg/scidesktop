@@ -47,11 +47,6 @@ VIEWER = [  # in the viewer
     ("J.error(`Failed to load mesh: ${i}`,e)", 'if(/CIFTI/.test(e.message))throw e;J.error(`Failed to load mesh: ${i}`,e)', 1),
     ("J.warn(`Failed to load mesh ${A.name??A.url}:`,e)",
      'if(/CIFTI/.test(e.message))throw e;J.warn(`Failed to load mesh ${A.name??A.url}:`,e)', 1),
-    # An added layer that fails is not even logged there.
-    ("A.isColorbarVisible=!0,await A.addMeshLayer(0,", "A.isColorbarVisible=!0;const l=await A.addMeshLayer(0,", 1),
-    ("calMax:g.calMax});const a=A.meshes[0].layers.length-1;",
-     "calMax:g.calMax}).catch(A=>A);if(l instanceof Error){A.loadError=l.message;return}"
-     "const a=A.meshes[0].layers.length-1;", 1),
     # Asking for the error waits for the upload, so only after a large one.
     ("A.bindBuffer(A.ARRAY_BUFFER,I),A.bufferData(A.ARRAY_BUFFER,i,A.STATIC_DRAW);let a=_i.get(A);",
      "A.bindBuffer(A.ARRAY_BUFFER,I);const s=i.byteLength>2**28;if(s)while(A.getError());A.bufferData(A.ARRAY_BUFFER,i,A.STATIC_DRAW);"

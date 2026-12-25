@@ -229,8 +229,7 @@ changes it to `%40`, so tile requests get a 404. The component build preserves
 passes without it at a JupyterHub user URL.
 
 **The NiiVue patch.** `components/jupyterlab-niivue/patch_niivue.py` changes the
-wheel's built JavaScript. It registers the tractography types, which upstream
-draws but does not tell JupyterLab about, and it replaces failures that showed wrong or
+wheel's built JavaScript. It replaces failures that showed wrong or
 no data with a message. Each edit says why. The build stops if upstream
 moves the text, so check on an update whether upstream has fixed the cause and
 drop the edits it no longer needs.
