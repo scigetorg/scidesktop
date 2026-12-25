@@ -152,7 +152,7 @@ PYTHON
 # Only a listener that answers in T3's place counts as another process: T3 is
 # not stopped for one on another address, or when /proc does not tell.
 PYTHONPATH="${lib}" "${python}" - <<'PYTHON'
-import errno, os, socket, subprocess, sys
+import asyncio, errno, os, socket, subprocess, sys
 import t3_code_proxy as proxy
 
 
@@ -190,6 +190,20 @@ with listen("0.0.0.0", port):
     assert proxy.port_owner(port, other.pid) == "other", "a wildcard listener is missed"
 other.communicate(b"\n")
 print("T3's port has one owner")
+
+
+# A T3 that has failed and is not restarted does not hold up the move.
+class Failed:
+    pid, returncode = None, 1
+
+    async def kill(self):
+        raise ProcessLookupError
+
+
+state = {"port": port, "proc": Failed()}
+proxy._reservation = reservation
+asyncio.run(asyncio.wait_for(proxy._move_server(state, state["proc"], seconds=0.1), 5))
+assert "proc" not in state and state["port"] == proxy._reservation[0].getsockname()[1] != port, state
 PYTHON
 
 # Settings defaults fill gaps and never replace what the user set.
@@ -585,6 +599,14 @@ for _ in {1..100}; do
     if grep -qx ready "${work}/port-taker.log"; then break; fi
     sleep 0.1
 done
+grep -qx ready "${work}/port-taker.log"
+# Requests that come in together wait for the same start, and for the move.
+seq 15 | xargs -P 15 -I{} curl -s --max-time 60 -o /dev/null -w '%{http_code}\n' \
+    -H "Authorization: token t3-test" "http://127.0.0.1:${port}${base}t3-code/" >"${work}/together.log"
+if grep -vxE '200|503' "${work}/together.log"; then
+    echo "requests sent together while T3's port was taken got the answers above" >&2
+    exit 1
+fi
 "${python}" /tmp/t3-code-check.py "http://127.0.0.1:${port}${base}" t3-test \
     || { cat "${work}/port-taker.log"; grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 60; exit 1; }
 kill "${taker}"
@@ -594,6 +616,10 @@ for line in "T3's port is reserved" "took T3's port" "readiness probe"; do
     grep -qx "${line}" "${work}/port-taker.log" || { cat "${work}/port-taker.log" >&2; exit 1; }
 done
 if grep -x "credential received" "${work}/port-taker.log"; then exit 1; fi
+if grep "CalledProcessError" "${work}/jupyter.log"; then
+    echo "T3 was started again while its last start was still writing its state" >&2
+    exit 1
+fi
 echo "T3 Code moved away from a taken port"
 
 # T3 listens on loopback only, keeps its state in the home, and holds the
