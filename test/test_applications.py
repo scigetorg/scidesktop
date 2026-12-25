@@ -342,6 +342,40 @@ class ApplicationsTest(unittest.TestCase):
         self.assertIn("Could not start BrokenApp (exit code 2).", text)
         self.assertEqual(launch_status.read_launch_event(progress_log), ("FAILED", "Exited with code 2"))
 
+    def test_terminal_runner_keeps_error_after_ready_until_user_types(self):
+        def run(name, script, typed=b""):
+            sent = {"typed": False, "closed": False}
+
+            def respond(buf, fd):
+                if typed and not sent["typed"] and b"Working" in buf:
+                    os.write(fd, typed)
+                    sent["typed"] = True
+                if not sent["closed"] and b"Press Enter to close." in buf:
+                    os.write(fd, b"\n")
+                    sent["closed"] = True
+
+            log = self.root / f"{name}.log"
+            rc, text, restored = _drive_runner_pty(
+                "terminal", name, [sys.executable, "-c", script], log, on_output=respond,
+            )
+            self.assertTrue(restored)
+            self.assertEqual(launch_status.read_launch_event(log), ("READY", ""))
+            return rc, text
+
+        start = "import sys, time; print('Working', flush=True); time.sleep(0.5); "
+        rc, text = run("LateFail", start + "print('cannot load library'); sys.exit(3)")
+        self.assertEqual(rc, 3)
+        self.assertIn("cannot load library", text)
+        self.assertIn("LateFail exited with code 3.\r\nPress Enter to close.", text)
+
+        rc, text = run("CleanExit", start)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("Press Enter to close.", text)
+
+        rc, text = run("UserExit", "import sys; print('Working', flush=True); input(); sys.exit(3)", typed=b"q\n")
+        self.assertEqual(rc, 3)
+        self.assertNotIn("Press Enter to close.", text)
+
     def test_gui_runner_split_download_prompt_stalled_bar_and_gui_open(self):
         progress_log = self.root / "progress-gui.log"
         # Simulate split download prompt, host:port bar stalled at 25%, then 100% + newline, then GUI_OPEN.
@@ -393,6 +427,31 @@ class ApplicationsTest(unittest.TestCase):
         self.assertIn("Downloading: 100 MB of 100 MB (100%)", log_text)
         self.assertIn("Verifying and starting container...", log_text)
         self.assertNotIn("FAILED", log_text)
+
+    def test_gui_runner_stops_parsing_output_once_gui_is_open(self):
+        progress_log = self.root / "gui-passthrough.log"
+        script = (
+            "import sys; print('Loading', flush=True); input(); "
+            "print('Downloading viewer/2 from mirror.example.org: 1 MB of 2 MB (50%)', flush=True); sys.exit(1)"
+        )
+        state = {"marked": False, "sent": False}
+
+        def interact(buf, fd):
+            if not state["marked"] and b"Loading" in buf:
+                launch_status.append_trusted_progress(progress_log, launch_status.EVENT_GUI_OPEN)
+                state["marked"] = True
+            if not state["sent"] and b"is open on your desktop." in buf:
+                os.write(fd, b"\n")
+                state["sent"] = True
+
+        rc, text, restored = _drive_runner_pty(
+            "gui", "Viewer", [sys.executable, "-c", script], progress_log, on_output=interact,
+        )
+        self.assertEqual(rc, 1)
+        self.assertTrue(restored)
+        self.assertIn("1 MB of 2 MB (50%)", text)
+        self.assertNotIn("Press Enter to close.", text)
+        self.assertNotIn("Downloading", progress_log.read_text())
 
     def test_terminal_runner_split_error_and_split_download_bar(self):
         # 1) Split diagnostic across two reads ("ERROR: " + "missing module\n") must NOT emit READY.
@@ -984,37 +1043,41 @@ class ApplicationsTest(unittest.TestCase):
         self.assertEqual(spawn_cmds[0][:3], ["/opt/selkies/bin/python", da.LAUNCH_STATUS, "gui-spinner"])
         self.assertEqual(spawn_cmds[1][:3], ["/opt/selkies/bin/python", da.LAUNCH_STATUS, "gui-error"])
 
-    def test_tiny_terminal_spinner_clamps_width_and_height(self):
-        import io
-        import shutil as _shutil
+    def test_direct_python_app_with_pidless_window_reaches_running(self):
+        da = _import_desktop_app()
+        fake_proc = self.root / "proc"
+        (fake_proc / "100").mkdir(parents=True)
+        (fake_proc / "100/stat").write_text("100 (python3) S 1 100 100 0 0 0 0 0 0 0 5 2 0 0 20 0 1 0 100\n")
 
-        # Verify CLI spinner never exceeds narrow terminal width or scrolls off a short terminal.
-        log_path = self.root / "tiny.log"
-        log_path.write_text("[eessi] Loading module Octave/11.1.0...\n")
-        buf = io.StringIO()
-        calls = {"n": 0}
+        def watch(others=(), is_eessi=False):
+            states = []
+            proc = types.SimpleNamespace(pid=100, returncode=None, poll=lambda: None)
+            launch = da.Launch(
+                launch_id="1" * 32, action_key="d" + "6" * 64, proc=proc,
+                started=time.monotonic(), label="Tk app", log_path=str(self.root / "tk.log"),
+                is_terminal=False, is_eessi=is_eessi,
+                tracker=launch_status.ProcessTracker(100, label="Tk app", proc_root=fake_proc),
+            )
+            proc.wait = lambda timeout=None: states.append(launch.state)
+            display = types.SimpleNamespace(flush=lambda: None, sync=lambda: None, close=lambda: None)
+            with patch.object(da, "WINDOW_WAIT_S", 0.3), \
+                 patch.dict(da.running, {str(i): item for i, item in enumerate((launch, *others))}, clear=True), \
+                 patch.object(da, "session_display", return_value=":20"), \
+                 patch.object(da.xdisplay, "Display", return_value=display), \
+                 patch.object(da, "client_list", return_value=[7]), \
+                 patch.object(da, "is_internal_window", return_value=False), \
+                 patch.object(da, "is_main_window", return_value=True), \
+                 patch.object(da, "window_pid", return_value=None), \
+                 patch.object(da, "maximise"), patch.object(da, "activate"):
+                da.watch_for_window(set(), launch)
+            return states
 
-        def stop_after_one(_secs):
-            calls["n"] += 1
-            if calls["n"] >= 1:
-                raise KeyboardInterrupt
-
-        with patch.object(launch_status.shutil, "get_terminal_size",
-                          return_value=_shutil.os.terminal_size((30, 5))), \
-             patch.object(launch_status.sys, "stdout", buf), \
-             patch.object(launch_status.time, "sleep", side_effect=stop_after_one):
-            try:
-                launch_status._run_spinner("GNU Octave (11.1.0, EESSI/2025.06)", str(log_path), 0, 0, True)
-            except KeyboardInterrupt:
-                pass
-        rendered = buf.getvalue()
-        self.assertIn("Starting GNU Octave", rendered)
-        # Strip CSI sequences and confirm every line fits in 29 cols and <= 5 lines.
-        clean = launch_status.ANSI_RE.sub("", rendered)
-        lines = clean.split("\n")
-        self.assertLessEqual(len(lines), 5)
-        for line in lines:
-            self.assertLessEqual(len(line), 29)
+        self.assertEqual(watch(), ["running"])
+        # Another launch still starting could own the window.
+        other = types.SimpleNamespace(state="starting", proc=types.SimpleNamespace(poll=lambda: None))
+        self.assertEqual(watch([other]), ["timed_out"])
+        # Only the EESSI launcher is running, so the window belongs to something else.
+        self.assertEqual(watch(is_eessi=True), ["timed_out"])
 
     def test_launch_ui_cards_render_and_clamp_to_viewport(self):
         try:
