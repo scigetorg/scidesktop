@@ -53,6 +53,13 @@ def offered(s, tool, catalog):
                  if name.startswith(f"{tool}/") and cat == catalog), "")
 
 
+def native(s, tool, arm64=None):
+    """The catalog's name of the tool's build for this machine. Neurodesk names
+    an arm64 build <tool>_arm64, and sciget may hide an x86_64 build on arm64.
+    Pass arm64 to name another tool there, for a tool without an arm64 build."""
+    return f"{arm64 or tool}_arm64" if s.out("uname -m", login=False).strip() == "aarch64" else tool
+
+
 def downloaded(s, catalog):
     """Whether the catalog's folder appears in the sciget cache within 60 s."""
     return s.sh(f"for _ in $(seq 1 60); do ls ~/.cache/sciget/catalogs/{catalog}-*/ >/dev/null 2>&1 && exit 0;"
@@ -62,6 +69,7 @@ def downloaded(s, catalog):
 class CatalogChecks:
     catalog = None      # the one catalog the component configures
     offered = None      # a tool of that catalog
+    offered_arm64 = None  # a tool to look for on arm64, if `offered` has no <tool>_arm64 build
     other = None        # a tool of another catalog, which must not be offered
     primary = None      # a catalog listed before it that may have no containers yet
 
@@ -79,8 +87,9 @@ class CatalogChecks:
 
     def test_offers_a_tool_of_the_catalog(self, session):
         assert downloaded(session, self.catalog), "see ~/.cache/sciget/refresh.log"
-        spec = offered(session, self.offered, self.catalog)
-        assert spec, f"sciget offers no {self.offered} from {self.catalog}"
+        tool = native(session, self.offered, self.offered_arm64)
+        spec = offered(session, tool, self.catalog)
+        assert spec, f"sciget offers no {tool} from {self.catalog}"
         code, body = http(session, "/scidesktop/applications")
         assert code == "200", body[:400]
         data = json.loads(body)

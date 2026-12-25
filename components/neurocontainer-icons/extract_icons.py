@@ -3,9 +3,9 @@
 
 Reads top-level ``icon:`` data URIs (PNG or SVG) from ``recipes/*/build.yaml``
 (or ``build.yml``), validates payloads (including full PNG chunk/CRC integrity),
-skips 1x1 dummy PNGs and the generic ``recipes/template`` placeholder icon, and
-writes one icon file per recipe shared by variant and release aliases via
-``index.json``.
+skips 1x1 dummy PNGs and placeholder icons (the one in ``recipes/template`` and
+those in ``PLACEHOLDER_SHA256``), and writes one icon file per recipe shared by
+variant and release aliases via ``index.json``.
 """
 
 from __future__ import annotations
@@ -31,6 +31,11 @@ SAFE_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 MIN_PNG_DIMENSION = 8
 MAX_ICON_BYTES = 512 * 1024
+# Stock images that recipes of unrelated tools carry in place of a logo. Tools
+# that share a real logo (spm12 and spm12bi) are not listed.
+PLACEHOLDER_SHA256 = {
+    "a6d3eb31587afe9de84077fb5921c0e3b38040cb3fc4419c7d750c97426d4f7a",  # teal dots: pyem, kul-vbg
+}
 
 
 def _validate_png(data: bytes) -> bool:
@@ -172,8 +177,8 @@ def extract_icons(source_dir: Path, out_dir: Path, *, commit: str = "", manifest
             continue
 
         ext, raw = decoded
-        if template_bytes is not None and raw == template_bytes:
-            skipped[recipe_name] = "template-placeholder"
+        if raw == template_bytes or hashlib.sha256(raw).hexdigest() in PLACEHOLDER_SHA256:
+            skipped[recipe_name] = "placeholder"
             continue
 
         filename = f"{slug}.{ext}"

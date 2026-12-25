@@ -33,8 +33,12 @@ restart the session.
 
 The notebooks open with the **AI Ready (Python 3.12)** kernel, which has the
 workshop's libraries. It can import the code in `~/ai-ready/src` from any
-folder. `MLFLOW_TRACKING_URI` is set in notebooks and terminals, so runs go to
-the session's own MLflow. The kernel's environment (`/opt/ai-ready/env`) is
+folder. Notebooks, terminals and Airflow tasks inherit `MLFLOW_TRACKING_URI`.
+It is a SQLAlchemy URI for the session's PostgreSQL socket. Use the MLflow
+client as usual and use `MLFLOW_EXTERNAL_URL` for browser links. The client
+and the web interface share `~/.ai-ready/mlflow-artifacts` for local files.
+
+The kernel's environment (`/opt/ai-ready/env`) is
 part of the image and read-only. For other libraries, create your own
 environment as the [README](../README.md) shows.
 
@@ -42,10 +46,11 @@ environment as the [README](../README.md) shows.
 
 | Service | Listens on | Reached at |
 | --- | --- | --- |
-| Airflow API server and UI | `127.0.0.1:8080` | `<session URL>/airflow/` |
+| Workshop dashboard | Jupyter | `<session URL>/ai-ready/` |
+| Airflow API, execution API and UI | `airflow.sock` | `<session URL>/airflow/` |
 | Airflow scheduler, DAG processor, triggerer | nothing | through the Airflow UI |
-| MLflow tracking server | `127.0.0.1:5000` | `<session URL>/mlflow/` |
-| PostgreSQL 15 | `127.0.0.1:5432` | by Airflow and MLflow only |
+| MLflow tracking server and gateway routes | `mlflow.sock` | `<session URL>/mlflow/` |
+| PostgreSQL 15 | `.s.PGSQL.5432` | Airflow, MLflow and local tracking clients |
 
 Airflow runs in its own Python environment (`/opt/ai-ready/airflow`), apart
 from the notebook libraries. It runs one task at a time and one active run per
@@ -57,13 +62,19 @@ to the container log with the prefix `[ai-ready]`.
 
 ## Isolation
 
-The services listen on loopback only. Jupyter Server Proxy is the only way to
-them, and it checks the notebook server's login first. Airflow's all-admins
-mode therefore gives the session's owner, and nobody else, control of their
-own Airflow. There is no shared workshop password and no shared database: the
-database password and Airflow's keys are generated in each home at first start.
+The start hook creates a directory under `/tmp` with mode `0700` and exports
+its path as `AI_READY_RUNTIME`. All three Unix sockets are inside it. The
+services run as the notebook user. Other processes running as that user can
+also use the sockets.
 
-Do not expose ports 8080, 5000 or 5432 through a Service or an ingress.
+Jupyter checks the session login before serving the dashboard or proxying a
+browser request to Airflow or MLflow. The owner administers their own Airflow.
+The scheduler and triggerer use the Airflow task SDK with an HTTPX transport
+bound to `airflow.sock`. Task logs are read from files.
+
+The database password and Airflow's keys are generated in each home at first
+start. `PGPASSFILE` points to `~/.ai-ready/pgpass`, which holds the database
+password for this session's socket.
 
 ## Persistence
 

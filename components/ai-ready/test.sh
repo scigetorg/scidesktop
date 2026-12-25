@@ -7,6 +7,7 @@ airflow=/opt/ai-ready/airflow/bin
 content=/etc/scidesktop/home-defaults/ai-ready
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
+export AI_READY_RUNTIME="${work}"
 
 "${env}/python" -c 'import ipykernel, mlflow, pandas, plotly, psycopg2, shap, sklearn, skops'
 "${env}/mlflow" --version
@@ -15,15 +16,15 @@ AIRFLOW_HOME="${work}/airflow" "${airflow}/airflow" version
 "${env}/python" -m pip check
 "${env}/python" -m pip --python "${airflow}/python" check
 
-# PostgreSQL creates a cluster with scram-sha-256 host auth and authenticates a
+# PostgreSQL creates a cluster with scram-sha-256 local auth and authenticates a
 # passwordless SQLAlchemy/psycopg2 URI via a mode-0600 PGPASSFILE (so MLflow
 # never puts the PostgreSQL password on its command line).
 printf '%s' 'test-pg-secret-1234' > "${work}/pw"
 chmod 0600 "${work}/pw"
 "${env}/initdb" -D "${work}/pg" -U aiready --encoding=UTF8 --locale=C \
-    --auth-local=trust --auth-host=scram-sha-256 "--pwfile=${work}/pw" >/dev/null
-"${env}/pg_ctl" -D "${work}/pg" -w -o "-h 127.0.0.1 -p 55432 -k ${work}" start >/dev/null
-"${env}/psql" -h "${work}" -p 55432 -U aiready -d postgres -Atc 'select version()'
+    --auth-local=scram-sha-256 --auth-host=scram-sha-256 "--pwfile=${work}/pw" >/dev/null
+"${env}/pg_ctl" -D "${work}/pg" -w -o "-h '' -p 5432 -k ${work}" start >/dev/null
+PGPASSWORD="$(cat "${work}/pw")" "${env}/psql" -h "${work}" -p 5432 -U aiready -d postgres -Atc 'select version()'
 "${env}/python" - "${work}" <<'PYTHON'
 import os, pathlib, sys
 sys.path.insert(0, "/opt/ai-ready/lib")
@@ -35,19 +36,15 @@ state = work / "state"
 state.mkdir(mode=0o755)
 creds = svc.load_credentials(state)
 assert (state / "credentials.json").stat().st_mode & 0o777 == 0o600
-pgpass = svc.write_pgpass(state, {"postgres": "test-pg-secret-1234"})
+pgpass = svc.write_pgpass(state, {"postgres": "test-pg-secret-1234"}, work)
 assert pgpass.stat().st_mode & 0o777 == 0o600
-# Match the test port 55432 while verifying libpq PGPASSFILE auth over scram-sha-256.
-pgpass_test = work / "pgpass-55432"
-pgpass_test.write_text("127.0.0.1:55432:*:aiready:test-pg-secret-1234\n")
-pgpass_test.chmod(0o600)
-os.environ["PGPASSFILE"] = str(pgpass_test)
-engine = sqlalchemy.create_engine("postgresql+psycopg2://aiready@127.0.0.1:55432/postgres")
+os.environ["PGPASSFILE"] = str(pgpass)
+engine = sqlalchemy.create_engine(svc.database_url(work, "postgres"))
 with engine.connect() as conn:
     assert conn.execute(sqlalchemy.text("SELECT 1")).scalar() == 1
 engine.dispose()
 session = svc.Session.from_environ()
-for service in svc.services(session, creds, str(work)):
+for service in svc.services(session):
     for arg in service.argv:
         assert creds["postgres"] not in arg, f"password leaked in {service.name} argv"
 PYTHON
@@ -80,7 +77,7 @@ test -f /opt/ai-ready/lib/ai_ready_workshop.svg
 bash -n /usr/local/bin/before-notebook.d/40-ai-ready.sh
 test -x /usr/local/bin/before-notebook.d/40-ai-ready.sh
 JUPYTERHUB_SERVICE_PREFIX=/user/x/ "${env}/python" /opt/ai-ready/lib/ai_ready_services.py env \
-    | grep -qx "export MLFLOW_TRACKING_URI=http://127.0.0.1:5000/user/x/mlflow"
+    | grep -qx "export MLFLOW_EXTERNAL_URL=http://127.0.0.1:8888/user/x/mlflow"
 "${env}/python" -c 'import ast, sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' \
     /etc/scidesktop/jupyter_server_config.d/ai-ready.py /opt/ai-ready/lib/ai_ready_dashboard.py
 

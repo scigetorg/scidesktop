@@ -2,7 +2,7 @@
 # Molecular Modeling Python analysis kernel at /opt/molecular-modeling-env:
 # numpy, scipy, pandas, matplotlib, seaborn, scikit-learn, rdkit, openmm,
 # pdbfixer, mdanalysis, parmed, ase, biopython, openbabel, vina, meeko, prolif,
-# packmol, tblite-python, ipymolstar, watermark. Installed in its own prefix
+# tblite-python, ipymolstar, watermark. Installed in its own prefix
 # and registered as a Jupyter kernel under /usr/local/share/jupyter/kernels so
 # jupyter-env stays lean for other desktops.
 

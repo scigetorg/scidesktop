@@ -4,9 +4,14 @@ BART, FINUFFT/MRI-NUFFT, DIPY, SimpleITK, NiBabel, ED_MRI, TADRED, ipyniivue,
 and friends), isolation of the base python3 kernel on /opt/conda, and CLI tools
 in a login shell.
 """
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from harness.envs import run_kernels
-from harness.session import Session, defer_sigterm
+from harness.probes import http
+from harness.session import TOKEN, Session, defer_sigterm
 
 KERNEL_CODE = """
 import contextlib, io, os, pathlib, site, sys, tempfile
@@ -76,6 +81,23 @@ assert ipyniivue.NiiVue() is not None
 print("MRSEQ_OK", pp.__version__, torch.__version__, mr0.__version__)
 """
 
+TENSORBOARD_CODE = """
+import http.client, os
+get_ipython().run_line_magic("load_ext", "tensorboard")
+get_ipython().run_line_magic("tensorboard", "--logdir /tmp/tb-smoke --port 6123")
+path = os.environ["TENSORBOARD_PROXY_URL"].replace("%PORT%", "6123")
+
+def status(**headers):
+    c = http.client.HTTPConnection("127.0.0.1", 8888, timeout=30)
+    c.request("GET", path, headers=headers)
+    r = c.getresponse()
+    return r.status, "TensorBoard" in r.read().decode()
+
+print("PATH", path)
+print("LOGGED_IN", *status(Authorization="token TOKEN"))
+print("ANONYMOUS", *status())
+""".replace("TOKEN", TOKEN)
+
 CLIS = (
     'git-lfs --version'
     ' && edmri-optimise --help >/dev/null'
@@ -136,8 +158,58 @@ for rel, kernel in expected.items():
     assert ks == kernel, f"{rel}: expected kernel {kernel}, got {ks}"
 setup = (root / "day2/simulation/setup.jl").read_text()
 assert 'uiHost = "127.0.0.1"' in setup
-assert "JUPYTERHUB_SERVICE_PREFIX" in setup
+assert "SCIDESKTOP_BASE_URL" in setup and "scidesktop_komaui" in setup
 print("EXAMPLES_OK", len(expected))
 """,
     )
     assert run.returncode == 0 and "EXAMPLES_OK 7" in run.stdout, run.stdout + run.stderr
+
+
+def test_ipympl_frontend_is_offered_to_jupyterlab(mrseq_session):
+    """test/browser-smoke.sh draws the figure."""
+    run = mrseq_session.sh("/opt/conda/bin/jupyter labextension list 2>&1")
+    assert re.search(r"jupyter-matplotlib v\S+.*enabled.*OK", run.stdout), run.stdout
+
+
+@pytest.mark.parametrize("base_url", ["/", "/user/mrseq-smoke/"])
+def test_tensorboard_opens_through_the_session(new_session, base_url):
+    """%tensorboard points at the session's own URL with no setup, and only
+    someone logged in to the session gets TensorBoard there."""
+    s = new_session(env={"SCIDESKTOP_SLURM": "no"}, base_url=base_url)
+    out, = run_kernels(s, ("mrseq", TENSORBOARD_CODE), ws_timeout=180)
+    assert f"PATH {base_url}proxy/6123/" in out, out
+    assert "LOGGED_IN 200 True" in out, out
+    assert re.search(r"ANONYMOUS (302|403) False", out), out
+
+
+def test_notebook_komaui(mrseq_session):
+    """Run the window part of setup.jl in IJulia, without downloading phantoms."""
+    s = mrseq_session
+    code = """
+using KomaMRI
+setup = read(joinpath(homedir(), "mritogetherthon-pipeline/day2/simulation/setup.jl"), String)
+include_string(Main, setup[first(findfirst("uiPort =", setup)):end])
+write("/tmp/window-port", string(w.server[].port))
+timedwait(() -> isfile("/tmp/window-done"), 90)
+close(w)
+println("WINDOW_OK")
+"""
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        window = pool.submit(run_kernels, s, ("julia-1.14", code), ws_timeout=300)
+        try:
+            for _ in range(180):
+                port = s.exec("cat", "/tmp/window-port").stdout.strip()
+                if port or window.done():
+                    break
+                time.sleep(1)
+            if window.done():
+                window.result()
+            assert port.isdecimal(), port
+            reply = s.exec("curl", "-sS", "-m", "30", "-o", "/dev/null", "-w", "%{http_code}",
+                           f"http://127.0.0.1:{port}/", user="2001:100")
+            assert reply.stdout == "403", f"other user received HTTP {reply.stdout}: {reply.stderr}"
+            status, html = http(s, "/komaui-notebook/", timeout=60)
+            assert status == "200" and "<title>KomaUI</title>" in html, (status, html[:200])
+        finally:
+            s.exec("touch", "/tmp/window-done")
+        assert "WINDOW_OK" in window.result()[0]

@@ -1,4 +1,4 @@
-"""Launcher link collection, domain webapps mapping, and connectivity probing.
+"""Launcher link collection, Webapps defaults, and connectivity probing.
 
 Pure stdlib module so checkout unit tests run without Jupyter Server installed.
 """
@@ -29,46 +29,7 @@ DEFAULT_WEBAPPS = (
     "https://webapps.sciget.org/",
     "Open SciGet Webapps in a new browser tab",
 )
-# Authoritative catalogues listed at https://webapps.sciget.org/.
-# Images without a dedicated subdomain (scidesktop, molecularimagingdesktop,
-# mrseqdesktop, molecularmodelingdesktop, engineeringdesktop, astronomydesktop, or
-# future flavours) fall back to DEFAULT_WEBAPPS.
-FLAVOUR_WEBAPPS: dict[str, tuple[str, str]] = {
-    "scidesktop": DEFAULT_WEBAPPS,
-    "neurodesktop": (
-        "https://webapps.neurodesk.org/",
-        "Open Neurodesk Webapps in a new browser tab",
-    ),
-    "microdesktop": (
-        "https://microscopyapps.sciget.org/",
-        "Open Microscopy Webapps in a new browser tab",
-    ),
-    "datadesktop": (
-        "https://datascienceapps.sciget.org/",
-        "Open Data Science Webapps in a new browser tab",
-    ),
-    "dermdesktop": (
-        "https://dermatologyapps.sciget.org/",
-        "Open Dermatology Webapps in a new browser tab",
-    ),
-    "genomicsdesktop": (
-        "https://genomicsapps.sciget.org/",
-        "Open Genomics Webapps in a new browser tab",
-    ),
-    "preclinicaldesktop": (
-        "https://preclinicalapps.sciget.org/",
-        "Open Preclinical Webapps in a new browser tab",
-    ),
-    "omopdesktop": (
-        "https://omopapps.sciget.org/",
-        "Open OMOP Webapps in a new browser tab",
-    ),
-    "molecularimagingdesktop": DEFAULT_WEBAPPS,
-    "mrseqdesktop": DEFAULT_WEBAPPS,
-    "molecularmodelingdesktop": DEFAULT_WEBAPPS,
-    "engineeringdesktop": DEFAULT_WEBAPPS,
-    "astronomydesktop": DEFAULT_WEBAPPS,
-}
+DOMAIN_WEBAPPS = "domain-webapps.json"
 
 PROBE_TIMEOUT_SECONDS = 3.0
 PROBE_ONLINE_TTL_SECONDS = 300.0
@@ -166,18 +127,6 @@ class _ConnectivityCache:
             self._cache.clear()
             self._inflight.clear()
 
-    def _fresh_cached(
-        self, key: tuple[str, tuple[tuple[str, str], ...]]
-    ) -> bool | None:
-        cached = self._cache.get(key)
-        if cached is None:
-            return None
-        checked_at, reachable = cached
-        ttl = self._online_ttl if reachable else self._offline_ttl
-        if self._clock() - checked_at < ttl:
-            return reachable
-        return None
-
     def _start_or_get_event(
         self,
         key: tuple[str, tuple[tuple[str, str], ...]],
@@ -186,12 +135,16 @@ class _ConnectivityCache:
         env: Mapping[str, str],
     ) -> tuple[bool | None, threading.Event | None]:
         with self._lock:
-            fresh = self._fresh_cached(key)
-            if fresh is not None:
-                return fresh, None
+            cached = self._cache.get(key)
+            reachable = None
+            if cached is not None:
+                checked_at, reachable = cached
+                ttl = self._online_ttl if reachable else self._offline_ttl
+                if self._clock() - checked_at < ttl:
+                    return reachable, None
             event = self._inflight.get(key)
             if event is not None:
-                return None, event
+                return reachable, event
             event = threading.Event()
             self._inflight[key] = event
 
@@ -216,7 +169,7 @@ class _ConnectivityCache:
             daemon=True,
         )
         thread.start()
-        return None, event
+        return reachable, event
 
     def warm(
         self,
@@ -236,15 +189,14 @@ class _ConnectivityCache:
     ) -> bool:
         effective_env = os.environ if env is None else env
         key = (url, _proxy_fingerprint(effective_env))
-        fresh, event = self._start_or_get_event(key, url, timeout, effective_env)
-        if fresh is not None:
-            return fresh
+        reachable, event = self._start_or_get_event(key, url, timeout, effective_env)
+        if reachable is not None:
+            return reachable
         assert event is not None
-        if not event.wait(timeout=timeout):
-            return False
+        event.wait(timeout=timeout)
         with self._lock:
-            cached = self._cache.get(key)
-            return bool(cached[1]) if cached is not None else False
+            # A cold timeout counts as offline until the worker finishes.
+            return self._cache.setdefault(key, (self._clock(), False))[1]
 
 
 _CONNECTIVITY_CACHE = _ConnectivityCache()
@@ -310,21 +262,19 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9-]+", "-", text.lower()).strip("-") or "link"
 
 
-def resolve_webapps_target(
-    env: Mapping[str, str], log=None
-) -> tuple[str, str, bool] | None:
-    """Resolve the Webapps link as ``(url, caption, require_connectivity)``.
+def _read_dropin(path: Path, log):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        if log is not None:
+            log.warning("launcher-links: ignoring malformed drop-in %s", path)
+        return None
 
-    Precedence:
-    1. ``SCIDESKTOP_WEBAPPS_URL`` set to a disable token (``no``/``off``/``false``/``0``/``none``)
-       disables the tile without probing the network.
-    2. ``SCIDESKTOP_WEBAPPS_URL`` set to an HTTP(S) URL overrides the default
-       and is shown unconditionally (like other operator-configured URLs).
-       An invalid non-empty value fails closed and hides the tile.
-    3. Otherwise, when ``SCIDESKTOP_FLAVOUR`` is set, maps the desktop flavour
-       to its SciGet/Neurodesk Webapps catalogue (falling back to
-       ``https://webapps.sciget.org/``) and requires internet connectivity.
-    """
+
+def resolve_webapps_target(
+    env: Mapping[str, str], log=None, links_dir: Path | str | None = LINKS_DIR
+) -> tuple[str, str, bool] | None:
+    """Return (url, caption, require_connectivity) for the override or image default."""
     raw_override = env.get(WEBAPPS_URL_ENV)
     if isinstance(raw_override, str) and raw_override.strip():
         cleaned = raw_override.strip()
@@ -340,9 +290,16 @@ def resolve_webapps_target(
     raw_flavour = env.get(FLAVOUR_ENV)
     if not isinstance(raw_flavour, str) or not raw_flavour.strip():
         return None
-    flavour = raw_flavour.strip().lower()
-    url, caption = FLAVOUR_WEBAPPS.get(flavour, DEFAULT_WEBAPPS)
-    return url, caption, True
+    if links_dir is not None:
+        path = Path(links_dir) / DOMAIN_WEBAPPS
+        if path.is_file():
+            item = _read_dropin(path, log)
+            if isinstance(item, dict):
+                url = _valid_http_url(item.get("url"))
+                caption = item.get("caption")
+                if url and isinstance(caption, str) and caption.strip():
+                    return url, caption, True
+    return (*DEFAULT_WEBAPPS, True)
 
 
 def warm_webapps_connectivity(
@@ -456,14 +413,9 @@ def collect_links(
         dropin_dir = Path(links_dir)
         if dropin_dir.is_dir():
             for path in sorted(dropin_dir.glob("*.json")):
-                if not path.is_file():
+                if path.name == DOMAIN_WEBAPPS or not path.is_file():
                     continue
-                try:
-                    parsed = json.loads(path.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    if log is not None:
-                        log.warning("launcher-links: ignoring malformed drop-in %s", path)
-                    continue
+                parsed = _read_dropin(path, log)
                 items = [parsed] if isinstance(parsed, dict) else parsed if isinstance(parsed, list) else []
                 for idx, item in enumerate(items):
                     entry = _normalize_item(item, idx, seen_ids, allow_session_path=True, env=env, log=log)
@@ -471,7 +423,7 @@ def collect_links(
                         links.append(entry)
 
     if "webapps" not in seen_ids:
-        resolved = resolve_webapps_target(env, log=log)
+        resolved = resolve_webapps_target(env, log=log, links_dir=links_dir)
         if resolved is not None:
             url, caption, require_connectivity = resolved
             if require_connectivity:

@@ -9,7 +9,7 @@
 # Versions come from docker-bake.hcl.
 ARG APPTAINER_GO_VERSION
 ARG UBUNTU_IMAGE
-FROM docker.io/library/golang:${APPTAINER_GO_VERSION} AS go
+FROM mirror.gcr.io/library/golang:${APPTAINER_GO_VERSION} AS go
 
 FROM ${UBUNTU_IMAGE} AS build
 ARG APPTAINER_VERSION

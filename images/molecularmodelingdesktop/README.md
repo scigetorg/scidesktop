@@ -3,7 +3,7 @@
 `scidesktop` for molecular modeling and simulation. It adds a locked Python
 3.13 Jupyter kernel (`/opt/molecular-modeling-env`) with `rdkit`, `openmm`,
 `pdbfixer`, `mdanalysis`, `parmed`, `ase`, `biopython`, `openbabel`, `vina`,
-`meeko`, `prolif`, `packmol`, `tblite` and `ipymolstar`.
+`meeko`, `prolif`, `tblite` and `ipymolstar`.
 
 GROMACS, LAMMPS, AmberTools, ESPResSo, PLUMED, QuantumESPRESSO, Siesta and xtb
 come from EESSI (`module load EESSI/2025.06`). Not to be confused with

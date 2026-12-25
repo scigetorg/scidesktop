@@ -22,7 +22,8 @@ stable='^[0-9]+\.[0-9]+\.[0-9]+$'
 
 version() {
     local output
-    output=$(timeout -k 1 5 "$1" --version </dev/null 2>/dev/null) || return 1
+    # Descriptor 9 is the update lock; a helper the agent leaves running must not hold it.
+    output=$(timeout -k 1 5 "$1" --version </dev/null 2>/dev/null 9>&-) || return 1
     case "$agent:$output" in
         "codex:codex-cli "*) output=${output#codex-cli } ;;
         claude:*" (Claude Code)") output=${output% (Claude Code)} ;;
@@ -33,10 +34,40 @@ version() {
     printf '%s\n' "$output"
 }
 
+# Codex runs model tool calls in the code-mode host beside its resolved
+# executable, so a copy without one cannot run any tool.
+complete() {
+    local host
+    [[ $agent == codex ]] || return 0
+    host=$(readlink -f "$1") || return 1
+    host="${host%/*}/codex-code-mode-host"
+    [[ -f $host && -x $host ]]
+}
+
+# Lock before reading the current version, so overlapping updates cannot
+# mistake each other's release for the one to keep. A home directory that does
+# not support locks can still update.
+if [[ ${1:-} == update ]]; then
+    if [[ $# != 1 ]]; then
+        echo "Usage: $agent update" >&2
+        exit 2
+    fi
+    umask 077
+    mkdir -p "$directory"
+    exec 9> "$directory/.update-$agent.lock"
+    status=0
+    flock -n -E 75 9 || status=$?
+    if [[ $status == 75 ]]; then
+        echo "Another $agent update is running." >&2
+        exit 1
+    fi
+fi
+
 # The build already verified the bundled version. Only probe the mutable copy.
 current=@IMAGE_VERSION@
 selected=$bundled
 if [[ -f $candidate && -x $candidate && ! $candidate -ef $0 ]] &&
+    complete "$candidate" &&
     local_version=$(version "$candidate") &&
     dpkg --compare-versions "$local_version" gt "$current"; then
     selected=$candidate
@@ -45,20 +76,14 @@ fi
 if [[ ${1:-} != update ]]; then
     exec "$selected" "$@"
 fi
-if [[ $# != 1 ]]; then
-    echo "Usage: $agent update" >&2
-    exit 2
-fi
 
 # The native image binaries are read-only. Stage and verify a complete release
 # on the same filesystem as its destination, without npm or installer scripts.
 trap 'echo "Could not verify or install the $agent update. The previous version is unchanged." >&2' ERR
-umask 077
-mkdir -p "$directory"
 stage=$(mktemp -d "$directory/.update-$agent.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 download() {
-    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "$2" "$1"
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "$2" "$1" 9>&-
 }
 arch=@TARGETARCH@
 case "$arch" in
@@ -77,6 +102,9 @@ case "$agent" in
         digest=$(jq -er --arg asset "$member.tar.gz" '.assets[] | select(.name == $asset) |
             .digest | capture("^sha256:(?<hash>[a-f0-9]{64})$").hash' "$metadata")
         url="https://github.com/openai/codex/releases/download/rust-v$release/$member.tar.gz"
+        host="codex-code-mode-host-$machine-unknown-linux-musl"
+        host_digest=$(jq -er --arg asset "$host.tar.gz" '.assets[] | select(.name == $asset) |
+            .digest | capture("^sha256:(?<hash>[a-f0-9]{64})$").hash' "$metadata")
         ;;
     claude)
         base=https://downloads.claude.ai/claude-code-releases
@@ -111,5 +139,28 @@ else
 fi
 chmod 700 "$stage/$agent"
 [[ $(version "$stage/$agent") == "$release" ]]
+if [[ $agent == codex ]]; then
+    download "${url%/*}/$host.tar.gz" "$stage/host.tar.gz"
+    printf '%s  %s\n' "$host_digest" "$stage/host.tar.gz" | sha256sum --check --status
+    # One directory per install, so replacing the link switches both programs
+    # at once and running sessions keep the host that matches them.
+    mkdir "$stage/release"
+    mv "$stage/codex" "$stage/release/codex"
+    tar -xOzf "$stage/host.tar.gz" "$host" > "$stage/release/codex-code-mode-host"
+    chmod 700 "$stage/release/codex-code-mode-host"
+    previous=$(readlink "$candidate" || true)
+    install="codex-$release.${stage##*.}"
+    mv -T "$stage/release" "$directory/$install"
+    ln -s "$install/codex" "$stage/codex"
+fi
 mv -fT "$stage/$agent" "$candidate"
+trap - ERR
+if [[ $agent == codex && -n $previous ]]; then
+    # Keep the release just replaced for sessions still running it.
+    for old in "$directory"/codex-*/; do
+        old=$(basename "$old")
+        [[ ! $old =~ ^codex-[0-9]+\.[0-9]+\.[0-9]+\.[A-Za-z0-9]{8}$ || $old == "$install" || $old == "$(basename "${previous%/*}")" ]] ||
+            rm -rf "${directory:?}/$old" || echo "Could not remove the old $old." >&2
+    done
+fi
 echo "Installed $agent $release for this user. Start a new chat to use it."

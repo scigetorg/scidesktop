@@ -87,6 +87,8 @@ with tempfile.TemporaryDirectory() as home, tempfile.TemporaryFile(mode="w+") as
             log.seek(0)
             raise RuntimeError(f"timed out waiting for {url}\n--- server log ---\n{log.read()}")
 
+        assert data["tour_disabled"] is True, "the welcome tour opens by itself"
+
         # Outside the readiness loop so a regression fails immediately with the
         # child-process details rather than being masked as an HTTP timeout.
         time.sleep(1.0)

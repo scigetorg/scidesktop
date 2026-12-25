@@ -4,8 +4,6 @@ Kept free of Xlib and Jupyter imports so desktop_app.py and offline unit tests
 can import its helpers directly.
 
 CLI modes:
-  launch_status.py spinner <label> <log_path> [offset] [root_pid] [is_eessi]
-  launch_status.py error <label> <exit_code> <log_path> [offset]
   launch_status.py run [--mode=gui|terminal] [--label <label>] -- <cmd...>
 """
 
@@ -435,89 +433,6 @@ class ProcessTracker:
             }
 
 
-def _stop(_signum, _frame):
-    sys.stdout.write("\x1b[?25h")
-    sys.stdout.flush()
-    raise SystemExit(0)
-
-
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return True
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-
-
-def _run_spinner(label: str, log_path: str, offset: int, root_pid: int = 0, allow_eessi: bool = True) -> int:
-    signal.signal(signal.SIGTERM, _stop)
-    signal.signal(signal.SIGINT, _stop)
-    safe_label = sanitize_text(label, max_len=80) or "application"
-    tracker = ProcessTracker(root_pid, label=safe_label, mode="gui")
-    frame = 0
-    sys.stdout.write("\x1b[?25l\x1b[2J")
-    sys.stdout.flush()
-    try:
-        while True:
-            if root_pid > 0 and not _pid_alive(root_pid):
-                break
-            term_size = shutil.get_terminal_size((72, 10))
-            cols = max(1, term_size.columns - 1)
-            rows = max(1, term_size.lines)
-            marker = (
-                read_trusted_progress(log_path, offset=offset, allow_eessi=True, allow_scidesktop=False)
-                if allow_eessi and not tracker.has_app_activity()
-                else ""
-            )
-            snap = tracker.sample(marker)
-            spin = SPINNER[frame % len(SPINNER)]
-            frame += 1
-            elapsed_str = format_elapsed(snap["elapsed"])
-            if rows >= 9:
-                lines = [
-                    "",
-                    f"  [{spin}] Starting {safe_label}"[:cols],
-                    "",
-                    f"  Stage:    {snap['stage']}"[:cols],
-                    f"  Activity: {snap['activity']}"[:cols],
-                    f"  Elapsed:  {elapsed_str}"[:cols],
-                    "",
-                    "  First launch streams from CVMFS and may take a few minutes."[:cols],
-                    "  Subsequent launches are cached and start much faster."[:cols],
-                ]
-            else:
-                lines = [
-                    f"  [{spin}] Starting {safe_label}"[:cols],
-                    f"  {snap['stage']}"[:cols],
-                    f"  {snap['activity']} · {elapsed_str}"[:cols],
-                ]
-            visible = lines[:rows]
-            body = "\n".join(f"{line}\x1b[K" for line in visible)
-            sys.stdout.write("\x1b[H" + body + "\x1b[J")
-            sys.stdout.flush()
-            time.sleep(0.25)
-    finally:
-        sys.stdout.write("\x1b[?25h")
-        sys.stdout.flush()
-    return 0
-
-
-def _run_error(label: str, exit_code: str, log_path: str, offset: int) -> int:
-    safe_label = sanitize_text(label, max_len=80) or "application"
-    safe_rc = sanitize_text(exit_code, max_len=16) or "1"
-    sys.stdout.write("\x1b[?25h\x1b[H\x1b[2J")
-    sys.stdout.write(f"Could not start {safe_label} (exit code {safe_rc})\n\n")
-    tail = read_log_tail(log_path, offset=offset)
-    if tail:
-        sys.stdout.write("\n".join(tail) + "\n\n")
-    _prompt_to_close()
-    return 0
-
-
 def _prompt_to_close(message: str = "Press Enter to close.") -> None:
     """Flush any stale buffered keystrokes BEFORE showing the prompt, then wait for Enter."""
     try:
@@ -753,6 +668,7 @@ def _run_in_terminal(mode: str, label: str, argv: list[str]) -> int:
     spinner_drawn = False
     spinner_paused = False
     passthrough = False
+    typed_since_ready = False
     awaiting_download_confirm = False
     discard_confirm_echo = False
     gui_opened = False
@@ -854,6 +770,7 @@ def _run_in_terminal(mode: str, label: str, argv: list[str]) -> int:
                     ev, _ = read_launch_event(progress_file)
                 if mode == "gui" and ev == EVENT_GUI_OPEN:
                     gui_opened = True
+                    passthrough = True
                     _clear_spinner()
                     _write_child_out(f"✓ {safe_label} is open on your desktop.\r\n".encode("utf-8"))
                 elif (not awaiting_download_confirm and not saw_download_bar
@@ -897,6 +814,8 @@ def _run_in_terminal(mode: str, label: str, argv: list[str]) -> int:
                 if not user_bytes:
                     stdin_eof = True
                 else:
+                    if passthrough:
+                        typed_since_ready = True
                     if awaiting_download_confirm and (b"\r" in user_bytes or b"\n" in user_bytes):
                         awaiting_download_confirm = False
                         discard_confirm_echo = True
@@ -1095,6 +1014,9 @@ def _run_in_terminal(mode: str, label: str, argv: list[str]) -> int:
     if rc != 0 and not interactive_ready and not stop_requested:
         append_trusted_progress(progress_file, f"{EVENT_FAILED_PREFIX}Exited with code {rc}")
         _prompt_to_close(f"\nCould not start {safe_label} (exit code {rc}).\nPress Enter to close.")
+    elif rc != 0 and mode == "terminal" and passthrough and not typed_since_ready and not stop_requested:
+        # Nothing was typed after READY, so the output may be an unread startup error.
+        _prompt_to_close(f"\n{safe_label} exited with code {rc}.\nPress Enter to close.")
     elif mode == "terminal" and rc == 0 and not passthrough and not stop_requested:
         append_trusted_progress(progress_file, EVENT_READY)
     return rc
@@ -1116,14 +1038,6 @@ def main() -> int:
 
         offset = int(sys.argv[5]) if len(sys.argv) >= 6 else 0
         return run_gui_error(sys.argv[2], sys.argv[3], sys.argv[4], offset)
-    if mode == "spinner" and len(sys.argv) >= 4:
-        offset = int(sys.argv[4]) if len(sys.argv) >= 5 else 0
-        root_pid = int(sys.argv[5]) if len(sys.argv) >= 6 else 0
-        allow_eessi = (sys.argv[6] != "0") if len(sys.argv) >= 7 else True
-        return _run_spinner(sys.argv[2], sys.argv[3], offset, root_pid, allow_eessi)
-    if mode == "error" and len(sys.argv) >= 5:
-        offset = int(sys.argv[5]) if len(sys.argv) >= 6 else 0
-        return _run_error(sys.argv[2], sys.argv[3], sys.argv[4], offset)
     if mode == "run":
         run_mode = "terminal"
         label = ""

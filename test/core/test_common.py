@@ -231,11 +231,12 @@ expected = {
     "genomicsdesktop": "https://genomicsapps.sciget.org/",
     "preclinicaldesktop": "https://preclinicalapps.sciget.org/",
     "scidesktop": "https://webapps.sciget.org/",
+    "ecodesktop": "https://webapps.sciget.org/",
     "molecularimagingdesktop": "https://webapps.sciget.org/",
-    "mrseqdesktop": "https://webapps.sciget.org/",
     "molecularmodelingdesktop": "https://webapps.sciget.org/",
     "engineeringdesktop": "https://webapps.sciget.org/",
     "astronomydesktop": "https://webapps.sciget.org/",
+    "mrseqdesktop": "https://webapps.sciget.org/",
 }
 flavour = sys.argv[1]
 want_url = expected.get(flavour, "https://webapps.sciget.org/")

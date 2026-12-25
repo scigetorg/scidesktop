@@ -19,18 +19,33 @@ const HAS_VSCODE = process.argv.includes("--has-vscode");
 const HAS_MYST = process.argv.includes("--has-myst");
 const HAS_MYST_FULL = process.argv.includes("--has-myst-full");
 const HAS_NIIVUE = process.argv.includes("--has-niivue");
+const HAS_DICOM_PHOTO = process.argv.includes("--has-dicom-photo");
+const HAS_GEOJSON = process.argv.includes("--has-geojson");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
+const ONLY_LARGE_TIFF = process.argv.includes("--only-large-tiff");
+const HAS_TABULAR_VIEWER = process.argv.includes("--has-tabular-viewer");
 const HAS_NEUROIMAGING = process.argv.includes("--has-neuroimaging");
+const HAS_PRECLINICAL = process.argv.includes("--has-preclinical");
+const HAS_ISLIDE = process.argv.includes("--has-islide");
+const HAS_MRSEQ = process.argv.includes("--has-mrseq");
+const ONLY_MRSEQ = process.argv.includes("--only-mrseq");
+const HAS_ECOLOGY = process.argv.includes("--has-ecology");
+const PLOTLY_KERNELS = (process.argv.find((a) => a.startsWith("--plotly-kernels=")) || "=").split("=")[1].split(",").filter(Boolean);
+const HAS_SCATTER = process.argv.includes("--has-scatter");
+const HAS_OFFLINE_ALTAIR = process.argv.includes("--has-offline-altair");
 const HAS_AI_READY = process.argv.includes("--has-ai-ready");
 const HAS_WEBKNOSSOS = process.argv.includes("--has-webknossos");
 const HAS_OPENMETADATA = process.argv.includes("--has-openmetadata");
 const HAS_OMOP_SERVICES = process.argv.includes("--has-omop-services");
+const argValue = (name) => process.argv.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1) || "";
+const SEQEYES_PEAKS = argValue("--seqeyes-peaks").split("/").filter(Boolean).map(Number);
+const SEQEYES_HOSTILE = argValue("--seqeyes-hostile").split("|").filter(Boolean);
 const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-webapps-url="));
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-freebrowse] [--has-neuroglancer] [--has-neuroimaging] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-geojson] [--has-freebrowse] [--seqeyes-peaks=x/y/z --seqeyes-hostile=file|file] [--has-neuroglancer | --only-large-tiff] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-scatter] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -170,6 +185,12 @@ async function attachTab(cdp, targetId) {
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const errors = [];
   const server5xx = [];
+  const proxyActivations = [];
+  cdp.on("Network.requestWillBeSent", (params, sid) => {
+    if (sid === sessionId && !params.redirectResponse && /\/server-proxy\/servers-info(\?|$)/.test(params.request.url)) {
+      proxyActivations.push(params.request.url);
+    }
+  });
   cdp.on("Runtime.exceptionThrown", (params, sid) => {
     if (sid !== sessionId) return;
     const d = params.exceptionDetails || {};
@@ -192,6 +213,7 @@ async function attachTab(cdp, targetId) {
     sessionId,
     errors,
     server5xx,
+    proxyActivations,
     async goto(url) {
       await cdp.send("Page.navigate", { url }, sessionId);
     },
@@ -220,6 +242,19 @@ async function attachTab(cdp, targetId) {
         }, sessionId);
         if (i < clicks) await new Promise((r) => setTimeout(r, 60));
       }
+    },
+    async dragAlong(points) {
+      const mouse = (type, [x, y], button = "left") => cdp.send("Input.dispatchMouseEvent",
+        { type, x, y, button, buttons: button === "left" ? 1 : 0, clickCount: type === "mouseMoved" ? 0 : 1 }, sessionId);
+      await mouse("mouseMoved", points[0], "none");
+      await mouse("mousePressed", points[0]);
+      for (let i = 1; i < points.length; i++) {
+        for (let step = 1; step <= 6; step++) {
+          await mouse("mouseMoved", [0, 1].map((k) => points[i - 1][k] + (points[i][k] - points[i - 1][k]) * step / 6));
+          await new Promise((r) => setTimeout(r, 30));
+        }
+      }
+      await mouse("mouseReleased", points.at(-1));
     },
     async typeAtSign() {
       await cdp.send("Input.dispatchKeyEvent", {
@@ -264,6 +299,101 @@ async function attachTab(cdp, targetId) {
 async function openTab(cdp) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   return attachTab(cdp, targetId);
+}
+
+// Fails every request `tab` makes to a host other than the server's; returns
+// the hosts it asked for, filled in as they are blocked.
+async function blockOutsideHosts(cdp, tab) {
+  const own = new URL(BASE_URL).host;
+  const blocked = new Set();
+  cdp.on("Fetch.requestPaused", ({ requestId, request }, sid) => {
+    if (sid !== tab.sessionId) return;
+    const { protocol, host } = new URL(request.url);
+    const outside = /^https?:$/.test(protocol) && host !== own;
+    if (outside) blocked.add(host);
+    const [method, params] = outside
+      ? ["Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }]
+      : ["Fetch.continueRequest", { requestId }];
+    cdp.send(method, params, sid).catch(() => { /* the request or its tab is gone */ });
+  });
+  await cdp.send("Fetch.enable", {}, tab.sessionId);
+  return blocked;
+}
+
+// Runs every cell of the notebook open in `tab`; true once a cell has started.
+async function runAllCells(tab, notebook) {
+  // .jp-Toolbar-kernelName renders immediately from notebook metadata before
+  // the kernel finishes booting and the frontend WebSocket attaches; wait
+  // until the server reports the notebook session's kernel is idle and
+  // connected before triggering execution.
+  const waitForNotebookKernelIdle = async (timeoutMs = 60000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const resp = await fetch(`${BASE_URL}/api/sessions?token=${encodeURIComponent(TOKEN)}`);
+        if (resp.ok) {
+          const sessions = await resp.json();
+          const s = sessions.find((item) => (item.path || "").endsWith(notebook));
+          if (s?.kernel && s.kernel.execution_state === "idle" && (s.kernel.connections ?? 0) > 0) {
+            return s.kernel;
+          }
+        }
+      } catch { /* transient */ }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return null;
+  };
+  const clickRunAllOnce = async () => {
+    // Focus the first code cell so the notebook panel is active and
+    // Run -> Run All Cells is enabled.
+    const cellPt = await tab.waitFor(`(() => {
+      const c = document.querySelector('.jp-Notebook .jp-CodeCell .jp-Cell-inputArea, .jp-Notebook .jp-CodeCell');
+      if (!c) return null;
+      const r = c.getBoundingClientRect();
+      return r.width > 0 ? { x: Math.round(r.x + Math.min(40, r.width / 2)), y: Math.round(r.y + Math.min(16, r.height / 2)) } : null;
+    })()`, 15000);
+    if (cellPt) await tab.clickAt(cellPt.x, cellPt.y, 1);
+    const runMenuPt = await tab.waitFor(`(() => {
+      const item = [...document.querySelectorAll('.lm-MenuBar-itemLabel')].find(n => n.textContent.trim() === 'Run');
+      if (!item) return null;
+      const r = item.getBoundingClientRect();
+      return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+    })()`, 15000);
+    if (!runMenuPt) return false;
+    await tab.clickAt(runMenuPt.x, runMenuPt.y, 1);
+    const runAllPt = await tab.waitFor(`(() => {
+      const item = [...document.querySelectorAll('.lm-Menu-itemLabel')].find(
+        n => n.textContent.trim() === 'Run All Cells' && !n.closest('.lm-mod-disabled')
+      );
+      if (!item) return null;
+      const r = item.getBoundingClientRect();
+      return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+    })()`, 10000);
+    if (!runAllPt) {
+      await tab.pressKey("Escape", "Escape", 27);
+      return false;
+    }
+    await tab.clickAt(runAllPt.x, runAllPt.y, 1);
+    return true;
+  };
+  await waitForNotebookKernelIdle(60000);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const clicked = await clickRunAllOnce();
+    if (clicked) {
+      const started = await tab.waitFor(`(() => {
+        const prompts = [...document.querySelectorAll('.jp-Notebook .jp-CodeCell .jp-InputArea-prompt')]
+          .map(n => (n.textContent || '').trim());
+        if (prompts.some(p => /\\[\\s*(\\*|\\d+)\\s*\\]/.test(p))) return prompts;
+        if (document.querySelectorAll('.jp-OutputArea canvas').length > 0) return ['canvas'];
+        return null;
+      })()`, 6000, 200);
+      if (started) return true;
+    }
+    // Dismiss any open menu before retrying in case cold-start focus churn swallowed the click.
+    await tab.pressKey("Escape", "Escape", 27);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return false;
 }
 
 // Click a T3 Connect button in `sourceTab`, wait strictly for a new tab at
@@ -399,12 +529,12 @@ async function checkGooglePopup(tab) {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const url = `http://127.0.0.1:${server.address().port}/consent`;
-    // Sw is the local API getter in the pinned T3 bundle. Import in the
+    // CD is the local API getter in the pinned T3 bundle. Import in the
     // iframe's JS context so its sandbox applies. Only host selection sees
     // the Google URL. The real openExternal handler navigates to loopback.
     await tab.eval(`(async () => {
       const app = document.querySelector('iframe[src*="t3-code"]').contentWindow;
-      const prefix = app.__t3CodeTarget('/assets/diffRendering-').url;
+      const prefix = app.__t3CodeTarget('/assets/ownerWindow-').url;
       const asset = app.performance.getEntriesByType('resource')
         .find(entry => entry.name.startsWith(prefix) && entry.name.endsWith('.js'));
       if (!asset) throw Error('T3 external link bundle missing');
@@ -413,7 +543,7 @@ async function checkGooglePopup(tab) {
       const fixture = ${JSON.stringify(url)};
       app.__t3CodePopupHost = value => host(value === fixture ? 'https://accounts.google.com/o/oauth2/auth' : value);
       try {
-        await client.Sw().shell.openExternal(fixture);
+        await client.CD().shell.openExternal(fixture);
       } finally {
         app.__t3CodePopupHost = host;
       }
@@ -490,14 +620,24 @@ function pngColorStats(buf) {
       if (lum < 40) dark += 1;
     }
   }
-  return { width, height, distinctColors: buckets.size, bright, dark };
+  // The share of the picture within 4 of a colour in every channel.
+  const share = (rgb) => {
+    let near = 0;
+    for (let i = 0; i < recon.length; i += bpp) {
+      if (rgb.every((v, c) => Math.abs(recon[i + c] - v) <= 4)) near += 1;
+    }
+    return near / (width * height);
+  };
+  return { width, height, distinctColors: buckets.size, bright, dark, share };
 }
 
 async function pollRenderedPixels(tab, rect, label) {
   let stats = null;
   for (let i = 0; i < 20; i++) {
     await new Promise((r) => setTimeout(r, 500));
-    const png = await tab.screenshotClip(rect);
+    const clip = typeof rect === "function" ? await rect() : rect;
+    if (!clip) continue;
+    const png = await tab.screenshotClip(clip);
     stats = pngColorStats(png);
     if (stats.distinctColors >= 4 && stats.bright > 20 && stats.dark > 20) {
       pass(`${label} (${stats.width}x${stats.height}, ${stats.distinctColors} tones, bright=${stats.bright}, dark=${stats.dark})`);
@@ -506,6 +646,315 @@ async function pollRenderedPixels(tab, rect, label) {
   }
   fail(label, JSON.stringify(stats));
   return false;
+}
+
+// The mrseq kernel's notebook: the interactive figure is drawn, and
+// TensorBoard's frame shows the run it was given.
+async function checkMrseqNotebook(cdp) {
+  const tab = await openTab(cdp);
+  await tab.goto(`${BASE_URL}/lab/tree/smoke_mrseq.ipynb?token=${encodeURIComponent(TOKEN)}`);
+  const opened = await tab.waitFor(`(() => {
+    const kernel = document.querySelector('.jp-Toolbar-kernelName')?.textContent || '';
+    return /MR Sequence/.test(kernel) && document.querySelectorAll('.jp-Notebook .jp-CodeCell .jp-InputArea-editor').length === 2;
+  })()`, 90000);
+  if (!opened) {
+    fail("smoke_mrseq.ipynb opened on the mrseq kernel");
+    await tab.close();
+    return;
+  }
+  // JupyterLab drops keys while it is still starting, so a cell that shows no
+  // sign of running is run again.
+  for (const n of [0, 1]) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const at = await tab.eval(`(() => {
+        const editor = document.querySelectorAll('.jp-Notebook .jp-CodeCell .jp-InputArea-editor')[${n}];
+        editor.scrollIntoView({ block: 'nearest' });
+        const r = editor.getBoundingClientRect();
+        return { x: r.x + 40, y: r.y + 10 };
+      })()`);
+      await tab.clickAt(at.x, at.y);
+      for (const type of ["keyDown", "keyUp"]) {
+        await cdp.send("Input.dispatchKeyEvent", {
+          type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8,
+        }, tab.sessionId);
+      }
+      if (await tab.waitFor(`/[*\\d]/.test(document.querySelectorAll('.jp-Notebook .jp-CodeCell .jp-InputPrompt')[${n}].textContent)`, 10000)) break;
+    }
+  }
+  const outputs = `[...document.querySelectorAll('.jp-Notebook .jp-OutputArea-output')].map(n => n.textContent.trim().slice(0, 300)).join('\\n')`;
+  // The canvas starts blank: look for the plotted line's colour (#1f77b4).
+  const figure = await tab.waitFor(`(() => {
+    for (const c of document.querySelectorAll('.jupyter-matplotlib canvas')) {
+      if (c.width < 200) continue;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let line = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] === 31 && d[i + 1] === 119 && d[i + 2] === 180) line += 1;
+      if (line > 100) return line;
+    }
+    return null;
+  })()`, 120000, 500);
+  if (figure) pass(`mrseq kernel: %matplotlib widget drew its figure (${figure} line pixels)`);
+  else fail("mrseq kernel: %matplotlib widget drew its figure", await tab.eval(outputs));
+
+  const board = await tab.waitFor(`(() => {
+    const frame = document.querySelector('.jp-Notebook iframe[id^="tensorboard-frame"]');
+    const text = frame?.contentDocument?.body?.innerText || '';
+    return text.includes('smoke_loss') ? frame.contentWindow.location.pathname : null;
+  })()`, 120000, 500);
+  const expected = `${new URL(BASE_URL).pathname.replace(/\/$/, "")}/proxy/6123/`;
+  if (board === expected) pass(`mrseq kernel: %tensorboard shows its run at ${board}`);
+  else fail(`mrseq kernel: %tensorboard shows its run at ${expected}`, `${board}\n${await tab.eval(outputs)}`);
+  if (process.env.BROWSER_SMOKE_SHOTS) {
+    const { data } = await cdp.send("Page.captureScreenshot", { format: "png" }, tab.sessionId);
+    fs.writeFileSync(path.join(process.env.BROWSER_SMOKE_SHOTS, `mrseq-${new URL(BASE_URL).port}.png`), Buffer.from(data, "base64"));
+  }
+  await tab.close();
+}
+
+// Opens a file of ~/smoke_seq in SeqEyes and returns what the user sees: the
+// opener's own message, or the text, axis labels and error of SeqEyes' page.
+async function openSequence(cdp, name) {
+  const tab = await openTab(cdp);
+  let frame = null;
+  cdp.on("Target.attachedToTarget", (params, sid) => {
+    if (sid === tab.sessionId && params.targetInfo.type === "iframe") frame = params.sessionId;
+  });
+  // The page's sandboxed frame has a process of its own.
+  await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, tab.sessionId);
+  // A workspace of its own: files open in several tabs at once.
+  await tab.goto(`${BASE_URL}/lab/workspaces/seq-${tab.targetId}/tree/smoke_seq/${encodeURIComponent(name)}?token=${encodeURIComponent(TOKEN)}`);
+  const seen = { tab, message: await tab.waitFor(`(() => {
+    const viewer = document.querySelector('.scidesktop-seqeyes');
+    if (viewer?.querySelector('iframe')) return 'frame';
+    return viewer?.innerText || null;
+  })()`, 120000) };
+  if (seen.message !== "frame") return seen;
+  const inFrame = async (expression) => {
+    const res = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, frame);
+    return res.result?.value;
+  };
+  for (let i = 0; i < 100 && !seen.state; i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    if (!frame) continue;
+    try {
+      seen.state = await inFrame(`(() => {
+        const alert = document.getElementById('host-alert')?.textContent || '';
+        return alert || document.title.startsWith('SeqEyes:') ? { alert, title: document.title } : null;
+      })()`);
+    } catch { /* frame loading */ }
+  }
+  if (!seen.state) return seen;
+  // Redraw, and note the gradient axis labels of the last drawing, top to bottom.
+  Object.assign(seen, await inFrame(`(async () => {
+    let peaks = [], last = 0;
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y) {
+      if (/mT\\/m/.test(text)) {
+        if (y <= last) peaks = [];
+        last = y;
+        peaks.push(parseFloat(String(text).replace('±', '')));
+      }
+      return fillText.apply(this, arguments);
+    };
+    [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Fit').click();
+    await new Promise(r => setTimeout(r, 1000));
+    let parentAccess = 'allowed';
+    try { window.parent.document.title; } catch (e) { parentAccess = e.name; }
+    return {
+      peaks, origin, parentAccess, injected: window.PWNED === 1 || document.querySelectorAll('img[onerror]').length > 0,
+    };
+  })()`));
+  return seen;
+}
+
+async function checkSeqEyes(cdp) {
+  const show = ({ tab, ...seen }) => JSON.stringify(seen);
+  // Of the extension only: JupyterLab has uncaught errors of its own.
+  const errors = [];
+  cdp.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
+    const text = JSON.stringify(exceptionDetails);
+    if (text.includes("/extensions/jupyterlab-seqeyes/")) errors.push(text);
+  });
+  const gre = await openSequence(cdp, "gre.seq");
+  if (gre.peaks?.length === 3 && gre.peaks.every((v, i) => Math.abs(v - SEQEYES_PEAKS[i]) <= 0.051)) {
+    pass(`SeqEyes shows PyPulseq's peak gradients (${gre.peaks.join("/")} mT/m)`);
+  } else {
+    fail(`SeqEyes shows PyPulseq's peak gradients (${SEQEYES_PEAKS.join("/")} mT/m)`, show(gre));
+  }
+  if (gre.origin === "null" && gre.parentAccess === "SecurityError") pass("SeqEyes' page cannot reach JupyterLab");
+  else fail("SeqEyes' page cannot reach JupyterLab", show(gre));
+  await gre.tab.close();
+
+  // The same sequence with indented lines, then emptied on disk and reloaded.
+  const reload = await openSequence(cdp, "indented.seq");
+  if (reload.peaks?.length === 3 && reload.peaks.every((v, i) => v === gre.peaks?.[i])) pass("SeqEyes opens a sequence with indented lines");
+  else fail("SeqEyes opens a sequence with indented lines", show(reload));
+  const saved = await fetch(`${BASE_URL}/api/contents/smoke_seq/indented.seq`, {
+    method: "PUT", headers: { Authorization: `token ${TOKEN}` }, body: JSON.stringify({ type: "file", format: "text", content: "" }),
+  });
+  for (const [selector, label] of [[".lm-MenuBar-itemLabel", /^File$/], [".lm-Menu-itemLabel", /^Reload .*from Disk$/]]) {
+    const at = await reload.tab.waitFor(`(() => {
+      const r = [...document.querySelectorAll('${selector}')].find(n => ${label}.test(n.textContent.trim()))?.getBoundingClientRect();
+      return r?.width > 0 ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+    })()`, 30000);
+    if (at) await reload.tab.clickAt(at.x, at.y);
+  }
+  if (saved.ok && await reload.tab.waitFor("/file is empty/.test(document.querySelector('.scidesktop-seqeyes')?.innerText || '')", 30000)) {
+    pass("SeqEyes shows a file's new contents after Reload from Disk");
+  } else {
+    fail("SeqEyes shows a file's new contents after Reload from Disk", `HTTP ${saved.status}`);
+  }
+  await reload.tab.close();
+
+  const ran = [];
+  for (let i = 0; i < SEQEYES_HOSTILE.length; i += 4) {
+    await Promise.all(SEQEYES_HOSTILE.slice(i, i + 4).map(async (name) => {
+      const seen = await openSequence(cdp, name);
+      if (seen.injected !== false || (await seen.tab.eval("window.PWNED === 1"))) ran.push(`${name}: ${show(seen)}`);
+      await seen.tab.close();
+    }));
+  }
+  if (SEQEYES_HOSTILE.length >= 12 && !ran.length) pass(`SeqEyes ran nothing from ${SEQEYES_HOSTILE.length} hostile files`);
+  else fail(`SeqEyes ran nothing from ${SEQEYES_HOSTILE.length} hostile files`, ran.join("\n"));
+
+  for (const [name, expected] of [
+    ["empty.seq", /file is empty/], ["binary.seq", /binary file/], ["cut.seq", /no \[BLOCKS\] section/],
+    ["broken.seq", /Error loading sequence/], ["many.seq", /251,032 blocks/],
+  ]) {
+    const seen = await openSequence(cdp, name);
+    const said = seen.state?.alert || seen.message || "";
+    if (expected.test(said)) pass(`SeqEyes explains ${name}: ${said.split("\n")[0].slice(0, 110)}`);
+    else fail(`SeqEyes explains ${name}`, show(seen));
+    if (name === "many.seq") {
+      await seen.tab.eval("document.querySelector('.scidesktop-seqeyes button')?.click()");
+      if (await seen.tab.waitFor("!!document.querySelector('.scidesktop-seqeyes iframe')", 20000)) pass("SeqEyes opens many.seq when asked to");
+      else fail("SeqEyes opens many.seq when asked to");
+    }
+    await seen.tab.close();
+  }
+
+  const text = await openTab(cdp);
+  await text.goto(`${BASE_URL}/lab/workspaces/seq-${text.targetId}/tree/smoke_seq?token=${encodeURIComponent(TOKEN)}`);
+  for (const [selector, label, button] of [
+    [".jp-DirListing-itemText", "gre.seq", "right"], [".lm-Menu-itemLabel", "Open With", "left"], [".lm-Menu-itemLabel", "Editor", "left"],
+  ]) {
+    const at = await text.waitFor(`(() => {
+      const item = [...document.querySelectorAll('${selector}')].find(n => n.textContent.trim() === '${label}');
+      const r = item?.getBoundingClientRect();
+      return r?.width > 0 ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+    })()`, 60000);
+    if (at) await text.clickAt(at.x, at.y, 1, button);
+  }
+  if (await text.waitFor("/Pulseq sequence file/.test(document.querySelector('.jp-FileEditor')?.innerText || '')", 30000)) {
+    pass("A .seq file still opens as text through Open With > Editor");
+  } else {
+    fail("A .seq file still opens as text through Open With > Editor");
+  }
+  await text.close();
+  if (errors.length) fail("SeqEyes' extension had no uncaught errors", errors.join("\n"));
+  else pass("SeqEyes' extension had no uncaught errors");
+}
+
+// Double-click a file or choose a particular viewer from its Open With menu.
+async function openFromFileBrowser(tab, name, viewer) {
+  await tab.eval(`(() => {
+    const t = document.querySelector('.jp-SideBar [data-id="filebrowser"]');
+    if (t && !t.classList.contains('lm-mod-current')) t.click();
+  })()`);
+  const pt = await tab.waitFor(`(() => {
+    const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+      .find(n => (n.textContent || '').trim() === ${JSON.stringify(name)});
+    if (!node) return null;
+    node.scrollIntoView({ block: 'center' });
+    const r = node.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+  })()`, 30000);
+  if (!pt) {
+    const items = await tab.eval(`[...document.querySelectorAll('.jp-DirListing-itemText')].map(n => n.textContent.trim())`);
+    fail(`${name} appeared in JupyterLab file browser`, JSON.stringify(items));
+    return false;
+  }
+  if (!viewer) {
+    await tab.clickAt(pt.x, pt.y, 2);
+    return true;
+  }
+  await tab.clickAt(pt.x, pt.y, 1, "right");
+  for (const label of ["Open With", viewer]) {
+    const item = await tab.waitFor(`(() => {
+      const node = [...document.querySelectorAll('.lm-Menu-itemLabel')]
+        .find(n => n.textContent.trim() === ${JSON.stringify(label)});
+      const rect = node?.getBoundingClientRect();
+      return rect?.width && { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    })()`, 10000);
+    if (!item) {
+      fail(`${label} appeared in the menu for ${name}`);
+      return false;
+    }
+    await tab.clickAt(item.x, item.y);
+  }
+  return true;
+}
+
+async function checkLargeTiff(cdp, lab) {
+  await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
+  await lab.waitFor("document.querySelector('.jp-LauncherCard-label') !== null", 60000);
+  if (!await openFromFileBrowser(lab, "data")) return;
+  // JupyterLab requests the file model. Neuroglancer's worker requests
+  // pixels. Observe both so a whole-file read cannot hide behind a preview.
+  const chunks = new Map(), pending = new Map(), whole = [], errors = [];
+  cdp.on("Target.attachedToTarget", ({ sessionId, targetInfo }, sid) => {
+    if (sid === lab.sessionId && targetInfo.type === "worker") {
+      // Record the first request even when the worker starts immediately.
+      cdp.send("Network.enable", {}, sessionId)
+        .finally(() => cdp.send("Runtime.runIfWaitingForDebugger", {}, sessionId))
+        .catch(error => errors.push(error.message));
+    }
+  });
+  await cdp.send("Target.setAutoAttach", {
+    autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "worker" }],
+  }, lab.sessionId);
+  cdp.on("Network.requestWillBeSent", ({ requestId, request }, sid) => {
+    if (!request.url.includes("smoke_large.tiff")) return;
+    if (request.url.includes("smoke_large.tiff/-/")) pending.set(`${sid}:${requestId}`, request.url);
+    const { pathname, searchParams } = new URL(request.url);
+    if ((pathname.endsWith("/smoke_large.tiff") && searchParams.get("content") !== "0") ||
+        (pathname.endsWith("/checkpoints") && request.method === "POST")) whole.push(pathname);
+  });
+  cdp.on("Network.responseReceived", ({ requestId, response }, sid) => {
+    if (!response.url.includes("smoke_large.tiff/-/")) return;
+    if (response.status !== 200) errors.push(`${response.status} ${response.url}`);
+    pending.set(`${sid}:${requestId}`, response.url);
+  });
+  cdp.on("Network.dataReceived", ({ requestId, dataLength }, sid) => {
+    const url = pending.get(`${sid}:${requestId}`);
+    if (url?.includes("/c/")) chunks.set(url, (chunks.get(url) || 0) + dataLength);
+  });
+  cdp.on("Network.loadingFailed", ({ requestId, errorText }, sid) => {
+    if (pending.has(`${sid}:${requestId}`)) errors.push(errorText);
+  });
+  if (!await openFromFileBrowser(lab, "smoke_large.tiff")) return;
+  // The fitted 2048 x 2048 overview consists of 4 x 4 uint16 tiles.
+  const bytes = () => [...chunks.values()].reduce((sum, n) => sum + n, 0);
+  for (let i = 0; i < 150 && bytes() < 8 * 1024 * 1024 && !whole.length && !errors.length; i++) {
+    await new Promise(r => setTimeout(r, 200));
+  }
+  // Only the centre contains a gradient. The contrast controls can move
+  // the panel after the tiles arrive, so locate it for each screenshot.
+  const centre = () => lab.eval(`(() => {
+    const frame = document.querySelector('.jp-NeuroglancerWidget iframe');
+    const panel = frame?.contentDocument?.querySelector('.neuroglancer-rendered-data-panel')?.getBoundingClientRect();
+    if (!panel?.width || !panel.height) return null;
+    const f = frame.getBoundingClientRect();
+    return { x: Math.round(f.x + panel.x + panel.width / 2) - 60,
+             y: Math.round(f.y + panel.y + panel.height / 2) - 60, width: 120, height: 120 };
+  })()`);
+  await pollRenderedPixels(lab, centre, "Neuroglancer rendered the large TIFF gradient");
+  if (!whole.length && !errors.length && chunks.size === 16 &&
+      [...chunks].every(([url, size]) => size === 512 * 512 * 2 && url.includes("/-/3/c/"))) {
+    pass(`Neuroglancer opened a 512 MiB TIFF in ${chunks.size} overview tiles (${bytes()} bytes)`);
+  } else {
+    fail("Neuroglancer streamed a reduced view of a 512 MiB TIFF", JSON.stringify({ whole, errors, tiles: chunks.size, bytes: bytes() }));
+  }
 }
 
 async function main() {
@@ -519,6 +968,23 @@ async function main() {
   let cdp = null;
   try {
     ({ proc, cdp } = await launchChrome(browserBin, userDataDir));
+    if (ONLY_LARGE_TIFF) {
+      const lab = await openTab(cdp);
+      try {
+        await checkLargeTiff(cdp, lab);
+        if (lab.errors.length || lab.server5xx.length) {
+          fail("Large TIFF opened without browser or server errors", [...lab.errors, ...lab.server5xx].join("\n"));
+        }
+      } finally {
+        await lab.close();
+      }
+      return;
+    }
+    if (ONLY_MRSEQ) {
+      await checkMrseqNotebook(cdp);
+      return;
+    }
+
     // 1. JupyterLab boot, WebGL2 availability, and launcher tiles
     const lab = await openTab(cdp);
     await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
@@ -606,6 +1072,12 @@ async function main() {
         } else {
           fail("launcher omits OHDSI service tiles outside omopdesktop", JSON.stringify({ leakedOmop, apiLinkIds }));
         }
+      }
+      const ternIds = ["ecoplots", "tern-data-skills"].filter((id) => apiLinkIds.includes(id));
+      if (linksResp?.ok && ternIds.length === (HAS_ECOLOGY ? 2 : 0)) {
+        pass(`launcher-links API ${HAS_ECOLOGY ? "serves TERN tiles in" : "omits TERN tiles outside"} ecodesktop`);
+      } else {
+        fail("launcher-links API serves TERN tiles only in ecodesktop", JSON.stringify({ ternIds, linksResp }));
       }
       if (EXPECTED_WEBAPPS_URL) {
         const webappsLink = (linksResp?.body?.links || []).find((l) => l.id === "webapps");
@@ -846,6 +1318,89 @@ async function main() {
         const items = await lab.eval(`[...document.querySelectorAll('.jp-DirListing-itemText')].map(n => n.textContent.trim())`);
         fail("smoke_brain.nii.gz appeared in JupyterLab file browser", JSON.stringify(items));
       }
+      if (await openFromFileBrowser(lab, "smoke_calibrated.tif", "NiiVue Viewer")) {
+        const spacing = await lab.waitFor(`(() => {
+          const frame = [...document.querySelectorAll('.jp-NiivueWidget iframe')].find(el => el.clientWidth);
+          return frame?.contentDocument?.body?.innerText.match(/64 x 64 x 8, voxelsize: ([^\\n]+)/)?.[1];
+        })()`, 30000);
+        if (spacing?.trim() === "100 x 100 x 200 µm") pass("NiiVue preserves ImageJ voxel spacing in micrometres");
+        else fail("NiiVue preserved 100 x 100 x 200 micrometre spacing", spacing);
+      }
+    }
+
+    // Upstream's extension lays CIFTI data out wrongly on a surface
+    // (components/jupyterlab-niivue/patch_niivue.py).
+    if (HAS_NIIVUE) {
+      const tractPt = await lab.waitFor(`(() => {
+        const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+          .find(n => (n.textContent || '').trim() === 'smoke_tract.trk');
+        if (!node) return null;
+        node.scrollIntoView({ block: 'center' });
+        const r = node.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return null;
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+      })()`, 30000);
+      if (tractPt) await lab.clickAt(tractPt.x, tractPt.y, 2);
+      const tractFrame = `[...document.querySelectorAll('.jp-NiivueWidget iframe')].find(f => f.getBoundingClientRect().width > 150
+        && /smoke_tract\\.trk/i.test(f.contentDocument?.body?.innerText || ''))`;
+      const tractRect = tractPt && await lab.waitFor(`(() => {
+        const el = ${tractFrame};
+        if (!el || !/Number of Points: [1-9]/.test(el.contentDocument.body.innerText)) return null;
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+      })()`, 30000);
+      if (tractRect) {
+        await pollRenderedPixels(lab, tractRect, "NiiVue rendered tractogram pixels");
+        // The smallest dscalar file: a NIfTI-2 header with intent 3006, and 60 float32 values.
+        await lab.eval(`(() => {
+          const data = new ArrayBuffer(544 + 240), h = new DataView(data);
+          h.setInt32(0, 540, true);
+          new Uint8Array(data).set([110, 43, 50, 0, 13, 10, 26, 10], 4);
+          h.setInt16(12, 16, true);
+          h.setInt16(14, 32, true);
+          [6, 1, 1, 1, 1, 1, 60, 1].forEach((n, i) => { h.setBigInt64(16 + 8 * i, BigInt(n), true); h.setFloat64(104 + 8 * i, 1, true); });
+          h.setBigInt64(168, 544n, true);
+          h.setInt32(504, 3006, true);
+          ${tractFrame}.contentWindow.postMessage({ type: 'addMeshOverlay', body: { index: 0, uri: 'smoke.dscalar.nii', data } }, '*');
+        })()`);
+        const refused = await lab.waitFor(`/cannot place CIFTI/.test(${tractFrame}?.contentDocument.body.innerText || '') || null`, 10000);
+        if (refused) pass("NiiVue refuses CIFTI data on a surface");
+        else fail("NiiVue refuses CIFTI data on a surface", await lab.eval(`${tractFrame}?.contentDocument.body.innerText || ''`));
+        // The page that says a file could not be read shows its name as text.
+        cdp.on("Fetch.requestPaused", ({ requestId }, sid) => {
+          cdp.send("Fetch.fulfillRequest", { requestId, responseCode: 404 }, sid).catch(() => {});
+        });
+        await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/files/smoke_tract_*" }] }, lab.sessionId);
+        const namePt = await lab.waitFor(`(() => {
+          const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+            .find(n => (n.textContent || '').trim() === 'smoke_tract_<b>.trk');
+          if (!node) return null;
+          node.scrollIntoView({ block: 'center' });
+          const r = node.getBoundingClientRect();
+          return r.width && r.height ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+        })()`, 10000);
+        if (namePt) await lab.clickAt(namePt.x, namePt.y, 2);
+        const shown = namePt && await lab.waitFor(`document.querySelector('.jp-NiivueWidget-error p')?.innerHTML || null`, 15000);
+        if (shown?.includes('smoke_tract_&lt;b&gt;.trk')) pass("NiiVue escapes file names");
+        else fail("NiiVue escapes file names", shown || "no error page");
+        await cdp.send("Fetch.disable", {}, lab.sessionId);
+      } else {
+        const dialog = await lab.eval(`document.querySelector('.jp-Dialog')?.innerText || ''`);
+        fail("NiiVue opened smoke_tract.trk on double-click", dialog);
+        await lab.eval(`document.querySelector('.jp-Dialog button')?.click()`);
+      }
+    }
+
+    // The background map needs the internet; the features do not.
+    if (HAS_GEOJSON && await openFromFileBrowser(lab, "smoke_sites.geojson")) {
+      const drawn = await lab.waitFor(`(() => {
+        const map = document.querySelector('.jp-RenderedGeoJSON.leaflet-container');
+        const area = map?.querySelector('path.leaflet-interactive')?.getBoundingClientRect();
+        const marker = map?.querySelector('img.leaflet-marker-icon');
+        return area?.width > 50 && area.height > 50 && marker?.naturalWidth > 0;
+      })()`, 30000);
+      if (drawn) pass("GeoJSON viewer drew a polygon and a marker on double-click");
+      else fail("GeoJSON viewer drew a polygon and a marker on double-click");
     }
 
     if (HAS_NEUROGLANCER) {
@@ -893,6 +1448,135 @@ async function main() {
       } else {
         const items = await lab.eval(`[...document.querySelectorAll('.jp-DirListing-itemText')].map(n => n.textContent.trim())`);
         fail("smoke_micro.ome.zarr appeared in JupyterLab file browser", JSON.stringify(items));
+      }
+
+      // A double-click opens a colour TIFF as one colour layer, and says why a broken file cannot be shown.
+      await openFromFileBrowser(lab, "smoke_rgb.tif");
+      const tiffRect = await lab.waitFor(`(() => {
+        const el = [...document.querySelectorAll('.jp-NeuroglancerWidget iframe')]
+          .find(n => n.src.includes('/neuroglancer-tiff/smoke_rgb.tif') || decodeURIComponent(n.src).includes('/neuroglancer-tiff/smoke_rgb.tif'));
+        if (!el || !decodeURIComponent(el.src).includes('"c^"')) return null;
+        const r = el.getBoundingClientRect();
+        return r.width > 150 && r.height > 150 ? { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) } : null;
+      })()`, 30000);
+      if (tiffRect) await pollRenderedPixels(lab, tiffRect, "Neuroglancer rendered a TIFF on double-click");
+      else fail("Neuroglancer opened smoke_rgb.tif on double-click");
+
+      await openFromFileBrowser(lab, "smoke_cut.svs");
+      const message = await lab.waitFor(`document.querySelector('.jp-NeuroglancerWidget-message')?.textContent`, 30000);
+      if (message?.includes("incomplete")) pass(`Neuroglancer explains a broken slide ("${message}")`);
+      else fail("Neuroglancer explained why smoke_cut.svs cannot be shown", JSON.stringify(message));
+    }
+
+    if (HAS_DICOM_PHOTO) {
+      await lab.eval(`(() => {
+        const tab = document.querySelector('.jp-SideBar [data-id="filebrowser"]');
+        if (tab && !tab.classList.contains('lm-mod-current')) tab.click();
+      })()`);
+      const photoPt = await lab.waitFor(`(() => {
+        const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+          .find(n => (n.textContent || '').trim() === 'smoke_photo.dcm');
+        if (!node) return null;
+        node.scrollIntoView({ block: 'center' });
+        const r = node.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return null;
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+      })()`, 30000);
+      if (photoPt) await lab.clickAt(photoPt.x, photoPt.y, 2);
+      const photoRect = photoPt && await lab.waitFor(`(() => {
+        const el = [...document.querySelectorAll('.jp-NiivueWidget iframe')].find(f => f.getBoundingClientRect().width > 150);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+      })()`, 30000);
+      if (photoRect) {
+        // The colours browser-smoke.sh wrote into smoke_photo.dcm.
+        const colours = [[210, 165, 140], [90, 50, 35], [200, 30, 60], [40, 90, 190]];
+        let shares = [];
+        for (let i = 0; i < 60 && !(shares.length && shares.every((s) => s > 0.02)); i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          const stats = pngColorStats(await lab.screenshotClip(photoRect));
+          shares = colours.map((c) => stats.share(c));
+        }
+        const seen = shares.map((s, i) => `rgb(${colours[i]}) ${(100 * s).toFixed(1)}%`).join(", ");
+        if (shares.every((s) => s > 0.02)) pass(`NiiVue drew smoke_photo.dcm in its own colours (${seen})`);
+        else fail("NiiVue drew smoke_photo.dcm in its own colours", seen);
+
+        // Tiles drawn as a stack look like a volume (components/jupyterlab-niivue/patch_niivue.py).
+        const visible = `[...document.querySelectorAll('.jp-NiivueWidget iframe')].find(f => f.getBoundingClientRect().width > 150)`;
+        const tiles = `${visible}?.contentDocument?.body?.innerText || ''`;
+        await openFromFileBrowser(lab, "smoke_tiles.dcm");
+        const refused = await lab.waitFor(`/is a whole-slide image/.test(${tiles}) || null`, 30000);
+        if (refused) pass("NiiVue refuses a DICOM whole-slide image");
+        else fail("NiiVue refuses a DICOM whole-slide image", await lab.eval(tiles));
+
+        // Add Image > DICOM Folder hands over all files at once.
+        await openFromFileBrowser(lab, "smoke_photo.dcm");
+        const folder = await lab.waitFor(`(async () => {
+          const f = ${visible};
+          if (!/matrix size/.test(f?.contentDocument?.body?.innerText || '')) return null;
+          const uri = ['smoke_tiles.dcm', 'smoke_photo.dcm'];
+          const data = await Promise.all(uri.map(n => fetch('${BASE_URL}/files/' + n).then(r => r.arrayBuffer())));
+          f.contentWindow.postMessage({ type: 'addImage', body: { uri, data } }, '*');
+          return true;
+        })()`, 30000);
+        const mixed = folder && await lab.waitFor(`(t => /is a whole-slide image/.test(t)
+          && t.match(/VAL\\s+\\d/g)?.length === 2 || null)(${tiles})`, 30000);
+        if (mixed) pass("NiiVue opens the other files of a DICOM folder that has a whole-slide image");
+        else fail("NiiVue opens the other files of a DICOM folder that has a whole-slide image", await lab.eval(tiles));
+      } else {
+        const dialog = await lab.eval(`document.querySelector('.jp-Dialog')?.innerText || ''`);
+        fail("NiiVue opened smoke_photo.dcm on double-click", dialog);
+        await lab.eval(`document.querySelector('.jp-Dialog button')?.click()`);
+      }
+    }
+
+    if (HAS_TABULAR_VIEWER) {
+      await lab.eval(`(() => {
+        const tab = document.querySelector('.jp-SideBar [data-id="filebrowser"]');
+        if (tab && !tab.classList.contains('lm-mod-current')) tab.click();
+      })()`);
+      const openTable = async (name) => {
+        const filePt = await lab.waitFor(`(() => {
+          const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
+            .find(n => (n.textContent || '').trim() === '${name}');
+          if (!node) return null;
+          node.scrollIntoView({ block: 'center' });
+          const r = node.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) return null;
+          return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+        })()`, 30000);
+        if (filePt) await lab.clickAt(filePt.x, filePt.y, 2);
+        else fail(`${name} appeared in JupyterLab file browser`);
+        return filePt;
+      };
+      const shown = `[...document.querySelectorAll('.jp-TabularDataViewer')].find(n => n.getBoundingClientRect().width > 0)`;
+      if (await openTable("smoke_table.parquet")) {
+        const cells = await lab.waitFor(`(() => {
+          const text = [...document.querySelectorAll('.jp-TabularDataViewer-cell')].map(n => n.textContent.trim());
+          return text.includes('9007199254740993') && text.includes('Karawatha') ? text : null;
+        })()`, 60000);
+        if (cells) pass("tabular viewer shows a Parquet file's values on double-click");
+        else fail("tabular viewer shows a Parquet file's values on double-click", await lab.eval(
+          `document.querySelector('.jp-TabularDataViewer')?.innerText.slice(0, 300) ?? 'no viewer opened'`));
+      }
+      if (await openTable("smoke_tables.sqlite")) {
+        // The grid is 60 pixels wide with no columns, too narrow to read the error in.
+        const widths = await lab.waitFor(`(() => {
+          const error = ${shown}?.querySelector('.jp-TabularDataViewer-error');
+          return error?.textContent.includes('too large to preview')
+            ? [error.getBoundingClientRect().width, ${shown}.getBoundingClientRect().width] : null;
+        })()`, 60000);
+        if (widths && widths[0] > widths[1] / 2) pass("tabular viewer says across its width that a table is too large");
+        else fail("tabular viewer says across its width that a table is too large", widths
+          ? `${widths[0]} of ${widths[1]} pixels`
+          : await lab.eval(`${shown}?.innerText.slice(0, 300) ?? 'no viewer opened'`));
+        await lab.eval(`[...(${shown}?.querySelectorAll('button') ?? [])].find(n => n.textContent.trim() === 'small')?.click()`);
+        const small = await lab.waitFor(`[...(${shown}?.querySelectorAll('.jp-TabularDataViewer-cell') ?? [])]
+          .some(n => n.textContent.trim() === 'Boondall')`, 30000);
+        if (small) pass("tabular viewer opens the other table of a database whose first is too large");
+        else fail("tabular viewer opens the other table of a database whose first is too large", await lab.eval(
+          `${shown}?.innerText.slice(0, 300) ?? 'no viewer opened'`));
       }
     }
 
@@ -975,6 +1659,17 @@ async function main() {
     } else {
       fail("Chat launcher card clickable");
     }
+
+    // jupyterlmod bundles a second server-proxy plugin, which must stay inactive
+    // (components/jupyter-env/patches/jupyterlmod_single_server_proxy.py).
+    if (await lab.waitFor(`!!document.querySelector('#module-jupyterlab')`, 15000)) {
+      pass("Lmod module browser is in the sidebar");
+    } else {
+      fail("Lmod module browser is in the sidebar");
+    }
+    // Each activation of the plugin asks for the server list once.
+    if (lab.proxyActivations.length === 1) pass("jupyter-server-proxy activated once");
+    else fail("jupyter-server-proxy activated once", `activations: ${lab.proxyActivations.length}`);
 
     if (lab.server5xx.length === 0) pass("JupyterLab + viewers + Chat had zero HTTP 5xx responses");
     else fail("JupyterLab + viewers + Chat had zero HTTP 5xx responses", lab.server5xx.join("\n"));
@@ -1068,20 +1763,22 @@ async function main() {
       if (iframeOk) {
         pass(`scigent.ai tile rendered T3 Code inside JupyterLab iframe (${iframeOk.len} chars)`);
         // Use the real proxy frame and adapter without sending a sign-in request.
-        const googlePopup = await scigentLab.eval(`(() => {
+        const signInPopup = await scigentLab.eval(`(() => {
           const app = document.querySelector('iframe[src*="t3-code"]').contentWindow;
           const host = app.__t3CodePopupHost;
           const auth = 'https://accounts.google.com/o/oauth2/auth';
           return typeof host === 'function' && host(auth + '?state=fixture') === window &&
-            host('https://accounts.google.com/o/oauth2/v2/auth') === window &&
-            [auth.replace('https:', 'http:'), auth.replace('.com/', '.com.example.org/'),
+            ['https://accounts.google.com/o/oauth2/v2/auth', 'https://claude.com/cai/oauth/authorize?code=true',
+             'https://platform.claude.com/oauth/authorize'].every(url => host(url) === window) &&
+            ['https://claude.com/', 'https://claude.com.example.org/cai/oauth/authorize',
+             auth.replace('https:', 'http:'), auth.replace('.com/', '.com.example.org/'),
              auth.replace('.com/', '.com:8443/'), auth.replace('accounts', 'user@accounts'),
              auth + '/other', '/user/test/', 'about:blank'].every(url => host(url) === app);
         })()`);
-        if (googlePopup) {
-          pass("only Google authorization uses the JupyterLab window for its popup");
+        if (signInPopup) {
+          pass("only Google and Claude authorization use the JupyterLab window for its popup");
           await checkGooglePopup(scigentLab);
-        } else fail("Google authorization popup routing in the SciGent iframe");
+        } else fail("provider authorization popup routing in the SciGent iframe");
 
         // Exercise the T3 Connect sidebar button from inside the sandboxed
         // JupyterLab iframe: it must escape the iframe sandbox so external
@@ -1173,6 +1870,8 @@ async function main() {
     await scigentLab.close();
 
     // 4. FreeBrowse WebGL2 app loading the real NIfTI volume (neurodesktop)
+    if (SEQEYES_PEAKS.length) await checkSeqEyes(cdp);
+
     if (HAS_FREEBROWSE) {
       const fb = await openTab(cdp);
       let volStatus = 0;
@@ -1808,85 +2507,11 @@ async function main() {
         const kname = (document.querySelector('.jp-Toolbar-kernelName')?.textContent || '').trim();
         return (nb && cells.length >= 2 && /neuroimaging/i.test(kname)) ? { cells: cells.length, kname } : null;
       })()`, 60000);
-      // .jp-Toolbar-kernelName renders immediately from notebook metadata before
-      // the kernel finishes booting and the frontend WebSocket attaches; wait
-      // until the server reports the notebook session's kernel is idle and
-      // connected before triggering execution.
-      const waitForNotebookKernelIdle = async (timeoutMs = 60000) => {
-        const deadline = Date.now() + timeoutMs;
-        while (Date.now() < deadline) {
-          try {
-            const resp = await fetch(`${BASE_URL}/api/sessions?token=${encodeURIComponent(TOKEN)}`);
-            if (resp.ok) {
-              const sessions = await resp.json();
-              const s = sessions.find((item) => (item.path || "").endsWith("smoke_ipyniivue.ipynb"));
-              if (s?.kernel && s.kernel.execution_state === "idle" && (s.kernel.connections ?? 0) > 0) {
-                return s.kernel;
-              }
-            }
-          } catch { /* transient */ }
-          await new Promise((r) => setTimeout(r, 250));
-        }
-        return null;
-      };
       if (nbReady) {
         // Ignore pre-existing JupyterLab shell boot messages (e.g., server-proxy
         // command re-registration); track all exceptions from widget execution,
         // tab disposal, reopen, and re-render onward.
         const widgetErrStart = nvTab.errors.length;
-        const clickRunAllOnce = async () => {
-          // Focus the first code cell so the notebook panel is active and
-          // Run -> Run All Cells is enabled.
-          const cellPt = await nvTab.waitFor(`(() => {
-            const c = document.querySelector('.jp-Notebook .jp-CodeCell .jp-Cell-inputArea, .jp-Notebook .jp-CodeCell');
-            if (!c) return null;
-            const r = c.getBoundingClientRect();
-            return r.width > 0 ? { x: Math.round(r.x + Math.min(40, r.width / 2)), y: Math.round(r.y + Math.min(16, r.height / 2)) } : null;
-          })()`, 15000);
-          if (cellPt) await nvTab.clickAt(cellPt.x, cellPt.y, 1);
-          const runMenuPt = await nvTab.waitFor(`(() => {
-            const item = [...document.querySelectorAll('.lm-MenuBar-itemLabel')].find(n => n.textContent.trim() === 'Run');
-            if (!item) return null;
-            const r = item.getBoundingClientRect();
-            return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
-          })()`, 15000);
-          if (!runMenuPt) return false;
-          await nvTab.clickAt(runMenuPt.x, runMenuPt.y, 1);
-          const runAllPt = await nvTab.waitFor(`(() => {
-            const item = [...document.querySelectorAll('.lm-Menu-itemLabel')].find(
-              n => n.textContent.trim() === 'Run All Cells' && !n.closest('.lm-mod-disabled')
-            );
-            if (!item) return null;
-            const r = item.getBoundingClientRect();
-            return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
-          })()`, 10000);
-          if (!runAllPt) {
-            await nvTab.pressKey("Escape", "Escape", 27);
-            return false;
-          }
-          await nvTab.clickAt(runAllPt.x, runAllPt.y, 1);
-          return true;
-        };
-        const runAllCells = async () => {
-          await waitForNotebookKernelIdle(60000);
-          for (let attempt = 1; attempt <= 3; attempt++) {
-            const clicked = await clickRunAllOnce();
-            if (clicked) {
-              const started = await nvTab.waitFor(`(() => {
-                const prompts = [...document.querySelectorAll('.jp-Notebook .jp-CodeCell .jp-InputArea-prompt')]
-                  .map(n => (n.textContent || '').trim());
-                if (prompts.some(p => /\\[\\s*(\\*|\\d+)\\s*\\]/.test(p))) return prompts;
-                if (document.querySelectorAll('.jp-OutputArea canvas').length > 0) return ['canvas'];
-                return null;
-              })()`, 6000, 200);
-              if (started) return true;
-            }
-            // Dismiss any open menu before retrying in case cold-start focus churn swallowed the click.
-            await nvTab.pressKey("Escape", "Escape", 27);
-            await new Promise((r) => setTimeout(r, 300));
-          }
-          return false;
-        };
         const waitForTwoWidgets = () => nvTab.waitFor(`(() => {
           const canvases = [...document.querySelectorAll('.jp-OutputArea canvas')]
             .map(c => c.getBoundingClientRect())
@@ -1894,7 +2519,7 @@ async function main() {
           return canvases.length >= 2 ? { count: canvases.length, w: Math.round(canvases[0].width), h: Math.round(canvases[0].height) } : null;
         })()`, 60000, 400);
 
-        const ranFirst = await runAllCells();
+        const ranFirst = await runAllCells(nvTab, "smoke_ipyniivue.ipynb");
         const widgets = await waitForTwoWidgets();
 
         if (widgets && sharedAssetStatus === 200) {
@@ -1941,7 +2566,7 @@ async function main() {
               return (cells >= 2 && /neuroimaging/i.test(kname)) ? true : null;
             })()`, 30000);
             if (reopened) {
-              const ranSecond = await runAllCells();
+              const ranSecond = await runAllCells(nvTab, "smoke_ipyniivue.ipynb");
               const widgets2 = await waitForTwoWidgets();
               if (widgets2) pass(`ipyniivue notebook closed, reopened in-SPA, and re-rendered ${widgets2.count} WebGL2 widgets`);
               else {
@@ -1970,6 +2595,267 @@ async function main() {
         fail("smoke_ipyniivue.ipynb opened in JupyterLab");
       }
       await nvTab.close();
+    }
+
+    // 9. A region drawn on a slice in an ipympl figure reaches the kernel (preclinicaldesktop)
+    if (HAS_PRECLINICAL) {
+      const roiTab = await openTab(cdp);
+      await roiTab.goto(`${BASE_URL}/lab/tree/smoke_roi.ipynb?token=${encodeURIComponent(TOKEN)}`);
+      const roiReady = await roiTab.waitFor(`(() => {
+        const kname = (document.querySelector('.jp-Toolbar-kernelName')?.textContent || '').trim();
+        return document.querySelectorAll('.jp-Notebook .jp-CodeCell').length >= 1 && /preclinical/i.test(kname);
+      })()`, 60000);
+      if (roiReady) {
+        const errStart = roiTab.errors.length;
+        const ran = await runAllCells(roiTab, "smoke_roi.ipynb");
+        // The figure is 640x480 with one image pixel per 10x10 screen pixels, so
+        // a corner at (column, row) is at (10 * column, 10 * row) on the canvas.
+        const canvas = await roiTab.waitFor(`(() => {
+          const c = document.querySelector('.jp-OutputArea .jupyter-matplotlib-canvas-div canvas');
+          if (!c) return null;
+          c.scrollIntoView({ block: 'center' });
+          const r = c.getBoundingClientRect();
+          return r.width === 640 && r.height === 480 ? { x: r.x, y: r.y } : null;
+        })()`, 60000, 400);
+        let drawn = null;
+        if (canvas) {
+          await new Promise((r) => setTimeout(r, 1500));
+          for (const [col, row] of [[10, 8], [40, 8], [40, 30], [10, 30], [10, 8]]) {
+            await roiTab.clickAt(canvas.x + 10 * col, canvas.y + 10 * row, 1);
+            await new Promise((r) => setTimeout(r, 400));
+          }
+          drawn = await roiTab.waitFor(`document.querySelector('.jp-OutputArea')?.textContent.match(/ROI (\\d+) ([\\d.]+)/)?.slice(1).map(Number)`, 20000);
+        }
+        // The slice holds 100 * row + column, so the rectangle's mean needs no Python.
+        let count = 0;
+        let sum = 0;
+        for (let row = 8; row < 30; row++) for (let col = 10; col < 40; col++) { count += 1; sum += 100 * row + col; }
+        const roiErrors = roiTab.errors.slice(errStart);
+        if (drawn && drawn[0] === count && Math.abs(drawn[1] - sum / count) < 0.01 && roiErrors.length === 0) {
+          pass(`ipympl region drawn on a slice reached the Preclinical kernel (${drawn[0]} pixels, mean ${drawn[1]})`);
+        } else {
+          const dom = await roiTab.eval(`JSON.stringify([...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim().slice(0, 300)))`);
+          fail("ipympl region drawn on a slice reached the Preclinical kernel", `ran=${ran} canvas=${JSON.stringify(canvas)} drawn=${JSON.stringify(drawn)} expected=${count},${sum / count} errors=${roiErrors.join("; ")} dom=${dom}`);
+        }
+      } else {
+        fail("smoke_roi.ipynb opened in JupyterLab");
+      }
+      await roiTab.close();
+    }
+
+    // 10. A whole-slide image in a notebook (dermdesktop)
+    if (HAS_ISLIDE) {
+      const slideTab = await openTab(cdp);
+      await slideTab.goto(`${BASE_URL}/lab/tree/smoke_islide.ipynb?token=${encodeURIComponent(TOKEN)}`);
+      const canvasRect = `(() => {
+        const r = document.querySelector('.jp-OutputArea canvas.islide-canvas')?.getBoundingClientRect();
+        return r && r.width > 150 ? { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) } : null;
+      })()`;
+      let slideRect = null;
+      for (let attempt = 0; attempt < 3 && !slideRect; attempt++) {
+        // JupyterLab can drop a run just after the kernel connects, and still
+        // selects the next cell: select the slide's cell again each time.
+        const cellPt = await slideTab.waitFor(`(() => {
+          const r = document.querySelector('.jp-Notebook .jp-CodeCell .cm-content')?.getBoundingClientRect();
+          return r?.width > 0 ? { x: Math.round(r.x + 20), y: Math.round(r.y + 10) } : null;
+        })()`, 60000);
+        if (cellPt) await slideTab.clickAt(cellPt.x, cellPt.y, 1);
+        const runPt = await slideTab.waitFor(`(() => {
+          if (!document.querySelector('.jp-Notebook-ExecutionIndicator[data-status="idle"]')) return null;
+          const r = document.querySelector('.jp-NotebookPanel-toolbar [data-command="notebook:run-cell-and-select-next"]')?.getBoundingClientRect();
+          return r?.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+        })()`, 60000);
+        if (runPt) await slideTab.clickAt(runPt.x, runPt.y, 1);
+        slideRect = await slideTab.waitFor(canvasRect, 30000);
+      }
+      if (slideRect) {
+        // The colours browser-smoke.sh wrote into smoke_slide.tif.
+        const colours = [[200, 120, 160], [60, 40, 120]];
+        let shares = [];
+        for (let i = 0; i < 40 && !(shares.length && shares.every((s) => s > 0.05)); i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          const stats = pngColorStats(await slideTab.screenshotClip(await slideTab.eval(canvasRect) || slideRect));
+          shares = colours.map((c) => stats.share(c));
+        }
+        const seen = shares.map((s, i) => `rgb(${colours[i]}) ${(100 * s).toFixed(1)}%`).join(", ");
+        if (shares.every((s) => s > 0.05)) pass(`jupyter-islide drew smoke_slide.tif in its own colours (${seen})`);
+        else fail("jupyter-islide drew smoke_slide.tif in its own colours", seen);
+      } else {
+        fail("jupyter-islide showed smoke_slide.tif in a notebook",
+          await slideTab.eval(`(() => {
+            const r = document.querySelector('.jp-NotebookPanel-toolbar [data-command="notebook:run-cell-and-select-next"]')?.getBoundingClientRect();
+            const top = r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            const over = top && !top.closest('.jp-NotebookPanel-toolbar') ? '; over the Run button: ' + (top.innerText || top.getAttribute('class') || top.tagName).slice(0, 200) : '';
+            return (document.querySelector('.jp-OutputArea')?.innerText.slice(-300) || 'no output') + over;
+          })()`));
+      }
+      await slideTab.close();
+    }
+
+    if (HAS_MRSEQ) await checkMrseqNotebook(cdp);
+
+    if (HAS_ECOLOGY) {
+      const ecoTab = await openTab(cdp);
+      await ecoTab.goto(`${BASE_URL}/lab/tree/smoke_ecology.ipynb?token=${encodeURIComponent(TOKEN)}`);
+      const ecoReady = await ecoTab.waitFor(`(() => {
+        const kname = (document.querySelector('.jp-Toolbar-kernelName')?.textContent || '').trim();
+        return document.querySelectorAll('.jp-Notebook .jp-CodeCell').length >= 2 && /ecology/i.test(kname);
+      })()`, 60000);
+      if (ecoReady) {
+        const errStart = ecoTab.errors.length;
+        const ran = await runAllCells(ecoTab, "smoke_ecology.ipynb");
+        const widgets = await ecoTab.waitFor(`(() => {
+          const map = document.querySelector('.jp-OutputArea .leaflet-container');
+          const site = map?.querySelector('.leaflet-interactive');
+          const photo = [...document.querySelectorAll('.jp-OutputArea img[draggable="false"]')]
+            .find(i => i.src.startsWith('data:image/png') && i.complete && i.naturalWidth === 8);
+          const r = map?.getBoundingClientRect();
+          return site && photo && r.width >= 100 && r.height >= 100 ? { w: Math.round(r.width), h: Math.round(r.height) } : null;
+        })()`, 90000, 400);
+        const ecoErrors = ecoTab.errors.slice(errStart);
+        if (widgets && ecoErrors.length === 0) {
+          pass(`ecology kernel rendered an ipyleaflet map (${widgets.w}x${widgets.h}) and the EcoPlots sample image viewer`);
+        } else {
+          const dom = await ecoTab.eval(`JSON.stringify([...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim().slice(0, 300)))`);
+          fail("ecology kernel rendered an ipyleaflet map and the EcoPlots sample image viewer", `ran=${ran} errors=${ecoErrors.join("; ")} dom=${dom}`);
+        }
+      } else {
+        fail("smoke_ecology.ipynb opened in JupyterLab");
+      }
+      await ecoTab.close();
+    }
+
+    // 11. A default Plotly chart in each kernel that has Plotly. Outside hosts are
+    // blocked, so a chart that needs a CDN is not drawn.
+    for (const kernel of PLOTLY_KERNELS) {
+      const label = `${kernel} kernel drew a default Plotly chart without outside hosts`;
+      const plotTab = await openTab(cdp);
+      const outside = await blockOutsideHosts(cdp, plotTab);
+      const notebook = `smoke_plotly_${kernel}.ipynb`;
+      // reset: do not reopen the notebooks of earlier checks beside this one.
+      await plotTab.goto(`${BASE_URL}/lab/tree/${notebook}?reset&token=${encodeURIComponent(TOKEN)}`);
+      if (await plotTab.waitFor(`document.querySelectorAll('.jp-Notebook .jp-CodeCell').length === 1`, 60000)) {
+        const ran = await runAllCells(plotTab, notebook);
+        // The two bars of px.bar(x=["a", "b"], y=[1, 3]), at their real heights.
+        const bars = await plotTab.waitFor(`(() => {
+          const r = [...document.querySelectorAll('.jp-OutputArea .js-plotly-plot .barlayer .point path')].map(p => p.getBoundingClientRect());
+          return r.length === 2 && r.every(b => b.width > 20 && b.height > 20) && Math.abs(r[1].height / r[0].height - 3) < 0.1
+            ? r.map(b => Math.round(b.width) + 'x' + Math.round(b.height)).join(', ') : null;
+        })()`, 90000, 400);
+        if (bars && outside.size === 0) {
+          pass(`${label} (bars ${bars})`);
+        } else {
+          const dom = await plotTab.eval(`[...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim()).join(' ').slice(0, 300)`);
+          fail(label, `ran=${ran} bars=${bars} outside=${[...outside].join(", ")} output=${dom}`);
+        }
+      } else {
+        fail(label, `${notebook} did not open`);
+      }
+      await plotTab.close();
+    }
+
+    // 12. Points circled with the lasso in a jupyter-scatter plot reach the
+    // genomics kernel. Outside hosts are blocked.
+    if (HAS_SCATTER) {
+      const label = "jupyter-scatter lasso around the left group reached the genomics kernel";
+      const scatterTab = await openTab(cdp);
+      const outside = await blockOutsideHosts(cdp, scatterTab);
+      await scatterTab.goto(`${BASE_URL}/lab/tree/smoke_scatter.ipynb?reset&token=${encodeURIComponent(TOKEN)}`);
+      if (await scatterTab.waitFor(`document.querySelectorAll('.jp-Notebook .jp-CodeCell').length === 1`, 60000)) {
+        const ran = await runAllCells(scatterTab, "smoke_scatter.ipynb");
+        const rectOf = (selector) => `(() => {
+          const r = document.querySelector('.jp-OutputArea ${selector}')?.getBoundingClientRect();
+          return r?.width > 10 && r.height > 10 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+        })()`;
+        const lasso = await scatterTab.waitFor(rectOf('button[title*="asso"]'), 90000, 400);
+        let circled = null;
+        if (lasso) {
+          await new Promise((r) => setTimeout(r, 1500));
+          await scatterTab.clickAt(lasso.x + lasso.width / 2, lasso.y + lasso.height / 2, 1);
+          const c = await scatterTab.eval(rectOf("canvas"));
+          // The left half of the plot, inside its edges.
+          const corners = [[0.02, 0.03], [0.5, 0.03], [0.5, 0.97], [0.02, 0.97], [0.02, 0.06]];
+          await scatterTab.dragAlong(corners.map(([fx, fy]) => [c.x + fx * c.width, c.y + fy * c.height]));
+          circled = await scatterTab.waitFor(`document.querySelector('.jp-OutputArea')?.textContent.match(/CIRCLED \\{.*?\\}/)?.[0]`, 20000);
+        }
+        if (circled === "CIRCLED {'left': 300, 'right': 0}" && outside.size === 0) {
+          pass(`${label} (300 of 800 points)`);
+        } else {
+          const dom = await scatterTab.eval(`[...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim()).join(' ').slice(0, 300)`);
+          fail(label, `ran=${ran} lasso=${JSON.stringify(lasso)} circled=${circled} outside=${[...outside].join(", ")} output=${dom}`);
+        }
+      } else {
+        fail(label, "smoke_scatter.ipynb did not open");
+      }
+      await scatterTab.close();
+    }
+
+    // 13. Altair in the omop kernel, outside hosts blocked: a chart as the last
+    // value of a cell, chart.show(), and an interactive chart that zooms. The
+    // charts are still there when the saved notebook is opened without its kernel.
+    // Their title is "</script>", which must not end the script that draws them.
+    if (HAS_OFFLINE_ALTAIR) {
+      const altTab = await openTab(cdp);
+      const outside = await blockOutsideHosts(cdp, altTab);
+      const notebook = "smoke_altair.ipynb";
+      const api = (route, init) => fetch(`${BASE_URL}/api/${route}?token=${encodeURIComponent(TOKEN)}`, init);
+      const openNotebook = async () => {
+        await altTab.goto("about:blank");
+        await altTab.goto(`${BASE_URL}/lab/tree/${notebook}?reset&token=${encodeURIComponent(TOKEN)}`);
+        return altTab.waitFor(`document.querySelectorAll('.jp-Notebook .jp-CodeCell').length === 3`, 60000);
+      };
+      // The bars of the three charts: in each, two bars with heights 1 to 3.
+      const drawn = () => altTab.waitFor(`(() => {
+        const ratios = [...document.querySelectorAll('.jp-OutputArea .vega-embed svg.marks')].map(svg => {
+          const r = [...svg.querySelectorAll('.mark-rect.role-mark path')].map(p => p.getBoundingClientRect());
+          return svg.textContent.includes('</script>') && r.length === 2 && r.every(b => b.width > 5 && b.height > 20) ? r[1].height / r[0].height : 0;
+        });
+        return ratios.length === 3 && ratios.every(n => Math.abs(n - 3) < 0.1) ? ratios.map(n => n.toFixed(2)).join(', ') : null;
+      })()`, 90000, 400);
+      const report = async (label, ok, detail) => {
+        if (ok && outside.size === 0) return pass(label);
+        const dom = await altTab.eval(`[...document.querySelectorAll('.jp-OutputArea')].map(n => n.textContent.trim()).join(' | ').slice(0, 300)`);
+        fail(label, `${detail} outside=${[...outside].join(", ")} output=${dom}`);
+      };
+
+      const ran = (await openNotebook()) && (await runAllCells(altTab, notebook));
+      const charts = ran && (await drawn());
+      await report("omop kernel drew default, .show() and interactive Altair charts without outside hosts", charts, `ran=${ran} bar ratios=${charts}`);
+
+      if (charts) {
+        const menus = await altTab.eval(`[...document.querySelectorAll('.jp-OutputArea .vega-embed .vega-actions')].map(m => m.textContent)`);
+        await report("Altair chart menus save an image and do not offer the online Vega Editor",
+          menus.length === 3 && menus.every((m) => /Save as PNG/.test(m) && !/Editor/i.test(m)), `menus=${JSON.stringify(menus)}`);
+
+        const savePt = await altTab.waitFor(`(() => {
+          const r = document.querySelector('.jp-NotebookPanel-toolbar [data-jp-item-name="save"]')?.getBoundingClientRect();
+          return r?.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+        })()`, 10000);
+        if (savePt) await altTab.clickAt(savePt.x, savePt.y, 1);
+        // Read once JupyterLab has saved: jupyter_server takes a notebook read
+        // during a save for a broken one, and moves it aside.
+        const clean = savePt && await altTab.waitFor(`!document.querySelector('#jp-main-dock-panel .lm-TabBar-tab.jp-mod-dirty')`, 20000);
+        const { content } = clean ? await (await api(`contents/${notebook}`)).json() : {};
+        const saved = content?.cells.every((c) => c.outputs.length > 0) ?? false;
+
+        const wheelPt = await altTab.eval(`(() => {
+          const c = [...document.querySelectorAll('.jp-OutputArea .vega-embed svg.marks')][2];
+          c.scrollIntoView({ block: 'center' });
+          window.beforeZoom = c.textContent; // the axis labels
+          const r = c.getBoundingClientRect();
+          return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+        })()`);
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", ...wheelPt, deltaX: 0, deltaY: -300 }, altTab.sessionId);
+        const zoomed = await altTab.waitFor(`[...document.querySelectorAll('.jp-OutputArea .vega-embed svg.marks')][2].textContent !== window.beforeZoom`, 10000);
+        await report("interactive Altair chart zooms with the wheel", zoomed, `zoomed=${zoomed}`);
+
+        const session = (await (await api("sessions")).json()).find((s) => s.path.endsWith(notebook));
+        const stopped = session && (await api(`sessions/${session.id}`, { method: "DELETE" })).ok
+          && (await api(`kernels/${session.kernel.id}`)).status === 404;
+        const redrawn = saved && stopped && (await openNotebook()) && (await drawn());
+        await report("saved Altair charts are drawn again when the notebook is reopened", redrawn, `saved=${saved} kernel stopped=${stopped} bar ratios=${redrawn}`);
+      }
+      await altTab.close();
     }
 
     if (HAS_AI_READY) {
@@ -2012,7 +2898,9 @@ async function main() {
     }
     try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
+}
 
+function finish() {
   console.log();
   if (failed === 0) {
     console.log("browser smoke: all checks passed");
@@ -2023,7 +2911,7 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+main().then(finish).catch((err) => {
   console.error(`  FAIL  browser smoke crashed: ${err.stack || err}`);
   process.exit(1);
 });

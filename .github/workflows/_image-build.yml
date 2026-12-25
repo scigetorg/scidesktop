@@ -12,14 +12,22 @@ on:
         description: Push per-architecture candidate images to GHCR
         type: boolean
         default: false
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        description: Docker Hub access token, public read-only
+        required: false
 
 env:
   # Must match env.PUBLISH in .github/workflows/image.yml (enforced by test/contract.py S6).
-  PUBLISH: scidesktop microdesktop datadesktop dermdesktop preclinicaldesktop molecularimagingdesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop molecularmodelingdesktop engineeringdesktop astronomydesktop
+  PUBLISH: scidesktop microdesktop datadesktop dermdesktop ecodesktop preclinicaldesktop molecularimagingdesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop molecularmodelingdesktop engineeringdesktop astronomydesktop
   # Shared BuildKit registry cache package (lowercased in .github/scripts/bake-args).
   CACHE_REPO: ghcr.io/${{ github.repository_owner }}/scidesktop-cache
   # This run's images before they are published: <candidate>-<arch>.
   CANDIDATE: run-${{ github.run_id }}
+  # A step's `if` cannot read secrets, so this only says whether both are set.
+  DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
 
 # Permissions are intentionally omitted here so each caller job in image.yml
 # controls its own token scope (packages: read for PRs, packages: write for main).
@@ -79,6 +87,17 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The ARM runners share Docker Hub's limit for anonymous pulls. Without a
+      # login the build still runs, with that limit.
+      - &docker-hub-login
+        name: Log in to Docker Hub
+        if: matrix.runner == 'ibm-arm-scidesktop' && env.DOCKERHUB_LOGIN == 'true'
+        continue-on-error: true
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Install crane
         if: inputs.push-candidates
@@ -140,11 +159,12 @@ jobs:
       - name: Start local registry
         run: |
           set -euo pipefail
-          # Stored on the runner so the smoke jobs get it as an artifact.
+          # Stored on the runner so the smoke jobs get it as an artifact. From a
+          # mirror: Docker Hub rate-limits the ARM runners, which pull anonymously.
           mkdir -p "${RUNNER_TEMP}/registry"
           cid="$(docker run -d --publish 127.0.0.1::5000 \
               --volume "${RUNNER_TEMP}/registry:/var/lib/registry" \
-              registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
+              mirror.gcr.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
           echo "LOCAL_REGISTRY_CID=${cid}" >> "${GITHUB_ENV}"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           port="${addr##*:}"
@@ -288,6 +308,16 @@ jobs:
         with:
           name: images-${{ matrix.arch }}-dermdesktop
           path: ${{ runner.temp }}/artifacts/dermdesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (ecodesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-ecodesktop
+          path: ${{ runner.temp }}/artifacts/ecodesktop
           compression-level: 0
           retention-days: 1
           overwrite: true
@@ -580,6 +610,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - *docker-hub-login
+
       - name: Install crane
         if: inputs.push-candidates
         run: |
@@ -665,7 +697,7 @@ jobs:
 
       - &fusion-test-dependencies
         name: Install Python venv on Fusion
-        if: matrix.runner == 'ibm-arm-scidesktop'
+        if: runner.environment == 'self-hosted'
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends python3-venv
@@ -684,7 +716,7 @@ jobs:
           set -euo pipefail
           cid="$(docker run -d --publish 127.0.0.1::5000 \
               --volume "${RUNNER_TEMP}/registry:/var/lib/registry" \
-              registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
+              mirror.gcr.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
           echo "LOCAL_REGISTRY_CID=${cid}" >> "${GITHUB_ENV}"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           registry="127.0.0.1:${addr##*:}"
@@ -712,6 +744,7 @@ jobs:
             microdesktop:ci:/opt/microscopy-env/bin/python
             datadesktop:ci:/opt/datascience-env/bin/python
             dermdesktop:ci:/opt/dermatology-env/bin/python
+            ecodesktop:ci:/opt/ecology-env/bin/python
             preclinicaldesktop:ci:/opt/preclinical-env/bin/python
             molecularimagingdesktop:ci:/opt/molecular-imaging-env/bin/python
             genomicsdesktop:ci:/opt/genomics-env/bin/python
@@ -729,6 +762,11 @@ jobs:
             scidesktop:ci:/opt/astra-viewer/lib
             scidesktop:ci:/opt/notebook-intelligence/lib
             scidesktop:ci:/opt/jupyterlab-slurm/lib
+            dermdesktop:ci:/opt/jupyterlab-niivue/lib
+            microdesktop:ci:/opt/jupyterlab-neuroglancer/lib
+            microdesktop:ci:/opt/jupyterlab-niivue/lib
+            dermdesktop:ci:/opt/jupyterlab-neuroglancer/lib
+            ecodesktop:ci:/opt/jupyterlab-geojson/lib
             preclinicaldesktop:ci:/opt/jupyterlab-niivue/lib
             molecularimagingdesktop:ci:/opt/jupyterlab-niivue/lib
             neurodesktop:ci:/opt/jupyterlab-niivue/lib
@@ -918,7 +956,7 @@ jobs:
       fail-fast: false
       matrix:
         # test/contract.py (S6) keeps this list equal to the folders in images/.
-        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, molecularimagingdesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop, molecularmodelingdesktop, engineeringdesktop, astronomydesktop]
+        image: [scidesktop, microdesktop, datadesktop, dermdesktop, ecodesktop, preclinicaldesktop, molecularimagingdesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop, molecularmodelingdesktop, engineeringdesktop, astronomydesktop]
         arch: [amd64, arm64]
         part: [all]
         exclude:
@@ -927,13 +965,17 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
-            runner: *arm-runner
+            # Smaller Fusion slots than the build's, with the same fork rule.
+            runner: &arm-smoke-runner >-
+              ${{ github.repository == 'scigetorg/scidesktop' &&
+                  (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+                  'ibm-arm-sci-smoke' || 'ubuntu-24.04-arm' }}
           # test/contract.py (S6) checks each image and architecture here has
           # both parts.
           - {image: datadesktop, arch: amd64, part: common, runner: ubuntu-24.04}
           - {image: datadesktop, arch: amd64, part: ai-ready, runner: ubuntu-24.04}
-          - {image: datadesktop, arch: arm64, part: common, runner: *arm-runner}
-          - {image: datadesktop, arch: arm64, part: ai-ready, runner: *arm-runner}
+          - {image: datadesktop, arch: arm64, part: common, runner: *arm-smoke-runner}
+          - {image: datadesktop, arch: arm64, part: ai-ready, runner: *arm-smoke-runner}
     env:
       IMAGE: ${{ matrix.image }}
       SMOKE_PART: ${{ matrix.part }}
@@ -964,7 +1006,7 @@ jobs:
           set -euo pipefail
           cid="$(docker run -d --publish 127.0.0.1::5000 \
               --volume "${RUNNER_TEMP}/registry:/var/lib/registry" \
-              registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
+              mirror.gcr.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)"
           addr="$(docker port "${cid}" 5000/tcp | head -n 1)"
           registry="127.0.0.1:${addr##*:}"
           for _ in $(seq 1 30); do
@@ -988,7 +1030,7 @@ jobs:
       # Fusion's rootless daemon shares the sidecar cgroup with its children.
       # Exercise automatic detection separately from KubeSpawner-style limits.
       - name: Check resource detection against the Fusion cgroup
-        if: matrix.runner == 'ibm-arm-scidesktop' && matrix.image == 'scidesktop'
+        if: matrix.runner == 'ibm-arm-sci-smoke' && matrix.image == 'scidesktop'
         run: |
           docker run --rm --entrypoint bash "${IMAGE}:ci" -euc '
             read -r quota period < /sys/fs/cgroup/cpu.max
@@ -1010,7 +1052,7 @@ jobs:
       - name: Smoke test
         run: |
           set -euo pipefail
-          if [ "${{ matrix.runner }}" = ibm-arm-scidesktop ]; then
+          if [ "${{ matrix.runner }}" = ibm-arm-sci-smoke ]; then
               # Docker runs in a sidecar. Only the workspace is shared, so
               # temporary bind mounts must live there, not in the pod's /tmp.
               export TMPDIR="${RUNNER_TEMP}"

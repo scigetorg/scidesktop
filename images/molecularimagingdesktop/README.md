@@ -14,7 +14,7 @@ locked Python 3.13 **Molecular Imaging** Jupyter kernel
 | --- | --- |
 | `sciget-molecular-imaging` | narrows sciget to the molecular-imaging catalog |
 | `vscode-niivue` | NiiVue VS Code extension for NIfTI and medical images |
-| `jupyterlab-niivue` | NiiVue JupyterLab viewer (default for NIfTI files) |
+| `jupyterlab-niivue` | NiiVue JupyterLab viewer (default for NIfTI, MGH, DICOM, surface and tractography files) |
 | `molecular-imaging-env` | locked Python 3.13 molecular imaging kernel (`/opt/molecular-imaging-env`) |
 
 ```sh

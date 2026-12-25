@@ -26,9 +26,9 @@ buildkit_retried=0
 blob_retried=0
 # The bake's own exit status, not tee's (pipefail).
 until docker buildx bake "${args[@]}" "$@" 2>&1 | tee "${log}"; do
-    if [ "${buildkit_retried}" -eq 0 ] && grep -qE 'inconsistent graph state|mount callback failed .*failed to Lchown .*: no such file or directory' "${log}"; then
+    if [ "${buildkit_retried}" -eq 0 ] && grep -qE 'inconsistent graph state|mount callback failed .*failed to Lchown .*: no such file or directory|lease does not exist: not found|commit failed: rename .*: no such file or directory' "${log}"; then
         buildkit_retried=1
-        echo "::warning::Buildx hit a transient graph or unpack error; retrying with cache."
+        echo "::warning::Buildx hit a transient graph, unpack, lease or layer commit error; retrying with cache."
         continue
     fi
     # Only retry no-cache on a blob-unknown error attributed to the

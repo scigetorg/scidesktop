@@ -5,13 +5,15 @@ catalog's module folder on MODULEPATH. Domain images that narrow
 component's tests instead.
 """
 import pytest
-from harness.catalog import as_user, downloaded, offered
+from harness.catalog import as_user, downloaded, native, offered
 from harness.session import docker
 
-CATALOGS = ["neuroimaging", "microscopy", "datascience", "dermatology", "preclinical", "molecular-imaging", "genomics", "omop"]
+CATALOGS = ["neuroimaging", "microscopy", "datascience", "dermatology", "preclinical", "molecular-imaging", "genomics", "omop", "ecology"]
 TOOLS = {"neuroimaging": "niimath", "microscopy": "nextpyp", "datascience": "postgresanalytics",
          "dermatology": "qupath", "preclinical": "brkraw", "molecular-imaging": "stir",
-         "genomics": "nextflow", "omop": "usagi"}
+         "genomics": "nextflow", "omop": "usagi", "ecology": "qgis"}
+# Tools to look for on arm64 where the tool above has no arm64 build.
+TOOLS_ARM64 = {"microscopy": "cellpose", "molecular-imaging": "amide", "ecology": "biodiverse"}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -42,7 +44,7 @@ def test_catalog_is_downloaded_at_start(session, catalog):
 
 @pytest.mark.parametrize("catalog", CATALOGS)
 def test_offers_a_tool_of_each_catalog(session, catalog):
-    tool = TOOLS[catalog]
+    tool = native(session, TOOLS[catalog], TOOLS_ARM64.get(catalog))
     assert downloaded(session, catalog), "see ~/.cache/sciget/refresh.log"
     assert offered(session, tool, catalog), f"sciget offers no {tool} from {catalog}"
 

@@ -649,6 +649,38 @@ jq '.tools.biopython.apps |= ((first(.[]) + {software_version:"1.86"}) as $a | {
     test -f "${dir}/Biopython-EESSI-CUDA/1.86-2025.06.lua"
     for name in Hidden WrongArch Invalid; do test ! -e "${dir}/${name}-EESSI"; done
 )
+# The hook gives staging 5 s, or the session has no curated modules at all. So
+# that a busy host still stages the live catalog, one several times its size must
+# take little processor time. Not measured by the clock: this test runs beside
+# many builds.
+jq '.tools = ([range(1200) as $n | {key: "tool.\($n)", value: (.tools.biopython
+    | .apps |= with_entries(.value.module = "Tool\($n)/1"))}] | from_entries)' \
+    "${tmp}/neuro.eessi.json" > "${tmp}/large.eessi.json"
+large_cpu="$(
+    export EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_CACHE_DIR="${tmp}/large-cache"
+    export EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" EESSI_CATALOG_FILES="${tmp}/large.eessi.json"
+    /usr/local/bin/eessi-catalog sync >&2
+    TIMEFORMAT='%U %S'
+    { time /usr/local/bin/eessi-catalog session-dirs > "${tmp}/large-dirs" 2>/dev/null; } 2>&1
+)"
+echo "staging 1,200 tools took ${large_cpu} s of processor time (user, system)"
+awk '{ exit !($1 + $2 < 8) }' <<<"${large_cpu}" \
+    || { echo "FAIL: staging a large catalog takes too much processor time" >&2; exit 1; }
+large_modules="$(tail -n 1 "${tmp}/large-dirs")"
+[ "$(find "${large_modules}" -path '*/Tool*-EESSI/*.lua' | wc -l)" -eq 1200 ]
+# Names that together outgrow one command's arguments (128 KiB with this stack
+# limit) are all staged, and an entry with a malformed version costs only itself.
+jq '.tools |= ({odd: (.["tool.0"] | .apps[] |= (.module = "Odd/1" | .software_version = ["1"]))} + .)
+    | .tools[].apps[].module |= "\("x" * 120)\(.)"' "${tmp}/large.eessi.json" > "${tmp}/long.eessi.json"
+(
+    export EESSI_MODULE_ROOT="${tmp}/modroot" EESSI_CACHE_DIR="${tmp}/long-cache"
+    export EESSI_SESSION_APPS_ROOT="${tmp}/session-apps" EESSI_CATALOG_FILES="${tmp}/long.eessi.json"
+    /usr/local/bin/eessi-catalog sync
+    ulimit -s 512
+    dir="$(/usr/local/bin/eessi-catalog session-dirs | tail -n 1)"
+    [ "$(find "${dir}" -path '*/xxx*-EESSI/*.lua' | wc -l)" -eq 1200 ]
+)
+runuser -u jovyan -- ln -sfn "${modules}" "${link}"
 hook_session_dir="${mounted_dirs#/opt/sciget/applications:}"
 [ "${mounted_dirs}" = "/opt/sciget/applications:${hook_session_dir}" ]
 case "${hook_session_dir}" in

@@ -10,7 +10,7 @@ kill its X server. CVMFS modes, JupyterHub spawn, application launches and Appta
 under relaxed security each start their own containers.
 
 SMOKE_APPTAINER=0 skips the Apptainer run, which pulls SMOKE_ALPINE
-(default alpine:3.22) from Docker Hub; SMOKE_BUILD=1 also builds a container
+(default alpine:3.22, from a Docker Hub mirror); SMOKE_BUILD=1 also builds a container
 in a privileged one.
 """
 import json
@@ -26,7 +26,8 @@ from harness.probes import external_ports, http
 from harness.session import NB_USER, Session, docker
 
 # Pinned alpine:3.22 multi-arch digest (Apptainer rejects tag+digest together).
-ALPINE = os.environ.get("SMOKE_ALPINE") or "alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
+# From a mirror: Docker Hub rate-limits the ARM runners, which pull anonymously.
+ALPINE = os.environ.get("SMOKE_ALPINE") or "mirror.gcr.io/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
 WARNING = "/tmp/.scidesktop-containers-unavailable"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -301,6 +302,44 @@ dpi(192); big = taskbar(lambda h: h > small)
 dpi(96); back = taskbar(lambda h: h == small)
 print(f'taskbar {small} px at 96 DPI, {big} px at 192, {back} px back at 96')
 sys.exit(0 if small and big > small and back == small else 1)""")
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_closing_a_window_sends_no_ping(desktop, selkies_py):
+    """IceWM can miss a program's answer to its ping, and then covers the
+    program's "Save changes?" question with a "Kill Client" dialog. It sends
+    the ping before the close request."""
+    run = desktop.exec(selkies_py, "-c", XPY + """
+import time
+from Xlib.protocol import event
+atom = d.intern_atom
+ping, delete = atom('_NET_WM_PING'), atom('WM_DELETE_WINDOW')
+w = r.create_window(0, 0, 300, 200, 0, X.CopyFromParent)
+w.set_wm_name('close test')
+w.set_wm_protocols([delete, ping])
+w.map()
+def wait(test):
+    end = time.monotonic() + 10
+    while not test() and time.monotonic() < end:
+        time.sleep(0.1)
+    return test()
+def managed():
+    p = r.get_full_property(atom('_NET_CLIENT_LIST'), X.AnyPropertyType)
+    return p is not None and w.id in p.value
+if not wait(managed):
+    sys.exit('IceWM does not manage the window')
+r.send_event(event.ClientMessage(window=w, client_type=atom('_NET_CLOSE_WINDOW'), data=(32, [X.CurrentTime, 2, 0, 0, 0])),
+             event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+got = []
+def closed():
+    while d.pending_events():
+        e = d.next_event()
+        if e.type == X.ClientMessage and e.data[1][0] in (ping, delete):
+            got.append(e.data[1][0])
+    return delete in got
+wait(closed)
+print('messages:', [d.get_atom_name(a) for a in got])
+sys.exit(0 if got == [delete] else 1)""")
     assert run.returncode == 0, run.stdout + run.stderr
 
 
@@ -748,6 +787,55 @@ def test_application_starts_maximised_and_reopens(app_session):
     assert maximised(app_session) >= 1, desktop_app_log(app_session)
     code, body = launch_application(app_session)
     assert code == "200" and json.loads(body)["status"] == "raised", body
+
+
+COVER_WINDOW = """
+import sys, time
+sys.path.insert(0, "/opt/scidesktop")
+import desktop_app as app
+d = app.xdisplay.Display(app.session_display())
+root = d.screen().root
+def active():
+    value = root.get_full_property(d.intern_atom("_NET_ACTIVE_WINDOW"), app.X.AnyPropertyType)
+    return d.create_resource_object("window", value.value[0]).get_wm_name() if value and value.value[0] else None
+def wait_active(title):
+    end = time.monotonic() + 5
+    while active() != title and time.monotonic() < end:
+        time.sleep(0.02)
+    return active() == title
+if sys.argv[1] == "cover":
+    for wid in app.client_list(d):
+        if d.create_resource_object("window", wid).get_wm_name() == "smoke-cover":
+            app.activate(d, wid)
+    d.sync()
+    sys.exit(not wait_active("smoke-cover"))
+sys.exit(not wait_active("smoke-app"))
+"""
+
+
+def test_application_comes_to_the_front_when_started_again(app_session):
+    """Every time: a lost request showed up in about one start in six."""
+    if not maximised(app_session):
+        launch_application(app_session)
+        until(lambda: maximised(app_session) >= 1, 60, 0.5)
+    app_id = smoke_app_id(app_session)
+
+    def window(what):
+        return app_session.exec("/opt/conda/bin/python", "-c", COVER_WINDOW, what)
+
+    cover = app_session.exec("bash", "-lc", "DISPLAY=:20 setsid xfce4-terminal --disable-server --title=smoke-cover"
+                             " -x sleep 600 </dev/null >/dev/null 2>&1 & echo $!").stdout.strip()
+    try:
+        until(lambda: window("cover").returncode == 0, 30, 0.5)
+        for attempt in range(15):
+            run = window("cover")
+            assert run.returncode == 0, f"the other window did not cover it: {run.stderr[-1000:]}"
+            code, body = http(app_session, "/scidesktop/applications", "--json", json.dumps({"id": app_id}))
+            assert code == "200" and json.loads(body)["status"] == "raised", body
+            run = window("raised")
+            assert run.returncode == 0, f"start {attempt + 1} left the window covered {run.stderr[-1000:]}"
+    finally:
+        app_session.exec("kill", cover)
 
 
 def test_application_after_a_container_restart(app_session):

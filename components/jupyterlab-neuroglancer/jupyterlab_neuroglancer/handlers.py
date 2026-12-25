@@ -1,12 +1,16 @@
 """Tornado handlers for serving the standalone Neuroglancer client."""
 
+import asyncio
+import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 
+from jupyter_core.utils import ensure_async
 from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import JupyterHandler
 from jupyter_server.utils import url_path_join
-from tornado.web import StaticFileHandler, authenticated
+from tornado.web import HTTPError, StaticFileHandler, authenticated
 
 HERE = os.path.dirname(__file__)
 STATIC_DIR = os.path.join(HERE, "static", "neuroglancer")
@@ -63,12 +67,8 @@ class NeuroglancerRedirectHandler(JupyterHandler):
         self.redirect(target)
 
 
-class NeuroglancerStaticHandler(JupyterHandler, StaticFileHandler):
-    """Authenticated, packaged Neuroglancer client assets, never user workspace files."""
-
-    @property
-    def content_security_policy(self):
-        return _allow_same_origin_framing(super().content_security_policy)
+class SameOriginHandler(JupyterHandler):
+    """Answers what Neuroglancer's page asks for, and not pages of other sites."""
 
     def check_xsrf_cookie(self):
         # Module scripts, Web Workers and WASM fetches use CORS/same-origin mode
@@ -81,6 +81,14 @@ class NeuroglancerStaticHandler(JupyterHandler, StaticFileHandler):
         ):
             return
         return super().check_xsrf_cookie()
+
+
+class NeuroglancerStaticHandler(SameOriginHandler, StaticFileHandler):
+    """Authenticated, packaged Neuroglancer client assets, never user workspace files."""
+
+    @property
+    def content_security_policy(self):
+        return _allow_same_origin_framing(super().content_security_policy)
 
     def get_content_type(self):
         if self.absolute_path:
@@ -103,8 +111,42 @@ class NeuroglancerStaticHandler(JupyterHandler, StaticFileHandler):
         await self.get(path, include_body=False)
 
 
+class TiffHandler(SameOriginHandler):
+    """A TIFF file of the user's as an OME-Zarr folder, decoded tile by tile:
+    neuroglancer-tiff/<path>/-/<file in the folder>."""
+
+    # At most this many tiles are decoded at once, whatever is asked for.
+    pool = ThreadPoolExecutor(4, thread_name_prefix="tiff")
+
+    @authenticated
+    @authorized(action="read", resource="contents")
+    async def get(self, path, key):
+        from . import tiff  # a second to import, so not when the server starts
+
+        # As /files/ does: only this site's pages, links followed, no hidden files.
+        self.check_xsrf_cookie()
+        contents = self.contents_manager
+        if not contents.allow_hidden and await ensure_async(contents.is_hidden(path)):
+            raise HTTPError(404)
+        if not await ensure_async(contents.file_exists(path)):
+            raise HTTPError(404)
+        file = contents._get_os_path(path)
+        try:
+            body = await asyncio.get_running_loop().run_in_executor(self.pool, tiff.respond, file, key)
+        except tiff.Unreadable as error:
+            self.log.warning("Cannot show %s: %s", path, error)
+            self.set_status(422)
+            self.set_header("Content-Type", "application/json")
+            self.finish(json.dumps({"message": str(error)}))
+            return
+        if body is None:
+            raise HTTPError(404)
+        self.set_header("Content-Type", "application/json" if key.endswith("json") else "application/octet-stream")
+        self.finish(body)
+
+
 def setup_handlers(web_app):
-    """Register the /neuroglancer/ static file handler."""
+    """Register /neuroglancer/ (the client) and /neuroglancer-tiff/ (TIFF files)."""
     base_url = web_app.settings.get("base_url", "/")
     base_route = re.escape(url_path_join(base_url, "neuroglancer"))
     web_app.add_handlers(
@@ -116,5 +158,6 @@ def setup_handlers(web_app):
                 NeuroglancerStaticHandler,
                 {"path": STATIC_DIR, "default_filename": "index.html"},
             ),
+            (base_route + r"-tiff/(.+)/-/(zarr\.json|\d{1,3}/(?:zarr\.json|c(?:/\d{1,18})+))", TiffHandler),
         ],
     )

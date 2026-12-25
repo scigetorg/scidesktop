@@ -1,6 +1,7 @@
 #!/bin/bash
-# The test of a JupyterLab viewer component (jupyterlab-niivue,
-# jupyterlab-freebrowse): runs on the OS layer as the notebook user, with the
+# The test of a JupyterLab viewer component (jupyterlab-geojson,
+# jupyterlab-niivue, jupyterlab-freebrowse and
+# jupyterlab-neuroglancer): runs on the OS layer as the notebook user, with the
 # Jupyter environment mounted at /opt/conda and test/viewer-check.py at
 # /tmp/viewer-check.py.
 #
@@ -74,8 +75,9 @@ PY
 esac
 
 # Nothing root-owned is writable by group or others, and the user can read it all.
+shopt -s nullglob # a viewer without a server extension has no configuration
 if find "/opt/${component}" /usr/local/share/jupyter/labextensions \
-        "/etc/scidesktop/jupyter_server_config.d/${component}.py" \
+        "/etc/scidesktop/jupyter_server_config.d/${component}"*.py \
         ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then
     echo "bad permissions on the files above" >&2
     exit 1

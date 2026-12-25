@@ -23,7 +23,6 @@ dependencies:
   - vina==1.2.7
   - meeko==0.9.0
   - prolif==2.2.3
-  - packmol==100.4.0
   - tblite-python==0.8.0
   # ipymolstar.MolViewSpec raises ImportError without it.
   - molviewspec==1.8.1

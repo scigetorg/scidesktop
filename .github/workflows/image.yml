@@ -28,7 +28,7 @@ env:
   # when the QUAY_ORG repository variable is set. Every folder in images/ is
   # built and smoke-tested on every architecture; add a name here to publish
   # it too. Kept equal to _image-build.yml by test/contract.py (S6).
-  PUBLISH: scidesktop microdesktop datadesktop dermdesktop preclinicaldesktop molecularimagingdesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop molecularmodelingdesktop engineeringdesktop astronomydesktop
+  PUBLISH: scidesktop microdesktop datadesktop dermdesktop ecodesktop preclinicaldesktop molecularimagingdesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop molecularmodelingdesktop engineeringdesktop astronomydesktop
   # Former names, <old name>=<image>: the image is published under both, with the
   # same digest, so people who still pull the old name keep getting updates.
   # Remove an entry, here and in the mirror-quay matrix, when nothing pulls it.
@@ -52,6 +52,9 @@ jobs:
     with:
       write-cache: false
       push-candidates: false
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   # Main pushes (and workflow_dispatch on main) receive packages: write to
   # update GHCR build cache tags and push candidate images for publishing.
@@ -71,6 +74,9 @@ jobs:
     with:
       write-cache: true
       push-candidates: true
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   publish:
     name: Publish multi-arch images
@@ -148,7 +154,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, molecularimagingdesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop, molecularmodelingdesktop, engineeringdesktop, astronomydesktop, moleculardesktop]
+        image: [scidesktop, microdesktop, datadesktop, dermdesktop, ecodesktop, preclinicaldesktop, molecularimagingdesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop, molecularmodelingdesktop, engineeringdesktop, astronomydesktop, moleculardesktop]
     permissions:
       contents: read
       packages: read
@@ -201,7 +207,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [scidesktop, microdesktop, datadesktop, dermdesktop, preclinicaldesktop, molecularimagingdesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop, molecularmodelingdesktop, engineeringdesktop, astronomydesktop]
+        image: [scidesktop, microdesktop, datadesktop, dermdesktop, ecodesktop, preclinicaldesktop, molecularimagingdesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop, molecularmodelingdesktop, engineeringdesktop, astronomydesktop]
     permissions:
       contents: read
       packages: write

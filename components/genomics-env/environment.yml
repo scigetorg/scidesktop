@@ -21,6 +21,8 @@ dependencies:
   - matplotlib-base==3.11.2
   - seaborn==0.13.2
   - plotly==7.1.0
+  # plotly does not draw a figure in a notebook without nbformat.
+  - nbformat==5.11.1
   - biopython==1.88
   - anndata==0.13.4
   - scanpy==1.13.0

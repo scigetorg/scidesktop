@@ -1,8 +1,9 @@
 """The microscopy-env component, in a session with EESSI mounted.
 
 The microscopy kernel: bioimaging imports and OME-TIFF and OME-Zarr write/read
-roundtrips via tifffile, zarr, ome-zarr, scikit-image and bioio. The default
-python3 kernel stays on /opt/conda, and Applications includes napari.
+roundtrips via tifffile, zarr, ome-zarr, scikit-image and bioio; the CZI, LIF
+and ND2 readers and the anybioimage viewer. The default python3 kernel stays on
+/opt/conda, and Applications includes napari.
 """
 from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
 
@@ -42,10 +43,116 @@ print("MICRO_OK", img.data.shape, zimg.data.shape, round(float(filt.max()), 1))
 """
 
 
+# The smallest CZI, LIF and ND2 files that hold these two 16-bit channels are
+# written here, because no microscope's sample file may be kept in the repository.
+READERS_CODE = r"""
+import pathlib, struct, tempfile
+import numpy as np, czifile, liffile, nd2
+from bioio import BioImage
+
+work = pathlib.Path(tempfile.mkdtemp())
+vol = (np.arange(2 * 8 * 12, dtype="<u2") * 317 + 7).reshape(2, 8, 12)  # CYX, above 8 bits
+C, Y, X = vol.shape
+
+
+def write_czi(path):
+    # ZISRAW segments: file header, one subblock per channel, then the directory.
+    def segment(name, data):
+        return struct.pack("<16sqq", name, len(data), len(data)) + data
+
+    def entry(c, position):
+        dims = b"".join(struct.pack("<4siifi", d, start, size, start, size) for d, start, size in ((b"X", 0, X), (b"Y", 0, Y), (b"C", c, 1)))
+        return struct.pack("<2siqiiB5si", b"DV", 1, position, 0, 0, 0, b"", 3) + dims  # pixel type 1: Gray16
+
+    header = 32 + 512
+    size = len(segment(b"", bytes(16 + 240 + Y * X * 2)))
+    positions = [header + c * size for c in range(C)]
+    blocks = b""
+    for c, position in enumerate(positions):
+        prefix = struct.pack("<iiq", 0, 0, Y * X * 2) + entry(c, position)
+        blocks += segment(b"ZISRAWSUBBLOCK", prefix.ljust(256, b"\0") + vol[c].tobytes())
+    directory = header + len(blocks)
+    entries = b"".join(entry(c, p) for c, p in enumerate(positions))
+    guid = bytes(range(16))
+    head = struct.pack("<iiii16s16siqqiq", 1, 0, 0, 0, guid, guid, 0, directory, 0, 0, 0).ljust(512, b"\0")
+    path.write_bytes(segment(b"ZISRAWFILE", head) + blocks + segment(b"ZISRAWDIRECTORY", struct.pack("<i124x", C) + entries))
+
+
+def write_lif(path):
+    # An XML header in UTF-16, then the named memory block with the pixels.
+    channels = "".join(f'<ChannelDescription DataType="0" ChannelTag="0" Resolution="16" NameOfMeasuredQuantity="" Min="0" Max="65535" Unit="" LUTName="Gray" IsLUTInverted="0" BytesInc="{c * Y * X * 2}" BitInc="0"/>' for c in range(C))
+    dims = f'<DimensionDescription DimID="1" NumberOfElements="{X}" Origin="0" Length="1e-6" Unit="m" BytesInc="2" BitInc="0"/><DimensionDescription DimID="2" NumberOfElements="{Y}" Origin="0" Length="1e-6" Unit="m" BytesInc="{X * 2}" BitInc="0"/>'
+    xml = (
+        '<LMSDataContainerHeader Version="2"><Element Name="t" Visibility="1"><Children><Element Name="cells" Visibility="1"><Data><Image>'
+        f"<ImageDescription><Channels>{channels}</Channels><Dimensions>{dims}</Dimensions></ImageDescription>"
+        f'</Image></Data><Memory Size="{vol.nbytes}" MemoryBlockID="MemBlock_1"/></Element></Children></Element></LMSDataContainerHeader>'
+    )
+    text, name = xml.encode("utf-16-le"), "MemBlock_1".encode("utf-16-le")
+    path.write_bytes(
+        struct.pack("<iibi", 0x70, len(text) + 5, 0x2A, len(xml)) + text
+        + struct.pack("<iibqbi", 0x70, len(name) + 14, 0x2A, vol.nbytes, 0x2A, len(name) // 2) + name + vol.tobytes()
+    )
+
+
+def write_nd2(path):
+    # Version 2 chunks: signature, attributes in XML, one interleaved frame, chunk map.
+    def xml(values):
+        def node(key, value):
+            if isinstance(value, dict):
+                return f'<{key} runtype="CLxListVariant">' + "".join(node(*kv) for kv in value.items()) + f"</{key}>"
+            kind = {str: "CLxStringW", int: "lx_uint32", float: "double"}[type(value)]
+            return f'<{key} runtype="{kind}" value="{value}"/>'
+        return ('<?xml version="1.0" encoding="UTF-8"?><variant version="1.0">' + node("no_name", values) + "</variant>").encode()
+
+    attributes = dict(uiWidth=X, uiWidthBytes=X * C * 2, uiHeight=Y, uiComp=C, uiBpcInMemory=16, uiBpcSignificant=16, uiSequenceCount=1)
+    planes = {f"a{c}": dict(uiCompCount=1, uiSampleIndex=c, sDescription=f"ch{c}", pFluorescentProbe=dict(m_sName="dye")) for c in range(C)}
+    metadata = dict(bCalibrated=1, dCalibration=0.5, sPicturePlanes=dict(uiCount=C, sPlaneNew=planes))
+    out, table = b"", b""
+
+    def chunk(name, data):
+        return struct.pack("<IIQ", 0x0ABECEDA, len(name), len(data)) + name + data
+
+    out += chunk(b"ND2 FILE SIGNATURE CHUNK NAME01!", b"Ver2.1".ljust(64, b"\0"))
+    for name, data in ((b"ImageAttributes!", xml(attributes)), (b"ImageMetadataSeq|0!", xml(metadata)), (b"ImageDataSeq|0!", bytes(8) + np.moveaxis(vol, 0, -1).tobytes())):
+        table += name + struct.pack("<QQ", len(out), len(data))
+        # Pixels start 4096 bytes into an image chunk, after an 8-byte time stamp.
+        out += chunk(name.ljust(4072, b"\0") if name.startswith(b"ImageDataSeq") else name, data)
+    end = b"ND2 CHUNK MAP SIGNATURE 0000001!" + struct.pack("<Q", len(out))
+    path.write_bytes(out + chunk(b"ND2 FILEMAP SIGNATURE NAME 0001!", table + end))
+
+
+for write, name in ((write_czi, "cells.czi"), (write_lif, "cells.lif"), (write_nd2, "cells.nd2")):
+    write(work / name)
+
+for name, read in (("cells.czi", czifile.imread), ("cells.lif", liffile.imread), ("cells.nd2", nd2.imread)):
+    got = np.squeeze(read(work / name))
+    assert got.dtype == np.uint16 and np.array_equal(got, vol), (name, got.dtype, got.shape)
+for name in ("cells.lif", "cells.nd2"):  # bioio finds its plugins by itself
+    got = BioImage(work / name).get_image_data("CYX")
+    assert np.array_equal(got, vol), (name, got.shape)
+
+# What the browser sends when a rectangle is drawn becomes a table row.
+from anybioimage import BioImageViewer
+viewer = BioImageViewer()
+viewer.set_image(BioImage(work / "cells.lif"))
+viewer.add_mask((vol[0] > 1000).astype(np.uint8), name="cells")
+box = dict(id="roi_1", x=2, y=1, width=5, height=4, t=0, z=0)
+viewer._handle_msg({"content": {"data": {"method": "update", "state": {"_rois_data": [box]}, "buffer_paths": []}}, "buffers": []})
+assert viewer.rois_df.to_dict("records") == [box], viewer.rois_df
+print("READERS_OK", len(viewer.rois_df))
+"""
+
+
 def test_microscopy_kernel(eessi_session):
     out, base = run_kernels(eessi_session, ("microscopy", KERNEL_CODE), ("python3", "import sys; print(sys.executable)"))
     assert "MICRO_OK" in out, out
     assert base.startswith("/opt/conda/"), base
+
+
+def test_vendor_files_and_viewer(eessi_session):
+    """CZI, LIF and ND2 pixels come back unchanged, and a region drawn in anybioimage reaches Python."""
+    (out,) = run_kernels(eessi_session, ("microscopy", READERS_CODE))
+    assert "READERS_OK 1" in out, out
 
 
 def test_eessi_launcher_registers(eessi_session):

@@ -3,11 +3,11 @@
 notebook server, under a nested URL. Called by the viewer components' build
 tests (components/viewer-test) and image tests (test/harness/viewer.py).
 
-    viewer-check.py <base url> <token> <jupyterlab-niivue|jupyterlab-freebrowse|jupyterlab-neuroglancer>
+    viewer-check.py <base url> <token> <component, one of EXTENSIONS below>
 
 Standard library only. It checks what JupyterLab needs to open a file in the
 viewer: the extension is offered to the page, its code and the viewer's own
-files are served, and a NIfTI file saved in the home comes back byte for byte,
+files are served, and a sample file saved in the home comes back byte for byte,
 behind the login, from the address the viewer downloads it from. (NiiVue's
 server extension serves its packaged JavaScript without a login, as upstream
 wrote it; that is code anyone can download from PyPI, never a user's file.) It does not
@@ -18,8 +18,10 @@ import base64
 import gzip
 import json
 import re
+import sqlite3
 import struct
 import sys
+import tempfile
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -28,9 +30,12 @@ BASE, TOKEN, VIEWER = sys.argv[1:4]
 BASE_PATH = urlsplit(BASE).path
 # The JupyterLab extension each component ships.
 EXTENSIONS = {
+    "jupyterlab-geojson": "@jupyterlab/geojson-extension",
     "jupyterlab-niivue": "@niivue/jupyter",
+    "jupyterlab-seqeyes": "jupyterlab-seqeyes",
     "jupyterlab-freebrowse": "jupyterlab-freebrowse",
     "jupyterlab-neuroglancer": "jupyterlab-neuroglancer",
+    "jupyterlab-tabular-viewer": "@stellarshenson/jupyterlab-tabular-data-viewer-extension",
 }
 FAILED = 0
 
@@ -77,6 +82,24 @@ def nifti():
     return gzip.compress(bytes(header) + bytes(4) + bytes(range(64)), mtime=0)
 
 
+def tiff():
+    """A 30x20 RGB TIFF, uncompressed: header, tags, then the pixels."""
+    pixels = bytes(i % 251 for i in range(30 * 20 * 3))
+    tags = [(256, 3, 30), (257, 3, 20), (258, 3, 8), (259, 3, 1), (262, 3, 2), (273, 4, 202), (277, 3, 3),
+            (278, 3, 20), (279, 4, len(pixels))]
+    directory = struct.pack("<H", len(tags)) + b"".join(struct.pack("<HHII", c, t, 1, v) for c, t, v in tags)
+    return b"II*\0" + struct.pack("<I", 8) + directory.ljust(194, b"\0") + pixels
+
+
+def geojson():
+    return json.dumps({"type": "Feature", "properties": {"site": "Karawatha"},
+                       "geometry": {"type": "Point", "coordinates": [153.09, -27.63]}}).encode()
+
+
+# The file each viewer is checked with: its kind, extension and content.
+SAMPLES = {
+    "jupyterlab-geojson": ("GeoJSON", ".geojson", geojson),
+}
 extension = EXTENSIONS[VIEWER]
 
 # JupyterLab loads the extensions its page names.
@@ -149,6 +172,28 @@ if VIEWER == "jupyterlab-neuroglancer":
     status, _, _ = fetch("neuroglancer/..%2F..%2F..%2F..%2Fetc%2Fpasswd")
     check(status in (403, 404), "Neuroglancer serves nothing outside its own files", status)
 
+    # A TIFF file is read as OME-Zarr at neuroglancer-tiff/<path>/-/.
+    whole = tiff()
+    for name, raw in (("smoke-rgb.tif", whole), ("smoke-cut.tif", whole[:-100])):
+        fetch("api/contents/" + name, method="PUT", data=json.dumps(
+            {"type": "file", "format": "base64", "content": base64.b64encode(raw).decode()}).encode())
+    status, _, body = fetch("neuroglancer-tiff/smoke-rgb.tif/-/zarr.json")
+    view = json.loads(body)["attributes"]["scidesktop"] if status == 200 else {}
+    check(view.get("shape") == [20, 30, 3] and view.get("rgb") is True, "a TIFF file's size and colours are read",
+          f"{status} {body[:200]}")
+    status, _, body = fetch("neuroglancer-tiff/smoke-rgb.tif/-/0/c/0/0/0")
+    check(status == 200 and body[:90] == whole[202:292] and body[1536:1626] == whole[292:382],
+          "its pixels are served unchanged", status)
+    status, _, body = fetch("neuroglancer-tiff/smoke-cut.tif/-/zarr.json")
+    check(status == 422 and b"incomplete" in body, "a TIFF file that is cut short is refused with a reason",
+          f"{status} {body[:200]}")
+    status, _, _ = fetch("neuroglancer-tiff/smoke-rgb.tif/-/zarr.json", authenticated=False)
+    check(status in (302, 403), "TIFF files need the notebook server's login", status)
+    status, _, _ = fetch("neuroglancer-tiff/..%2F..%2F..%2F..%2Fetc%2Fpasswd/-/zarr.json")
+    check(status in (403, 404), "no file outside the served folder is read as TIFF", status)
+    for name in ("smoke-rgb.tif", "smoke-cut.tif"):
+        fetch("api/contents/" + name, method="DELETE")
+
     # Verify a minimal OME-Zarr v0.4 store (including hidden .zgroup/.zattrs/.zarray
     # dotfiles and raw chunk bytes) is served cleanly via /files/ behind auth.
     zarr_dir = "jupyterlab-neuroglancer-smoke.ome.zarr"
@@ -184,12 +229,53 @@ if VIEWER == "jupyterlab-neuroglancer":
         fetch("api/contents/" + quote(f"{zarr_dir}/0"), method="DELETE")
         fetch("api/contents/" + quote(zarr_dir), method="DELETE")
 
+if VIEWER == "jupyterlab-tabular-viewer":
+    # Its server extension reads the file and sends the rows on screen.
+    name = "jupyterlab-tabular-viewer-smoke.sqlite"
+    with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
+        with sqlite3.connect(file.name) as database:
+            database.execute("CREATE TABLE sites AS SELECT 9007199254740993 AS id, 'Karawatha' AS site")
+        content = base64.b64encode(open(file.name, "rb").read()).decode()
+    fetch("api/contents/" + name, method="PUT",
+          data=json.dumps({"type": "file", "format": "base64", "content": content}).encode())
+    status, _, body = fetch("jupyterlab-tabular-data-viewer-extension/data", data=json.dumps({"path": name}).encode())
+    check(status == 200 and json.loads(body)["data"] == [{"id": "9007199254740993", "site": "Karawatha",
+                                                          "__row_index__": 1}],
+          "the tabular viewer reads a SQLite table", f"{status} {body[:300]}")
+    fetch("api/contents/" + name, method="DELETE")
+
+if VIEWER == "jupyterlab-seqeyes":
+    # Its page is one file that asks for no other, and holds the place where
+    # the opener puts the sequence.
+    status, _, body = fetch("lab/extensions/jupyterlab-seqeyes/static/viewer.html")
+    page = body.decode(errors="replace")
+    check(status == 200 and page.count("<!-- scidesktop: sequence -->") == 1
+          and not re.search(r"<script[^>]+src=|<link[^>]+href=", page, re.I),
+          "SeqEyes' page is served in one piece", status)
+    policy = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">', page)
+    check(policy and page.index(policy[0]) < page.index("<script") and "default-src 'none'" in policy[1]
+          and "http" not in policy[1], "SeqEyes' page may fetch nothing", policy and policy[1])
+    # JupyterLab hands the viewer the file's bytes, also of one that is not text.
+    for name, sequence in (("jupyterlab-seqeyes-smoke.seq", b"# Pulseq sequence file\n"),
+                           ("jupyterlab-seqeyes-binary.seq", bytes(range(256)))):
+        path = "api/contents/" + quote(name)
+        fetch(path, method="PUT", data=json.dumps(
+            {"type": "file", "format": "base64", "content": base64.b64encode(sequence).decode()}).encode())
+        status, _, body = fetch(path + "?type=file&format=base64")
+        check(status == 200 and base64.b64decode(json.loads(body)["content"]) == sequence,
+              f"{name} reaches the viewer unchanged", status)
+        status, _, _ = fetch(path, authenticated=False)
+        check(status in (302, 403), f"{name} needs the notebook server's login", status)
+        fetch(path, method="DELETE")
+    sys.exit(1 if FAILED else 0)
+
 # The viewer opens a file by downloading it from the notebook server.
-name = f"{VIEWER}-smoke.nii.gz"
-volume = nifti()
+kind, suffix, sample = SAMPLES.get(VIEWER, ("NIfTI", ".nii.gz", nifti))
+name = f"{VIEWER}-smoke{suffix}"
+volume = sample()
 status, _, body = fetch("api/contents/" + quote(name), method="PUT", data=json.dumps(
     {"type": "file", "format": "base64", "content": base64.b64encode(volume).decode()}).encode())
-if check(status in (200, 201), "a NIfTI file is saved in the home", f"{status} {body[:200]}"):
+if check(status in (200, 201), f"a {kind} file is saved in the home", f"{status} {body[:200]}"):
     status, _, body = fetch("files/" + quote(name))
     check(status == 200 and body == volume, "the viewer's download of the file returns it unchanged", status)
     status, _, _ = fetch("files/" + quote(name), authenticated=False)

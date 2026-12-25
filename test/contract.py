@@ -63,6 +63,7 @@ NOT_RENOVATED = {
     "MICRODESKTOP_IMAGE": "output tag",
     "DATADESKTOP_IMAGE": "output tag",
     "DERMDESKTOP_IMAGE": "output tag",
+    "ECODESKTOP_IMAGE": "output tag",
     "PRECLINICALDESKTOP_IMAGE": "output tag",
     "MOLECULARIMAGINGDESKTOP_IMAGE": "output tag",
     "GENOMICSDESKTOP_IMAGE": "output tag",
@@ -73,6 +74,8 @@ NOT_RENOVATED = {
     "ENGINEERINGDESKTOP_IMAGE": "output tag",
     "ASTRONOMYDESKTOP_IMAGE": "output tag",
     "SLURM_TAG": "tracked by its own Renovate rule (github-tags, regex versioning)",
+    "SEQEYES_COMMIT": "the source of SEQEYES_VERSION (the build checks they agree)",
+    "SEQEYES_SRC": "built from SEQEYES_COMMIT",
     "SCIGET_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
     "SCIGET_SRC": "built from SCIGET_COMMIT",
     "NEUROCONTAINERS_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
@@ -594,15 +597,48 @@ def static():
 
     # Every image job, including each split smoke part, uses the build's
     # runner selection for that architecture and its fork isolation rule.
+    # Smoke jobs differ only in the label of their smaller Fusion slots.
     runners = {row["arch"]: row.get("runner") for row in build_include if isinstance(row, dict) and "arch" in row}
     for name in ("components", "scan", "smoke"):
         job = build_jobs.get(name) or {}
         matrix = (job.get("strategy") or {}).get("matrix") or {}
         rows = matrix.get("include") or []
+        expected = {arch: str(runner).replace("'ibm-arm-scidesktop'", "'ibm-arm-sci-smoke'") if name == "smoke" else runner
+                    for arch, runner in runners.items()}
         defaults = {row.get("arch"): row.get("runner") for row in rows if "image" not in row}
-        if (job.get("runs-on") != build_job.get("runs-on") or defaults != runners or
-                any(row.get("runner") != runners.get(row.get("arch")) for row in rows)):
-            fail("S7", f"{rel(CI_BUILD)}: jobs.{name} must select the same runners as jobs.build on every architecture")
+        if (job.get("runs-on") != build_job.get("runs-on") or defaults != expected or
+                any(row.get("runner") != expected.get(row.get("arch")) for row in rows)):
+            fail("S7", f"{rel(CI_BUILD)}: jobs.{name} must select the same runners as jobs.build on every architecture, with the smoke label for smoke jobs")
+        # A step shared through a YAML anchor would silently skip on the other pool.
+        other = "ibm-arm-scidesktop" if name == "smoke" else "ibm-arm-sci-smoke"
+        for step in job.get("steps") or []:
+            if other in f"{step.get('if')} {step.get('run')}":
+                fail("S7", f"{rel(CI_BUILD)}: jobs.{name} step {step.get('name')!r} names {other}, which never runs this job")
+
+    # A job names a GitHub-hosted runner, or its runner choice sends forks to
+    # one. The comparison above cannot see a mistake that the build and the
+    # smoke expression share. Any other form is refused, not interpreted.
+    allowed = re.compile(
+        r"ubuntu-[\w.-]+|\$\{\{ [^|(){}$]+ && "
+        r"\(github\.event_name != 'pull_request' \|\| github\.event\.pull_request\.head\.repo\.full_name == github\.repository\) && "
+        r"'[\w-]+' \|\| 'ubuntu-[\w.-]+' \}\}")
+    for path in sorted(CI.parent.glob("*.y*ml")):
+        for name, job in ((yaml.safe_load(path.read_text()) or {}).get("jobs") or {}).items():
+            if "uses" in job:
+                if not str(job["uses"]).startswith("./"):
+                    fail("S7", f"{rel(path)}: jobs.{name} calls a workflow outside this repository, whose runners nothing here checks")
+                continue
+            choices = [job.get("runs-on")]
+            if choices == ["${{ matrix.runner }}"]:
+                strategy = job.get("strategy")
+                matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+                rows = matrix.get("include") if isinstance(matrix, dict) and "runner" not in matrix else None
+                # A row without a plain runner key could still get one at run time.
+                choices = [row.get("runner") if isinstance(row, dict) and "${{" not in "".join(map(str, row)) else row
+                           for row in rows] if isinstance(rows, list) and rows else [matrix]
+            for choice in choices:
+                if not isinstance(choice, str) or not allowed.fullmatch(" ".join(choice.split())):
+                    fail("S7", f"{rel(path)}: jobs.{name} must use a GitHub-hosted runner, or the build's fork rule, not {str(choice)[:80]!r}")
 
     # PR build job must hold read-only package permissions and never write cache or candidates.
     pr_job = jobs.get("build-pr") or {}
@@ -929,7 +965,8 @@ def static():
                        f"rootfs/{JUPYTER_PARTS}/{u}.py")
 
     # S9: a component that needs another at runtime says so in
-    # components/<component>/needs (one name per line), and every image that
+    # components/<component>/needs (one name per line, `a | b` when either
+    # will do), and every image that
     # holds it holds what it needs, so moving a component between images
     # cannot leave it without, say, the Node.js it runs on.
     names = set(component_names()) - {OS_COMPONENT}
@@ -937,14 +974,15 @@ def static():
     for f in sorted(COMPONENTS.glob("*/needs")):
         u = f.parent.name
         needs[u] = [w for w in (line.split("#", 1)[0].strip() for line in f.read_text().splitlines()) if w]
-        for n in needs[u]:
+        for n in (name for line in needs[u] for name in re.split(r"\s*\|\s*", line)):
             if n not in names:
                 fail("S9", f"{rel(f)}: needs {n}, which is not a component")
     for image in image_names():
         held = image_components(targets, image)
         for u in sorted(held & needs.keys()):
             for n in needs[u]:
-                if n in names and n not in held:
+                either = set(re.split(r"\s*\|\s*", n))
+                if either <= names and not either & held:
                     fail("S9", f"{image}: holds {u}, which needs {n} (components/{u}/needs), but not {n}")
 
     # S10: a component's end-to-end checks are pytest tests in

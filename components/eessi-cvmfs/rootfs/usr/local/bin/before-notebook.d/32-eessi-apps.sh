@@ -52,12 +52,14 @@ if [ "${SCIDESKTOP_CVMFS_MODE:-external}" != disabled ] \
 
     _eessi_selected_dir=""
     if [ -x /usr/local/bin/eessi-catalog ]; then
-        mapfile -t _eessi_dirs < <("${_eessi_run_cmd[@]}" timeout 5 /usr/local/bin/eessi-catalog session-dirs)
+        _eessi_staged="$("${_eessi_run_cmd[@]}" timeout 5 /usr/local/bin/eessi-catalog session-dirs)" \
+            || echo "[eessi] staging failed or took over 5 s; 'ml av EESSI' lists no curated modules in this session" >&2
+        mapfile -t _eessi_dirs <<<"${_eessi_staged}"
         _eessi_selected_dir="${_eessi_dirs[0]:-}"
         if [ -n "${_eessi_dirs[1]:-}" ]; then
             export SCIDESKTOP_EESSI_MODULES="${_eessi_dirs[1]}"
         fi
-        unset _eessi_dirs
+        unset _eessi_staged _eessi_dirs
     fi
     if [ -z "${_eessi_selected_dir}" ] && [ -d "${_eessi_static_dir}" ]; then
         _eessi_selected_dir="${_eessi_static_dir}"

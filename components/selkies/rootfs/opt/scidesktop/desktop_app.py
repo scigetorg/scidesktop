@@ -183,6 +183,8 @@ def send_root_message(d, window, atom, data):
     root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
 
 
+# d.sync() after these, not d.flush(): if the connection closes before the X
+# server has read the message, the message can be lost.
 def activate(d, wid):
     # Source 2: a pager or taskbar, which window managers obey without focus
     # stealing prevention.
@@ -403,8 +405,9 @@ def _is_ambiguous_pid_candidate(d, wid):
 
 
 def _allow_ambiguous_fallback(launch):
-    """Require corroborating activity before accepting PID-less/namespaced
-    windows, so an unrelated desktop app opened mid-download is not stolen."""
+    """Accept a PID-less/namespaced window only while no other launch is starting
+    and the application itself is starting: reported by a runner, seen in the
+    process tree for EESSI. An app opened during a download is not stolen."""
     if _competing_starts(launch):
         return False
     if launch.has_runner:
@@ -418,8 +421,8 @@ def _allow_ambiguous_fallback(launch):
             or marker.startswith("Starting ")
             or marker.startswith("Verifying ")
         )
-    if launch.tracker is not None and not launch.tracker.has_app_activity():
-        return False
+    if launch.is_eessi and launch.tracker is not None:
+        return launch.tracker.has_app_activity()
     return True
 
 
@@ -483,7 +486,7 @@ def watch_for_window(before, launch):
                     try:
                         maximise(d, wid)
                         activate(d, wid)
-                        d.flush()
+                        d.sync()
                     except xerror.XError:
                         pass
 
@@ -512,7 +515,7 @@ def watch_for_window(before, launch):
                     try:
                         maximise(d, wid)
                         activate(d, wid)
-                        d.flush()
+                        d.sync()
                     except xerror.XError:
                         pass
                     with lock:
@@ -526,7 +529,7 @@ def watch_for_window(before, launch):
                         if launch.wrapper_wid is not None:
                             try:
                                 iconify(d, launch.wrapper_wid)
-                                d.flush()
+                                d.sync()
                             except xerror.XError:
                                 pass
                     _set_state(launch, "running")
@@ -671,7 +674,7 @@ def _reuse_existing_locked(key):
             for wid in existing.windows:
                 if wid in current and is_ours(d, wid, existing.proc):
                     activate(d, wid)
-                    d.flush()
+                    d.sync()
                     return ("raised", existing.launch_id), None
         finally:
             d.close()
@@ -682,7 +685,7 @@ def _reuse_existing_locked(key):
             try:
                 if focus_wid in set(client_list(d)):
                     activate(d, focus_wid)
-                    d.flush()
+                    d.sync()
             except xerror.XError:
                 pass
             finally:
@@ -818,7 +821,8 @@ class ApplicationsHandler(APIHandler):
             status, launch_id = await asyncio.to_thread(launch_or_raise, key, commands[key], label)
         except Exception as exc:
             self.log.exception("Application launch failed")
-            raise web.HTTPError(500, "Could not start application: %s", str(exc)) from exc
+            # Jupyter sends the page this text without filling in arguments.
+            raise web.HTTPError(500, f"Could not start application: {exc}") from exc
         self.finish({"status": status, "launchId": launch_id})
 
 

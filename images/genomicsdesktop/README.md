@@ -15,6 +15,21 @@ Viash, OpenPipelines, and EESSI genomics modules (`SAMtools`, `BCFtools`,
 `BEDTools`, `BWA`, `Bowtie2`, `minimap2`, `STAR`, `Salmon`, `FastQC`,
 `MultiQC`, `GATK`, `R-bundle-Bioconductor`, and more).
 
+In that kernel, `jupyter-scatter` draws an embedding of up to about a million
+cells and returns the ones you circle:
+
+```python
+import jscatter
+
+cells = adata.obs.assign(x=adata.obsm["X_umap"][:, 0], y=adata.obsm["X_umap"][:, 1])
+plot = jscatter.Scatter(data=cells, x="x", y="y", color_by="leiden", legend=True)
+plot.show()                                  # choose the lasso, then circle cells
+```
+
+```python
+subset = adata[plot.selection()].copy()      # the circled cells, as AnnData
+```
+
 | Component | What it adds |
 | --- | --- |
 | `sciget-genomics` | narrows sciget to the `genomics` catalog (Nextflow, RStudio, IRkernel, DataLad, rclone, Globus, OpenRefine, Postgres Analytics, LibreOffice) and points `eessi-catalog` at `genomics/eessi.json` |

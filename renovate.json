@@ -8,7 +8,7 @@
   ],
   "timezone": "Australia/Brisbane",
   "schedule": [
-    "before 6am on monday"
+    "on monday"
   ],
   "prConcurrentLimit": 5,
   "labels": [
@@ -37,8 +37,10 @@
       "/^components/astra-viewer/requirements\\.in$/",
       "/^components/workflow-engines/requirements\\.in$/",
       "/^components/microscopy-env/requirements\\.in$/",
+      "/^components/jupyterlab-neuroglancer/requirements\\.in$/",
       "/^components/datascience-env/requirements\\.in$/",
       "/^components/dermatology-env/requirements\\.in$/",
+      "/^components/ecology-env/requirements\\.in$/",
       "/^components/preclinical-env/requirements\\.in$/",
       "/^components/molecular-imaging-env/requirements\\.in$/",
       "/^components/genomics-env/requirements\\.in$/",
@@ -49,7 +51,8 @@
       "/^components/neuroimaging-env/requirements\\.in$/",
       "/^components/mrseq-env/requirements\\.in$/",
       "/^components/mrseq-env/merlinpy-requirements\\.in$/",
-      "/^components/notebook-intelligence/requirements\\.in$/"
+      "/^components/notebook-intelligence/requirements\\.in$/",
+      "/^components/jupyterlab-tabular-viewer/requirements\\.in$/"
     ]
   },
   "customDatasources": {
@@ -282,6 +285,26 @@
       ]
     },
     {
+      "description": "Component jupyterlab-tabular-viewer: a bump needs ./lock run, and the build stops if patch_tabular_viewer.py no longer fits.",
+      "matchFileNames": [
+        "components/jupyterlab-tabular-viewer/**"
+      ],
+      "groupName": "component jupyterlab-tabular-viewer",
+      "addLabels": [
+        "component:jupyterlab-tabular-viewer"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-geojson: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/jupyterlab-geojson/**"
+      ],
+      "groupName": "component jupyterlab-geojson",
+      "addLabels": [
+        "component:jupyterlab-geojson"
+      ]
+    },
+    {
       "description": "Component jupyterlab-niivue: its updates arrive together and run its own test.",
       "matchFileNames": [
         "components/jupyterlab-niivue/**"
@@ -289,6 +312,16 @@
       "groupName": "component jupyterlab-niivue",
       "addLabels": [
         "component:jupyterlab-niivue"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-seqeyes: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/jupyterlab-seqeyes/**"
+      ],
+      "groupName": "component jupyterlab-seqeyes",
+      "addLabels": [
+        "component:jupyterlab-seqeyes"
       ]
     },
     {
@@ -432,7 +465,7 @@
       ]
     },
     {
-      "description": "Component coding-agents: its versions in docker-bake.hcl join the component's group. Each bump needs both *_SHA256 variables of that agent updated.",
+      "description": "Component coding-agents: its versions in docker-bake.hcl join the component's group. Each bump needs every *_SHA256 variable of that agent updated: Codex has two for codex and two for codex-code-mode-host.",
       "matchFileNames": [
         "docker-bake.hcl"
       ],
@@ -473,6 +506,19 @@
       ]
     },
     {
+      "description": "Component jupyterlab-geojson: a bump needs JUPYTERLAB_GEOJSON_SHA256 updated.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "jupyterlab-geojson"
+      ],
+      "groupName": "component jupyterlab-geojson",
+      "addLabels": [
+        "component:jupyterlab-geojson"
+      ]
+    },
+    {
       "description": "Component jupyterlab-niivue: a bump needs JUPYTERLAB_NIIVUE_SHA256 updated.",
       "matchFileNames": [
         "docker-bake.hcl"
@@ -483,6 +529,19 @@
       "groupName": "component jupyterlab-niivue",
       "addLabels": [
         "component:jupyterlab-niivue"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-seqeyes: a bump needs SEQEYES_SHA256 and SEQEYES_COMMIT updated.",
+      "matchFileNames": [
+        "docker-bake.hcl"
+      ],
+      "matchDepNames": [
+        "seqeyes-python"
+      ],
+      "groupName": "component jupyterlab-seqeyes",
+      "addLabels": [
+        "component:jupyterlab-seqeyes"
       ]
     },
     {
@@ -606,7 +665,7 @@
         "component:acp-adapters"
       ],
       "prBodyNotes": [
-        "Update `CODEX_SHA256_{AMD64,ARM64}` in `docker-bake.hcl` and run `components/acp-adapters/lock`. If the build fails `verify_codex_acp_compatibility.cjs`, wait for a matching `codex-acp` release or test with `CODEX_ACP_RANGE_EXCEPTION=<candidate-version> docker buildx bake acp-adapters-test` and record the exception only if it passes."
+        "Update `CODEX_SHA256_{AMD64,ARM64}` and `CODEX_CODE_MODE_HOST_SHA256_{AMD64,ARM64}` in `docker-bake.hcl` and run `components/acp-adapters/lock`. If the build fails `verify_codex_acp_compatibility.cjs`, wait for a matching `codex-acp` release or test with `CODEX_ACP_RANGE_EXCEPTION=<candidate-version> docker buildx bake acp-adapters-test` and record the exception only if it passes."
       ]
     },
     {
@@ -793,6 +852,16 @@
       "groupName": "component dermatology-env",
       "addLabels": [
         "component:dermatology-env"
+      ]
+    },
+    {
+      "description": "Component ecology-env: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/ecology-env/**"
+      ],
+      "groupName": "component ecology-env",
+      "addLabels": [
+        "component:ecology-env"
       ]
     },
     {

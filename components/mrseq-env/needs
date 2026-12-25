@@ -2,3 +2,5 @@
 # via bart.pth so `import bart, cfl` delegates to the bart component.
 jupyter-env
 bart
+julia  # the simulation notebook opens its own KomaUI window
+startup  # uses proxy_hardening.py

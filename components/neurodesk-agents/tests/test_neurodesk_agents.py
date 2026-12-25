@@ -17,7 +17,15 @@ SESSION = """
     for file in .codex/config.toml .claude/settings.json .config/opencode/opencode.json; do
         cmp -s "${HOME}/${file}" "/etc/scidesktop/home-defaults/${file}" && echo "settings=${file}"
     done
-    cd /tmp && opencode models --standalone 2>&1 | grep "^neurodesk/"
+    cd /tmp
+    # OpenCode gives its own start-up a fixed time, which a busy machine can
+    # exceed. Only that error is tried again.
+    for attempt in 1 2 3 4; do
+        models="$(opencode models --standalone 2>&1)" && break
+        case "${models}" in *"did not finish activating"*) ;; *) break ;; esac
+        [ "${attempt}" = 4 ] || sleep $((attempt * 10))
+    done
+    grep "^neurodesk/" <<< "${models}" || tail -n 20 <<< "${models}"
 """
 
 
@@ -28,7 +36,7 @@ def printed(ref):
 
 @pytest.mark.parametrize("line", ["config=/opt/neurodesk-agents/opencode.json", "neurodesk/neurodesk", "key=unset"])
 def test_opencode_offers_the_neurodesk_model(printed, line):
-    assert line in printed, printed
+    assert line in printed, "\n".join(printed)
 
 
 @pytest.mark.parametrize("file", [".codex/AGENTS.md", ".claude/CLAUDE.md", ".config/opencode/AGENTS.md"])
