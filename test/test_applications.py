@@ -1059,7 +1059,7 @@ class ApplicationsTest(unittest.TestCase):
                 tracker=launch_status.ProcessTracker(100, label="Tk app", proc_root=fake_proc),
             )
             proc.wait = lambda timeout=None: states.append(launch.state)
-            display = types.SimpleNamespace(flush=lambda: None, close=lambda: None)
+            display = types.SimpleNamespace(flush=lambda: None, sync=lambda: None, close=lambda: None)
             with patch.object(da, "WINDOW_WAIT_S", 0.3), \
                  patch.dict(da.running, {str(i): item for i, item in enumerate((launch, *others))}, clear=True), \
                  patch.object(da, "session_display", return_value=":20"), \
