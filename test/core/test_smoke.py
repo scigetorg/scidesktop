@@ -305,6 +305,44 @@ sys.exit(0 if small and big > small and back == small else 1)""")
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+def test_closing_a_window_sends_no_ping(desktop, selkies_py):
+    """IceWM can miss a program's answer to its ping, and then covers the
+    program's "Save changes?" question with a "Kill Client" dialog. It sends
+    the ping before the close request."""
+    run = desktop.exec(selkies_py, "-c", XPY + """
+import time
+from Xlib.protocol import event
+atom = d.intern_atom
+ping, delete = atom('_NET_WM_PING'), atom('WM_DELETE_WINDOW')
+w = r.create_window(0, 0, 300, 200, 0, X.CopyFromParent)
+w.set_wm_name('close test')
+w.set_wm_protocols([delete, ping])
+w.map()
+def wait(test):
+    end = time.monotonic() + 10
+    while not test() and time.monotonic() < end:
+        time.sleep(0.1)
+    return test()
+def managed():
+    p = r.get_full_property(atom('_NET_CLIENT_LIST'), X.AnyPropertyType)
+    return p is not None and w.id in p.value
+if not wait(managed):
+    sys.exit('IceWM does not manage the window')
+r.send_event(event.ClientMessage(window=w, client_type=atom('_NET_CLOSE_WINDOW'), data=(32, [X.CurrentTime, 2, 0, 0, 0])),
+             event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+got = []
+def closed():
+    while d.pending_events():
+        e = d.next_event()
+        if e.type == X.ClientMessage and e.data[1][0] in (ping, delete):
+            got.append(e.data[1][0])
+    return delete in got
+wait(closed)
+print('messages:', [d.get_atom_name(a) for a in got])
+sys.exit(0 if got == [delete] else 1)""")
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
 TOOLBAR = XPY + r"""
 import re, sys, time
 from collections import Counter
