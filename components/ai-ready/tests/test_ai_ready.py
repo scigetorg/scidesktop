@@ -241,3 +241,48 @@ with socket.socket(socket.AF_UNIX) as sock:
         assert owner.returncode == 0, owner.stderr
         denied = s.exec("python3", "-c", probe, path, user=other)
         assert "PermissionError" in denied.stderr, (name, denied.stderr)
+    refused_early(s, url, runtime)
+
+
+def refused_early(s, url, runtime):
+    """MLflow answers another origin's write from the headers alone. With the
+    headers the proxy sends, it then still takes the body: a connection closed
+    there makes the proxy lose the answer."""
+    run = s.exec("/opt/conda/bin/python", "-", f"{runtime}/mlflow.sock", urlsplit(url).netloc, BASE_URL, input="""
+import http.client, runpy, socket, sys
+from types import SimpleNamespace
+from jupyter_server.base.call_context import CallContext
+from traitlets.config import Config
+
+path, host, base = sys.argv[1:]
+config = Config()
+config.ServerProxy.servers = {}
+config.ServerApp.jpserver_extensions = {}
+runpy.run_path("/etc/scidesktop/jupyter_server_config.d/ai-ready.py", {"c": config})
+CallContext.set(CallContext.JUPYTER_HANDLER,
+                SimpleNamespace(request=SimpleNamespace(method="POST"), token_authenticated=True))
+# The proxy's client closes the connection unless the headers say otherwise.
+headers = {"Connection": "close", **config.ServerProxy.servers["mlflow"]["request_headers_override"]()}
+
+body = b"{}"
+connection = http.client.HTTPConnection(host)
+connection.sock = socket.socket(socket.AF_UNIX)
+connection.sock.settimeout(30)
+connection.sock.connect(path)
+connection.putrequest("POST", base + "mlflow/api/2.0/mlflow/experiments/set-experiment-tag")
+for name, value in {**headers, "Origin": "https://elsewhere.example.org",
+                    "Content-Type": "application/json", "Content-Length": str(len(body))}.items():
+    connection.putheader(name, value)
+connection.endheaders()
+sock = connection.sock
+answer = sock.recv(65536)
+assert answer.startswith(b"HTTP/1.1 403 "), answer
+sock.settimeout(3)
+try:
+    while sock.recv(65536):
+        pass
+    sys.exit("MLflow closed the connection before it had the body")
+except TimeoutError:
+    sock.sendall(body)
+""")
+    assert run.returncode == 0, run.stdout + run.stderr
