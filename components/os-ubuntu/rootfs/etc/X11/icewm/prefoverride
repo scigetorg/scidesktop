@@ -11,8 +11,8 @@ ActiveTaskBarFontNameXft="DejaVu Sans:size=15:bold"
 # comma) and log "Could not load font" at every start.
 QuickSwitchFontNameXft="DejaVu Sans Mono:monospace:size=12:bold,Sans Mono:monospace:size=12"
 StatusFontNameXft="DejaVu Sans Mono:monospace:size=12:bold,Sans Mono:monospace:size=12"
-# Closing a window sends the program a ping. Qt programs (QGIS, CloudCompare)
-# do not answer it, so after the default 3 s IceWM covered their "Save
-# changes?" question with an offer to terminate them, which loses the work.
+# Closing a window sends the program a ping. IceWM 4.0 misses the answer when
+# the X server's clock is above 2^31 ms (about 25 days of uptime), and then
+# covers the program's "Save changes?" question with an offer to terminate it.
 # 0 sends no ping. Shift+click on a window's close button still closes a hung one.
 PingTimeout=0

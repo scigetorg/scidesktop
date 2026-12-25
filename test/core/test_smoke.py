@@ -305,56 +305,41 @@ sys.exit(0 if small and big > small and back == small else 1)""")
     assert run.returncode == 0, run.stdout + run.stderr
 
 
-def test_closing_a_window_never_offers_to_terminate_it(desktop, selkies_py):
-    """A program that asks "Save changes?" stays open after a close request.
-    Qt ones do not answer IceWM's ping, like this window; IceWM must not cover
-    the question with its "Kill Client" dialog, whose OK loses the work."""
+def test_closing_a_window_sends_no_ping(desktop, selkies_py):
+    """IceWM can miss a program's answer to its ping, and then covers the
+    program's "Save changes?" question with a "Kill Client" dialog. It sends
+    the ping before the close request."""
     run = desktop.exec(selkies_py, "-c", XPY + """
 import time
-from Xlib import Xatom, error as xerror
 from Xlib.protocol import event
 atom = d.intern_atom
+ping, delete = atom('_NET_WM_PING'), atom('WM_DELETE_WINDOW')
 w = r.create_window(0, 0, 300, 200, 0, X.CopyFromParent)
-w.set_wm_name('unsaved work')
-w.set_wm_protocols([atom('WM_DELETE_WINDOW'), atom('_NET_WM_PING')])
-w.change_property(atom('_NET_WM_PID'), Xatom.CARDINAL, 32, [os.getpid()])
+w.set_wm_name('close test')
+w.set_wm_protocols([delete, ping])
 w.map()
-def clients():
-    p = r.get_full_property(atom('_NET_CLIENT_LIST'), X.AnyPropertyType)
-    return set(p.value) if p else set()
-def wait(test, seconds):
-    end = time.monotonic() + seconds
+def wait(test):
+    end = time.monotonic() + 10
     while not test() and time.monotonic() < end:
         time.sleep(0.1)
     return test()
-if not wait(lambda: w.id in clients(), 10):
+def managed():
+    p = r.get_full_property(atom('_NET_CLIENT_LIST'), X.AnyPropertyType)
+    return p is not None and w.id in p.value
+if not wait(managed):
     sys.exit('IceWM does not manage the window')
-def frames():
-    # IceWM's own dialogs have no name and are not in _NET_CLIENT_LIST.
-    found = set()
-    for c in r.query_tree().children:
-        try:
-            if c.get_wm_name() == 'Frame' and c.get_attributes().map_state == X.IsViewable:
-                found.add(c.id)
-        except (xerror.BadWindow, xerror.BadDrawable):
-            pass  # closed while it was read
-    return found
-before = frames()
-close = event.ClientMessage(window=w, client_type=atom('_NET_CLOSE_WINDOW'), data=(32, [X.CurrentTime, 2, 0, 0, 0]))
-r.send_event(close, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
-d.flush()
-asked = []
-def delete_received():
+r.send_event(event.ClientMessage(window=w, client_type=atom('_NET_CLOSE_WINDOW'), data=(32, [X.CurrentTime, 2, 0, 0, 0])),
+             event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+got = []
+def closed():
     while d.pending_events():
         e = d.next_event()
-        if e.type == X.ClientMessage and e.data[1][0] == atom('WM_DELETE_WINDOW'):
-            asked.append(e)
-    return bool(asked)
-if not wait(delete_received, 10):
-    sys.exit('the window was not asked to close')
-offered = wait(lambda: frames() - before, 6)  # IceWM's own default is 3 s
-print('new windows:', len(offered))
-sys.exit(1 if offered or w.id not in clients() else 0)""")
+        if e.type == X.ClientMessage and e.data[1][0] in (ping, delete):
+            got.append(e.data[1][0])
+    return delete in got
+wait(closed)
+print('messages:', [d.get_atom_name(a) for a in got])
+sys.exit(0 if got == [delete] else 1)""")
     assert run.returncode == 0, run.stdout + run.stderr
 
 
