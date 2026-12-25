@@ -493,12 +493,13 @@ def port_owner(port, pid):
     return "other" if (listeners - sockets) & _listeners(port) else "nobody"
 
 
-async def _move_server(state, process, seconds=30):
+async def _move_server(state, process, seconds=150):
     """Give the proxy a new port, where the next request starts T3.
 
     The T3 stopped here never had its port, so it has served nobody. It is
     stopped once t3_code_serve.py has become T3: until then a command of its
-    own can be writing T3's state, and would outlive it.
+    own can be writing T3's state, and would outlive it. Those commands have
+    ended after two minutes.
     """
     global _reservation, _move, _moved
     from simpervisor.process import KilledProcessError
@@ -506,17 +507,17 @@ async def _move_server(state, process, seconds=30):
     base = str(base_dir()).encode()
     deadline = time.monotonic() + seconds
     try:
-        while process.returncode != 0:
-            late = time.monotonic() > deadline
-            try:
-                if late or _matches_t3_serve(process.pid, base, b"/opt/t3-code/app/t3"):
+        # simpervisor's watcher restarts a T3 that failed; it is done when it will not.
+        while process.returncode is None or not process._restart_process_future.done():
+            if (time.monotonic() > deadline
+                    or _matches_t3_serve(process.pid, base, b"/opt/t3-code/app/t3")):
+                try:
                     await process.kill()
                     break
-            except KilledProcessError:
-                break
-            except ProcessLookupError:  # It failed to listen; simpervisor restarts it.
-                if late:
+                except KilledProcessError:
                     break
+                except ProcessLookupError:  # It has just failed.
+                    pass
             await asyncio.sleep(0.05)
         taken, _reservation = _reservation, reserve_port()
         for held in taken:

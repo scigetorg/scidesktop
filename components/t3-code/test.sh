@@ -154,6 +154,7 @@ PYTHON
 PYTHONPATH="${lib}" "${python}" - <<'PYTHON'
 import asyncio, errno, os, socket, subprocess, sys
 import t3_code_proxy as proxy
+from simpervisor import SupervisedProcess
 
 
 def listen(address, port):
@@ -192,18 +193,31 @@ other.communicate(b"\n")
 print("T3's port has one owner")
 
 
-# A T3 that has failed and is not restarted does not hold up the move.
-class Failed:
-    pid, returncode = None, 1
+# A move leaves no T3 behind: neither one that simpervisor is about to restart
+# when it fails during the move, nor one that failed for good.
+async def move(command, about_to_restart):
+    process = SupervisedProcess("test", *command)
+    await process.start()
+    if about_to_restart:
+        os.kill(process.pid, 9)
+        await process.proc.wait()  # from before simpervisor's watcher waits, so back before it
+    else:
+        await asyncio.sleep(0.5)
+    state = {"port": port, "proc": process}
+    await proxy._move_server(state, process, seconds=-1)
+    assert "proc" not in state and state["port"] == proxy._reservation[0].getsockname()[1] != port, state
+    await asyncio.sleep(0.5)
+    assert process.returncode is not None and not process.running, f"{command} was restarted after the move"
 
-    async def kill(self):
-        raise ProcessLookupError
+
+async def moves():
+    for command, about_to_restart in ((["sleep", "60"], True), (["sleep", "60"], False), (["true"], False)):
+        await asyncio.wait_for(move(command, about_to_restart), 10)
 
 
-state = {"port": port, "proc": Failed()}
 proxy._reservation = reservation
-asyncio.run(asyncio.wait_for(proxy._move_server(state, state["proc"], seconds=0.1), 5))
-assert "proc" not in state and state["port"] == proxy._reservation[0].getsockname()[1] != port, state
+asyncio.run(moves())
+print("a move leaves no T3 behind")
 PYTHON
 
 # Settings defaults fill gaps and never replace what the user set.
