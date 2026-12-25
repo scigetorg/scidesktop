@@ -49,6 +49,13 @@ More about the viewer: [docs/viewers.md](../../docs/viewers.md).
   **Open grass**. GRASS creates `~/grassdata` for its projects. To change
   project, right-click a mapset in the **Data** panel and choose
   **Switch mapset**.
+- **NodeODM** keeps running when you close its browser window: a running job
+  continues, and starting NodeODM again shows it. If a terminal named
+  **nodeodm** opened with it, leave that terminal open: closing it stops
+  NodeODM and the running job without asking. To stop NodeODM yourself, run
+  `module load nodeodm`, then `nodeodm --stop` in a terminal. On an arm64
+  computer the module is `nodeodm_arm64`. Finished results are kept. If you
+  stopped a job, start it again as a new task.
 - **CloudCompare** compresses lidar only if the file name ends in lowercase
   `.laz`. A file that ends in `.LAZ` is not compressed.
 
