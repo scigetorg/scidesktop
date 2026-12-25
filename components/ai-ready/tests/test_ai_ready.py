@@ -246,8 +246,8 @@ with socket.socket(socket.AF_UNIX) as sock:
 
 def refused_early(s, url, runtime):
     """MLflow answers another origin's write from the headers alone. With the
-    headers the proxy sends, it then still takes the body: a connection closed
-    there makes the proxy lose the answer."""
+    headers the proxy sends, it keeps the connection open for the body: one
+    closed there makes the proxy lose the answer."""
     run = s.exec("/opt/conda/bin/python", "-", f"{runtime}/mlflow.sock", urlsplit(url).netloc, BASE_URL, input="""
 import http.client, runpy, socket, sys
 from types import SimpleNamespace
@@ -264,25 +264,17 @@ CallContext.set(CallContext.JUPYTER_HANDLER,
 # The proxy's client closes the connection unless the headers say otherwise.
 headers = {"Connection": "close", **config.ServerProxy.servers["mlflow"]["request_headers_override"]()}
 
-body = b"{}"
 connection = http.client.HTTPConnection(host)
 connection.sock = socket.socket(socket.AF_UNIX)
 connection.sock.settimeout(30)
 connection.sock.connect(path)
 connection.putrequest("POST", base + "mlflow/api/2.0/mlflow/experiments/set-experiment-tag")
 for name, value in {**headers, "Origin": "https://elsewhere.example.org",
-                    "Content-Type": "application/json", "Content-Length": str(len(body))}.items():
+                    "Content-Type": "application/json", "Content-Length": "2"}.items():
     connection.putheader(name, value)
 connection.endheaders()
-sock = connection.sock
-answer = sock.recv(65536)
-assert answer.startswith(b"HTTP/1.1 403 "), answer
-sock.settimeout(3)
-try:
-    while sock.recv(65536):
-        pass
-    sys.exit("MLflow closed the connection before it had the body")
-except TimeoutError:
-    sock.sendall(body)
+answer = connection.getresponse()
+assert answer.status == 403, (answer.status, answer.read())
+assert not answer.will_close, "MLflow closes the connection before it has the body"
 """)
     assert run.returncode == 0, run.stdout + run.stderr
