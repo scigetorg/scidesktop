@@ -137,6 +137,49 @@ for asking, serving, expected in ((own, foreign, HTTPError), (own, None, Runtime
 print("the origin guard follows the request being served")
 PYTHON
 
+# Only a listener that answers in T3's place counts as another process: T3 is
+# not stopped for one on another address, or when /proc does not tell.
+PYTHONPATH="${lib}" "${python}" - <<'PYTHON'
+import errno, os, socket, subprocess, sys
+import t3_code_proxy as proxy
+
+
+def listen(address, port):
+    listener = socket.socket(socket.AF_INET6 if ":" in address else socket.AF_INET)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind((address, port))
+    listener.listen()
+    return listener
+
+
+reservation = proxy.reserve_port()
+port, me = reservation[0].getsockname()[1], os.getpid()
+other = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+assert proxy.port_owner(port, me) == "nobody"
+elsewhere = listen("127.0.0.2", port)
+assert proxy.port_owner(port, other.pid) == "nobody", "a listener on another address counts"
+if len(reservation) == 2:
+    for address in ("::1", "::"):
+        try:
+            listen(address, port)
+        except OSError as error:
+            assert error.errno == errno.EADDRINUSE, error
+        else:
+            raise AssertionError(f"{address} is free to take on T3's port")
+with listen("127.0.0.1", port):
+    assert proxy.port_owner(port, me) == "own"
+    assert proxy.port_owner(port, other.pid) == "other"
+    scandir = os.scandir
+    os.scandir = lambda path: (_ for _ in ()).throw(PermissionError(path))
+    assert proxy.port_owner(port, me) == "unknown"
+    os.scandir = scandir
+elsewhere.close()
+with listen("0.0.0.0", port):
+    assert proxy.port_owner(port, other.pid) == "other", "a wildcard listener is missed"
+other.communicate(b"\n")
+print("T3's port has one owner")
+PYTHON
+
 # Settings defaults fill gaps and never replace what the user set.
 mkdir -p "${work}/defaults" "${work}/t3/userdata"
 echo '{"a": 1, "nested": {"x": 1, "y": 2}}' > "${work}/defaults/10.json"
