@@ -277,3 +277,33 @@ jobs:
           subject-digest: ${{ steps.digest.outputs.digest }}
           sbom-path: /tmp/sbom.spdx.json
           push-to-registry: true
+
+  # The images-* artifacts exist only to hand built layers from build to scan
+  # and smoke within this run (~15-20 GB/run). Deleting them immediately once
+  # scan and smoke finish avoids paying 24 hours of idle Actions storage per run.
+  cleanup-artifacts:
+    name: Clean up ephemeral image artifacts
+    needs: [build-pr, build]
+    if: >-
+      always() &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Delete ephemeral images-* artifacts for this run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          ids="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100" \
+            --jq '.artifacts[] | select((.expired | not) and (.name | startswith("images-"))) | .id')"
+          count=0
+          for id in ${ids}; do
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}" >/dev/null || true
+            count=$((count + 1))
+          done
+          echo "Deleted ${count} ephemeral images-* artifact(s) for run ${RUN_ID}."
