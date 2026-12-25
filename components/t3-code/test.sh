@@ -203,6 +203,7 @@ async def move(command, about_to_restart):
         await process.proc.wait()  # from before simpervisor's watcher waits, so back before it
     else:
         await asyncio.sleep(0.5)
+    port = proxy._reservation[0].getsockname()[1]
     state = {"port": port, "proc": process}
     await proxy._move_server(state, process, seconds=-1)
     assert "proc" not in state and state["port"] == proxy._reservation[0].getsockname()[1] != port, state
@@ -221,8 +222,9 @@ async def move_no_restart():
         await process.start()
         while not os.path.exists(launches) or not os.path.getsize(launches):
             await asyncio.sleep(0.02)
+        port = proxy._reservation[0].getsockname()[1]
         state = {"port": port, "proc": process}
-        moving = asyncio.create_task(proxy._move_server(state, process, seconds=3))
+        moving = asyncio.create_task(proxy._move_server(state, process, seconds=5))
         await asyncio.sleep(0.05)
         open(fail, "w").close()
         await moving
@@ -241,6 +243,7 @@ async def move_unspawnable():
         while not process._restart_process_future.done():
             await asyncio.sleep(0.02)
         assert isinstance(process._restart_process_future.exception(), FileNotFoundError)
+        port = proxy._reservation[0].getsockname()[1]
         state = {"port": port, "proc": process}
         await proxy._move_server(state, process, seconds=1)
         assert "proc" not in state and state["port"] != port, state
