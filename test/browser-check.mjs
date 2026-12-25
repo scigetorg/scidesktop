@@ -2832,12 +2832,11 @@ async function main() {
           return r?.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
         })()`, 10000);
         if (savePt) await altTab.clickAt(savePt.x, savePt.y, 1);
-        let saved = false;
-        for (let i = 0; i < 40 && !saved; i++) {
-          const { content } = await (await api(`contents/${notebook}`)).json();
-          saved = content.cells.every((c) => c.outputs.length > 0);
-          if (!saved) await new Promise((r) => setTimeout(r, 500));
-        }
+        // Read once JupyterLab has saved: jupyter_server takes a notebook read
+        // during a save for a broken one, and moves it aside.
+        const clean = savePt && await altTab.waitFor(`!document.querySelector('#jp-main-dock-panel .lm-TabBar-tab.jp-mod-dirty')`, 20000);
+        const { content } = clean ? await (await api(`contents/${notebook}`)).json() : {};
+        const saved = content?.cells.every((c) => c.outputs.length > 0) ?? false;
 
         const wheelPt = await altTab.eval(`(() => {
           const c = [...document.querySelectorAll('.jp-OutputArea .vega-embed svg.marks')][2];
