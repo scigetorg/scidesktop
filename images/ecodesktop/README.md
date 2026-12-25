@@ -9,6 +9,7 @@ statistics libraries.
 | --- | --- |
 | `sciget-ecology` | narrows sciget to the ecology catalog |
 | `jupyterlab-geojson` | GeoJSON viewer for JupyterLab: a map on double-click |
+| `jupyterlab-h5web` | HDF5 and NetCDF-4 viewer for JupyterLab |
 | `ecology-env` | locked Python 3.13 ecology kernel (`/opt/ecology-env`) and launcher tiles for TERN's [EcoPlots](https://ecoplots.tern.org.au) portal and [data tutorials](https://github.com/ternaustralia/TERN-Data-Skills) |
 
 ```sh
@@ -21,6 +22,12 @@ docker buildx bake ecodesktop
 Double-click a **`.geojson`** file in JupyterLab's file browser to see it on a
 map. The background map is downloaded from OpenStreetMap, which therefore sees
 which area you look at.
+
+Double-click a **`.nc`**, **`.h5`** or other HDF5 file to list its variables in
+H5Web and plot the one you pick. TERN flux tower files first show one coloured
+square, because each variable also has a latitude and a longitude: for the time
+series, choose **Line** and set **x** to **D0**. NetCDF-3 (classic) files do not
+open.
 
 Open other files in the Ecology kernel or in a tool from **Applications**:
 
@@ -38,7 +45,7 @@ tower = xr.open_dataset("tower.nc")
 tower["Ta"].squeeze().plot()  # one variable against time
 ```
 
-More about the viewer: [docs/viewers.md](../../docs/viewers.md).
+More about the viewers: [docs/viewers.md](../../docs/viewers.md).
 
 ## Tips for the apps
 

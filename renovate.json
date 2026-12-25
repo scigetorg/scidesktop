@@ -49,7 +49,8 @@
       "/^components/mrseq-env/requirements\\.in$/",
       "/^components/mrseq-env/merlinpy-requirements\\.in$/",
       "/^components/notebook-intelligence/requirements\\.in$/",
-      "/^components/jupyterlab-tabular-viewer/requirements\\.in$/"
+      "/^components/jupyterlab-tabular-viewer/requirements\\.in$/",
+      "/^components/jupyterlab-h5web/requirements\\.in$/"
     ]
   },
   "customDatasources": {
@@ -299,6 +300,16 @@
       "groupName": "component jupyterlab-geojson",
       "addLabels": [
         "component:jupyterlab-geojson"
+      ]
+    },
+    {
+      "description": "Component jupyterlab-h5web: a bump needs ./lock run, and the build stops if patch_h5web.py no longer fits.",
+      "matchFileNames": [
+        "components/jupyterlab-h5web/**"
+      ],
+      "groupName": "component jupyterlab-h5web",
+      "addLabels": [
+        "component:jupyterlab-h5web"
       ]
     },
     {

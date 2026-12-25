@@ -5,7 +5,7 @@
 #   - FreeBrowse WebGL canvas
 #   - the tabular viewer showing a Parquet file, and a database with a table that is too large
 #   - SeqEyes with a PyPulseq sequence, and with hostile and broken files
-#   - GeoJSON map
+#   - GeoJSON map and H5Web plot of a compressed NetCDF-4 variable
 #   - Jupyter AI Chat UI & OpenCode/Codex/Claude personas
 #   - A region drawn in an ipympl figure (preclinicaldesktop)
 #   - T3 Code SPA behind the base-path proxy
@@ -496,6 +496,24 @@ if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-geojson.j
 ]}
 JSON
     args+=("--has-geojson")
+fi
+if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/jupyterlab-h5web.json 2>/dev/null; then
+    docker exec -i -u jovyan "${NAME}" /opt/conda/bin/python3 - <<'PY' || { echo "  FAIL  could not seed smoke_grid.nc"; exit 1; }
+import sys
+sys.path.append("/opt/jupyterlab-h5web/lib")
+import h5py
+import numpy as np
+
+y, x = np.mgrid[-1:1:60j, -1:1:80j]
+with h5py.File("/home/jovyan/smoke_grid.nc", "w") as f:
+    grid = f.create_dataset("temperature", data=(30 * np.exp(-3 * (x * x + y * y))).astype("f4"), compression="gzip", shuffle=True)
+    # The axes, as NetCDF-4 stores dimensions.
+    for i, (name, values) in enumerate((("lat", y[:, 0]), ("lon", x[0]))):
+        f[name] = values
+        f[name].make_scale(name)
+        grid.dims[i].attach_scale(f[name])
+PY
+    args+=("--has-h5web")
 fi
 if docker exec "${NAME}" test -f /opt/scidesktop/manifest.d/ecology-env.json 2>/dev/null; then
     # Seed a notebook with an ipyleaflet map and ecoplots' sample image viewer on

@@ -1,0 +1,7 @@
+# The HDF5 viewer and what it needs beyond the Jupyter environment.
+# jupyter-server, numpy and typing-extensions come from /opt/conda; orjson is
+# taken out (patch_h5web.py). The build checks that nothing else is missing.
+jupyterlab-h5web==12.9.0
+h5grove==4.0.0
+h5py==3.16.0
+tifffile==2026.12.12

@@ -15,6 +15,7 @@
 #   viash-hub           curated Viash Hub & OpenPipelines workflow catalog and
 #                       the `viash-catalog` CLI (discovery, Nextflow/Apptainer
 #                       commands, Viash component scaffolding & container bridge)
+#   jupyterlab-h5web    HDF5 JupyterLab viewer, for example for .h5ad files
 #   genomics-env        locked Python 3.13 genomics & single-cell kernel
 #                       (anndata, scanpy, mudata, biopython, polars, pyarrow,
 #                       h5py, zarr, dask, xarray, igraph, leidenalg, umap-learn,
@@ -31,6 +32,7 @@ FROM scidesktop-base
 
 COPY --link --from=sciget-genomics / /
 COPY --link --from=viash-hub / /
+COPY --link --from=jupyterlab-h5web / /
 COPY --link --from=genomics-env / /
 COPY --link --from=genomics-agents / /
 

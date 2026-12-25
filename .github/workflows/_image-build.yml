@@ -734,6 +734,9 @@ jobs:
             microdesktop:ci:/opt/jupyterlab-niivue/lib
             dermdesktop:ci:/opt/jupyterlab-neuroglancer/lib
             ecodesktop:ci:/opt/jupyterlab-geojson/lib
+            ecodesktop:ci:/opt/jupyterlab-h5web/lib
+            genomicsdesktop:ci:/opt/jupyterlab-h5web/lib
+            mrseqdesktop:ci:/opt/jupyterlab-h5web/lib
             preclinicaldesktop:ci:/opt/jupyterlab-niivue/lib
             moleculardesktop:ci:/opt/jupyterlab-niivue/lib
             neurodesktop:ci:/opt/jupyterlab-niivue/lib
