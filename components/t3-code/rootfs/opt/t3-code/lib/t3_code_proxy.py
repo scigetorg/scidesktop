@@ -502,21 +502,21 @@ async def _move_server(state, process, seconds=150):
     ended after two minutes.
     """
     global _reservation, _move, _moved
-    from simpervisor.process import KilledProcessError
 
     base = str(base_dir()).encode()
-    deadline = time.monotonic() + seconds
     try:
-        # simpervisor's watcher restarts a T3 that failed; it is done when it will not.
-        while process.returncode is None or not process._restart_process_future.done():
+        # simpervisor restarts a T3 that failed, unless this is set. A start
+        # clears it and holds the lock, so no launch begins after this one.
+        async with process._proc_lock:
+            process._killed = True
+        deadline = time.monotonic() + seconds
+        # simpervisor's watcher ends once it has reaped that launch.
+        while not process._restart_process_future.done():
             if (time.monotonic() > deadline
                     or _matches_t3_serve(process.pid, base, b"/opt/t3-code/app/t3")):
                 try:
-                    await process.kill()
-                    break
-                except KilledProcessError:
-                    break
-                except ProcessLookupError:  # It has just failed.
+                    process.proc.send_signal(signal.SIGKILL)
+                except ProcessLookupError:  # It has just ended.
                     pass
             await asyncio.sleep(0.05)
         taken, _reservation = _reservation, reserve_port()

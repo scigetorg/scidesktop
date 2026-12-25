@@ -152,7 +152,7 @@ PYTHON
 # Only a listener that answers in T3's place counts as another process: T3 is
 # not stopped for one on another address, or when /proc does not tell.
 PYTHONPATH="${lib}" "${python}" - <<'PYTHON'
-import asyncio, errno, os, socket, subprocess, sys
+import asyncio, errno, os, socket, subprocess, sys, tempfile
 import t3_code_proxy as proxy
 from simpervisor import SupervisedProcess
 
@@ -193,8 +193,8 @@ other.communicate(b"\n")
 print("T3's port has one owner")
 
 
-# A move leaves no T3 behind: neither one that simpervisor is about to restart
-# when it fails during the move, nor one that failed for good.
+# A move ends and leaves no T3 behind: neither one that simpervisor is about to
+# restart when it fails during the move, nor one that failed for good.
 async def move(command, about_to_restart):
     process = SupervisedProcess("test", *command)
     await process.start()
@@ -210,9 +210,47 @@ async def move(command, about_to_restart):
     assert process.returncode is not None and not process.running, f"{command} was restarted after the move"
 
 
+# A launch that fails during the move is the last one: another could be stopped
+# while a command of its own writes T3's state.
+async def move_no_restart():
+    with tempfile.TemporaryDirectory() as tmp:
+        launches, fail = os.path.join(tmp, "launches"), os.path.join(tmp, "fail")
+        script = ('echo >> "$1"; [ "$(wc -l < "$1")" = 1 ] || exec sleep 60; '
+                  'until [ -e "$2" ]; do sleep 0.02; done; exit 1')
+        process = SupervisedProcess("test", "sh", "-c", script, "_", launches, fail)
+        await process.start()
+        while not os.path.exists(launches) or not os.path.getsize(launches):
+            await asyncio.sleep(0.02)
+        state = {"port": port, "proc": process}
+        moving = asyncio.create_task(proxy._move_server(state, process, seconds=3))
+        await asyncio.sleep(0.05)
+        open(fail, "w").close()
+        await moving
+        assert "proc" not in state and state["port"] != port, state
+        assert os.path.getsize(launches) == 1, "T3 was started again during the move"
+        assert process.returncode == 1 and not process.running, process.returncode
+
+
+# The move also ends when simpervisor could not start the program again.
+async def move_unspawnable():
+    with tempfile.TemporaryDirectory() as tmp:
+        program = os.path.join(tmp, "sh")
+        os.symlink("/bin/sh", program)
+        process = SupervisedProcess("test", program, "-c", 'rm "$1"; exit 1', "_", program)
+        await process.start()
+        while not process._restart_process_future.done():
+            await asyncio.sleep(0.02)
+        assert isinstance(process._restart_process_future.exception(), FileNotFoundError)
+        state = {"port": port, "proc": process}
+        await proxy._move_server(state, process, seconds=1)
+        assert "proc" not in state and state["port"] != port, state
+
+
 async def moves():
     for command, about_to_restart in ((["sleep", "60"], True), (["sleep", "60"], False), (["true"], False)):
         await asyncio.wait_for(move(command, about_to_restart), 10)
+    await asyncio.wait_for(move_no_restart(), 10)
+    await asyncio.wait_for(move_unspawnable(), 10)
 
 
 proxy._reservation = reservation
