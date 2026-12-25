@@ -32,7 +32,7 @@ In NiiVue:
   `.annot`, `.curv` or `.label` file on a surface. Those last three do not open on their own.
 - **A DICOM series:** a double-click shows that one slice. Use **Add Image > DICOM Folder** for the whole series. It reads the
   files directly in the folder, not in its subfolders. For dynamic PET, **View > Multiplanar + Timeseries** adds the curve of one voxel.
-- **PET over CT:** convert both to NIfTI first. A DICOM file chosen under **Overlay** fails without a message.
+- **PET over CT:** convert both to NIfTI first. A DICOM file chosen under **Overlay** is not added; a message says so.
 - **PET shows solid white:** the display range comes from the first frame, which is empty before the tracer arrives. Choose
   **ColorScale > Volume > Auto** on a later frame.
 - **PET values are not SUV.** DICOM PET shows the units stored in the file. ECAT (`.v`) leaves out the calibration
@@ -42,10 +42,10 @@ In NiiVue:
   Dropping such a file on a surface can open it as a separate, meaningless 1 x 1 x 1 volume.
 - **Large tractograms** need about 16 times their file size in graphics memory. One of 36 MB loaded in our test and one of
   72 MB was refused with a message. Open one bundle, or fewer streamlines.
-- **TIFF stacks** open through **Open With** → **NiiVue Viewer**. Version 0.5.0 reads
-  ImageJ calibration in millimetres and micrometres. NiiVue reports positions
-  in micrometres even though the label says `mm`. It loads the whole file into
-  the browser. For large TIFFs use Neuroglancer on `microdesktop` or `dermdesktop`.
+- **TIFF stacks** open through **Open With** → **NiiVue Viewer**. It reads
+  ImageJ calibration in millimetres and micrometres, and shows sizes and
+  positions with their unit. It loads the whole file into the browser.
+  For large TIFFs use Neuroglancer on `microdesktop` or `dermdesktop`.
 
 **A DICOM whole-slide image is refused, with a message.** NiiVue would draw its
 tiles as a stack of slices, which looks like a volume. Files with a single
