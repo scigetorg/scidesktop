@@ -21,7 +21,12 @@ c.ServerProxy.servers.update({  # noqa: F821
         "unix_socket": os.path.join(os.environ.get("AI_READY_RUNTIME", "/nonexistent"), name + ".sock"),
         # Both serve under the session's own path, so the proxy keeps it.
         "absolute_url": True,
+        # The proxy sends a request's headers and body in two writes. A service
+        # told to close the connection does so right after its answer, so one
+        # that refuses from the headers alone would break the second write, and
+        # the proxy would show HTTP 500 instead of the answer.
         "request_headers_override": make_request_headers(
+            {"Connection": "keep-alive"},
             strip_cookies=strip_cookies,
             label=title,
         ),
