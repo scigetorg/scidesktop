@@ -22,6 +22,7 @@ import os
 import re
 import select
 import signal
+import socket
 import sys
 import time
 from pathlib import Path
@@ -394,9 +395,34 @@ def stop_server(seconds=20, base=None, executable=b"/opt/t3-code/app/t3"):
                     pass
 
 
+def reserve_port():
+    """A free port only T3 will listen on, as a socket to keep open.
+
+    T3 listens seconds after the proxy has chosen its port, and the proxy takes
+    any answer there for T3's. A socket that is bound but does not listen keeps
+    the kernel from giving the port to another process, on IPv4 and IPv6, and
+    refuses connections. T3 can still listen: it sets SO_REUSEADDR too.
+    """
+    try:
+        reservation = socket.socket(socket.AF_INET6)
+        reservation.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    except OSError:  # A kernel without IPv6.
+        reservation = socket.socket()
+    reservation.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    reservation.bind(("", 0))
+    return reservation
+
+
+_reservation = None
+
+
 def server_entry():
     """The `c.ServerProxy.servers` entry: T3 Code at <session URL>/t3-code/."""
+    global _reservation
+    if _reservation is None:
+        _reservation = reserve_port()
     return {
+        "port": _reservation.getsockname()[1],
         "command": [sys.executable, str(SERVE), "{port}"],
         "timeout": 120,
         "request_headers_override": request_headers,
