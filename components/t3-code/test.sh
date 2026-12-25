@@ -109,6 +109,7 @@ class Handler(RequestHandler):
     def __init__(self, method, origin):
         self.request = SimpleNamespace(method=method, headers={"Origin": origin} if origin else {})
         self.token_authenticated = False
+        self.port, self.state = 0, {"proc": SimpleNamespace(pid=None)}  # nothing listens there
 
     def check_origin(self):
         return self.request.headers["Origin"] == "https://session.example.org"
@@ -478,21 +479,31 @@ if [ "${ready}" -ne 1 ]; then
     { grep -v "Skipped non-installed" "${work}/jupyter.log" || true; } | tail -n 60 >&2
     exit 1
 fi
-# Another process that wants T3's port while T3 prepares its start does not get
-# it: its 404 would pass for T3's answer until the notebook server restarts.
+# Another process wants T3's port while T3 prepares its start, and its 404 would
+# pass for T3's answer. It cannot have the port as a free one. When it insists
+# on that very port it gets it, but no request, and T3 starts on another.
 "${python}" - >"${work}/port-taker.log" 2>&1 <<'PYTHON' &
-import http.server, pathlib, re, time
+import errno, http.server, pathlib, re, time
 
 
 class NotFound(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        print("credential received" if self.headers["Authorization"] else "readiness probe", flush=True)
         self.send_error(404)
+
+    def log_message(self, *_):
+        pass
 
 
 class Taker(http.server.ThreadingHTTPServer):
     allow_reuse_address = False  # as a port the kernel picks: never one in use
 
 
+class InsistentTaker(Taker):
+    allow_reuse_address = True
+
+
+print("ready", flush=True)
 deadline = time.monotonic() + 120
 while time.monotonic() < deadline:
     for process in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
@@ -501,20 +512,34 @@ while time.monotonic() < deadline:
         except OSError:
             continue
         if start:
+            address = ("127.0.0.1", int(start[1]))
             try:
-                taker = Taker(("127.0.0.1", int(start[1])), NotFound)
-            except OSError:
-                raise SystemExit("T3's port is reserved")
+                Taker(address, NotFound)
+                raise SystemExit("T3's port was free to take")
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
+            print("T3's port is reserved", flush=True)
+            taker = InsistentTaker(address, NotFound)
             print("took T3's port", flush=True)
             taker.serve_forever()
     time.sleep(0.01)
 PYTHON
 taker=$!
+for _ in {1..100}; do
+    if grep -qx ready "${work}/port-taker.log"; then break; fi
+    sleep 0.1
+done
 "${python}" /tmp/t3-code-check.py "http://127.0.0.1:${port}${base}" t3-test \
-    || { grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 60; exit 1; }
-
+    || { cat "${work}/port-taker.log"; grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 60; exit 1; }
+kill "${taker}"
 wait "${taker}" || true
-grep -x "T3's port is reserved" "${work}/port-taker.log" || { cat "${work}/port-taker.log" >&2; exit 1; }
+taker=""
+for line in "T3's port is reserved" "took T3's port" "readiness probe"; do
+    grep -qx "${line}" "${work}/port-taker.log" || { cat "${work}/port-taker.log" >&2; exit 1; }
+done
+if grep -x "credential received" "${work}/port-taker.log"; then exit 1; fi
+echo "T3 Code moved away from a taken port"
 
 # T3 listens on loopback only, keeps its state in the home, and holds the
 # proxy's credential where only the user can read it.
