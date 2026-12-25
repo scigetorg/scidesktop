@@ -51,6 +51,8 @@ More about the viewer: [docs/viewers.md](../../docs/viewers.md).
   **Switch mapset**.
 - **CloudCompare** compresses lidar only if the file name ends in lowercase
   `.laz`. A file that ends in `.LAZ` is not compressed.
+- **An app that no longer reacts:** hold **Shift** and click the **X** of its
+  window, then **OK**. This closes it and loses unsaved changes.
 
 ## The Ecology kernel
 
