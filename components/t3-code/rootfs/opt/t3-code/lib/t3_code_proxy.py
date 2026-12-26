@@ -15,6 +15,8 @@ once in its bundle. The component's test runs it over the installed client, so
 a T3 release that moves an anchor fails the build, not a session.
 """
 
+import asyncio
+import atexit
 import errno
 import json
 import logging
@@ -138,6 +140,23 @@ def _prefix():
     return url_path_join(ServerApp.instance().base_url, ROUTE) + "/"
 
 
+STARTING_HEADERS = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Retry-After": "1",
+    "Cache-Control": "no-store",
+    # T3's 503 readiness page sends frame-ancestors 'none'; allow only
+    # Jupyter on this origin to frame the starting page so its meta refresh
+    # runs inside the scigent.ai iframe.
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+    "X-Frame-Options": "SAMEORIGIN",
+}
+
+
+def _is_page(path):
+    """Whether a browser shows the answer to this path of T3's."""
+    return not path.startswith(("/api/", "/assets/", "/.well-known/"))
+
+
 def rewrite_response(response, path):
     """Jupyter Server Proxy's rewrite_response hook."""
     # T3 answers one user behind the notebook server's login: nothing of it is
@@ -146,18 +165,10 @@ def rewrite_response(response, path):
         if header in response.headers:
             del response.headers[header]
     path = path.split("?", 1)[0]
-    if response.code == 503 and not path.startswith(("/api/", "/assets/", "/.well-known/")):
+    if response.code == 503 and _is_page(path):
         response.body = STARTING_PAGE
-        response.headers["Content-Type"] = "text/html; charset=utf-8"
-        response.headers["Retry-After"] = "1"
-        response.headers["Cache-Control"] = "no-store"
-        # T3's 503 readiness page sends frame-ancestors 'none'; allow only
-        # Jupyter on this origin to frame the starting page so its meta refresh
-        # runs inside the scigent.ai iframe.
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'"
-        )
-        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        for header, value in STARTING_HEADERS.items():
+            response.headers[header] = value
         return
     # A HEAD request's answer has the headers of a file and none of its text.
     if response.code != 200 or not response.body:
@@ -246,7 +257,9 @@ def request_headers():
     The notebook server has checked its own login by now. Its cookies and
     token end here: T3 gets the session issued for this proxy instead.
     """
-    require_own_origin(_proxy_handler())
+    handler = _proxy_handler()
+    require_own_origin(handler)
+    require_own_server(handler)
     token = _session_token()
     return {
         "Authorization": f"Bearer {token}" if token else "",
@@ -396,33 +409,170 @@ def stop_server(seconds=20, base=None, executable=b"/opt/t3-code/app/t3"):
 
 
 def reserve_port():
-    """A free port only T3 will listen on, as a socket to keep open.
+    """A free loopback port for T3, as the sockets to keep open.
 
     T3 listens seconds after the proxy has chosen its port, and the proxy takes
-    any answer there for T3's. A socket that is bound but does not listen keeps
-    the kernel from giving the port to another process, on IPv4 and IPv6, and
-    refuses connections. T3 can still listen: it sets SO_REUSEADDR too.
+    any answer from `localhost` there for T3's. Sockets that are bound but do
+    not listen keep the kernel from giving the port to another process, and
+    refuse connections. T3 can still listen on 127.0.0.1: like the socket held
+    there, it sets SO_REUSEADDR. So can a process that asks for this very port;
+    require_own_server() handles that. Nothing can listen on ::1.
     """
+    while True:
+        ipv4 = socket.socket()
+        ipv4.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        ipv4.bind(("127.0.0.1", 0))
+        ipv6 = None
+        try:
+            ipv6 = socket.socket(socket.AF_INET6)
+            ipv6.bind(("::1", ipv4.getsockname()[1]))
+            return ipv4, ipv6
+        except OSError as error:
+            if ipv6 is not None:
+                ipv6.close()
+            if error.errno != errno.EADDRINUSE:  # No IPv6 here.
+                return (ipv4,)
+            ipv4.close()
+
+
+_reservation = ()
+_verified = None
+_move = None
+_moved = 0
+
+# The addresses in /proc/net/tcp and tcp6 whose listener answers on 127.0.0.1:
+# itself, 0.0.0.0, :: and ::ffff:127.0.0.1, as little-endian words.
+_ANSWERS_LOOPBACK = ("0100007F", "0" * 8, "0" * 32, "0" * 16 + "FFFF0000" + "0100007F")
+
+
+def _listeners(port):
+    """The inodes of the sockets that answer on 127.0.0.1:`port`."""
+    inodes = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = Path(table).read_text().splitlines()[1:]
+        except OSError:  # No IPv6 here.
+            continue
+        for line in lines:
+            fields = line.split()
+            address, _, number = fields[1].rpartition(":")
+            if fields[3] == "0A" and int(number, 16) == port and address in _ANSWERS_LOOPBACK:
+                inodes.add(fields[9])
+    return inodes
+
+
+def _sockets(pid):
+    """The inodes of the sockets process `pid` has open; None if that is not known."""
+    inodes = set()
     try:
-        reservation = socket.socket(socket.AF_INET6)
-        reservation.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-    except OSError:  # A kernel without IPv6.
-        reservation = socket.socket()
-    reservation.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    reservation.bind(("", 0))
-    return reservation
+        for fd in os.scandir(f"/proc/{pid}/fd"):
+            try:
+                target = os.readlink(fd.path)
+            except FileNotFoundError:  # Closed since.
+                continue
+            if target.startswith("socket:["):
+                inodes.add(target[8:-1])
+    except FileNotFoundError:  # The process has ended.
+        return set()
+    except OSError:
+        return None
+    return inodes
 
 
-_reservation = None
+def port_owner(port, pid):
+    """Who listens on 127.0.0.1:`port`: "nobody", "own" for `pid`, "other" or "unknown"."""
+    listeners = _listeners(port)
+    if not listeners:
+        return "nobody"
+    sockets = _sockets(pid)
+    if sockets is None:
+        return "unknown"
+    if listeners <= sockets:
+        return "own"
+    # A listener that is gone by now was a process that has just ended.
+    return "other" if (listeners - sockets) & _listeners(port) else "nobody"
+
+
+async def _move_server(state, process, seconds=150):
+    """Give the proxy a new port, where the next request starts T3.
+
+    The T3 stopped here never had its port, so it has served nobody. It is
+    stopped once t3_code_serve.py has become T3: until then a command of its
+    own can be writing T3's state, and would outlive it. Those commands have
+    ended after two minutes.
+    """
+    global _reservation, _move, _moved
+
+    base = str(base_dir()).encode()
+    try:
+        # simpervisor restarts a T3 that failed, unless this is set. A start
+        # clears it and holds the lock, so no launch begins after this one.
+        async with process._proc_lock:
+            process._killed = True
+        deadline = time.monotonic() + seconds
+        # simpervisor's watcher ends once it has reaped that launch.
+        while not process._restart_process_future.done():
+            if (time.monotonic() > deadline
+                    or _matches_t3_serve(process.pid, base, b"/opt/t3-code/app/t3")):
+                try:
+                    process.proc.send_signal(signal.SIGKILL)
+                except ProcessLookupError:  # It has just ended.
+                    pass
+            await asyncio.sleep(0.05)
+        taken, _reservation = _reservation, reserve_port()
+        for held in taken:
+            held.close()
+        state["port"] = _reservation[0].getsockname()[1]
+        del state["proc"]
+        _moved = time.time()
+    finally:
+        _move = None
+
+
+def require_own_server(handler):
+    """Send nothing to a process other than T3 that listens on T3's port.
+
+    T3 moves to another port, and the browser gets the page that tries again.
+    Nothing can take the port from a T3 that listens there, so one that did is
+    not checked again while it runs.
+    """
+    global _verified, _move
+    from tornado.web import Finish, HTTPError
+
+    # The proxy took the port for this request when it came in. One that waited
+    # while T3 moved would go to the port T3 has left.
+    waited = _moved and time.time() - handler.request.request_time() <= _moved
+    if _move is None and not waited:
+        process = handler.state.get("proc")
+        if process is not None:
+            pid = process.pid
+            if pid is not None and pid == _verified and _proc_state_and_ppid(pid)[0] not in (None, "Z"):
+                return
+            owner = port_owner(handler.port, pid)
+            if owner != "other":
+                _verified = pid if owner == "own" else None
+                return
+            handler.log.warning("t3-code: another process listens on port %s; T3 Code moves to a new one",
+                                handler.port)
+            _move = asyncio.ensure_future(_move_server(handler.state, process))
+    # An exception closes a WebSocket, which is open by now; its client retries.
+    if (handler.request.headers.get("Upgrade", "").lower() == "websocket"
+            or not _is_page("/" + handler.request.path.removeprefix(_prefix()))):
+        raise HTTPError(503, "T3 Code is starting")
+    handler.set_status(503)
+    for header, value in STARTING_HEADERS.items():
+        handler.set_header(header, value)
+    raise Finish(STARTING_PAGE)
 
 
 def server_entry():
     """The `c.ServerProxy.servers` entry: T3 Code at <session URL>/t3-code/."""
     global _reservation
-    if _reservation is None:
+    if not _reservation:
         _reservation = reserve_port()
+        atexit.register(lambda: [held.close() for held in _reservation])
     return {
-        "port": _reservation.getsockname()[1],
+        "port": _reservation[0].getsockname()[1],
         "command": [sys.executable, str(SERVE), "{port}"],
         "timeout": 120,
         "request_headers_override": request_headers,
