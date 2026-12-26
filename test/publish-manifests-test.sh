@@ -47,16 +47,45 @@ fi
 SHIM
 chmod +x "${work}/bin/docker"
 
-# holds <image>:<tag>: the images the registry's index under that tag points
-# at, or none. Two indexes of the same images can list them in another order,
-# and the registry answers a plain request for a Docker manifest list with
-# one architecture's image, so the index is read as buildx reads it.
+# holds <image>:<tag>: sorted child manifest digests in the index, "none" when
+# the tag is genuinely absent (MANIFEST_UNKNOWN/NAME_UNKNOWN/not found/404), or
+# "ERROR" on any other lookup or parse failure so a broken registry never
+# satisfies a negative assertion.
 holds() {
-    local found
-    found="$(docker buildx imagetools inspect --raw "${registry}/${name}/$1" 2>/dev/null \
-        | python3 -c 'import json, sys; print(" ".join(sorted(m["digest"] for m in json.load(sys.stdin)["manifests"])))' \
-        2>/dev/null)" || true
-    echo "${found:-none}"
+    local out_file err_file rc found
+    out_file="$(mktemp)"
+    err_file="$(mktemp)"
+    set +e
+    docker buildx imagetools inspect --raw "${registry}/${name}/$1" >"${out_file}" 2>"${err_file}"
+    rc=$?
+    set -e
+    if [ "${rc}" -ne 0 ]; then
+        if grep -Eiq 'MANIFEST_UNKNOWN|NAME_UNKNOWN|manifest unknown|repository name not known|status code 404|HTTP/[0-9.]+ 404|: not found$' "${err_file}"; then
+            rm -f "${out_file}" "${err_file}"
+            echo "none"
+            return 0
+        fi
+        echo "publish-manifests-test: unexpected imagetools inspect failure for ${registry}/${name}/$1:" >&2
+        cat "${err_file}" >&2
+        rm -f "${out_file}" "${err_file}"
+        echo "ERROR"
+        return 0
+    fi
+    if ! found="$(python3 - "${out_file}" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    doc = json.load(fh)
+digests = sorted(m["digest"] for m in doc["manifests"])
+print(" ".join(digests))
+PY
+    )"; then
+        echo "publish-manifests-test: failed to parse manifest index for ${registry}/${name}/$1" >&2
+        rm -f "${out_file}" "${err_file}"
+        echo "ERROR"
+        return 0
+    fi
+    rm -f "${out_file}" "${err_file}"
+    echo "${found:-ERROR}"
 }
 
 # publish <case> [<advance after>]: a repository whose commit is the head of
@@ -100,12 +129,14 @@ PY
 failed=0
 # expect <what> <tag> <tag it must equal, or none>
 expect() {
-    local want=none
+    local got want=none
     [ "$3" = none ] || want="$(holds "$3")"
-    if [ "$(holds "$2")" = "${want}" ] && { [ "$3" = none ] || [ "${want}" != none ]; }; then
+    got="$(holds "$2")"
+    if [ "${got}" != ERROR ] && [ "${want}" != ERROR ] && [ "${got}" = "${want}" ] \
+        && { [ "$3" = none ] || [ "${want}" != none ]; }; then
         echo "ok: $1"
     else
-        echo "FAIL: $1 ($2 holds $(holds "$2"), expected ${want})" >&2
+        echo "FAIL: $1 ($2 holds ${got}, expected ${want})" >&2
         failed=1
     fi
 }

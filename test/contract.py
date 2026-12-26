@@ -332,39 +332,93 @@ def _copy_dest(text):
     return dest
 
 
-def _shipped_venvs(df_path):
-    """Return sorted shipped /opt/... venv paths created in non-test RUN stages."""
-    return _shipped_opt_paths(df_path, re.compile(
-        r"""-m\s+venv(?:\s+--\S+)*\s+['"]?(/(?:out/)?opt/[A-Za-z0-9._/-]+)['"]?"""))
+def _strip_run_prefix(text):
+    """Strip the leading `RUN` instruction and any BuildKit `--option` flags."""
+    rest = re.sub(r"^RUN\s+", "", text, flags=re.IGNORECASE).strip()
+    while rest.startswith("--"):
+        m = re.match(r"^--\S+\s*", rest)
+        if not m:
+            break
+        rest = rest[m.end():]
+    return rest
 
 
-def _shipped_pip_targets(df_path):
-    """Return sorted shipped /opt/... folders that `pip install --target` fills
-    in non-test RUN stages."""
-    return _shipped_opt_paths(df_path, re.compile(
-        r"""\bpip3?\s+install\b(?:(?!&&|;|\|).)*?--target(?:=|\s+)['"]?(/(?:out/)?opt/[A-Za-z0-9._/-]+)['"]?"""))
+_SHELL_ASSIGN_RE = re.compile(
+    r"""^(?:(?:export|local)\s+)?([A-Za-z_][A-Za-z0-9_]*)=['"]?(/[^\s'";|&$]+)['"]?$"""
+)
+_ANY_ASSIGN_RE = re.compile(r"^(?:(?:export|local)\s+)?([A-Za-z_][A-Za-z0-9_]*)=")
+_VAR_REF_RE = re.compile(r"^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))(/[^\s$]*)?$")
+_VENV_PATH_RE = re.compile(r"""-m\s+venv(?:\s+--\S+)*\s+(['"]?[^\s;&|]+['"]?)""")
+_PIP_TARGET_RE = re.compile(
+    r"""\bpip3?\s+install\b(?:(?!&&|;|\|).)*?(?:(?<!\S)--target(?:=|\s+)|(?<!\S)-t\s+)(['"]?[^\s;&|]+['"]?)"""
+)
 
 
-def _shipped_opt_paths(df_path, path_re):
-    """Return sorted /opt/... paths, as the component ships them, of the paths
-    path_re captures in non-test RUN stages."""
+def _resolve_shell_path(raw_token, assignments):
+    """Resolve a literal path or simple `$var`/`${var}[/sub]` assignment from the same RUN."""
+    token = raw_token.strip()
+    if len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"'):
+        token = token[1:-1]
+    if token.startswith("/") and "$" not in token:
+        return token.rstrip("/") or "/"
+    m = _VAR_REF_RE.fullmatch(token)
+    if m:
+        var = m.group(1) or m.group(2)
+        suffix = m.group(3) or ""
+        base = assignments.get(var)
+        if base is not None:
+            return (base.rstrip("/") + suffix).rstrip("/") or "/"
+    return None
+
+
+def _shipped_venvs_checked(df_path):
+    """Return (shipped_opt_paths, unresolved_tokens) for `-m venv` in non-test RUN stages."""
+    return _shipped_opt_paths_checked(df_path, _VENV_PATH_RE)
+
+
+def _shipped_pip_targets_checked(df_path):
+    """Return (shipped_opt_paths, unresolved_tokens) for `pip install --target/-t` in non-test RUN stages."""
+    return _shipped_opt_paths_checked(df_path, _PIP_TARGET_RE)
+
+
+def _shipped_opt_paths_checked(df_path, path_re):
+    """Return (sorted shipped /opt/... paths, unresolved raw tokens) for path_re
+    captures in non-test RUN stages."""
     stages = _component_stages(df_path)
     created = set()
+    unresolved = []
     component_copies = []
     for stage, ins_list in stages:
         if stage == "test":
             continue
         for ins, text in ins_list:
             if ins == "RUN":
-                cleaned = _strip_shell_comments_and_heredocs(text)
-                for m in path_re.finditer(cleaned):
-                    created.add(m.group(1).rstrip("/"))
+                cleaned = _strip_shell_comments_and_heredocs(_strip_run_prefix(text))
+                assignments = {}
+                for segment in re.split(r"&&|\|\||[;\n]", cleaned):
+                    seg = segment.strip()
+                    if not seg:
+                        continue
+                    assign = _SHELL_ASSIGN_RE.fullmatch(seg)
+                    if assign:
+                        assignments[assign.group(1)] = assign.group(2).rstrip("/") or "/"
+                        continue
+                    any_assign = _ANY_ASSIGN_RE.match(seg)
+                    if any_assign:
+                        assignments.pop(any_assign.group(1), None)
+                    for m in path_re.finditer(seg):
+                        raw = m.group(1)
+                        resolved = _resolve_shell_path(raw, assignments)
+                        if resolved is None:
+                            unresolved.append(raw)
+                        else:
+                            created.add(resolved)
             elif stage == "component" and ins == "COPY":
                 srcs, dest = _copy_args(text)
                 if srcs and dest:
                     component_copies.append((srcs, dest))
     if not created:
-        return []
+        return [], unresolved
     shipped = set()
     for v in created:
         for srcs, dest in component_copies:
@@ -373,13 +427,14 @@ def _shipped_opt_paths(df_path, path_re):
                 src_clean = src.rstrip("/")
                 if not src_clean:
                     mapped = (dest_clean + v) if dest_clean else v
-                    shipped.add(mapped)
+                    if mapped.startswith("/opt/"):
+                        shipped.add(mapped)
                 elif v == src_clean or v.startswith(src_clean + "/"):
                     suffix = v[len(src_clean):]
                     mapped = (dest_clean + suffix) if dest_clean else (suffix or "/")
                     if mapped.startswith("/opt/"):
                         shipped.add(mapped)
-    return sorted(shipped)
+    return sorted(shipped), unresolved
 
 
 def image_surface(targets, name):
@@ -454,6 +509,24 @@ def copied_components(targets):
                    if context in components and source == f"target:{context}"})
 
 
+def _js_command_unsafe(words):
+    """Return True when a parsed command invokes npm/pnpm/yarn/jlpm with install scripts enabled."""
+    words = list(words)
+    env = []
+    while words and re.fullmatch(r"\w+=\S*", words[0]):
+        env.append(words.pop(0))
+    if not words:
+        return False
+    tool = words[0].rsplit("/", 1)[-1]
+    args = [w for w in words[1:] if not w.startswith("-")]
+    sub = args[0] if args else ""
+    if tool in ("npm", "pnpm") and sub in ("ci", "install", "i", "add"):
+        return "--ignore-scripts" not in words
+    if tool in ("yarn", "jlpm") and sub in ("", "install", "add"):
+        return not ({"YARN_ENABLE_SCRIPTS=0", "YARN_ENABLE_SCRIPTS=false"} & set(env))
+    return False
+
+
 def js_installs_with_scripts(dockerfile):
     """The JavaScript package installs in a Dockerfile's RUN instructions that
     leave lifecycle scripts on: npm and pnpm without --ignore-scripts, Yarn
@@ -462,23 +535,80 @@ def js_installs_with_scripts(dockerfile):
     for ins, text in instructions(dockerfile):
         if ins != "RUN":
             continue
-        for command in re.split(r"&&|\|\||[;|]", text):
-            words = command.split()
-            env = []
-            while words and re.fullmatch(r"\w+=\S*", words[0]):
-                env.append(words.pop(0))
-            if not words:
+        body = _strip_run_prefix(text)
+        if body.startswith("["):
+            try:
+                arr = json.loads(body)
+            except ValueError:
+                arr = None
+            if isinstance(arr, list) and all(isinstance(x, str) for x in arr):
+                if _js_command_unsafe(arr):
+                    found.append(" ".join(arr))
                 continue
-            tool = words[0].rsplit("/", 1)[-1]
-            args = [w for w in words[1:] if not w.startswith("-")]
-            sub = args[0] if args else ""
-            if tool in ("npm", "pnpm") and sub in ("ci", "install", "i", "add"):
-                if "--ignore-scripts" not in words:
-                    found.append(command.strip())
-            elif tool in ("yarn", "jlpm") and sub in ("", "install", "add"):
-                if not {"YARN_ENABLE_SCRIPTS=0", "YARN_ENABLE_SCRIPTS=false"} & set(env):
-                    found.append(command.strip())
+        cleaned = _strip_shell_comments_and_heredocs(body)
+        for command in re.split(r"&&|\|\||[;|]", cleaned):
+            words = command.split()
+            if _js_command_unsafe(words):
+                found.append(command.strip())
     return found
+
+
+def _workflow_if_disabled(entry):
+    """Return True when a workflow job or step disables execution via `if: false` or `${{ false }}`."""
+    raw = entry.get("if") if isinstance(entry, dict) else None
+    if raw is False:
+        return True
+    if not isinstance(raw, str):
+        return False
+    cleaned = raw.strip()
+    if cleaned.startswith("${{") and cleaned.endswith("}}"):
+        cleaned = cleaned[3:-2].strip()
+    return cleaned.lower() == "false"
+
+
+def _smoke_job_runs_script(smoke_job, script):
+    """Return True when `smoke_job` is not disabled and runs `./test/<script>` on `${IMAGE}:ci`."""
+    if _workflow_if_disabled(smoke_job):
+        return False
+    for st in (smoke_job or {}).get("steps") or []:
+        if not isinstance(st, dict) or _workflow_if_disabled(st):
+            continue
+        run = st.get("run", "")
+        if isinstance(run, str) and re.search(rf'^\s*\./test/{re.escape(script)}\s.*"\$\{{IMAGE\}}:ci"', run, re.M):
+            return True
+    return False
+
+
+def _has_pip_audit_loop(code, var_name):
+    """True when `code` loops over `${var_name}`, freezes into a non-empty file,
+    and runs `pip-audit -r` on that exact freeze file."""
+    for loop_m in re.finditer(
+        rf"^\s*for\s+spec\s+in\s+\$\{{{re.escape(var_name)}\}}\s*;\s*do\s*\n(.*?)^\s*done\b",
+        code,
+        re.M | re.S,
+    ):
+        body = loop_m.group(1)
+        freeze_m = re.search(
+            r"""docker\s+run\b.*?^\s*>\s*([^\s;&|]+)(?:\s|[;&|]|$)""",
+            body,
+            re.M | re.S,
+        )
+        audit_m = re.search(
+            r"""^\s*\.github/scripts/osv-retry\s+/tmp/pip-audit-venv/bin/pip-audit\s+-r\s+([^\s;&|]+)(?:\s|[;&|]|$)""",
+            body,
+            re.M,
+        )
+        if not (freeze_m and audit_m):
+            continue
+        freeze_path = freeze_m.group(1).strip("\"'")
+        if freeze_path != audit_m.group(1).strip("\"'"):
+            continue
+        nonempty_re = re.compile(
+            rf"""(?:\[\s+-s|test\s+-s)\s+['"]?{re.escape(freeze_path)}['"]?"""
+        )
+        if nonempty_re.search(body):
+            return True
+    return False
 
 
 def static():
@@ -751,15 +881,15 @@ def static():
         expected_uploads = sorted(f"images-${{{{ matrix.arch }}}}-{name}" for name in ["common", *image_dirs])
         if uploads != expected_uploads:
             fail("S6", f"{rel(CI_BUILD)}: jobs.build uploads {uploads}, expected one artifact per folder in images/ plus common: {expected_uploads}")
-        smoke_runs = [st.get("run", "") for st in (build_jobs.get("smoke") or {}).get("steps") or [] if isinstance(st, dict)]
+        smoke_job = build_jobs.get("smoke") or {}
         for script in ("image-smoke.sh", "browser-smoke.sh"):
-            if not any(re.search(rf'^\s*\./test/{re.escape(script)}\s.*"\$\{{IMAGE\}}:ci"', r, re.M) for r in smoke_runs if isinstance(r, str)):
+            if not _smoke_job_runs_script(smoke_job, script):
                 fail("S6", f"{rel(CI_BUILD)}: jobs.smoke must run ./test/{script} on \"${{IMAGE}}:ci\"")
 
         # Installed Python pip-audit step: must declare env.PIP_AUDIT_SPECS covering
         # every published image's domain *-env interpreter and shipped -m venv,
         # and env.PIP_AUDIT_TARGETS covering every shipped `pip install --target`
-        # folder.
+        # folder, and loop both into non-empty freeze + pip-audit.
         audit_step = None
         for step in (build_jobs.get("scan") or {}).get("steps") or []:
             if not (isinstance(step, dict) and isinstance(step.get("run"), str)):
@@ -768,35 +898,19 @@ def static():
             if not isinstance(specs_val, str):
                 continue
             code = strip_shell_comments_and_heredocs(step["run"])
-            for loop_m in re.finditer(
-                r"^\s*for\s+spec\s+in\s+\$\{PIP_AUDIT_SPECS\}\s*;\s*do\s*\n(.*?)^\s*done\b",
-                code,
-                re.M | re.S,
-            ):
-                body = loop_m.group(1)
-                freeze_m = re.search(
-                    r"""docker\s+run\b.*?^\s*>\s*([^\s;&|]+)(?:\s|[;&|]|$)""",
-                    body,
-                    re.M | re.S,
-                )
-                audit_m = re.search(
-                    r"""^\s*\.github/scripts/osv-retry\s+/tmp/pip-audit-venv/bin/pip-audit\s+-r\s+([^\s;&|]+)(?:\s|[;&|]|$)""",
-                    body,
-                    re.M,
-                )
-                if freeze_m and audit_m and freeze_m.group(1).strip("\"'") == audit_m.group(1).strip("\"'"):
-                    audit_step = (step, specs_val.split())
-                    break
-            if audit_step is not None:
+            if _has_pip_audit_loop(code, "PIP_AUDIT_SPECS"):
+                audit_step = (step, specs_val.split(), code)
                 break
         if audit_step is None:
-            fail("S6", f"{rel(CI_BUILD)}: jobs.scan must have a step with env.PIP_AUDIT_SPECS looped into `.github/scripts/osv-retry /tmp/pip-audit-venv/bin/pip-audit`")
+            fail("S6", f"{rel(CI_BUILD)}: jobs.scan must have a step with env.PIP_AUDIT_SPECS looped into non-empty freeze + `.github/scripts/osv-retry /tmp/pip-audit-venv/bin/pip-audit`")
         else:
-            step, specs = audit_step
+            step, specs, code = audit_step
             audited = set(specs)
             # `pip install --target` folders have no interpreter of their own;
             # the same step freezes each from its image and audits that list.
             audited_targets = set(str((step.get("env") or {}).get("PIP_AUDIT_TARGETS") or "").split())
+            if not _has_pip_audit_loop(code, "PIP_AUDIT_TARGETS"):
+                fail("S6", f"{rel(CI_BUILD)}: {step.get('name')!r} must loop env.PIP_AUDIT_TARGETS into non-empty freeze + `.github/scripts/osv-retry /tmp/pip-audit-venv/bin/pip-audit`")
             for base_py in ("/opt/conda/bin/python", "/opt/selkies/bin/python"):
                 expected_spec = f"{BASE_IMAGE}:ci:{base_py}"
                 if expected_spec not in audited:
@@ -811,11 +925,17 @@ def static():
                             fail("S6", f"{rel(CI_BUILD)}: published image {img} holds {comp}, but env.PIP_AUDIT_SPECS in {step.get('name')!r} omits {expected_spec}")
                     df_path = COMPONENTS / comp / "Dockerfile"
                     if df_path.is_file():
-                        for venv_path in _shipped_venvs(df_path):
+                        venvs, unresolved_venvs = _shipped_venvs_checked(df_path)
+                        for raw in unresolved_venvs:
+                            fail("S6", f"{rel(df_path)}: cannot resolve `-m venv` destination {raw!r} to a literal path; assign an absolute path in the same RUN")
+                        for venv_path in venvs:
                             expected_spec = f"{img}:ci:{venv_path}/bin/python"
                             if expected_spec not in audited:
                                 fail("S6", f"{rel(CI_BUILD)}: published image {img} adds {comp} (venv {venv_path}), but env.PIP_AUDIT_SPECS in {step.get('name')!r} omits {expected_spec}")
-                        for target_path in _shipped_pip_targets(df_path):
+                        pip_targets, unresolved_targets = _shipped_pip_targets_checked(df_path)
+                        for raw in unresolved_targets:
+                            fail("S6", f"{rel(df_path)}: cannot resolve `pip install --target` destination {raw!r} to a literal path; assign an absolute path in the same RUN")
+                        for target_path in pip_targets:
                             expected_spec = f"{img}:ci:{target_path}"
                             if expected_spec not in audited_targets:
                                 fail("S6", f"{rel(CI_BUILD)}: published image {img} adds {comp} (pip --target {target_path}), but env.PIP_AUDIT_TARGETS in {step.get('name')!r} omits {expected_spec}")

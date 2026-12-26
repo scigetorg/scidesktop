@@ -31,14 +31,28 @@ jobs:
 
       - name: ShellCheck
         run: |
+          set -euo pipefail
           mapfile -t scripts < <(
-            find components test .github/scripts -type f \( -name '*.sh' -o -perm /111 \) \
-              ! -path 'components/startup/rootfs/usr/local/bin/start*' \
-              ! -path 'components/startup/rootfs/usr/local/bin/before-notebook.d/10activate*' \
-              -print0 \
+            find components test .github/scripts -type f \( -name '*.sh' -o -perm /111 \) -print0 \
               | xargs -0 -r grep -lE '^#! */(usr/)?bin/(env )?(ba)?sh'
           )
           shellcheck --severity=warning -e SC1090,SC1091 "${scripts[@]}"
+          # Sourced hooks carry no shebang: login profiles target POSIX sh,
+          # interactive/before-notebook hooks target bash.
+          mapfile -t profile_hooks < <(
+            find components -type f -path '*/etc/profile.d/*.sh' -print0 \
+              | xargs -0 -r grep -LE '^#! */(usr/)?bin/(env )?(ba)?sh'
+          )
+          if [ "${#profile_hooks[@]}" -gt 0 ]; then
+            shellcheck -s sh --severity=warning -e SC1090,SC1091 "${profile_hooks[@]}"
+          fi
+          mapfile -t bash_hooks < <(
+            find components -type f -name '*.sh' ! -path '*/etc/profile.d/*.sh' -print0 \
+              | xargs -0 -r grep -LE '^#! */(usr/)?bin/(env )?(ba)?sh'
+          )
+          if [ "${#bash_hooks[@]}" -gt 0 ]; then
+            shellcheck -s bash --severity=warning -e SC1090,SC1091 "${bash_hooks[@]}"
+          fi
 
       - name: Ruff (Python)
         run: |
@@ -48,40 +62,37 @@ jobs:
           curl -fsSL -o /tmp/ruff.tar.gz "https://github.com/astral-sh/ruff/releases/download/${ver}/ruff-x86_64-unknown-linux-gnu.tar.gz"
           printf '%s  %s\n' "${sha}" /tmp/ruff.tar.gz | sha256sum -c -
           tar -xzf /tmp/ruff.tar.gz -C /tmp --strip-components=1 ruff-x86_64-unknown-linux-gnu/ruff
-          /tmp/ruff check --select E9,F63,F7,F82,F401,F841 components test scripts .github/scripts/split-registry
+          mapfile -t extless_py < <(
+            find components test scripts .github/scripts -type f ! -name '*.py' -print0 \
+              | xargs -0 -r grep -lE '^#!.*python'
+          )
+          /tmp/ruff check --select E9,F63,F7,F82,F401,F841 conftest.py components test scripts "${extless_py[@]}"
 
-      - name: Application catalog and launch actions
-        run: python3 test/test_applications.py
+      - name: JavaScript syntax check
+        run: |
+          set -euo pipefail
+          node -e 'const [maj, min] = process.versions.node.split(".").map(Number); if (!(maj > 22 || (maj === 22 && min >= 7))) { console.error("Node >= 22.7 required, got " + process.version); process.exit(1); }'
+          mapfile -t js_files < <(
+            find components test -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) \
+              ! -path '*/node_modules/*' | sort
+          )
+          for f in "${js_files[@]}"; do
+            node --check "${f}"
+          done
 
-      - name: Launcher links and domain webapps unit tests
-        run: python3 test/test_launcher_links.py
+      - name: Python unit tests
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          tests=(test/test_*.py)
+          [ "${#tests[@]}" -gt 0 ] || { echo "No test/test_*.py files found" >&2; exit 1; }
+          for t in "${tests[@]}"; do
+            echo "=== ${t} ==="
+            python3 "${t}"
+          done
 
       - name: Selkies Mac clipboard shim unit tests
         run: node test/mac-clipboard-shim-test.mjs
-
-      - name: jupyterlab-myst patch unit tests
-        run: python3 test/test_jupyterlab_myst_patch.py
-
-      - name: jupyterlmod patch unit tests
-        run: python3 test/test_jupyterlmod_patch.py
-
-      - name: code-server readiness launcher unit tests
-        run: python3 test/test_code_server_ready.py
-
-      - name: Shared proxy hardening unit tests
-        run: python3 test/test_proxy_hardening.py
-
-      - name: Image scan gate unit tests
-        run: python3 test/test_scan_gate.py
-
-      - name: Published image scan unit tests
-        run: python3 test/test_scan_published.py
-
-      - name: Conda lock audit unit tests
-        run: python3 test/test_audit_conda_locks.py
-
-      - name: OSV retry unit tests
-        run: python3 test/test_osv_retry.py
 
       # A pull request fails only on packages its base does not have.
       - name: Security audit (conda locks)
@@ -127,6 +138,18 @@ jobs:
             pkg="$(dirname "${lock}")"
             echo "=== npm audit ${pkg} ==="
             npm --prefix "${pkg}" audit --omit=dev --audit-level=moderate
+          done
+          # Audit committed Yarn Berry locks in a clean temp copy so nothing is written into the checkout.
+          for lock in components/*/yarn.lock components/*/*/yarn.lock; do
+            pkg="$(dirname "${lock}")"
+            echo "=== yarn audit ${pkg} ==="
+            yarn_tmp="$(mktemp -d)"
+            cp "${pkg}/package.json" "${pkg}/yarn.lock" "${yarn_tmp}/"
+            [ -f "${pkg}/.yarnrc.yml" ] && cp "${pkg}/.yarnrc.yml" "${yarn_tmp}/"
+            yarn_rc=0
+            (cd "${yarn_tmp}" && corepack yarn@3.5.0 npm audit --all --recursive --environment production --severity moderate) || yarn_rc=$?
+            rm -rf "${yarn_tmp}"
+            [ "${yarn_rc}" -eq 0 ] || exit "${yarn_rc}"
           done
           # Audit jupyterlab-myst's committed pnpm-lock.yaml (including its pinned
           # @jupyter/ydoc 4 graph). Upstream myst-parser/mermaid transitive pins in
