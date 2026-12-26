@@ -1325,13 +1325,13 @@ async function main() {
           const frame = [...document.querySelectorAll('.jp-NiivueWidget iframe')].find(el => el.clientWidth);
           return frame?.contentDocument?.body?.innerText.match(/64 x 64 x 8, voxelsize: ([^\\n]+)/)?.[1];
         })()`, 30000);
-        if (spacing?.split(" x ").map(Number).join() === "100,100,200") pass("NiiVue preserves ImageJ voxel spacing in micrometres");
+        if (spacing?.trim() === "100 x 100 x 200 µm") pass("NiiVue preserves ImageJ voxel spacing in micrometres");
         else fail("NiiVue preserved 100 x 100 x 200 micrometre spacing", spacing);
       }
     }
 
-    // Upstream's extension does not register tractograms, and lays CIFTI data out
-    // wrongly on a surface (components/jupyterlab-niivue/patch_niivue.py).
+    // Upstream's extension lays CIFTI data out wrongly on a surface
+    // (components/jupyterlab-niivue/patch_niivue.py).
     if (HAS_NIIVUE) {
       const tractPt = await lab.waitFor(`(() => {
         const node = [...document.querySelectorAll('.jp-DirListing-itemText')]
@@ -2854,12 +2854,11 @@ async function main() {
           return r?.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
         })()`, 10000);
         if (savePt) await altTab.clickAt(savePt.x, savePt.y, 1);
-        let saved = false;
-        for (let i = 0; i < 40 && !saved; i++) {
-          const { content } = await (await api(`contents/${notebook}`)).json();
-          saved = content.cells.every((c) => c.outputs.length > 0);
-          if (!saved) await new Promise((r) => setTimeout(r, 500));
-        }
+        // Read once JupyterLab has saved: jupyter_server takes a notebook read
+        // during a save for a broken one, and moves it aside.
+        const clean = savePt && await altTab.waitFor(`!document.querySelector('#jp-main-dock-panel .lm-TabBar-tab.jp-mod-dirty')`, 20000);
+        const { content } = clean ? await (await api(`contents/${notebook}`)).json() : {};
+        const saved = content?.cells.every((c) => c.outputs.length > 0) ?? false;
 
         const wheelPt = await altTab.eval(`(() => {
           const c = [...document.querySelectorAll('.jp-OutputArea .vega-embed svg.marks')][2];

@@ -98,6 +98,7 @@ mkdir -p "${work}/guard-home/.t3"
 echo '{"token": "guard-test"}' > "${work}/guard-home/.t3/jupyter-proxy-session.json"
 HOME="${work}/guard-home" PYTHONPATH="${lib}" "${python}" - <<'PYTHON'
 import contextvars
+import time
 from types import SimpleNamespace
 
 from jupyter_server.base.call_context import CallContext
@@ -109,6 +110,7 @@ class Handler(RequestHandler):
     def __init__(self, method, origin):
         self.request = SimpleNamespace(method=method, headers={"Origin": origin} if origin else {})
         self.token_authenticated = False
+        self.port, self.state = 0, {"proc": SimpleNamespace(pid=None)}  # nothing listens there
 
     def check_origin(self):
         return self.request.headers["Origin"] == "https://session.example.org"
@@ -133,7 +135,130 @@ for asking, serving, expected in ((own, foreign, HTTPError), (own, None, Runtime
     except expected:
         continue
     raise AssertionError(f"the proxy's credential was handed out: {headers}")
+
+# A request that came in before T3 moved still goes to the port T3 has left.
+proxy._moved = time.time() - 5
+for age, refused in ((1, False), (10, True)):
+    own.request.request_time = lambda: age
+    own.request.headers["Upgrade"] = "websocket"
+    try:
+        own.ask(own)
+        assert not refused, "a request was sent to the port T3 has left"
+    except HTTPError as error:
+        assert refused and error.status_code == 503, error
 print("the origin guard follows the request being served")
+PYTHON
+
+# Only a listener that answers in T3's place counts as another process: T3 is
+# not stopped for one on another address, or when /proc does not tell.
+PYTHONPATH="${lib}" "${python}" - <<'PYTHON'
+import asyncio, errno, os, socket, subprocess, sys, tempfile
+import t3_code_proxy as proxy
+from simpervisor import SupervisedProcess
+
+
+def listen(address, port):
+    listener = socket.socket(socket.AF_INET6 if ":" in address else socket.AF_INET)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind((address, port))
+    listener.listen()
+    return listener
+
+
+reservation = proxy.reserve_port()
+port, me = reservation[0].getsockname()[1], os.getpid()
+other = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+assert proxy.port_owner(port, me) == "nobody"
+elsewhere = listen("127.0.0.2", port)
+assert proxy.port_owner(port, other.pid) == "nobody", "a listener on another address counts"
+if len(reservation) == 2:
+    for address in ("::1", "::"):
+        try:
+            listen(address, port)
+        except OSError as error:
+            assert error.errno == errno.EADDRINUSE, error
+        else:
+            raise AssertionError(f"{address} is free to take on T3's port")
+with listen("127.0.0.1", port):
+    assert proxy.port_owner(port, me) == "own"
+    assert proxy.port_owner(port, other.pid) == "other"
+    scandir = os.scandir
+    os.scandir = lambda path: (_ for _ in ()).throw(PermissionError(path))
+    assert proxy.port_owner(port, me) == "unknown"
+    os.scandir = scandir
+elsewhere.close()
+with listen("0.0.0.0", port):
+    assert proxy.port_owner(port, other.pid) == "other", "a wildcard listener is missed"
+other.communicate(b"\n")
+print("T3's port has one owner")
+
+
+# A move ends and leaves no T3 behind: neither one that simpervisor is about to
+# restart when it fails during the move, nor one that failed for good.
+async def move(command, about_to_restart):
+    process = SupervisedProcess("test", *command)
+    await process.start()
+    if about_to_restart:
+        os.kill(process.pid, 9)
+        await process.proc.wait()  # from before simpervisor's watcher waits, so back before it
+    else:
+        await asyncio.sleep(0.5)
+    port = proxy._reservation[0].getsockname()[1]
+    state = {"port": port, "proc": process}
+    await proxy._move_server(state, process, seconds=-1)
+    assert "proc" not in state and state["port"] == proxy._reservation[0].getsockname()[1] != port, state
+    await asyncio.sleep(0.5)
+    assert process.returncode is not None and not process.running, f"{command} was restarted after the move"
+
+
+# A launch that fails during the move is the last one: another could be stopped
+# while a command of its own writes T3's state.
+async def move_no_restart():
+    with tempfile.TemporaryDirectory() as tmp:
+        launches, fail = os.path.join(tmp, "launches"), os.path.join(tmp, "fail")
+        script = ('echo >> "$1"; [ "$(wc -l < "$1")" = 1 ] || exec sleep 60; '
+                  'until [ -e "$2" ]; do sleep 0.02; done; exit 1')
+        process = SupervisedProcess("test", "sh", "-c", script, "_", launches, fail)
+        await process.start()
+        while not os.path.exists(launches) or not os.path.getsize(launches):
+            await asyncio.sleep(0.02)
+        port = proxy._reservation[0].getsockname()[1]
+        state = {"port": port, "proc": process}
+        moving = asyncio.create_task(proxy._move_server(state, process, seconds=5))
+        await asyncio.sleep(0.05)
+        open(fail, "w").close()
+        await moving
+        assert "proc" not in state and state["port"] != port, state
+        assert os.path.getsize(launches) == 1, "T3 was started again during the move"
+        assert process.returncode == 1 and not process.running, process.returncode
+
+
+# The move also ends when simpervisor could not start the program again.
+async def move_unspawnable():
+    with tempfile.TemporaryDirectory() as tmp:
+        program = os.path.join(tmp, "sh")
+        os.symlink("/bin/sh", program)
+        process = SupervisedProcess("test", program, "-c", 'rm "$1"; exit 1', "_", program)
+        await process.start()
+        while not process._restart_process_future.done():
+            await asyncio.sleep(0.02)
+        assert isinstance(process._restart_process_future.exception(), FileNotFoundError)
+        port = proxy._reservation[0].getsockname()[1]
+        state = {"port": port, "proc": process}
+        await proxy._move_server(state, process, seconds=1)
+        assert "proc" not in state and state["port"] != port, state
+
+
+async def moves():
+    for command, about_to_restart in ((["sleep", "60"], True), (["sleep", "60"], False), (["true"], False)):
+        await asyncio.wait_for(move(command, about_to_restart), 10)
+    await asyncio.wait_for(move_no_restart(), 10)
+    await asyncio.wait_for(move_unspawnable(), 10)
+
+
+proxy._reservation = reservation
+asyncio.run(moves())
+print("a move leaves no T3 behind")
 PYTHON
 
 # Settings defaults fill gaps and never replace what the user set.
@@ -478,21 +603,31 @@ if [ "${ready}" -ne 1 ]; then
     { grep -v "Skipped non-installed" "${work}/jupyter.log" || true; } | tail -n 60 >&2
     exit 1
 fi
-# Another process that wants T3's port while T3 prepares its start does not get
-# it: its 404 would pass for T3's answer until the notebook server restarts.
+# Another process wants T3's port while T3 prepares its start, and its 404 would
+# pass for T3's answer. It cannot have the port as a free one. When it insists
+# on that very port it gets it, but no request, and T3 starts on another.
 "${python}" - >"${work}/port-taker.log" 2>&1 <<'PYTHON' &
-import http.server, pathlib, re, time
+import errno, http.server, pathlib, re, time
 
 
 class NotFound(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        print("credential received" if self.headers["Authorization"] else "readiness probe", flush=True)
         self.send_error(404)
+
+    def log_message(self, *_):
+        pass
 
 
 class Taker(http.server.ThreadingHTTPServer):
     allow_reuse_address = False  # as a port the kernel picks: never one in use
 
 
+class InsistentTaker(Taker):
+    allow_reuse_address = True
+
+
+print("ready", flush=True)
 deadline = time.monotonic() + 120
 while time.monotonic() < deadline:
     for process in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
@@ -501,20 +636,46 @@ while time.monotonic() < deadline:
         except OSError:
             continue
         if start:
+            address = ("127.0.0.1", int(start[1]))
             try:
-                taker = Taker(("127.0.0.1", int(start[1])), NotFound)
-            except OSError:
-                raise SystemExit("T3's port is reserved")
+                Taker(address, NotFound)
+                raise SystemExit("T3's port was free to take")
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
+            print("T3's port is reserved", flush=True)
+            taker = InsistentTaker(address, NotFound)
             print("took T3's port", flush=True)
             taker.serve_forever()
     time.sleep(0.01)
 PYTHON
 taker=$!
+for _ in {1..100}; do
+    if grep -qx ready "${work}/port-taker.log"; then break; fi
+    sleep 0.1
+done
+grep -qx ready "${work}/port-taker.log"
+# Requests that come in together wait for the same start, and for the move.
+seq 15 | xargs -P 15 -I{} curl -s --max-time 60 -o /dev/null -w '%{http_code}\n' \
+    -H "Authorization: token t3-test" "http://127.0.0.1:${port}${base}t3-code/" >"${work}/together.log"
+if grep -vxE '200|503' "${work}/together.log"; then
+    echo "requests sent together while T3's port was taken got the answers above" >&2
+    exit 1
+fi
 "${python}" /tmp/t3-code-check.py "http://127.0.0.1:${port}${base}" t3-test \
-    || { grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 60; exit 1; }
-
+    || { cat "${work}/port-taker.log"; grep -v "Skipped non-installed" "${work}/jupyter.log" | tail -n 60; exit 1; }
+kill "${taker}"
 wait "${taker}" || true
-grep -x "T3's port is reserved" "${work}/port-taker.log" || { cat "${work}/port-taker.log" >&2; exit 1; }
+taker=""
+for line in "T3's port is reserved" "took T3's port" "readiness probe"; do
+    grep -qx "${line}" "${work}/port-taker.log" || { cat "${work}/port-taker.log" >&2; exit 1; }
+done
+if grep -x "credential received" "${work}/port-taker.log"; then exit 1; fi
+if grep "CalledProcessError" "${work}/jupyter.log"; then
+    echo "T3 was started again while its last start was still writing its state" >&2
+    exit 1
+fi
+echo "T3 Code moved away from a taken port"
 
 # T3 listens on loopback only, keeps its state in the home, and holds the
 # proxy's credential where only the user can read it.
