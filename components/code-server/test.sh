@@ -81,6 +81,9 @@ test -s /opt/code-server/src/browser/media/favicon.svg
 test -s /opt/code-server/LICENSE
 test -s /opt/code-server/ThirdPartyNotices.txt
 
+# Unused bundled Copilot SDK native prebuilds must stay pruned.
+! ls -d /opt/code-server/lib/vscode/node_modules/@*/copilot-sdk-linux-* >/dev/null 2>&1
+
 # Nothing root-owned is writable by group or others, and the user can read it all.
 if find /opt/code-server /usr/local/share/code-server /opt/scidesktop/code_server_ready.py ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then
     echo "bad permissions on the files above" >&2

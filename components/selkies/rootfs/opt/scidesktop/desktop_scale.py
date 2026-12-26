@@ -95,8 +95,8 @@ def write(dpi):
 
 
 def watch():
-    import selkies
-    sys.path.insert(0, os.path.dirname(selkies.__file__))
+    if "/opt/scidesktop" not in sys.path:
+        sys.path.insert(0, "/opt/scidesktop")
     from Xlib import X, Xatom, display as xdisplay
 
     d = xdisplay.Display()
