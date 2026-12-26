@@ -77,11 +77,14 @@ def test_sciget_installs_and_runs_a_tool(notebook):
     image whose system catalogs include neuroimaging must offer it; only an
     image narrowed away from neuroimaging skips it."""
     tool = "niimath_arm64" if notebook.out("uname -m", login=False) == "aarch64" else "niimath"
+    # Check catalog eligibility before waiting on the background refresh.
+    cat_read = notebook.exec("cat", "/etc/sciget/catalogs.json")
+    assert cat_read.returncode == 0, f"/etc/sciget/catalogs.json unreadable: {cat_read.stderr}"
+    if '"neuroimaging"' not in cat_read.stdout:
+        pytest.skip(f"narrowed domain image without neuroimaging catalog; skipped {tool} install")
     # The background catalog refresh.
     as_user(notebook, 'for _ in $(seq 1 60); do [ -n "$(ls -A ~/.cache/sciget/catalogs 2>/dev/null)" ] && exit 0;'
                       ' sleep 1; done; exit 1')
-    if notebook.exec("grep", "-q", '"neuroimaging"', "/etc/sciget/catalogs.json").returncode != 0:
-        pytest.skip(f"narrowed domain image without neuroimaging catalog; skipped {tool} install")
 
     found = as_user(notebook, f"sciget find '{tool}'")
     spec = next((line.split("\t")[0] for line in found.splitlines() if line.split("\t")[0].startswith(f"{tool}/")), "")
