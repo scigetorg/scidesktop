@@ -28,15 +28,37 @@ def validate_digest(raw, where):
     return digest
 
 
-def digests(repo):
-    """Blob digests a repository links to: its layers, configs and manifests."""
-    found = set()
-    for kind in ("_layers", "_manifests/revisions"):
+def repo_digests(repo):
+    """Return (all_digests, manifest_digests) linked from a repository."""
+    layers = set()
+    manifests = set()
+    for kind, dest in (("_layers", layers), ("_manifests/revisions", manifests)):
         for link in (repo / kind / "sha256").glob("*/link"):
             if link.is_symlink() or not link.is_file():
                 sys.exit(f"split-registry: refusing non-regular link file {link}")
-            found.add(validate_digest(link.read_text(), link))
-    return found
+            dest.add(validate_digest(link.read_text(), link))
+    return layers | manifests, manifests
+
+
+def _manifest_refs(data, digest, image):
+    """Return validated digests referenced by a manifest or image index blob."""
+    try:
+        manifest = json.loads(data.read_bytes())
+    except (ValueError, UnicodeDecodeError) as err:
+        sys.exit(f"split-registry: {image} manifest {digest[:12]} is not valid JSON: {err}")
+    if not isinstance(manifest, dict):
+        sys.exit(f"split-registry: {image} manifest {digest[:12]} is not a JSON object")
+    named = ([manifest.get("config") or {}] + list(manifest.get("layers") or [])
+             + list(manifest.get("manifests") or []))
+    refs = []
+    for item in named:
+        if not isinstance(item, dict):
+            continue
+        raw_d = str(item.get("digest", ""))
+        if not raw_d:
+            continue
+        refs.append(validate_digest(raw_d, f"{image} manifest {digest[:12]}"))
+    return refs
 
 
 def blob(v2, digest):
@@ -62,31 +84,29 @@ def link_tree(src, dst):
 def main(registry, out, images):
     v2 = Path(registry, "docker", "registry", "v2")
     used = {}
+    verified_blobs = set()
+    parsed_manifests = {}
     for image in images:
         if not IMAGE_RE.fullmatch(image):
             sys.exit(f"split-registry: invalid image name {image!r}")
         repo = v2 / "repositories" / image
         if repo.is_symlink() or not repo.is_dir():
             sys.exit(f"split-registry: {image} is not in {v2 / 'repositories'}")
-        used[image] = digests(repo)
-        # Every blob a manifest names must be linked from its repository.
-        for digest in list(used[image]):
-            data = blob(v2, digest)[1]
-            if data.is_symlink() or not data.is_file():
-                sys.exit(f"split-registry: blob {digest[:12]} is missing or not a regular file")
-            try:
-                manifest = json.loads(data.read_bytes())
-            except (ValueError, UnicodeDecodeError):
-                continue
-            if not isinstance(manifest, dict):
-                continue
-            named = ([manifest.get("config") or {}] + list(manifest.get("layers") or [])
-                     + list(manifest.get("manifests") or []))
-            for item in named:
-                raw_d = str(item.get("digest", ""))
-                if not raw_d:
-                    continue
-                d = validate_digest(raw_d, f"{image} manifest {digest[:12]}")
+        all_digests, manifest_digests = repo_digests(repo)
+        used[image] = all_digests
+        for digest in all_digests:
+            if digest not in verified_blobs:
+                data = blob(v2, digest)[1]
+                if data.is_symlink() or not data.is_file():
+                    sys.exit(f"split-registry: blob {digest[:12]} is missing or not a regular file")
+                verified_blobs.add(digest)
+        # Every blob a manifest revision names must be linked from its repository.
+        # Only manifest revisions are parsed (never layer tarballs), and each
+        # unique manifest digest is parsed once.
+        for digest in manifest_digests:
+            if digest not in parsed_manifests:
+                parsed_manifests[digest] = _manifest_refs(blob(v2, digest)[1], digest, image)
+            for d in parsed_manifests[digest]:
                 if d not in used[image]:
                     sys.exit(f"split-registry: {image} manifest {digest[:12]} names {d[:12]}, which its repository does not link")
     count = collections.Counter(d for ds in used.values() for d in ds)

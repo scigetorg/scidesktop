@@ -132,11 +132,14 @@ jobs:
         run: python3 test/contract.py static
 
       # Which tags the publish job moves, against a registry of the test's own.
+      # Publish and mirror jobs run on ubuntu-24.04 (amd64) and test both arches.
       - name: Publish script
+        if: matrix.arch == 'amd64'
         run: ./test/publish-manifests-test.sh
 
       # Multi-arch mirroring, rolling-tag guards and retry/auth handling for Quay.io.
       - name: Mirror script
+        if: matrix.arch == 'amd64'
         run: ./test/mirror-manifests-test.sh
 
       # In the background, alongside the build: the runner starts with room
@@ -729,6 +732,8 @@ jobs:
             scidesktop:ci:/opt/astra-viewer/lib
             scidesktop:ci:/opt/notebook-intelligence/lib
             scidesktop:ci:/opt/jupyterlab-slurm/lib
+            datadesktop:ci:/opt/jupyterlab-tabular-viewer/lib
+            omopdesktop:ci:/opt/jupyterlab-tabular-viewer/lib
             dermdesktop:ci:/opt/jupyterlab-niivue/lib
             microdesktop:ci:/opt/jupyterlab-neuroglancer/lib
             microdesktop:ci:/opt/jupyterlab-niivue/lib
@@ -832,9 +837,10 @@ jobs:
                   (
                       if docker run --rm --entrypoint "${py}" "${img}" -c \
                           'import importlib.metadata as im; seen = set(); [print(n + "==" + d.version) for d in im.distributions() if (n := d.metadata.get("Name")) and (n.lower(), d.version) not in seen and not seen.add((n.lower(), d.version))]' \
-                          > "${freeze}"; then
+                          > "${freeze}" && [ -s "${freeze}" ]; then
                           .github/scripts/osv-retry /tmp/pip-audit-venv/bin/pip-audit -r "${freeze}" --cache-dir "${audit_dir}/cache" --no-deps --disable-pip -s osv --strict "${pip_audit_ignore_args[@]}"
                       else
+                          echo "pip-audit freeze failed or produced an empty package list for ${img} ${py}" >&2
                           exit 1
                       fi
                   ) >"${log}" 2>&1 &
@@ -892,9 +898,10 @@ jobs:
               echo "::group::pip-audit ${img} ${dir}"
               if docker run --rm --entrypoint /opt/conda/bin/python "${img}" -c \
                   'import importlib.metadata as im, sys; seen = set(); [print(n + "==" + d.version) for d in im.distributions(path=[sys.argv[1]]) if (n := d.metadata.get("Name")) and (n.lower(), d.version) not in seen and not seen.add((n.lower(), d.version))]' "${dir}" \
-                  > "${audit_dir}/freeze-target.txt"; then
+                  > "${audit_dir}/freeze-target.txt" && [ -s "${audit_dir}/freeze-target.txt" ]; then
                   .github/scripts/osv-retry /tmp/pip-audit-venv/bin/pip-audit -r "${audit_dir}/freeze-target.txt" --cache-dir "${audit_dir}/cache" --no-deps --disable-pip -s osv --strict "${pip_audit_ignore_args[@]}" || failed=1
               else
+                  echo "pip-audit freeze failed or produced an empty package list for ${img} ${dir}" >&2
                   failed=1
               fi
               echo "::endgroup::"

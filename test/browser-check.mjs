@@ -1715,6 +1715,8 @@ async function main() {
     } else {
       fail("Applications PNG and SVG icons load in Chromium", JSON.stringify(appIcons));
     }
+    if (apps.server5xx.length === 0) pass("Applications workspace had zero HTTP 5xx responses");
+    else fail("Applications workspace had zero HTTP 5xx responses", apps.server5xx.join("\n"));
     await apps.close();
 
     // 3b. Open scigent.ai inside JupyterLab's iframe from a clean Launcher

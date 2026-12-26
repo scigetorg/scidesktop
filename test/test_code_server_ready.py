@@ -643,7 +643,9 @@ class SocketPublicationTests(unittest.TestCase):
 
     def test_launcher_packaging_and_proxy_wiring(self):
         mode = stat.S_IMODE(LAUNCHER.stat().st_mode)
-        self.assertEqual(mode & 0o111, 0o111)
+        # Check owner-exec bit (git mode 100755); the rootfs stage's `chmod -R a+rX,go-w`
+        # propagates execute permission to group/other regardless of checkout umask.
+        self.assertEqual(mode & 0o100, 0o100)
         self.assertEqual(
             LAUNCHER.read_text(encoding="utf-8").splitlines()[0],
             "#!/opt/conda/bin/python3 -I",
