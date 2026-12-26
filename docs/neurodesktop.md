@@ -191,7 +191,8 @@ things, both through that component's extension points:
 
 - **Instructions.** `/opt/neurodesk-agents/AGENTS.md` tells an agent how this
   image works: tools are modules, load exact versions, use `sciget` when CVMFS
-  is not mounted, use DataLad for data, write steps as scripts. A new home
+  is not mounted, use DataLad for data, run Python analyses in
+  `/opt/neuroimaging-env`, write steps as scripts. A new home
   gets links to it where each agent reads its user-level instructions:
   `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md` and
   `~/.config/opencode/AGENTS.md`. They are links, so a newer image brings
