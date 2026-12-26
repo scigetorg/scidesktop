@@ -24,7 +24,7 @@ images/
                    jupyterlab-neuroglancer, jupyterlab-niivue and
                    dermatology-env: dermatology
   ecodesktop/      FROM scidesktop, plus sciget-ecology,
-                   jupyterlab-geojson and ecology-env:
+                   jupyterlab-geojson, jupyterlab-h5web and ecology-env:
                    ecology
   preclinicaldesktop/
                    FROM scidesktop, plus sciget-preclinical, vscode-niivue,
@@ -34,7 +34,8 @@ images/
                    vscode-niivue, jupyterlab-niivue and
                    molecular-imaging-env: molecular imaging
   genomicsdesktop/ FROM scidesktop, plus sciget-genomics, viash-hub,
-                   genomics-env and genomics-agents: genomics and single-cell
+                   jupyterlab-h5web, genomics-env and genomics-agents: genomics
+                   and single-cell
   omopdesktop/     FROM scidesktop, plus sciget-omop, omop-env,
                    jupyterlab-tabular-viewer, omop-runtime and
                    omop-agents: OMOP VRE
@@ -43,7 +44,8 @@ images/
                    jupyterlab-freebrowse, neurodesk-agents, neuroimaging-env
                    and neurodesk-compat: neuroimaging
   mrseqdesktop/    FROM scidesktop, plus vscode-niivue, jupyterlab-niivue,
-                   jupyterlab-seqeyes, bart, julia and mrseq-env: MR sequence development
+                   jupyterlab-seqeyes, jupyterlab-h5web, bart, julia and
+                   mrseq-env: MR sequence development
 ```
 
 | Component | scidesktop | microdesktop | datadesktop | dermdesktop | ecodesktop | preclinicaldesktop | moleculardesktop | genomicsdesktop | omopdesktop | neurodesktop | mrseqdesktop |
@@ -64,6 +66,7 @@ images/
 | `sciget-dermatology`, `dermatology-env` ([tool catalogs](#tool-catalogs)) | no | no | no | yes | no | no | no | no | no | no | no |
 | `sciget-ecology`, `ecology-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | yes | no | no | no | no | no | no |
 | `jupyterlab-geojson` ([viewers.md](viewers.md)) | no | no | no | no | yes | no | no | no | no | no | no |
+| `jupyterlab-h5web` ([viewers.md](viewers.md)) | no | no | no | no | yes | no | no | yes | no | no | yes |
 | `sciget-preclinical`, `preclinical-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | yes | no | no | no | no | no |
 | `sciget-molecular-imaging`, `molecular-imaging-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | yes | no | no | no | no |
 | `sciget-genomics`, `viash-hub`, `genomics-env`, `genomics-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | yes | no | no | no |

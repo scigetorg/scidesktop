@@ -34,6 +34,7 @@ subset = adata[plot.selection()].copy()      # the circled cells, as AnnData
 | --- | --- |
 | `sciget-genomics` | narrows sciget to the `genomics` catalog (Nextflow, RStudio, IRkernel, DataLad, rclone, Globus, OpenRefine, Postgres Analytics, LibreOffice) and points `eessi-catalog` at `genomics/eessi.json` |
 | `viash-hub` | curated Viash Hub & OpenPipelines catalog (`/etc/scidesktop/viash-hub/catalog.json`) and `viash-catalog` CLI (`list`, `info`, `run-cmd`, `init`, `json`) |
+| `jupyterlab-h5web` | [H5Web](../../docs/viewers.md) JupyterLab viewer for HDF5 files, such as `.h5ad` |
 | `genomics-env` | locked Python 3.13 genomics & single-cell kernel (`/opt/genomics-env`) and EESSI genomics catalog/launchers |
 | `genomics-agents` | coding-agent instructions (`/opt/genomics-agents/AGENTS.md`) for Codex, Claude Code, OpenCode and T3 Code |
 

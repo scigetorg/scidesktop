@@ -1,4 +1,4 @@
-# Viewers: ASTRA, FreeBrowse, GeoJSON, Neuroglancer, NiiVue, SeqEyes and tables in JupyterLab
+# Viewers: ASTRA, FreeBrowse, GeoJSON, H5Web, Neuroglancer, NiiVue, SeqEyes and tables in JupyterLab
 
 File and provenance viewers are standalone components in `components/` built
 in their own `/opt/<component>` folders outside `/opt/conda` (with
@@ -10,6 +10,7 @@ in their own `/opt/<component>` folders outside `/opt/conda` (with
 | `astra-viewer` | `scidesktop` (all images) | Read-only, universe-aware ASTRA provenance viewer (`neurodesk_astra_view` anywidget + Jupyter server extension + `scidesktop-astra-viewer` JupyterLab extension) | `astra.yaml` and `*.astra.yaml` on double-click (with universe picker and run-evidence refresh), plus `from neurodesk_astra_view import AstraView` in notebooks |
 | `jupyterlab-freebrowse` | `neurodesktop` | [FreeBrowse](https://github.com/neurodesk/freebrowse), built from Neurodesk's fork at a pinned commit | `.nvd` NiiVue documents, `.nii` and `.nii.gz` through **Open With** or **Open in FreeBrowse** |
 | `jupyterlab-geojson` | `ecodesktop` | [jupyterlab-geojson](https://github.com/jupyterlab/jupyter-renderers), a Leaflet map: the wheel from PyPI, unmodified | `.geojson` and `.geo.json` on double-click; `.json` through **Open With** |
+| `jupyterlab-h5web` | `ecodesktop`, `genomicsdesktop`, `mrseqdesktop` | [jupyterlab-h5web](https://github.com/silx-kit/jupyterlab-h5web), the H5Web viewer: the wheels from PyPI with `patch_h5web.py` | HDF5 files on double-click: `.h5`, `.hdf5`, `.nc` and `.nc4` (NetCDF-4), `.h5ad`, `.loom` and others |
 | `jupyterlab-neuroglancer` | `microdesktop`, `dermdesktop` | [Google Neuroglancer](https://github.com/google/neuroglancer) standalone WebGL2 client at a pinned commit, with a TIFF reader of ours | TIFF images (`.tif`, `.tiff`, `.ome.tif`) and whole slides (`.svs`, `.ndpi`) on double-click; **OME-Zarr** (Zarr v2 & v3), **N5**, and **Precomputed** folders via right-click → **Open in Neuroglancer** (or right-clicking `.zattrs`/`.zgroup`/`.zarray`/`zarr.json`/`attributes.json` → **Open Dataset in Neuroglancer**); `.ngstate` on double-click; `.nii`, `.nii.gz`, `.vtk`, `.obj`, `.swc` via **Open With**; blank viewer via the **Neuroglancer** launcher tile |
 | `jupyterlab-niivue` | `microdesktop`, `neurodesktop`, `dermdesktop`, `preclinicaldesktop`, `moleculardesktop`, `mrseqdesktop` | [jupyterlab-niivue](https://github.com/niivue/niivue-vscode/tree/main/apps/jupyter), the NiiVue viewer: the wheel from PyPI with a small patch | On double-click: images (`.nii`, `.nii.gz`, `.mgz`, `.dcm`, and others such as `.nrrd` and `.mif`); surfaces (`.gii`, `.pial`, `.inflated`); tractograms (`.trk`, `.tck`, `.trx`, `.tt.gz`); `.nvd` NiiVue documents. TIFF stacks through **Open With** |
 | `jupyterlab-tabular-viewer` | `datadesktop`, `omopdesktop` | [jupyterlab-tabular-data-viewer-extension](https://github.com/stellarshenson/jupyterlab_tabular_data_viewer_extension): the wheel from PyPI with `patch_tabular_viewer.py` | Parquet, `.xlsx` and SQLite files as tables on double-click; `.csv` files stay with JupyterLab's own viewer |
@@ -24,7 +25,8 @@ in their own `/opt/<component>` folders outside `/opt/conda` (with
 - On **`dermdesktop`**, double-click a `.dcm` file to open it in NiiVue: a dermoscopy or clinical photograph in its own colours, or a multi-frame OCT scan as slices and a 3D rendering. NiiVue converts the file in the browser.
 - On **`datadesktop`** and **`omopdesktop`**, double-click a `.parquet`, `.xlsx` or SQLite (`.db`, `.sqlite`) file to see it as a table: sort, filter, column statistics, and export to CSV, Excel, Parquet or JSON Lines. A workbook's sheets and a database's tables are tabs.
 - On **`mrseqdesktop`**, double-click a Pulseq `.seq` file to open it in SeqEyes: RF, gradient and ADC waveforms with zoom and values under the pointer, timing, and 3D k-space. **Open With** → **Editor** still shows the text. SeqEyes asks before it draws a very large sequence (more than 250,000 blocks or 50 MB). After writing the file again, **File** → **Reload Pulseq sequence from Disk** shows the new one. Binary `.bseq` files are not opened.
-- On **`ecodesktop`**, double-click a `.geojson` file for a map.
+- On **`ecodesktop`**, double-click a `.geojson` file for a map, or a `.nc` or `.h5` file to list its variables and plot the one you pick.
+- On **`genomicsdesktop`** and **`mrseqdesktop`**, double-click an HDF5 file (`.h5`, `.h5ad`) to see what is in it, without a kernel. H5Web shows the arrays as they are stored and does not know what they mean. In an `.h5ad` file, categories show as codes beside their labels, and a sparse `X` is three flat arrays; for a UMAP, use the Genomics kernel. In an ISMRMRD file, raw acquisitions are one list of numbers per readout.
 
 In NiiVue:
 
@@ -57,8 +59,17 @@ open it in Neuroglancer.
 All viewers draw in the browser (NiiVue, FreeBrowse and Neuroglancer with
 WebGL2) and keep local data behind the notebook server's login.
 
+What H5Web does not open or show correctly:
+
+- **NetCDF-3 (classic) files**, which are not HDF5. Use `xarray` in a notebook.
+- **NaN in a table (compound type).** H5Web shows it as 0. Check such values in a
+  notebook. In other arrays, NaN shows as NaN.
+- **Variables compressed with a filter outside HDF5 itself**, such as zstd or
+  Blosc. H5Web lists them but cannot plot them. zlib (deflate), the usual
+  NetCDF-4 compression, and LZF work.
+
 On `ecodesktop`, open GeoTIFFs, shapefiles and QGIS projects (`.qgz`) in QGIS,
-from the ecology catalog, and NetCDF files with `xarray` in the Ecology kernel.
+from the ecology catalog, or use `rasterio` and `geopandas` in the Ecology kernel.
 
 **JupyterGIS is not included.** Version 0.19.0 opens `.jGIS` and QGIS
 projects, not GeoTIFF or GeoJSON files, and a project fails with "Provider
@@ -181,6 +192,13 @@ port: the server extensions are handlers of the notebook server.
   server, is loaded only when the user picks it (the layers button). A popup
   shows the feature's properties as HTML without scripts; an image named there
   is loaded from its server. Without internet access the features are drawn on grey.
+- **H5Web** reads the file on the notebook server (`<session URL>/h5web/`,
+  behind its login) and sends the browser the part on screen, or a whole table
+  (compound type). A table of a million rows takes some seconds, in which the
+  notebook server answers nothing else. It contacts no other server. Open files
+  from the file browser: H5Web tabs do not come back when the page is reloaded,
+  and a `/lab/tree/<file>` address does not open that file. `patch_h5web.py`
+  replaces `orjson`, which has security advisories without a fixed release.
 - **NiiVue** serves its own JavaScript at
   `<session URL>/lab/extensions/@niivue/jupyter/static/`. Upstream serves
   those packaged files without a login. They are the code anyone can
@@ -239,6 +257,7 @@ drop the edits it no longer needs.
 | What | Where | How |
 | --- | --- | --- |
 | jupyterlab-geojson | `JUPYTERLAB_GEOJSON_VERSION` in `docker-bake.hcl` | Renovate proposes the version. Update `JUPYTERLAB_GEOJSON_SHA256` from the wheel's SHA-256 on PyPI |
+| jupyterlab-h5web, h5grove, h5py, tifffile | `components/jupyterlab-h5web/requirements.in` | Renovate proposes the versions. Run `./lock`. The build stops if the patch no longer fits |
 | jupyterlab-niivue | `JUPYTERLAB_NIIVUE_VERSION` in `docker-bake.hcl` | Renovate proposes the version. Update `JUPYTERLAB_NIIVUE_SHA256` from the wheel's SHA-256 on PyPI, and review `patch_niivue.py` |
 | The table viewer, openpyxl, xlsxwriter | `components/jupyterlab-tabular-viewer/requirements.in` | Renovate proposes the versions. Run `./lock`. The build stops if the patch no longer fits |
 | SeqEyes | `SEQEYES_VERSION` in `docker-bake.hcl` | Renovate proposes the version. Update `SEQEYES_SHA256` from the wheel's SHA-256 on PyPI and `SEQEYES_COMMIT` to that release's tag. `build-page.py` stops the build if the page changed in a way the opener relies on |
@@ -254,10 +273,11 @@ installs exact lock files for Neuroglancer and its JupyterLab extension.
 ## Checks
 
 ```sh
-docker buildx bake astra-viewer-test jupyterlab-geojson-test jupyterlab-niivue-test jupyterlab-seqeyes-test jupyterlab-freebrowse-test jupyterlab-neuroglancer-test jupyterlab-tabular-viewer-test
+docker buildx bake astra-viewer-test jupyterlab-geojson-test jupyterlab-h5web-test jupyterlab-niivue-test jupyterlab-seqeyes-test jupyterlab-freebrowse-test jupyterlab-neuroglancer-test jupyterlab-tabular-viewer-test
 python3 -m pytest components --ref scidesktop --component astra-viewer
 python3 -m pytest components --ref neurodesktop --component jupyterlab-niivue --component jupyterlab-freebrowse
-python3 -m pytest components --ref ecodesktop --component jupyterlab-geojson
+python3 -m pytest components --ref ecodesktop --component jupyterlab-geojson --component jupyterlab-h5web
+python3 -m pytest components --ref genomicsdesktop --component jupyterlab-h5web
 python3 -m pytest components --ref microdesktop --component jupyterlab-neuroglancer
 python3 -m pytest components --ref datadesktop --component jupyterlab-tabular-viewer
 python3 -m pytest components --ref omopdesktop --component jupyterlab-tabular-viewer
@@ -280,6 +300,8 @@ rendering, and SeqEyes with hostile and broken files, is verified in headless Ch
 | --- | --- | --- |
 | ASTRA Viewer (`astra-viewer`) | MIT, ported from `neurodesk/neurodesktop` | `/opt/astra-viewer/LICENSE` |
 | jupyterlab-geojson | BSD-3-Clause; bundles Leaflet (BSD-2-Clause) | `/opt/jupyterlab-geojson/lib/jupyterlab_geojson-*.dist-info/licenses/LICENSE` |
+| jupyterlab-h5web, h5grove (modified) | MIT | `/opt/jupyterlab-h5web/lib/{jupyterlab_h5web,h5grove}-*.dist-info/licenses/` |
+| h5py with HDF5 and libaec, tifffile | BSD-3-Clause; libaec BSD-2-Clause | `/opt/jupyterlab-h5web/lib/{h5py,tifffile}-*.dist-info/licenses/` |
 | jupyterlab-niivue | BSD-2-Clause | `/opt/jupyterlab-niivue/lib/jupyterlab_niivue-*.dist-info/licenses/LICENSE` |
 | SeqEyes | MIT; its PNS prediction is BSD-3-Clause | `/opt/jupyterlab-seqeyes/licenses/` |
 | FreeBrowse | BSD-2-Clause (Martinos Center, MGH); its Jupyter extension declares MIT | `/opt/jupyterlab-freebrowse/LICENSE` |

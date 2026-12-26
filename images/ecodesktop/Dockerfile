@@ -12,6 +12,7 @@
 #
 #   sciget-ecology      narrows sciget to the ecology catalog only
 #   jupyterlab-geojson  GeoJSON JupyterLab viewer (map on double-click)
+#   jupyterlab-h5web    HDF5 and NetCDF-4 JupyterLab viewer
 #   ecology-env         locked Python 3.13 ecology kernel (terndata.ecoplots, terndata.flux, geopandas, rasterio, xarray, cartopy, ipyleaflet) and launcher tiles for TERN's EcoPlots portal and tutorials
 #
 # Slurm (+ jupyterlab-slurm), VS Code (+ core extensions), DataLad,
@@ -23,6 +24,7 @@ FROM scidesktop-base
 
 COPY --link --from=sciget-ecology / /
 COPY --link --from=jupyterlab-geojson / /
+COPY --link --from=jupyterlab-h5web / /
 COPY --link --from=ecology-env / /
 
 ENV SCIDESKTOP_FLAVOUR=ecodesktop

@@ -369,6 +369,7 @@ group "test" {
     "sciget-omop-test",
     "eessi-cvmfs-test",
     "jupyterlab-geojson-test",
+    "jupyterlab-h5web-test",
     "jupyterlab-niivue-test",
     "jupyterlab-seqeyes-test",
     "jupyterlab-freebrowse-test",
@@ -819,7 +820,7 @@ target "neurocontainer-icons-test" {
   output   = ["type=cacheonly"]
 }
 
-# File viewers for JupyterLab (GeoJSON, NiiVue and FreeBrowse). Each is a
+# File viewers for JupyterLab (GeoJSON, H5Web, NiiVue and FreeBrowse). Each is a
 # JupyterLab extension, most with a server extension, outside the Jupyter
 # environment; their builds and tests borrow that environment.
 target "jupyterlab-geojson" {
@@ -835,6 +836,20 @@ target "jupyterlab-geojson" {
 
 target "jupyterlab-geojson-test" {
   inherits = ["jupyterlab-geojson"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+# Its versions are in components/jupyterlab-h5web/requirements.in.
+target "jupyterlab-h5web" {
+  inherits = ["_component"]
+  context  = "components/jupyterlab-h5web"
+  target   = "component"
+  contexts = { jupyter-env = "target:jupyter-env" }
+}
+
+target "jupyterlab-h5web-test" {
+  inherits = ["jupyterlab-h5web"]
   target   = "test"
   output   = ["type=cacheonly"]
 }
@@ -1967,6 +1982,7 @@ target "ecodesktop" {
     scidesktop-base    = "target:scidesktop"
     sciget-ecology     = "target:sciget-ecology"
     jupyterlab-geojson = "target:jupyterlab-geojson"
+    jupyterlab-h5web   = "target:jupyterlab-h5web"
     ecology-env        = "target:ecology-env"
   }
   tags   = [ECODESKTOP_IMAGE]
@@ -2008,6 +2024,7 @@ target "genomicsdesktop" {
     scidesktop-base = "target:scidesktop"
     sciget-genomics = "target:sciget-genomics"
     viash-hub       = "target:viash-hub"
+    jupyterlab-h5web = "target:jupyterlab-h5web"
     genomics-env    = "target:genomics-env"
     genomics-agents = "target:genomics-agents"
   }
@@ -2059,6 +2076,7 @@ target "mrseqdesktop" {
     vscode-niivue      = "target:vscode-niivue"
     jupyterlab-niivue  = "target:jupyterlab-niivue"
     jupyterlab-seqeyes = "target:jupyterlab-seqeyes"
+    jupyterlab-h5web   = "target:jupyterlab-h5web"
     bart               = "target:bart"
     julia              = "target:julia"
     mrseq-env          = "target:mrseq-env"
