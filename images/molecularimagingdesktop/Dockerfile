@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
-# moleculardesktop: scidesktop for molecular imaging research.
+# molecularimagingdesktop: scidesktop for molecular imaging research.
 #
-# `docker buildx bake moleculardesktop` builds scidesktop and the components
+# `docker buildx bake molecularimagingdesktop` builds scidesktop and the components
 # below from this repository and passes them in under these names; nothing is
 # pulled from a registry. A plain `docker build` of this folder fails, because
 # no image of those names exists outside bake.
@@ -27,7 +27,7 @@ COPY --link --from=vscode-niivue / /
 COPY --link --from=jupyterlab-niivue / /
 COPY --link --from=molecular-imaging-env / /
 
-ENV SCIDESKTOP_FLAVOUR=moleculardesktop
+ENV SCIDESKTOP_FLAVOUR=molecularimagingdesktop
 
-LABEL org.opencontainers.image.title="moleculardesktop" \
+LABEL org.opencontainers.image.title="molecularimagingdesktop" \
       org.opencontainers.image.description="scidesktop for molecular imaging: molecular-imaging sciget catalog, NiiVue viewers, and locked Python 3.13 PET, SPECT and quantitative imaging kernel"

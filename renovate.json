@@ -44,6 +44,9 @@
       "/^components/preclinical-env/requirements\\.in$/",
       "/^components/molecular-imaging-env/requirements\\.in$/",
       "/^components/genomics-env/requirements\\.in$/",
+      "/^components/molecular-modeling-env/requirements\\.in$/",
+      "/^components/engineering-env/requirements\\.in$/",
+      "/^components/astronomy-env/requirements\\.in$/",
       "/^components/omop-env/requirements\\.in$/",
       "/^components/neuroimaging-env/requirements\\.in$/",
       "/^components/mrseq-env/requirements\\.in$/",
@@ -949,6 +952,36 @@
       "groupName": "component omop-agents",
       "addLabels": [
         "component:omop-agents"
+      ]
+    },
+    {
+      "description": "Component molecular-modeling-env: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/molecular-modeling-env/**"
+      ],
+      "groupName": "component molecular-modeling-env",
+      "addLabels": [
+        "component:molecular-modeling-env"
+      ]
+    },
+    {
+      "description": "Component engineering-env: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/engineering-env/**"
+      ],
+      "groupName": "component engineering-env",
+      "addLabels": [
+        "component:engineering-env"
+      ]
+    },
+    {
+      "description": "Component astronomy-env: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/astronomy-env/**"
+      ],
+      "groupName": "component astronomy-env",
+      "addLabels": [
+        "component:astronomy-env"
       ]
     },
     {

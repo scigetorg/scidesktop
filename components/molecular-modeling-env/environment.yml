@@ -1,0 +1,37 @@
+# Isolated Python interpreter for the molecular-modeling notebook kernel at
+# /opt/molecular-modeling-env. After changing this file, run ./lock.
+name: molecular-modeling
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13
+  - pip==26.3.1
+  - numpy==2.5.5
+  - scipy==1.18.1
+  - pandas==3.1.2
+  - matplotlib-base==3.11.2
+  - seaborn==0.13.2
+  - scikit-learn==1.10.0
+  - rdkit==2026.03.1
+  - openmm==8.6.1
+  - pdbfixer==1.12
+  - mdanalysis==2.11.0
+  - parmed==4.3.1
+  - ase==3.30.0
+  - biopython==1.88
+  - openbabel==3.2.1
+  - vina==1.2.7
+  - meeko==0.9.0
+  - prolif==2.2.3
+  - tblite-python==0.8.0
+  # ipymolstar.MolViewSpec raises ImportError without it.
+  - molviewspec==1.8.1
+  # vina's metadata requires wheel, which its conda package does not install.
+  - wheel==0.48.0
+  # Held on 6.31.0 (matching neuroimaging-env) to keep widget comms off
+  # ipykernel 7's experimental subshell execution path.
+  - ipykernel==6.31.0
+  - ipywidgets==8.1.9
+  - anywidget==0.11.0
+  - pillow==13.0.0
+  - watermark==2.6.0

@@ -5,6 +5,9 @@ tools. The catalog is downloaded from its publisher, as in every session.
 
     class TestScigetMicroscopy(CatalogChecks):
         catalog, offered, other = "microscopy", "nextpyp", None
+
+A component whose own domain has only EESSI tools so far lists that domain first,
+names it in `primary`, and takes its containers from `catalog`.
 """
 import json
 import re
@@ -68,15 +71,19 @@ class CatalogChecks:
     offered = None      # a tool of that catalog
     offered_arm64 = None  # a tool to look for on arm64, if `offered` has no <tool>_arm64 build
     other = None        # a tool of another catalog, which must not be offered
+    primary = None      # a catalog listed before it that may have no containers yet
 
     def test_only_the_catalog_from_the_system_layer(self, session):
         """Nothing is copied into the home."""
         listed = "\n".join("\t".join(line.split("\t")[:3]) for line in as_user(session, "sciget catalog list").split("\n"))
-        assert listed == f"{self.catalog}\t1\tsystem", f"got: {listed}"
+        expected = "\n".join(f"{name}\t{rank}\tsystem" for rank, name in
+                             enumerate(filter(None, (self.primary, self.catalog)), 1))
+        assert listed == expected, f"got: {listed}"
         assert session.sh("[ ! -e ~/.config/sciget/catalogs.json ]").returncode == 0, "~/.config/sciget/catalogs.json exists"
 
     def test_catalog_is_downloaded_at_start(self, session):
-        assert downloaded(session, self.catalog), "see ~/.cache/sciget/refresh.log"
+        for name in filter(None, (self.primary, self.catalog)):
+            assert downloaded(session, name), f"{name}: see ~/.cache/sciget/refresh.log"
 
     def test_offers_a_tool_of_the_catalog(self, session):
         assert downloaded(session, self.catalog), "see ~/.cache/sciget/refresh.log"
@@ -96,7 +103,7 @@ class CatalogChecks:
         assert run.returncode == 0, "sciget find failed while checking catalog isolation"
         found = tools(run.stdout.rstrip("\n"))
         assert run.stdout.rstrip("\n"), "sciget find returned no tools"
-        outside = [name for name, cat in found if cat not in ("", self.catalog)]
+        outside = [name for name, cat in found if cat not in ("", self.primary, self.catalog)]
         other = [name for name, _ in found if self.other and name.startswith(f"{self.other}/")]
         assert not other and not outside, f"{len(other)} {self.other}, {len(outside)} from other catalogs: {(other + outside)[:5]}"
 

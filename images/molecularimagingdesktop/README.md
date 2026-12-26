@@ -1,4 +1,4 @@
-# moleculardesktop
+# molecularimagingdesktop
 
 `scidesktop` for molecular imaging research: narrows sciget to the
 `molecular-imaging` catalog (`sciget-molecular-imaging` — STIR, AMIDE, Clinica,
@@ -18,6 +18,6 @@ locked Python 3.13 **Molecular Imaging** Jupyter kernel
 | `molecular-imaging-env` | locked Python 3.13 molecular imaging kernel (`/opt/molecular-imaging-env`) |
 
 ```sh
-docker buildx bake moleculardesktop
-./test/image-smoke.sh moleculardesktop
+docker buildx bake molecularimagingdesktop
+./test/image-smoke.sh molecularimagingdesktop
 ```

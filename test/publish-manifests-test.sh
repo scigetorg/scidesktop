@@ -38,6 +38,10 @@ done
 mkdir "${work}/bin"
 cat >"${work}/bin/docker" <<SHIM
 #!/bin/bash
+if [ -n "\${BAD_ALIAS_DIGEST:-}" ] && [[ "\$*" == *"imagetools inspect"*"/old:"* ]]; then
+    echo '"sha256:0"'
+    exit
+fi
 "${real_docker}" "\$@" || exit
 if [ -n "\${ADVANCE_AFTER:-}" ] && [[ "\$*" == *"\${ADVANCE_AFTER}"* ]] && [ ! -e "\${CASE_DIR}/advanced" ]; then
     touch "\${CASE_DIR}/advanced"
@@ -61,7 +65,8 @@ holds() {
 
 # publish <case> [<advance after>]: a repository whose commit is the head of
 # its origin's main, published as that commit for the images <case>/a and
-# <case>/b. Each case has its own images, so no case sees another's tags.
+# <case>/b, and a also under its former name <case>/old. Each case has its own
+# images, so no case sees another's tags.
 # Sets short_sha and date.
 publish() {
     local dir="${work}/$1" sha image arch
@@ -85,16 +90,22 @@ publish() {
     short_sha="$(printf '%.7s' "${sha}")"
     date="$(TZ=UTC git -C "${dir}/repo" show --no-patch --date=format-local:%Y-%m-%d --format=%cd HEAD)"
     PATH="${work}/bin:${PATH}" CASE_DIR="${dir}" ADVANCE_AFTER="${2:-}" GITHUB_SHA="${sha}" \
-        PUBLISH_DIGESTS_OUT="${dir}/digests.json" \
+        PUBLISH_DIGESTS_OUT="${dir}/digests.json" PUBLISH_ALIASES="$1/old=$1/a" \
         GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.org GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.org \
         "${dir}/repo/.github/scripts/publish-manifests" "${registry}/${name}" run "$1/a" "$1/b"
-    python3 - "${dir}/digests.json" "$1/a" "$1/b" <<'PY'
+    python3 - "${dir}/digests.json" "$1/a" "$1/b" "$1/old" <<'PY'
 import json, re, sys
 data = json.load(open(sys.argv[1]))
 assert set(data) == set(sys.argv[2:]), data
+assert data[sys.argv[4]] == data[sys.argv[2]], data
 for img, dig in data.items():
     assert re.fullmatch(r"sha256:[0-9a-f]{64}", dig), (img, dig)
 PY
+}
+
+# digest <image>:<tag>: the digest a pull of that tag resolves to.
+digest() {
+    docker buildx imagetools inspect "${registry}/${name}/$1" --format '{{json .Manifest.Digest}}'
 }
 
 failed=0
@@ -113,6 +124,8 @@ expect() {
 publish joining "imagetools inspect"
 expect "main advanced while the images were joined: a has its short SHA" "joining/a:${short_sha}" "joining/a:${short_sha}"
 expect "main advanced while the images were joined: b has its short SHA" "joining/b:${short_sha}" "joining/b:${short_sha}"
+expect "main advanced while the images were joined: a's old name has its short SHA" "joining/old:${short_sha}" "joining/a:${short_sha}"
+expect "main advanced while the images were joined: old:latest stays" "joining/old:latest" none
 expect "main advanced while the images were joined: a:latest stays" "joining/a:latest" none
 expect "main advanced while the images were joined: b:latest stays" "joining/b:latest" none
 expect "main advanced while the images were joined: a:${date} stays" "joining/a:${date}" none
@@ -125,5 +138,34 @@ publish steady
 expect "main stayed: a:latest moved" "steady/a:latest" "steady/a:${short_sha}"
 expect "main stayed: b:latest moved" "steady/b:latest" "steady/b:${short_sha}"
 expect "main stayed: b:${date} moved" "steady/b:${date}" "steady/b:${short_sha}"
+expect "main stayed: old:latest moved with a" "steady/old:latest" "steady/a:${short_sha}"
+expect "main stayed: old:${date} moved with a" "steady/old:${date}" "steady/a:${short_sha}"
+if [ "$(digest "steady/old:latest")" = "$(digest "steady/a:latest")" ]; then
+    echo "ok: the old name serves the digest of a"
+else
+    echo "FAIL: steady/old:latest and steady/a:latest differ in digest" >&2
+    failed=1
+fi
+
+# An alias with another digest stops the run before any rolling tag moves.
+BAD_ALIAS_DIGEST=1 publish mismatch >"${work}/mismatch.log" 2>&1 || true
+if grep -q '^publish-manifests: .*/old:.* is "sha256:0", not sha256:' "${work}/mismatch.log"; then
+    echo "ok: an alias with another digest is refused"
+else
+    echo "FAIL: an alias with another digest was accepted" >&2
+    failed=1
+fi
+expect "the alias has another digest: a has its short SHA" "mismatch/a:${short_sha}" "mismatch/a:${short_sha}"
+expect "the alias has another digest: a:latest stays" "mismatch/a:latest" none
+
+# A bad alias stops the run before anything is published.
+for alias in a=b old=missing =a "old=a old=b"; do
+    if PUBLISH_ALIASES="${alias}" GITHUB_SHA="$(git rev-parse HEAD)" "${script}" "${registry}/${name}" run a b 2>/dev/null; then
+        echo "FAIL: PUBLISH_ALIASES=${alias} was accepted" >&2
+        failed=1
+    else
+        [ $? = 2 ] && echo "ok: PUBLISH_ALIASES=${alias} is refused"
+    fi
+done
 
 exit "${failed}"
