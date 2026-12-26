@@ -1,0 +1,13 @@
+sunpy==8.0.1 \
+    --hash=sha256:185d545a4a4b04bc8924170d47c25fb4d736e174cf55ff386a2eae52606b1240 \
+    --hash=sha256:4c27b88bdd97302dd4eed71042ffc51bce6fae2fe0b3db1540a73a3dd769c134 \
+    --hash=sha256:50ad16d5de265504091fe7e25696cdf0c0dcd1dff004b5367c202e6ad4f44ecf \
+    --hash=sha256:646db32961d09e4d2ca56224f52e4ff7c3bd076efd1e1c9f50274ba0cbbafca4 \
+    --hash=sha256:b4d62cdfd1bc15b943fa4f9267be730ba40db235eb72982184a2bed74d80ff60 \
+    --hash=sha256:c1f3f715c131a6322138dfbdb265672ad33ee4630dbf9188492cf13a0e38f3d5 \
+    --hash=sha256:d65f69429bcc67e8a48884247149cb8b58470da83b98ac5fd648ad33a26c79f8
+    # via -r requirements.in
+zeep==5.0.0 \
+    --hash=sha256:a4999880b11e9efb45dd4446bbd4252a49dfcbdee77c238d02ecde214c8cd979 \
+    --hash=sha256:d8b0a97861dd59b1dc31c58b82a500b07a584e82f7668d5955d995f2527bc5b3
+    # via -r requirements.in
