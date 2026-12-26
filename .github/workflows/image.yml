@@ -280,12 +280,14 @@ jobs:
 
   # The images-* artifacts exist only to hand built layers from build to scan
   # and smoke within this run (~15-20 GB/run). Deleting them immediately once
-  # scan and smoke finish avoids paying 24 hours of idle Actions storage per run.
+  # scan and smoke succeed avoids paying 24 hours of idle Actions storage while
+  # keeping failed runs' 1-day artifacts intact for GitHub's "Re-run failed jobs".
   cleanup-artifacts:
     name: Clean up ephemeral image artifacts
     needs: [build-pr, build]
     if: >-
       always() &&
+      (needs.build-pr.result == 'success' || needs.build.result == 'success') &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -303,7 +305,8 @@ jobs:
             --jq '.artifacts[] | select((.expired | not) and (.name | startswith("images-"))) | .id')"
           count=0
           for id in ${ids}; do
-            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}" >/dev/null || true
-            count=$((count + 1))
+            if gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}" >/dev/null; then
+              count=$((count + 1))
+            fi
           done
           echo "Deleted ${count} ephemeral images-* artifact(s) for run ${RUN_ID}."
