@@ -12,7 +12,7 @@ ARG NB_UID
 ARG NB_GID
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates \
+RUN apt-get update && apt-get install --no-install-recommends -y binutils ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 # A pin changed without ./lock fails here rather than installing the old lock.
 RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
@@ -53,6 +53,18 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && install -d -m 0755 /out/manifest \
     && /opt/conda/bin/python -c 'import importlib.metadata as im, json, glob; v = {m["name"]: m["version"] for m in map(lambda f: json.load(open(f)), glob.glob("/opt/conda/conda-meta/*.json"))}; d = {k: v.get(k) for k in ("python", "jupyterlab", "jupyterhub-singleuser", "jupyter-server-proxy", "ipykernel", "mamba", "ipywidgets", "anywidget", "ipycanvas", "jupyterlab-git", "jupyter-resource-usage", "jupyterlab_rise", "jupyter-scheduler", "nbgitpuller", "papermill", "pytest", "uv", "jupyter-ai")}; d["bash_kernel"] = im.version("bash_kernel"); json.dump(d, open("/out/manifest/jupyter-env.json", "w"))' \
     && trim-python-env /opt/conda \
+    # Strip DWARF debug sections from large conda-forge ELF binaries/libraries
+    # (preserving .dynsym) and drop build-only man/doc trees.
+    && rm -rf /opt/conda/share/doc /opt/conda/share/man \
+    && find /opt/conda/bin -maxdepth 1 -type f -name 'python3.*' ! -name '*-config' \
+        -exec bash -c 'for f; do if [ "$(head -c 4 "$f" | tail -c 3)" = ELF ]; then strip --strip-debug "$f" || exit 1; fi; done' _ {} + \
+    && find /opt/conda/lib -maxdepth 1 -type f \
+        \( -name 'libpython3.*.so*' -o -name 'libstdc++.so.*' -o -name 'libgfortran.so.*' -o -name 'libopenblas*.so*' \) \
+        -exec bash -c 'for f; do if [ "$(head -c 4 "$f" | tail -c 3)" = ELF ]; then strip --strip-debug "$f" || exit 1; fi; done' _ {} + \
+    # Pre-compile bytecode only for modules imported during Jupyter server
+    # startup (derived dynamically after patches and trim-python-env, using
+    # default timestamp invalidation because /opt/conda is user-writable).
+    && PYTHONDONTWRITEBYTECODE=1 HOME=/tmp /opt/conda/bin/python -c 'import importlib, pathlib, py_compile, shutil, sys, tempfile; from jupyter_server.serverapp import ServerApp; tmp = tempfile.mkdtemp(); app = ServerApp(); app.initialize(["--no-browser", "--allow-root", "--port=0", "--ServerApp.open_browser=False", f"--ServerApp.root_dir={tmp}", "--MCPExtensionApp.mcp_port=0"]); [importlib.import_module(m) for m in ("jupyterhub.singleuser", "uvicorn", "fastmcp", "jupyterlab.labapp")]; prefix = pathlib.Path("/opt/conda").resolve(); paths = sorted({pathlib.Path(src).resolve() for mod in list(sys.modules.values()) if (src := getattr(mod, "__file__", None)) and src.endswith(".py") and pathlib.Path(src).resolve().is_relative_to(prefix) and pathlib.Path(src).resolve().is_file()}); [py_compile.compile(str(p), doraise=True) for p in paths]; shutil.rmtree(tmp, ignore_errors=True); print(f"pre-compiled {len(paths)} startup .pyc files in /opt/conda"); assert len(paths) >= 1500, len(paths)' \
     && chown -R "${NB_UID:?}:${NB_GID:?}" /opt/conda \
     && chmod -R g+rwX /opt/conda \
     && find /opt/conda -type d -exec chmod g+s {} +
@@ -132,3 +144,27 @@ RUN set -e \
     # from disabledExtensions at render time for legacy Neurodesktop homes without
     # mutating disk or overriding operator/deliberate disables.
     && python /tmp/test-page-config-hook.py
+# Startup bytecode is pre-compiled: initializing ServerApp must not trigger a
+# bulk recompile/copy-up storm into /opt/conda.
+RUN python - <<'PY'
+import os, pathlib, tempfile
+from jupyter_server.serverapp import ServerApp
+
+prefix = pathlib.Path("/opt/conda")
+before = set(prefix.rglob("*.pyc"))
+assert len(before) >= 1500, f"expected pre-compiled startup .pyc files, found {len(before)}"
+with tempfile.TemporaryDirectory() as tmp:
+    os.environ["HOME"] = tmp
+    app = ServerApp()
+    app.initialize([
+        "--no-browser",
+        "--port=0",
+        "--ServerApp.open_browser=False",
+        f"--ServerApp.root_dir={tmp}",
+        "--MCPExtensionApp.mcp_port=0",
+    ])
+after = set(prefix.rglob("*.pyc"))
+added = sorted(str(p) for p in (after - before))
+assert len(added) <= 50, f"startup wrote {len(added)} unexpected .pyc files: {added[:10]}"
+print(f"startup bytecode check OK: {len(before)} pre-compiled, {len(added)} written at init")
+PY

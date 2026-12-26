@@ -8,7 +8,7 @@ ARG UBUNTU_IMAGE
 FROM ${UBUNTU_IMAGE} AS build
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates \
+RUN apt-get update && apt-get install --no-install-recommends -y binutils ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 # A pin changed without ./lock fails here rather than installing the old lock.
 RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
@@ -34,6 +34,15 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && ln -s /opt/selkies/lib/python*/site-packages/selkies/Xlib /out/lib/Xlib \
     && test -f /out/lib/Xlib/display.py \
     && trim-python-env /opt/selkies \
+    # Strip DWARF debug sections from Selkies' Python runtime and native wheels
+    # (preserving .dynsym).
+    && find /opt/selkies/bin -maxdepth 1 -type f -name 'python3.*' ! -name '*-config' \
+        -exec bash -c 'for f; do if [ "$(head -c 4 "$f" | tail -c 3)" = ELF ]; then strip --strip-debug "$f" || exit 1; fi; done' _ {} + \
+    && find /opt/selkies/lib -type f -name '*.so*' \
+        -exec bash -c 'for f; do if [ "$(head -c 4 "$f" | tail -c 3)" = ELF ]; then strip --strip-debug "$f" || exit 1; fi; done' _ {} + \
+    # Pre-compile startup bytecode for root-owned /opt/selkies (UNCHECKED_HASH
+    # because /opt/selkies is immutable at runtime).
+    && PYTHONDONTWRITEBYTECODE=1 /opt/selkies/bin/python -c 'import importlib, pathlib, py_compile, sys; sys.argv = ["selkies"]; mods = ("selkies.settings", "selkies.display_utils", "selkies.webrtc_mode", "selkies.websockets_mode", "selkies.stream_server", "selkies.input_handler", "selkies.Xlib.display", "aiohttp", "websockets", "uvloop", "cryptography.hazmat.backends", "PIL.Image", "PIL.ImageDraw", "PIL.ImageFont", "PIL.ImageTk", "tkinter"); exec("for m in mods:\n  try: importlib.import_module(m)\n  except (ImportError, OSError): pass"); prefix = pathlib.Path("/opt/selkies").resolve(); mode = py_compile.PycInvalidationMode.UNCHECKED_HASH; seen = {pathlib.Path(src).resolve() for mod in list(sys.modules.values()) if (src := getattr(mod, "__file__", None)) and src.endswith(".py") and pathlib.Path(src).resolve().is_relative_to(prefix) and pathlib.Path(src).resolve().is_file()} | {p.resolve() for p in next(prefix.glob("lib/python3.*/site-packages/selkies")).rglob("*.py")}; [py_compile.compile(str(p), doraise=True, invalidation_mode=mode) for p in sorted(seen)]; print(f"pre-compiled {len(seen)} startup .pyc files in /opt/selkies"); assert len(seen) >= 250, len(seen)' \
     # conda packages carry group-writable modes; nothing root-owned here should
     # be writable by a group (a user in group 0 could change the desktop).
     && chmod -R go-w /opt/selkies \
@@ -95,4 +104,10 @@ err, eboxes = launch_ui.render_error_card(
 )
 assert err.size[0] == 580 and "button" in eboxes
 assert tkinter.TkVersion >= 8.6 and hasattr(ImageTk, "PhotoImage")
+
+# Startup bytecode is pre-compiled, and desktop_scale.py uses /opt/scidesktop/Xlib
+# without pulling in the full selkies package.
+import inspect, pathlib, desktop_scale
+assert len(list(pathlib.Path("/opt/selkies").rglob("*.pyc"))) >= 200
+assert "import selkies" not in inspect.getsource(desktop_scale.watch)
 PY

@@ -27,6 +27,10 @@ version() { sed -n "s/.*\"$1\": \"\([^\"]*\)\".*/\1/p" "${manifest}"; }
     && [ "$(version astra-spec)" = 0.1.0 ] || fail "manifest: $(cat "${manifest}")"
 [ "$(command -v lc)" = /usr/local/bin/lc ] || fail "lc is $(command -v lc)"
 [ "$(lc --version)" = "lc, version 0.6.0" ] || fail "lc --version: $(lc --version)"
+# Deduplicated git-annex delegates to datalad's /usr/local/bin/git-annex.
+[ "$(readlink /opt/lightcone/bin/git-annex)" = /usr/local/bin/git-annex ] || fail "git-annex not deduplicated"
+[ ! -d /opt/lightcone/lib/python3.13/site-packages/git_annex.libs ] || fail "duplicate git_annex.libs still present"
+/opt/lightcone/bin/git-annex version | grep -q 'git-annex version:' || fail "deduplicated git-annex failed"
 /opt/lightcone/bin/python -c '
 import importlib.metadata as m
 assert m.version("astra-tools") == "0.3.0" and m.version("astra-spec") == "0.1.0"

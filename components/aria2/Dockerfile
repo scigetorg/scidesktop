@@ -7,7 +7,7 @@ ARG UBUNTU_IMAGE
 FROM ${UBUNTU_IMAGE} AS build
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates \
+RUN apt-get update && apt-get install --no-install-recommends -y binutils ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 # A pin changed without ./lock fails here rather than installing the old lock.
 RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
@@ -18,7 +18,10 @@ COPY linux-*.lock /tmp/
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
     micromamba create --yes --root-prefix /tmp/mamba-root --prefix /opt/aria2 \
         --file "/tmp/$(target-arch conda).lock" \
-    && rm -rf /tmp/mamba-root /opt/aria2/conda-meta/history /opt/aria2/share/man /opt/aria2/share/doc \
+    && rm -rf /tmp/mamba-root /opt/aria2/conda-meta/history /opt/aria2/share/man /opt/aria2/share/doc /opt/aria2/include \
+    && find /opt/aria2/lib -type f -name '*.a' -delete \
+    && find /opt/aria2/lib -type f -name '*.so*' \
+        -exec bash -c 'for f; do if [ "$(head -c 4 "$f" | tail -c 3)" = ELF ]; then strip --strip-debug "$f" || exit 1; fi; done' _ {} + \
     # Point conda-forge's OpenSSL bundle at the OS trust store so institutional
     # CAs added through update-ca-certificates reach aria2c.
     && ln -sf /etc/ssl/certs/ca-certificates.crt /opt/aria2/ssl/cacert.pem \

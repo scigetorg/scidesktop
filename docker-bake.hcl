@@ -1171,6 +1171,10 @@ target "lightcone" {
 target "lightcone-test" {
   inherits = ["lightcone"]
   target   = "test"
+  contexts = {
+    jupyter-env = "target:jupyter-env"
+    datalad     = "target:datalad"
+  }
   output   = ["type=cacheonly"]
 }
 

@@ -21,7 +21,7 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
 RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
     --mount=type=bind,source=.,target=/src \
     check-lock /src/requirements.in /src/requirements.lock
-COPY requirements.lock patch_nbi_claude.py /tmp/
+COPY requirements.lock patch_nbi_claude.py patch_nbi_tokenizer.py /tmp/
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     /opt/conda/bin/python -m pip install \
         --no-cache-dir --no-deps --require-hashes --no-compile \
@@ -30,11 +30,22 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     # idle sessions do not spawn a ~165 MiB `claude` CLI subprocess on boot.
     && /opt/conda/bin/python /tmp/patch_nbi_claude.py \
         /out/opt/notebook-intelligence/lib/notebook_intelligence/claude.py \
+    # Defer tiktoken warmup until first chat request so idle sessions do not
+    # spend ~69 MiB RAM or make an outbound Azure download on boot.
+    && /opt/conda/bin/python /tmp/patch_nbi_tokenizer.py \
+        /out/opt/notebook-intelligence/lib/notebook_intelligence/extension.py \
     # claude-agent-sdk (MIT) vendors a ~260 MB Claude Code CLI binary; remove it
     # so Notebook Intelligence uses /usr/local/bin/claude from coding-agents.
     # test -d fails loudly if the SDK relocates its bundle.
     && test -d /out/opt/notebook-intelligence/lib/claude_agent_sdk/_bundled \
     && rm -rf /out/opt/notebook-intelligence/lib/claude_agent_sdk/_bundled \
+    # Remove unused LiteLLM proxy web UI / Swagger static assets (~22.6 MB),
+    # keeping Python modules under litellm/proxy/ intact for client completions.
+    && test -d /out/opt/notebook-intelligence/lib/litellm/proxy/_experimental/out \
+    && test -d /out/opt/notebook-intelligence/lib/litellm/proxy/swagger \
+    && rm -rf \
+        /out/opt/notebook-intelligence/lib/litellm/proxy/_experimental/out \
+        /out/opt/notebook-intelligence/lib/litellm/proxy/swagger \
     # Keep a single copy of the unmodified upstream labextension bundle.
     && labext=/out/opt/notebook-intelligence/lib/notebook_intelligence/labextension \
     && test -f "${labext}/package.json" \
@@ -42,8 +53,11 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && rm -rf /out/opt/notebook-intelligence/lib/share/jupyter/labextensions/@plmbr/notebook-intelligence \
     && rm -rf /out/opt/notebook-intelligence/lib/bin \
     && find /out/opt/notebook-intelligence -type d -name __pycache__ -prune -exec rm -rf {} + \
+    # Pre-compile startup-imported bytecode under root-owned /opt/notebook-intelligence/lib
+    # with UNCHECKED_HASH and final runtime dfile paths.
+    && PYTHONDONTWRITEBYTECODE=1 LITELLM_LOCAL_MODEL_COST_MAP=True PYTHONPATH=/out/opt/notebook-intelligence/lib /opt/conda/bin/python -c 'import pathlib, py_compile, sys, notebook_intelligence, notebook_intelligence.extension, litellm; build_root = pathlib.Path("/out/opt/notebook-intelligence/lib").resolve(); runtime_root = pathlib.Path("/opt/notebook-intelligence/lib"); mode = py_compile.PycInvalidationMode.UNCHECKED_HASH; seen = set(); exec("for mod in list(sys.modules.values()):\n  src = getattr(mod, \"__file__\", None)\n  if src and src.endswith(\".py\"):\n    p = pathlib.Path(src).resolve()\n    if p.is_relative_to(build_root) and p.is_file(): seen.add(p)\nfor p in sorted(seen):\n  py_compile.compile(str(p), dfile=str(runtime_root / p.relative_to(build_root)), doraise=True, invalidation_mode=mode)\nprint(f\"pre-compiled {len(seen)} startup .pyc files in /opt/notebook-intelligence/lib\")\nassert len(seen) >= 80, len(seen)")' \
     # Notebook Intelligence is GPL-3.0; place its licence text, modification
-    # notice (GPL-3.0 s.5(a)), patch script, and upstream corresponding-source
+    # notice (GPL-3.0 s.5(a)), patch scripts, and upstream corresponding-source
     # directions next to the installed package.
     && nbi_ver="$(PYTHONPATH=/out/opt/notebook-intelligence/lib /opt/conda/bin/python -c 'import importlib.metadata as m; print(m.version("notebook-intelligence"))')" \
     && install -d -m 0755 /out/opt/notebook-intelligence/licenses \
@@ -51,15 +65,20 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
         /out/opt/notebook-intelligence/licenses/LICENSE \
     && install -m 0644 /tmp/patch_nbi_claude.py \
         /out/opt/notebook-intelligence/licenses/patch_nbi_claude.py \
+    && install -m 0644 /tmp/patch_nbi_tokenizer.py \
+        /out/opt/notebook-intelligence/licenses/patch_nbi_tokenizer.py \
     && grep -q "GNU GENERAL PUBLIC LICENSE" /out/opt/notebook-intelligence/licenses/LICENSE \
     && grep -q "Version 3" /out/opt/notebook-intelligence/licenses/LICENSE \
     && printf '%s\n' \
-        "notebook-intelligence ${nbi_ver}, GPL-3.0, modified (2026-12-04):" \
-        "notebook_intelligence/claude.py is patched by patch_nbi_claude.py (included" \
-        "in this directory and at" \
+        "notebook-intelligence ${nbi_ver}, GPL-3.0, modified (2026-12-04, 2026-12-26):" \
+        "1. notebook_intelligence/claude.py is patched by patch_nbi_claude.py" \
+        "(included in this directory and at" \
         "https://github.com/scigetorg/scidesktop/tree/main/components/notebook-intelligence)" \
         "to gate ClaudeCodeClient.__init__()'s background CLI connect on" \
         "claude_settings.enabled." \
+        "2. notebook_intelligence/extension.py is patched by patch_nbi_tokenizer.py" \
+        "(included in this directory and at the same repository path) to defer" \
+        "warm_tokenizer_encoding() from startup until first chat request." \
         "Upstream corresponding source for this version:" \
         "https://github.com/plmbr/notebook-intelligence/tree/v${nbi_ver}" \
         > /out/opt/notebook-intelligence/licenses/SOURCE \

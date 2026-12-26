@@ -75,6 +75,14 @@ RUN --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     && make -C builddir \
     && make -C builddir install \
     && ./scripts/install-dependencies \
+    # Strip DWARF debug sections from built Go binaries while preserving
+    # .go.buildinfo and .gopclntab (verified via `go version -m` below).
+    && strip --strip-debug \
+        /opt/apptainer/bin/apptainer \
+        /opt/apptainer/libexec/apptainer/bin/starter \
+        /opt/apptainer/libexec/apptainer/bin/gocryptfs \
+    && go version -m /opt/apptainer/bin/apptainer | grep -q "golang.org/x/crypto" \
+    && go version -m /opt/apptainer/libexec/apptainer/bin/gocryptfs | grep -q "golang.org/x/crypto" \
     && rm -rf /opt/apptainer/libexec/apptainer/cni \
     && sed -i 's/^allow setuid = yes/allow setuid = no/' /opt/apptainer/etc/apptainer/apptainer.conf \
     && install -d -m 0755 /out/manifest \
