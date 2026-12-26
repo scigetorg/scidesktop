@@ -1,0 +1,7 @@
+# PyPI packages for /opt/astronomy-env. Run ./lock after changing a pin.
+# conda-forge's sunpy pulls in zeep 4.3.3, which GHSA-26xg-pprf-xrpv affects;
+# conda-forge has no fixed zeep yet. sunpy's other dependencies are in
+# environment.yml.
+sunpy==8.0.1
+# Used by sunpy.net.
+zeep==5.0.0

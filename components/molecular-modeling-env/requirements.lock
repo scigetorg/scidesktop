@@ -1,0 +1,4 @@
+ipymolstar==0.1.0 \
+    --hash=sha256:1361541cd25927a0daa41de9647c6116266a4f1f7d31888bee02a308cb97f1d8 \
+    --hash=sha256:39abe60c3a53d484c06b960871e9f9077201cd771f149c9f71ab138fb5fd6e71
+    # via -r requirements.in

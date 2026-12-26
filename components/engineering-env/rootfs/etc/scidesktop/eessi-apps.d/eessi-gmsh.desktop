@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Gmsh (EESSI)
+Comment=3D finite element mesh generator with a CAD engine and post-processor via EESSI
+Exec=/usr/local/bin/eessi-launch gmsh gmsh
+Terminal=false
+X-Scidesktop-Category=visualization
+Categories=Science;Engineering;

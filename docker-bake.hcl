@@ -267,11 +267,14 @@ variable "DATADESKTOP_IMAGE" { default = "datadesktop:latest" }
 variable "DERMDESKTOP_IMAGE" { default = "dermdesktop:latest" }
 variable "ECODESKTOP_IMAGE" { default = "ecodesktop:latest" }
 variable "PRECLINICALDESKTOP_IMAGE" { default = "preclinicaldesktop:latest" }
-variable "MOLECULARDESKTOP_IMAGE" { default = "moleculardesktop:latest" }
+variable "MOLECULARIMAGINGDESKTOP_IMAGE" { default = "molecularimagingdesktop:latest" }
 variable "GENOMICSDESKTOP_IMAGE" { default = "genomicsdesktop:latest" }
 variable "OMOPDESKTOP_IMAGE" { default = "omopdesktop:latest" }
 variable "NEURODESKTOP_IMAGE" { default = "neurodesktop:latest" }
 variable "MRSEQDESKTOP_IMAGE" { default = "mrseqdesktop:latest" }
+variable "MOLECULARMODELINGDESKTOP_IMAGE" { default = "molecularmodelingdesktop:latest" }
+variable "ENGINEERINGDESKTOP_IMAGE" { default = "engineeringdesktop:latest" }
+variable "ASTRONOMYDESKTOP_IMAGE" { default = "astronomydesktop:latest" }
 # sciget is built from source at this commit until it publishes an image
 # (Renovate tracks its main branch). For local sciget development, build your
 # working copy instead: SCIGET_SRC=../sciget docker buildx bake --allow=fs.read=..
@@ -342,7 +345,7 @@ variable "MRTOGETHERTHON_SRC" { default = "https://github.com/MatrixWoo/mritoget
 
 # Every image in images/; building one builds the images it is FROM.
 group "default" {
-  targets = ["scidesktop", "microdesktop", "datadesktop", "dermdesktop", "ecodesktop", "preclinicaldesktop", "moleculardesktop", "genomicsdesktop", "omopdesktop", "neurodesktop", "mrseqdesktop"]
+  targets = ["scidesktop", "microdesktop", "datadesktop", "dermdesktop", "ecodesktop", "preclinicaldesktop", "molecularimagingdesktop", "genomicsdesktop", "omopdesktop", "neurodesktop", "mrseqdesktop", "molecularmodelingdesktop", "engineeringdesktop", "astronomydesktop"]
 }
 
 group "test" {
@@ -367,6 +370,9 @@ group "test" {
     "sciget-molecular-imaging-test",
     "sciget-genomics-test",
     "sciget-omop-test",
+    "sciget-molecular-modeling-test",
+    "sciget-engineering-test",
+    "sciget-astronomy-test",
     "eessi-cvmfs-test",
     "jupyterlab-geojson-test",
     "jupyterlab-niivue-test",
@@ -418,6 +424,9 @@ group "test" {
     "bart-test",
     "julia-test",
     "mrseq-env-test",
+    "molecular-modeling-env-test",
+    "engineering-env-test",
+    "astronomy-env-test",
     "rclone-test",
     "gh-test",
     "aria2-test",
@@ -764,6 +773,45 @@ target "sciget-genomics" {
 
 target "sciget-genomics-test" {
   inherits = ["sciget-genomics"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+target "sciget-molecular-modeling" {
+  inherits = ["_component"]
+  context  = "components/sciget-molecular-modeling"
+  target   = "component"
+  contexts = { sciget = "target:sciget" }
+}
+
+target "sciget-molecular-modeling-test" {
+  inherits = ["sciget-molecular-modeling"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+target "sciget-engineering" {
+  inherits = ["_component"]
+  context  = "components/sciget-engineering"
+  target   = "component"
+  contexts = { sciget = "target:sciget" }
+}
+
+target "sciget-engineering-test" {
+  inherits = ["sciget-engineering"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+target "sciget-astronomy" {
+  inherits = ["_component"]
+  context  = "components/sciget-astronomy"
+  target   = "component"
+  contexts = { sciget = "target:sciget" }
+}
+
+target "sciget-astronomy-test" {
+  inherits = ["sciget-astronomy"]
   target   = "test"
   output   = ["type=cacheonly"]
 }
@@ -1632,7 +1680,7 @@ target "preclinical-env-test" {
 
 # Optional: molecular imaging Python analysis kernel (numpy, scipy,
 # scikit-image, scikit-learn, statsmodels, pydicom, highdicom, SimpleITK,
-# nibabel, nilearn, ipyniivue). Copied by moleculardesktop.
+# nibabel, nilearn, ipyniivue). Copied by molecularimagingdesktop.
 target "molecular-imaging-env" {
   inherits = ["_component"]
   context  = "components/molecular-imaging-env"
@@ -1641,6 +1689,52 @@ target "molecular-imaging-env" {
 
 target "molecular-imaging-env-test" {
   inherits = ["molecular-imaging-env"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+# Optional: molecular modeling Python kernel (RDKit, OpenMM, MDAnalysis,
+# ParmEd, ASE, AutoDock Vina, ProLIF, tblite, ipymolstar).
+# Copied by molecularmodelingdesktop.
+target "molecular-modeling-env" {
+  inherits = ["_component"]
+  context  = "components/molecular-modeling-env"
+  target   = "component"
+}
+
+target "molecular-modeling-env-test" {
+  inherits = ["molecular-modeling-env"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+# Optional: engineering Python kernel (SymPy, python-control, Cantera,
+# CoolProp, Gmsh, PyVista, scikit-fem, OpenMDAO) + EESSI Gmsh and VisIt
+# launchers.
+# Copied by engineeringdesktop.
+target "engineering-env" {
+  inherits = ["_component"]
+  context  = "components/engineering-env"
+  target   = "component"
+}
+
+target "engineering-env-test" {
+  inherits = ["engineering-env"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
+# Optional: astronomy Python kernel (Astropy, Photutils, Specutils,
+# Astroquery, SunPy, healpy, python-casacore, ipyaladin).
+# Copied by astronomydesktop.
+target "astronomy-env" {
+  inherits = ["_component"]
+  context  = "components/astronomy-env"
+  target   = "component"
+}
+
+target "astronomy-env-test" {
+  inherits = ["astronomy-env"]
   target   = "test"
   output   = ["type=cacheonly"]
 }
@@ -1987,9 +2081,9 @@ target "preclinicaldesktop" {
   output = ["type=docker"]
 }
 
-target "moleculardesktop" {
+target "molecularimagingdesktop" {
   inherits = ["_common"]
-  context  = "images/moleculardesktop"
+  context  = "images/molecularimagingdesktop"
   contexts = {
     scidesktop-base          = "target:scidesktop"
     sciget-molecular-imaging = "target:sciget-molecular-imaging"
@@ -1997,7 +2091,7 @@ target "moleculardesktop" {
     jupyterlab-niivue        = "target:jupyterlab-niivue"
     molecular-imaging-env    = "target:molecular-imaging-env"
   }
-  tags   = [MOLECULARDESKTOP_IMAGE]
+  tags   = [MOLECULARIMAGINGDESKTOP_IMAGE]
   output = ["type=docker"]
 }
 
@@ -2064,5 +2158,41 @@ target "mrseqdesktop" {
     mrseq-env          = "target:mrseq-env"
   }
   tags   = [MRSEQDESKTOP_IMAGE]
+  output = ["type=docker"]
+}
+
+target "molecularmodelingdesktop" {
+  inherits = ["_common"]
+  context  = "images/molecularmodelingdesktop"
+  contexts = {
+    scidesktop-base           = "target:scidesktop"
+    sciget-molecular-modeling = "target:sciget-molecular-modeling"
+    molecular-modeling-env    = "target:molecular-modeling-env"
+  }
+  tags   = [MOLECULARMODELINGDESKTOP_IMAGE]
+  output = ["type=docker"]
+}
+
+target "engineeringdesktop" {
+  inherits = ["_common"]
+  context  = "images/engineeringdesktop"
+  contexts = {
+    scidesktop-base    = "target:scidesktop"
+    sciget-engineering = "target:sciget-engineering"
+    engineering-env    = "target:engineering-env"
+  }
+  tags   = [ENGINEERINGDESKTOP_IMAGE]
+  output = ["type=docker"]
+}
+
+target "astronomydesktop" {
+  inherits = ["_common"]
+  context  = "images/astronomydesktop"
+  contexts = {
+    scidesktop-base  = "target:scidesktop"
+    sciget-astronomy = "target:sciget-astronomy"
+    astronomy-env    = "target:astronomy-env"
+  }
+  tags   = [ASTRONOMYDESKTOP_IMAGE]
   output = ["type=docker"]
 }

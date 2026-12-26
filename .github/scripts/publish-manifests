@@ -9,6 +9,9 @@
 # deploy), then the commit's UTC date and latest. The candidate tags stay:
 # the multi-arch image points at them.
 #
+# PUBLISH_ALIASES ("<old name>=<image> ...") publishes an image under a former
+# name too: the same digest and tags in <old name>'s own repository.
+#
 # Two passes, so a failure on one image moves no image's rolling tags: every
 # image gets its short-SHA tag and is checked first, then the date and latest
 # tags move for all. They move only while GITHUB_SHA is still the head of the
@@ -27,6 +30,18 @@ branch="${PUBLISH_BRANCH:-main}"
 date="$(TZ=UTC git show --no-patch --date=format-local:%Y-%m-%d --format=%cd "${sha}")"
 
 declare -A published_digests=()
+declare -A aliases=()
+names=("$@")
+for pair in ${PUBLISH_ALIASES:-}; do
+    alias_name="${pair%%=*}"
+    image="${pair#*=}"
+    if [ -z "${alias_name}" ] || [[ " $* " != *" ${image} "* ]] || [[ " ${names[*]} " == *" ${alias_name} "* ]]; then
+        echo "publish-manifests: alias '${pair}' must be <unused name>=<image being published>" >&2
+        exit 2
+    fi
+    aliases["${image}"]+=" ${alias_name}"
+    names+=("${alias_name}")
+done
 
 for image in "$@"; do
     repo="${registry,,}/${image}"
@@ -51,11 +66,21 @@ for image in "$@"; do
     fi
     published_digests["${image}"]="${digest}"
     echo "published ${repo}:${short_sha} (${digest}) for ${arches}"
+    for alias_name in ${aliases[${image}]:-}; do
+        docker buildx imagetools create --tag "${registry,,}/${alias_name}:${short_sha}" "${repo}@${digest}"
+        alias_digest="$(docker buildx imagetools inspect "${registry,,}/${alias_name}:${short_sha}" --format '{{json .Manifest.Digest}}')"
+        if [ "${alias_digest//\"/}" != "${digest}" ]; then
+            echo "publish-manifests: ${registry,,}/${alias_name}:${short_sha} is ${alias_digest}, not ${digest}" >&2
+            exit 1
+        fi
+        published_digests["${alias_name}"]="${digest}"
+        echo "published ${registry,,}/${alias_name}:${short_sha}, an alias of ${image}"
+    done
 done
 
 if [ -n "${PUBLISH_DIGESTS_OUT:-}" ]; then
     digest_pairs=()
-    for image in "$@"; do
+    for image in "${names[@]}"; do
         digest_pairs+=("${image}=${published_digests[${image}]}")
     done
     python3 - "${PUBLISH_DIGESTS_OUT}" "${digest_pairs[@]}" <<'PY'
@@ -69,13 +94,15 @@ PY
 fi
 
 for image in "$@"; do
-    repo="${registry,,}/${image}"
     head="$(git ls-remote origin "refs/heads/${branch}" | cut -f 1)"
     [ -n "${head}" ] || { echo "publish-manifests: origin has no branch ${branch}" >&2; exit 1; }
     if [ "${head}" != "${sha}" ]; then
         echo "publish-manifests: ${short_sha} is not the head of ${branch} ($(printf '%.7s' "${head}")); :latest and :${date} of ${image} and any image after it are left where they are"
         exit 0
     fi
-    docker buildx imagetools create --tag "${repo}:${date}" --tag "${repo}:latest" "${repo}@${published_digests[${image}]}"
-    echo "tagged ${repo}:${date} and :latest"
+    for name in "${image}" ${aliases[${image}]:-}; do
+        repo="${registry,,}/${name}"
+        docker buildx imagetools create --tag "${repo}:${date}" --tag "${repo}:latest" "${repo}@${published_digests[${name}]}"
+        echo "tagged ${repo}:${date} and :latest"
+    done
 done

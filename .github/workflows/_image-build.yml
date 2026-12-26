@@ -21,7 +21,7 @@ on:
 
 env:
   # Must match env.PUBLISH in .github/workflows/image.yml (enforced by test/contract.py S6).
-  PUBLISH: scidesktop microdesktop datadesktop dermdesktop ecodesktop preclinicaldesktop moleculardesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop
+  PUBLISH: scidesktop microdesktop datadesktop dermdesktop ecodesktop preclinicaldesktop molecularimagingdesktop genomicsdesktop omopdesktop neurodesktop mrseqdesktop molecularmodelingdesktop engineeringdesktop astronomydesktop
   # Shared BuildKit registry cache package (lowercased in .github/scripts/bake-args).
   CACHE_REPO: ghcr.io/${{ github.repository_owner }}/scidesktop-cache
   # This run's images before they are published: <candidate>-<arch>.
@@ -333,11 +333,11 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-      - name: Upload images (moleculardesktop)
+      - name: Upload images (molecularimagingdesktop)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: images-${{ matrix.arch }}-moleculardesktop
-          path: ${{ runner.temp }}/artifacts/moleculardesktop
+          name: images-${{ matrix.arch }}-molecularimagingdesktop
+          path: ${{ runner.temp }}/artifacts/molecularimagingdesktop
           compression-level: 0
           retention-days: 1
           overwrite: true
@@ -378,6 +378,36 @@ jobs:
         with:
           name: images-${{ matrix.arch }}-mrseqdesktop
           path: ${{ runner.temp }}/artifacts/mrseqdesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (molecularmodelingdesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-molecularmodelingdesktop
+          path: ${{ runner.temp }}/artifacts/molecularmodelingdesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (engineeringdesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-engineeringdesktop
+          path: ${{ runner.temp }}/artifacts/engineeringdesktop
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload images (astronomydesktop)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}-astronomydesktop
+          path: ${{ runner.temp }}/artifacts/astronomydesktop
           compression-level: 0
           retention-days: 1
           overwrite: true
@@ -716,13 +746,16 @@ jobs:
             dermdesktop:ci:/opt/dermatology-env/bin/python
             ecodesktop:ci:/opt/ecology-env/bin/python
             preclinicaldesktop:ci:/opt/preclinical-env/bin/python
-            moleculardesktop:ci:/opt/molecular-imaging-env/bin/python
+            molecularimagingdesktop:ci:/opt/molecular-imaging-env/bin/python
             genomicsdesktop:ci:/opt/genomics-env/bin/python
             omopdesktop:ci:/opt/omop-env/bin/python
             datadesktop:ci:/opt/ai-ready/env/bin/python
             datadesktop:ci:/opt/ai-ready/airflow/bin/python
             neurodesktop:ci:/opt/neuroimaging-env/bin/python
             mrseqdesktop:ci:/opt/mrseq-env/bin/python
+            molecularmodelingdesktop:ci:/opt/molecular-modeling-env/bin/python
+            engineeringdesktop:ci:/opt/engineering-env/bin/python
+            astronomydesktop:ci:/opt/astronomy-env/bin/python
           # `pip install --target` folders: <image>:<tag>:<folder>, frozen with
           # the image's /opt/conda/bin/python.
           PIP_AUDIT_TARGETS: >-
@@ -735,7 +768,7 @@ jobs:
             dermdesktop:ci:/opt/jupyterlab-neuroglancer/lib
             ecodesktop:ci:/opt/jupyterlab-geojson/lib
             preclinicaldesktop:ci:/opt/jupyterlab-niivue/lib
-            moleculardesktop:ci:/opt/jupyterlab-niivue/lib
+            molecularimagingdesktop:ci:/opt/jupyterlab-niivue/lib
             neurodesktop:ci:/opt/jupyterlab-niivue/lib
             mrseqdesktop:ci:/opt/jupyterlab-niivue/lib
         run: |
@@ -923,7 +956,7 @@ jobs:
       fail-fast: false
       matrix:
         # test/contract.py (S6) keeps this list equal to the folders in images/.
-        image: [scidesktop, microdesktop, datadesktop, dermdesktop, ecodesktop, preclinicaldesktop, moleculardesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop]
+        image: [scidesktop, microdesktop, datadesktop, dermdesktop, ecodesktop, preclinicaldesktop, molecularimagingdesktop, genomicsdesktop, omopdesktop, neurodesktop, mrseqdesktop, molecularmodelingdesktop, engineeringdesktop, astronomydesktop]
         arch: [amd64, arm64]
         part: [all]
         exclude:
