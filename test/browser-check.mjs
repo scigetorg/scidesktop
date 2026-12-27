@@ -21,6 +21,7 @@ const HAS_MYST_FULL = process.argv.includes("--has-myst-full");
 const HAS_NIIVUE = process.argv.includes("--has-niivue");
 const HAS_DICOM_PHOTO = process.argv.includes("--has-dicom-photo");
 const HAS_GEOJSON = process.argv.includes("--has-geojson");
+const HAS_H5WEB = process.argv.includes("--has-h5web");
 const HAS_FREEBROWSE = process.argv.includes("--has-freebrowse");
 const HAS_NEUROGLANCER = process.argv.includes("--has-neuroglancer");
 const ONLY_LARGE_TIFF = process.argv.includes("--only-large-tiff");
@@ -45,7 +46,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-geojson] [--has-freebrowse] [--seqeyes-peaks=x/y/z --seqeyes-hostile=file|file] [--has-neuroglancer | --only-large-tiff] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-scatter] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-geojson] [--has-h5web] [--has-freebrowse] [--seqeyes-peaks=x/y/z --seqeyes-hostile=file|file] [--has-neuroglancer | --only-large-tiff] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-scatter] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -631,7 +632,8 @@ function pngColorStats(buf) {
   return { width, height, distinctColors: buckets.size, bright, dark, share };
 }
 
-async function pollRenderedPixels(tab, rect, label) {
+const drawnOnDark = (s) => s.distinctColors >= 4 && s.bright > 20 && s.dark > 20;
+async function pollRenderedPixels(tab, rect, label, drawn = drawnOnDark) {
   let stats = null;
   for (let i = 0; i < 20; i++) {
     await new Promise((r) => setTimeout(r, 500));
@@ -639,7 +641,7 @@ async function pollRenderedPixels(tab, rect, label) {
     if (!clip) continue;
     const png = await tab.screenshotClip(clip);
     stats = pngColorStats(png);
-    if (stats.distinctColors >= 4 && stats.bright > 20 && stats.dark > 20) {
+    if (drawn(stats)) {
       pass(`${label} (${stats.width}x${stats.height}, ${stats.distinctColors} tones, bright=${stats.bright}, dark=${stats.dark})`);
       return true;
     }
@@ -1401,6 +1403,26 @@ async function main() {
       })()`, 30000);
       if (drawn) pass("GeoJSON viewer drew a polygon and a marker on double-click");
       else fail("GeoJSON viewer drew a polygon and a marker on double-click");
+    }
+
+    if (HAS_H5WEB && await openFromFileBrowser(lab, "smoke_grid.nc")) {
+      const variable = await lab.waitFor(`(() => {
+        const node = [...document.querySelectorAll('[role="treeitem"]')].find(n => n.textContent.trim() === 'temperature');
+        const r = node?.getBoundingClientRect();
+        return r?.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+      })()`, 30000);
+      if (variable) {
+        await lab.clickAt(variable.x, variable.y, 1);
+        const plot = await lab.waitFor(`(() => {
+          const r = document.querySelector('.lm-DockPanel-widget:not(.lm-mod-hidden) canvas[data-engine]')?.getBoundingClientRect();
+          return r?.width > 150 && r.height > 150
+            ? { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) } : null;
+        })()`, 30000);
+        if (plot) await pollRenderedPixels(lab, plot, "H5Web plotted a compressed NetCDF-4 variable", (s) => s.distinctColors >= 20);
+        else fail("H5Web plotted a compressed NetCDF-4 variable");
+      } else {
+        fail("H5Web listed the variables of smoke_grid.nc on double-click");
+      }
     }
 
     if (HAS_NEUROGLANCER) {

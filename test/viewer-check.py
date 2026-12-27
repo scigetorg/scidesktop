@@ -5,17 +5,19 @@ tests (components/viewer-test) and image tests (test/harness/viewer.py).
 
     viewer-check.py <base url> <token> <component, one of EXTENSIONS below>
 
-Standard library only. It checks what JupyterLab needs to open a file in the
-viewer: the extension is offered to the page, its code and the viewer's own
-files are served, and a sample file saved in the home comes back byte for byte,
-behind the login, from the address the viewer downloads it from. (NiiVue's
-server extension serves its packaged JavaScript without a login, as upstream
-wrote it; that is code anyone can download from PyPI, never a user's file.) It does not
+Standard library only, but for the HDF5 viewer's sample file, which its own
+h5py writes. It checks what JupyterLab needs to open a file in the viewer: the
+extension is offered to the page, its code and the viewer's own files are
+served, and a sample file saved in the home comes back byte for byte, behind
+the login, from the address the viewer downloads it from. (NiiVue's server
+extension serves its packaged JavaScript without a login, as upstream wrote it;
+that is code anyone can download from PyPI, never a user's file.) It does not
 draw the image: that needs a browser.
 """
 
 import base64
 import gzip
+import io
 import json
 import re
 import sqlite3
@@ -31,6 +33,7 @@ BASE_PATH = urlsplit(BASE).path
 # The JupyterLab extension each component ships.
 EXTENSIONS = {
     "jupyterlab-geojson": "@jupyterlab/geojson-extension",
+    "jupyterlab-h5web": "jupyterlab-h5web",
     "jupyterlab-niivue": "@niivue/jupyter",
     "jupyterlab-seqeyes": "jupyterlab-seqeyes",
     "jupyterlab-freebrowse": "jupyterlab-freebrowse",
@@ -96,9 +99,28 @@ def geojson():
                        "geometry": {"type": "Point", "coordinates": [153.09, -27.63]}}).encode()
 
 
+def hdf5():
+    """A compressed variable with a missing value, as NetCDF-4 files hold them."""
+    sys.path.append("/opt/jupyterlab-h5web/lib")
+    import h5py
+    import numpy
+    buffer = io.BytesIO()
+    with h5py.File(buffer, "w") as file:
+        variable = file.create_dataset("temperature", data=[[20.5, float("nan")], [0.1, 3]], dtype="f4",
+                                       compression="gzip", shuffle=True)
+        file["table"] = numpy.array([(1, 2.5), (2, float("nan"))], dtype=[("id", "i4"), ("value", "f4")])
+        variable.attrs["units"] = "degC"
+        variable.attrs["valid_max"] = variable.dtype.type(0.1)
+        variable.attrs["_FillValue"] = float("nan")
+        time = numpy.array("2026-12-25T06:30", dtype="M8[s]")
+        variable.attrs.create("start", time.astype(h5py.opaque_dtype(time.dtype)))
+    return buffer.getvalue()
+
+
 # The file each viewer is checked with: its kind, extension and content.
 SAMPLES = {
     "jupyterlab-geojson": ("GeoJSON", ".geojson", geojson),
+    "jupyterlab-h5web": ("NetCDF-4", ".nc", hdf5),
 }
 extension = EXTENSIONS[VIEWER]
 
@@ -280,6 +302,30 @@ if check(status in (200, 201), f"a {kind} file is saved in the home", f"{status}
     check(status == 200 and body == volume, "the viewer's download of the file returns it unchanged", status)
     status, _, _ = fetch("files/" + quote(name), authenticated=False)
     check(status in (302, 403), "the file needs the notebook server's login", status)
+    if VIEWER == "jupyterlab-h5web":
+        # Its server extension reads the file and sends what is on screen.
+        def h5web(endpoint, file, authenticated=True):
+            status, _, body = fetch(f"h5web/{endpoint}&file={quote(file, safe='')}", authenticated)
+            return status, body
+
+        status, body = h5web("meta?path=/", name)
+        check(status == 200 and [c["name"] for c in json.loads(body)["children"]] == ["table", "temperature"],
+              "H5Web lists the file's variables", f"{status} {body[:200]}")
+        status, body = h5web("data?path=/temperature&format=bin", name)
+        values = struct.unpack("<4f", body) if status == 200 and len(body) == 16 else ()
+        check(values[:1] == (20.5,) and values[1] != values[1] and values[3] == 3,
+              "H5Web decompresses a variable", f"{status} {values}")
+        status, body = h5web("data?path=/temperature", name)
+        check(status == 200 and json.loads(body) == [[20.5, None], [0.1, 3]], "H5Web sends NaN as JSON null", body)
+        status, body = h5web("data?path=/table&flatten=true", name)
+        check(status == 200 and json.loads(body) == [[1, 2.5], [2, None]], "H5Web sends a table", body)
+        status, body = h5web("attr?path=/temperature", name)
+        check(status == 200 and json.loads(body) == {"units": "degC", "valid_max": 0.1, "_FillValue": None,
+                                                      "start": "2026-12-25T06:30:00"},
+              "H5Web sends attributes", f"{status} {body[:200]}")
+        status, _ = h5web("meta?path=/", name, authenticated=False)
+        check(status in (302, 403), "H5Web needs the notebook server's login", status)
+
     fetch("api/contents/" + quote(name), method="DELETE")
 
 sys.exit(1 if FAILED else 0)

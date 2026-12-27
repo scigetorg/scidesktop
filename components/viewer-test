@@ -1,6 +1,6 @@
 #!/bin/bash
 # The test of a JupyterLab viewer component (jupyterlab-geojson,
-# jupyterlab-niivue, jupyterlab-freebrowse and
+# jupyterlab-h5web, jupyterlab-niivue, jupyterlab-freebrowse and
 # jupyterlab-neuroglancer): runs on the OS layer as the notebook user, with the
 # Jupyter environment mounted at /opt/conda and test/viewer-check.py at
 # /tmp/viewer-check.py.
