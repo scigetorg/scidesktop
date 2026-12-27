@@ -20,6 +20,19 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && /opt/conda/bin/python -m pip --python /opt/lightcone/bin/python install \
         --no-cache-dir --no-deps --require-hashes --no-compile -r /tmp/requirements.lock \
     && trim-python-env /opt/lightcone \
+    # lightcone already requires datalad (components/lightcone/needs), which
+    # ships git-annex on PATH (/usr/local/bin/git-annex*) with its AGPL notice.
+    # Drop the duplicate ~107 MB git-annex payload here and delegate through
+    # /usr/local/bin so dist-info metadata and Python entry points keep working.
+    && sp="$(echo /opt/lightcone/lib/python3.*/site-packages)" \
+    && test -f "${sp}/git_annex/git-annex" \
+    && test -d "${sp}/git_annex.libs" \
+    && rm -rf "${sp}/git_annex/git-annex" "${sp}/git_annex/magic.mgc" "${sp}/git_annex.libs" \
+    && ln -s /usr/local/bin/git-annex "${sp}/git_annex/git-annex" \
+    && ln -sf /usr/local/bin/git-annex /opt/lightcone/bin/git-annex \
+    && ln -sf /usr/local/bin/git-annex-shell /opt/lightcone/bin/git-annex-shell \
+    && ln -sf /usr/local/bin/git-remote-annex /opt/lightcone/bin/git-remote-annex \
+    && ln -sf /usr/local/bin/git-annex /opt/lightcone/bin/git-remote-tor-annex \
     && chmod -R a+rX,go-w /opt/lightcone \
     && install -d -m 0755 /out/manifest \
     && /opt/lightcone/bin/python -c 'import json, importlib.metadata as m; json.dump({p: m.version(p) for p in ("lightcone-cli", "astra-tools", "astra-spec", "dask", "distributed")}, open("/out/manifest/lightcone.json", "w"))' \
@@ -37,6 +50,7 @@ COPY --from=build /opt/lightcone /opt/lightcone
 COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 
 FROM os AS test
+COPY --from=datalad / /
 COPY --from=component / /
 # /etc/slurm and /run/slurm/conf as the test user's, so test.sh can put the
 # slurm component's link and the session queue's configuration there, or a

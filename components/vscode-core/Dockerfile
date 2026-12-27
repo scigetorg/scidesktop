@@ -27,7 +27,7 @@ ARG VSCODE_SLURM_SHA256
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
-    apt-get update && apt-get install --no-install-recommends -y curl ca-certificates jq unzip
+    apt-get update && apt-get install --no-install-recommends -y binutils curl ca-certificates jq unzip
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     --mount=type=bind,from=components,source=code-server/install-extension,target=/usr/local/bin/install-extension \
@@ -47,6 +47,19 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && tar -xzf /tmp/papaparse.tgz -C "${papaparse}" --strip-components=1 --no-same-owner \
     && chmod -R a+rX,go-w "${papaparse}" \
     && install-extension xy-sss slurm--extension "${VSCODE_SLURM_VERSION:?}" "${VSCODE_SLURM_SHA256:?}" /out \
+    # Strip DWARF debug sections (~9.5 MB) from ms-python's pet binary and drop
+    # wrong-platform/musl zeromq prebuilds (~4.7 MB) from ms-toolsai.jupyter.
+    && pet_bin="$(echo /out/usr/local/share/code-server/extensions/ms-python.python-*/python-env-tools/bin/pet)" \
+    && test -f "${pet_bin}" && strip --strip-debug "${pet_bin}" \
+    && for zmq_dir in \
+        /out/usr/local/share/code-server/extensions/ms-toolsai.jupyter-*/dist/node_modules/zeromq/prebuilds \
+        /out/usr/local/share/code-server/extensions/ms-toolsai.jupyter-*/dist/node_modules/zeromqold/prebuilds; do \
+        test -d "${zmq_dir}/${platform}"; \
+        for entry in "${zmq_dir}"/*; do \
+            [ "$(basename "${entry}")" = "${platform}" ] || rm -rf "${entry}"; \
+        done; \
+        rm -f "${zmq_dir}/${platform}"/*.musl.node; \
+    done \
     && install -d -m 0755 /out/opt/scidesktop/manifest.d \
     && printf '{"ms-python.python": "%s", "ms-toolsai.jupyter": "%s", "github.vscode-pull-request-github": "%s", "repreng.csv": "%s", "xy-sss.slurm--extension": "%s"}\n' \
         "${VSCODE_PYTHON_VERSION}" "${VSCODE_JUPYTER_VERSION}" "${VSCODE_GITHUB_PR_VERSION}" \

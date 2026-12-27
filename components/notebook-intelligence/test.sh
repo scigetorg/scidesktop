@@ -14,7 +14,24 @@ grep -q 'Version 3' /opt/notebook-intelligence/licenses/LICENSE
 grep -q 'modified' /opt/notebook-intelligence/licenses/SOURCE
 grep -q 'https://github.com/plmbr/notebook-intelligence/tree/v' /opt/notebook-intelligence/licenses/SOURCE
 test -r /opt/notebook-intelligence/licenses/patch_nbi_claude.py
+test -r /opt/notebook-intelligence/licenses/patch_nbi_tokenizer.py
 grep -q 'scidesktop-nbi-claude-lazy-connect' /opt/notebook-intelligence/lib/notebook_intelligence/claude.py
+grep -q 'scidesktop-nbi-lazy-tokenizer' /opt/notebook-intelligence/lib/notebook_intelligence/extension.py
+test ! -e /opt/notebook-intelligence/lib/litellm/proxy/_experimental/out
+test ! -e /opt/notebook-intelligence/lib/litellm/proxy/swagger
+python - <<'PY'
+import pathlib, sys
+sys.path.append("/opt/notebook-intelligence/lib")
+pycs = list(pathlib.Path("/opt/notebook-intelligence/lib").rglob("*.pyc"))
+assert len(pycs) >= 80, f"expected pre-compiled startup .pyc files, found {len(pycs)}"
+import litellm
+resp = litellm.completion(
+    model="gpt-4o",
+    messages=[{"role": "user", "content": "hi"}],
+    mock_response="ok",
+)
+assert resp.choices[0].message.content == "ok", resp
+PY
 python - <<'PY'
 import sys
 from types import SimpleNamespace
@@ -107,6 +124,14 @@ with tempfile.TemporaryDirectory() as home, tempfile.TemporaryFile(mode="w+") as
             except OSError:
                 continue
         assert not claude_children, f"unexpected idle claude child: {claude_children}"
+        # Tokenizer warmup must stay deferred until first chat request.
+        comms = []
+        for tid in os.listdir(f"/proc/{proc.pid}/task"):
+            try:
+                comms.append(open(f"/proc/{proc.pid}/task/{tid}/comm").read().strip())
+            except OSError:
+                pass
+        assert not any("nbi-tokenizer" in c for c in comms), f"unexpected tokenizer warmup thread: {comms}"
     finally:
         proc.terminate()
         try:

@@ -50,8 +50,13 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && tar -xzf /tmp/node-tar.tgz -C /opt/code-server/lib/vscode/node_modules/tar --strip-components=1 --no-same-owner \
     && rm /tmp/node-tar.tgz \
     # Remove source maps, TypeScript declaration files, and unused bundled
-    # GitHub Copilot SDK native prebuilds (~259 MB) not used in this stack.
+    # Copilot SDK native prebuilds (~223 MB) not used in this stack. Guard the
+    # directory check so a future upstream rename fails loudly instead of going
+    # silent.
+    && copilot_sdk="/opt/code-server/lib/vscode/node_modules/@microsoft/copilot-sdk-linux-$(target-arch node)" \
+    && test -d "${copilot_sdk}" \
     && rm -rf \
+        "${copilot_sdk}" \
         /opt/code-server/lib/vscode/node_modules/@github/copilot-sdk-linux-* \
         /opt/code-server/lib/vscode/extensions/copilot/node_modules/@github/copilot/sdk/prebuilds \
     && find /opt/code-server -type f \( -name '*.map' -o -name '*.d.ts' \) -delete \

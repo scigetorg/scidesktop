@@ -21,7 +21,7 @@ ARG VSCODE_CHATGPT_SHA256_ARM64
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
-    apt-get update && apt-get install --no-install-recommends -y curl ca-certificates jq unzip
+    apt-get update && apt-get install --no-install-recommends -y binutils curl ca-certificates jq unzip
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     --mount=type=bind,from=components,source=code-server/install-extension,target=/usr/local/bin/install-extension \
@@ -38,7 +38,22 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && ln -sf /opt/coding-agents/bin/claude "${claude_bin}" \
     && codex_bins=(/out/usr/local/share/code-server/extensions/openai.chatgpt-"${VSCODE_CHATGPT_VERSION}"/bin/linux-*/codex) \
     && [ "${#codex_bins[@]}" -ge 1 ] && test -f "${codex_bins[0]}" \
-    && for cb in "${codex_bins[@]}"; do ln -sf /opt/coding-agents/bin/codex "${cb}"; done \
+    && for cb in "${codex_bins[@]}"; do \
+        ln -sf /opt/coding-agents/bin/codex "${cb}"; \
+        bin_dir="$(dirname "${cb}")"; \
+        # The extension's codex symlink runs /opt/coding-agents/libexec/codex,
+        # which resolves codex-code-mode-host beside itself; remove the unused
+        # ~70 MB duplicate bundled in the extension.
+        test -f "${bin_dir}/codex-code-mode-host" && rm -f "${bin_dir}/codex-code-mode-host"; \
+        # Deduplicate the identical 5.4 MB rg pair inside the extension.
+        if [ -f "${bin_dir}/rg" ] && [ -f "${bin_dir}/codex-path/rg" ] && cmp -s "${bin_dir}/rg" "${bin_dir}/codex-path/rg"; then \
+            ln -sf ../rg "${bin_dir}/codex-path/rg"; \
+        fi; \
+        # Strip DWARF debug info (~28.5 MB) from codex-voice-host.
+        if [ -f "${bin_dir}/codex-resources/voice/bin/codex-voice-host" ]; then \
+            strip --strip-debug "${bin_dir}/codex-resources/voice/bin/codex-voice-host"; \
+        fi; \
+    done \
     && chatgpt_assets="/out/usr/local/share/code-server/extensions/openai.chatgpt-${VSCODE_CHATGPT_VERSION}/webview/assets" \
     && if [ -d "${chatgpt_assets}" ]; then \
          find "${chatgpt_assets}" -maxdepth 1 -type f \
@@ -63,4 +78,5 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=tests,source=vscode-extensions-check.py,target=/tmp/vscode-extensions-check.py \
     /opt/conda/bin/python /tmp/vscode-extensions-check.py vscode-coding-agents \
     && test -x /usr/local/share/code-server/extensions/anthropic.claude-code-*/resources/native-binary/claude \
-    && test -x /usr/local/share/code-server/extensions/openai.chatgpt-*/bin/linux-*/codex
+    && test -x /usr/local/share/code-server/extensions/openai.chatgpt-*/bin/linux-*/codex \
+    && ! ls /usr/local/share/code-server/extensions/openai.chatgpt-*/bin/linux-*/codex-code-mode-host >/dev/null 2>&1

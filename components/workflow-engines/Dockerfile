@@ -93,6 +93,17 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && /opt/conda/bin/python -m pip --python /opt/workflow-engines/snakemake/bin/python install \
         --no-cache-dir --no-deps --require-hashes --no-compile -r /tmp/requirements.lock \
     && trim-python-env /opt/workflow-engines/snakemake \
+    # Prune wrong-architecture PuLP CBC solver binaries (~7.7 MB).
+    && cbc_dir="$(echo /opt/workflow-engines/snakemake/lib/python3.*/site-packages/pulp/solverdir/cbc/linux)" \
+    && case "${TARGETARCH}" in \
+        amd64) keep_cbc=i64 ;; \
+        arm64) keep_cbc=arm64 ;; \
+        *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+    && test -d "${cbc_dir}/${keep_cbc}" \
+    && for entry in "${cbc_dir}"/*; do \
+        [ "$(basename "${entry}")" = "${keep_cbc}" ] || rm -rf "${entry}"; \
+    done \
     && ln -s /opt/workflow-engines/bin/nextflow /out/usr/local/bin/nextflow \
     && ln -s /opt/workflow-engines/snakemake/bin/snakemake /out/usr/local/bin/snakemake \
     && smk="$(/opt/workflow-engines/snakemake/bin/python -c 'import importlib.metadata as m; print(m.version("snakemake"))')" \

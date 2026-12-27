@@ -33,6 +33,11 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && rm /tmp/t3-code.tar.gz \
     && test -f /opt/t3-code/app/client/index.html \
     && test -f "/opt/t3-code/app/node_modules/node-pty/prebuilds/linux-${arch}/pty.node" \
+    # Drop unused musl/Windows native prebuild artifacts on glibc Linux.
+    && rm -rf \
+        "/opt/t3-code/app/node_modules/@koromix/koffi-linux-${arch}/musl_${arch}" \
+        "/opt/t3-code/app/node_modules/@yuuang/ffi-rs-linux-${arch}-musl" \
+        /opt/t3-code/app/node_modules/node-pty/src/win \
     && find /opt/t3-code/app -type f -name "*.map" -delete \
     && curl -fsSL --retry 5 -o /opt/t3-code/app/LICENSE \
         "https://raw.githubusercontent.com/pingdotgg/t3code/v${T3_CODE_VERSION}/LICENSE" \
