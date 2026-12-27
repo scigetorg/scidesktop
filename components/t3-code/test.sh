@@ -16,6 +16,20 @@ version="$(sed -n 's/.*"t3-code": "\([^"]*\)".*/\1/p' /opt/scidesktop/manifest.d
 [ "$(t3 --version)" = "t3 v${version}" ]
 if ldd /opt/t3-code/app/t3 | grep "not found"; then exit 1; fi
 
+# The headless Chrome that T3 downloads for its browser tools takes these
+# libraries from the OS. T3 cannot install them: a session has no root. The
+# linker cache lists the OS's own, not the copies in /opt/conda/lib.
+os_libraries="$(ldconfig -p)"
+missing=""
+for library in \
+  libasound.so.2 libatk-1.0.so.0 libatk-bridge-2.0.so.0 libatspi.so.0 libdbus-1.so.3 \
+  libexpat.so.1 libgbm.so.1 libgio-2.0.so.0 libnspr4.so libnss3.so libnssutil3.so \
+  libudev.so.1 libX11.so.6 libxcb.so.1 libXcomposite.so.1 libXdamage.so.1 libXext.so.6 \
+  libXfixes.so.3 libxkbcommon.so.0 libXrandr.so.2; do
+  grep -qF "	${library} (" <<<"${os_libraries}" || missing+=" ${library}"
+done
+if [ -n "${missing}" ]; then echo "T3's browser cannot start without:${missing}" >&2; exit 1; fi
+
 # The base-path adapter still fits this client: every anchor it rewrites is
 # in its bundle exactly once (rewrite_client raises otherwise), and nothing
 # the page loads is left at the root of the origin.

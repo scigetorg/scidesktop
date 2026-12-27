@@ -1,0 +1,3 @@
+# Chrome's TLS and certificate library (NSS, with NSPR), which the headless
+# Chrome that T3 Code downloads for its browser tools takes from the OS
+libnss3
