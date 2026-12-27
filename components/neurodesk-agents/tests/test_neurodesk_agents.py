@@ -17,6 +17,10 @@ SESSION = """
     for file in .codex/config.toml .claude/settings.json .config/opencode/opencode.json; do
         cmp -s "${HOME}/${file}" "/etc/scidesktop/home-defaults/${file}" && echo "settings=${file}"
     done
+    # The Python the instructions name for analyses has the packages they list.
+    python="$(grep -om1 '/opt/[a-z-]*/bin/python' "${HOME}/.codex/AGENTS.md")"
+    "${python}" -c 'import numpy, scipy, pandas, matplotlib.pyplot, nibabel, nipype, datalad' \
+        && echo "analysis-python=ok"
     cd /tmp
     # OpenCode gives its own start-up a fixed time, which a busy machine can
     # exceed. Only that error is tried again.
@@ -47,3 +51,7 @@ def test_new_home_gets_the_instructions(printed, file):
 @pytest.mark.parametrize("file", [".codex/config.toml", ".claude/settings.json", ".config/opencode/opencode.json"])
 def test_agents_own_settings_are_unchanged(printed, file):
     assert f"settings={file}" in printed, printed
+
+
+def test_instructions_name_a_python_for_analyses(printed):
+    assert "analysis-python=ok" in printed, "\n".join(printed)

@@ -44,10 +44,15 @@ module. Do not install them with pip, conda or apt.
 - Write each analysis step as a script in the project folder and run the
   script, so the work can be repeated. Do not leave results that only exist
   because of commands typed into a shell.
-- Check an image before and after a step (`fslinfo`, `mrinfo`, or `nibabel` in
-  a Python environment you create) instead of assuming a step worked.
-- Python packages for an analysis go into an environment in the home folder
-  (`mamba create -p ~/envs/<name> ...`), not into `/opt/conda`.
+- Check an image before and after a step (`fslinfo`, `mrinfo` or `nibabel`)
+  instead of assuming a step worked.
+- Run Python analyses and plots with `/opt/neuroimaging-env/bin/python`, the
+  `neuroimaging` Jupyter kernel. It has `numpy`, `scipy`, `pandas`,
+  `matplotlib`, `nibabel`, `nipype` and `datalad`. The `python` on `PATH` runs
+  Jupyter and lacks most of them.
+- Other Python packages go into an environment in the home folder
+  (`mamba create -p ~/envs/<name> ...`), not into `/opt/conda` or
+  `/opt/neuroimaging-env`.
 - A single-node Slurm queue (`sbatch`, `srun`, `squeue`, `sinfo`) runs in every
   session for batch jobs and parallel workflows. Long interactive work belongs
   in `tmux` or a script the user can restart.

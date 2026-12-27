@@ -2,4 +2,5 @@
 # (test/contract.py S9).
 coding-agents  # the agents it configures
 jupyter-env
+neuroimaging-env  # the Python its instructions name
 startup  # runs the OpenCode configuration hook and seeds home defaults
