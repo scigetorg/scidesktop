@@ -102,6 +102,12 @@ still blocks user-namespace mapping under `unconfined`, prefer installing
 
 ## JupyterHub configuration
 
+Every image has `jupyterhub-singleuser` 5.5.5, the version of the Hub in the
+Zero to JupyterHub charts 4.4.5 and 4.5.0. A Hub of another major version logs
+a version mismatch and is not tested. When a stable chart ships JupyterHub 6,
+raise `components/jupyter-env/environment.yml`, `HUB_VERSION` in
+`test/core/test_smoke.py` and the limit in `renovate.json` together.
+
 ```python
 c.KubeSpawner.image = "ghcr.io/scigetorg/scidesktop:<short-sha>"
 c.KubeSpawner.cpu_guarantee = 2

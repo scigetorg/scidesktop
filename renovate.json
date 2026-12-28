@@ -764,6 +764,16 @@
       ]
     },
     {
+      "description": "jupyterhub-singleuser stays on the major version of the Hub in the stable Zero to JupyterHub chart. Raise with HUB_VERSION in test/core/test_smoke.py once a stable chart ships JupyterHub 6.",
+      "matchFileNames": [
+        "components/jupyter-env/**"
+      ],
+      "matchDepNames": [
+        "jupyterhub-singleuser"
+      ],
+      "allowedVersions": "<6"
+    },
+    {
       "description": "Component jupyterlab-myst: keep @jupyter/ydoc within major version 4 until JupyterLab and RISE move to YDoc 5.",
       "matchFileNames": [
         "docker-bake.hcl"

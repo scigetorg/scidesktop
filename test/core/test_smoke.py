@@ -649,13 +649,18 @@ def test_apptainer_underlay_env_on_linuxkit(ref, env_args, expected):
     assert run.returncode == 0 and expected in log.splitlines(), log
 
 
-FAKE_HUB = """import http.server, json
+# The Hub of the stable Zero to JupyterHub chart (4.4.5 and 4.5.0), which the
+# image's jupyterhub-singleuser has to match in major version.
+HUB_VERSION = "5.5.5"
+
+FAKE_HUB = f"HUB_VERSION = {HUB_VERSION!r}\n" + """import http.server, json
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("X-JupyterHub-Version", HUB_VERSION)
         self.end_headers()
         if self.path.rstrip("/") == "/hub/api":
-            body = {"version": "0"}
+            body = {"version": HUB_VERSION}
         else:
             body = {"name": "smoke", "admin": False, "kind": "user", "groups": [], "roles": [], "scopes": ["access:servers!server=smoke/"]}
         self.wfile.write(json.dumps(body).encode())
@@ -710,6 +715,16 @@ def test_jupyterhub_spawn(hub_spawn):
         time.sleep(0.5)
     assert api == "200", f"singleuser server serves under its Hub prefix (HTTP {api})"
     assert http(s, "/user/smoke/lab", token=None)[0] == "302"
+
+    # The running server's own version, and its verdict on the Hub's.
+    headers = http(s, "/user/smoke/api", "-D", "-", "-o", "/dev/null", token=None)[1]
+    served = re.search(r"^X-JupyterHub-Version: (\S+)", headers, re.M | re.I)
+    assert served, f"no X-JupyterHub-Version from the single-user server: {headers}"
+    assert served.group(1).split(".")[0] == HUB_VERSION.split(".")[0], \
+        f"jupyterhub-singleuser {served.group(1)} does not match JupyterHub {HUB_VERSION}"
+    warned = [line for line in s.logs().splitlines()
+              if "jupyterhub-singleuser version" in line or "has no version header" in line]
+    assert not warned, warned
 
     lab_code, lab = http(s, "/user/smoke/lab", token="smoke")
     config = re.search(r'<script id="jupyter-config-data" type="application/json">(.*?)</script>', lab, re.S)
