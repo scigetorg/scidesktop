@@ -9,13 +9,14 @@ a locked Python bioimaging kernel.
   **Applications** in JupyterLab or **Apps (sciget)** on the desktop taskbar to
   start a tool. See
   [Tool catalogs](../../docs/images.md#tool-catalogs).
-- **Viewers.** Double-click a TIFF image (`.tif`, `.ome.tif`) or a whole slide
-  (`.svs`, `.ndpi`) to stream tiles in Neuroglancer. For a small TIFF stack,
-  right-click the file and choose **Open With** → **NiiVue Viewer**. NiiVue
-  loads the whole file into the browser. It also opens NIfTI, DICOM, Zeiss
-  LSM and NumPy (`.npy`, `.npz`) files on double-click. For NIfTI or mesh
-  files, use **Open With** → **Neuroglancer** to switch viewers. Open
-  OME-Zarr, N5 and Precomputed folders from the file browser's menu or
+- **Viewers.** Double-click a TIFF image (`.tif`, `.tiff`, `.ome.tif`) or a whole
+  slide (`.svs`, `.ndpi`) to stream tiles in Neuroglancer. To use NiiVue for a
+  TIFF, right-click the file and choose **Open With** → **NiiVue Viewer**.
+  NiiVue streams tiles when the TIFF is at least 64 MiB or its size is
+  unknown. It loads smaller TIFFs into the browser as volumes. It also opens
+  NIfTI, DICOM, Zeiss LSM and NumPy (`.npy`, `.npz`) files on double-click.
+  For NIfTI or mesh files, use **Open With** → **Neuroglancer** to switch
+  viewers. Open OME-Zarr, N5 and Precomputed folders from the file browser's menu or
   the Neuroglancer launcher tile. See
   [docs/viewers.md](../../docs/viewers.md). When `SCIDESKTOP_WEBKNOSSOS_URL` is
   configured by the operator, `microdesktop` also exposes a **WEBKNOSSOS**
@@ -92,7 +93,7 @@ Connect) plus the microscopy components:
 | --- | --- |
 | `sciget-microscopy` | narrows sciget to the microscopy catalog |
 | `jupyterlab-neuroglancer` | Neuroglancer WebGL2 viewer for TIFF, OME-Zarr, N5, Precomputed and microscopy volumes |
-| `jupyterlab-niivue` | NiiVue for TIFF stacks under **Open With** and for NIfTI and DICOM files |
+| `jupyterlab-niivue` | NiiVue for TIFF images and stacks under **Open With** and for NIfTI and DICOM files |
 | `microscopy-env` | locked Python 3.13 microscopy kernel (`/opt/microscopy-env`) |
 | `clowder` | Clowder v1/v2 data pull/push CLI (`/opt/clowder`) and optional `SCIDESKTOP_CLOWDER_URL` launcher tile |
 | `jupyterlab-clowder` | JupyterLab Clowder Data Sync panel (`/opt/jupyterlab-clowder`) wrapping `clowder` |

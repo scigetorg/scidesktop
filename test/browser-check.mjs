@@ -901,8 +901,8 @@ async function checkLargeTiff(cdp, lab) {
   await lab.goto(`${BASE_URL}/lab?token=${encodeURIComponent(TOKEN)}`);
   await lab.waitFor("document.querySelector('.jp-LauncherCard-label') !== null", 60000);
   if (!await openFromFileBrowser(lab, "data")) return;
-  // JupyterLab requests the file model. Neuroglancer's worker requests
-  // pixels. Observe both so a whole-file read cannot hide behind a preview.
+  // Watch the page and Neuroglancer's worker so a full read cannot
+  // hide behind a preview from either viewer.
   const chunks = new Map(), pending = new Map(), whole = [], errors = [];
   cdp.on("Target.attachedToTarget", ({ sessionId, targetInfo }, sid) => {
     if (sid === lab.sessionId && targetInfo.type === "worker") {
@@ -934,29 +934,41 @@ async function checkLargeTiff(cdp, lab) {
   cdp.on("Network.loadingFailed", ({ requestId, errorText }, sid) => {
     if (pending.has(`${sid}:${requestId}`)) errors.push(errorText);
   });
-  if (!await openFromFileBrowser(lab, "smoke_large.tiff")) return;
-  // The fitted 2048 x 2048 overview consists of 4 x 4 uint16 tiles.
+  // Both viewers should fit the 2048 x 2048 overview using 4 x 4 uint16 tiles.
   const bytes = () => [...chunks.values()].reduce((sum, n) => sum + n, 0);
-  for (let i = 0; i < 150 && bytes() < 8 * 1024 * 1024 && !whole.length && !errors.length; i++) {
-    await new Promise(r => setTimeout(r, 200));
+  async function checkOverview(label, centre, viewer) {
+    chunks.clear();
+    pending.clear();
+    whole.length = 0;
+    errors.length = 0;
+    if (!await openFromFileBrowser(lab, "smoke_large.tiff", viewer)) return;
+    for (let i = 0; i < 150 && bytes() < 8 * 1024 * 1024 && !whole.length && !errors.length; i++) {
+      await new Promise(r => setTimeout(r, 200));
+    }
+    await pollRenderedPixels(lab, centre, `${label} rendered the large TIFF gradient`);
+    if (!whole.length && !errors.length && chunks.size === 16 &&
+        [...chunks].every(([url, size]) => size === 512 * 512 * 2 && url.includes("/-/3/c/"))) {
+      pass(`${label} opened a 512 MiB TIFF in ${chunks.size} overview tiles (${bytes()} bytes)`);
+    } else {
+      fail(`${label} streamed a reduced view of a 512 MiB TIFF`, JSON.stringify({ whole, errors, tiles: chunks.size, bytes: bytes() }));
+    }
   }
   // Only the centre contains a gradient. The contrast controls can move
   // the panel after the tiles arrive, so locate it for each screenshot.
-  const centre = () => lab.eval(`(() => {
+  await checkOverview("Neuroglancer", () => lab.eval(`(() => {
     const frame = document.querySelector('.jp-NeuroglancerWidget iframe');
     const panel = frame?.contentDocument?.querySelector('.neuroglancer-rendered-data-panel')?.getBoundingClientRect();
     if (!panel?.width || !panel.height) return null;
     const f = frame.getBoundingClientRect();
     return { x: Math.round(f.x + panel.x + panel.width / 2) - 60,
              y: Math.round(f.y + panel.y + panel.height / 2) - 60, width: 120, height: 120 };
-  })()`);
-  await pollRenderedPixels(lab, centre, "Neuroglancer rendered the large TIFF gradient");
-  if (!whole.length && !errors.length && chunks.size === 16 &&
-      [...chunks].every(([url, size]) => size === 512 * 512 * 2 && url.includes("/-/3/c/"))) {
-    pass(`Neuroglancer opened a 512 MiB TIFF in ${chunks.size} overview tiles (${bytes()} bytes)`);
-  } else {
-    fail("Neuroglancer streamed a reduced view of a 512 MiB TIFF", JSON.stringify({ whole, errors, tiles: chunks.size, bytes: bytes() }));
-  }
+  })()`));
+  await checkOverview("NiiVue", () => lab.eval(`(() => {
+    const panel = document.querySelector('.jp-NiivueWidget canvas')?.getBoundingClientRect();
+    if (!panel?.width || !panel.height) return null;
+    return { x: Math.round(panel.x + panel.width / 2) - 60,
+             y: Math.round(panel.y + panel.height / 2) - 60, width: 120, height: 120 };
+  })()`), "NiiVue Viewer");
 }
 
 async function main() {
@@ -1382,9 +1394,14 @@ async function main() {
           return r.width && r.height ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
         })()`, 10000);
         if (namePt) await lab.clickAt(namePt.x, namePt.y, 2);
-        const shown = namePt && await lab.waitFor(`document.querySelector('.jp-NiivueWidget-error p')?.innerHTML || null`, 15000);
-        if (shown?.includes('smoke_tract_&lt;b&gt;.trk')) pass("NiiVue escapes file names");
-        else fail("NiiVue escapes file names", shown || "no error page");
+        const errorBody = `[...document.querySelectorAll('.jp-NiivueWidget iframe')].find(f => f.clientWidth)?.contentDocument?.body`;
+        const escaped = namePt && await lab.waitFor(`(() => {
+          const body = ${errorBody};
+          return body?.innerText.includes('Failed to load image') && body.innerHTML.includes('smoke_tract_&lt;b&gt;.trk');
+        })()`, 15000);
+        if (escaped) pass("NiiVue escapes file names");
+        else fail("NiiVue escapes file names in the error tile",
+          namePt ? await lab.eval(`${errorBody}?.innerText?.slice(0, 500) || 'no visible error tile'`) : "test file missing");
         await cdp.send("Fetch.disable", {}, lab.sessionId);
       } else {
         const dialog = await lab.eval(`document.querySelector('.jp-Dialog')?.innerText || ''`);
