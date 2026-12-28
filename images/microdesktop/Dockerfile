@@ -12,7 +12,7 @@
 #
 #   sciget-microscopy        narrows sciget to the microscopy catalog only
 #   jupyterlab-neuroglancer  Neuroglancer WebGL2 viewer for OME-Zarr, N5, Precomputed and microscopy volumes
-#   jupyterlab-niivue        NiiVue for smaller TIFF stacks under Open With
+#   jupyterlab-niivue        NiiVue for TIFF images and stacks under Open With
 #   microscopy-env           locked Python 3.13 microscopy kernel (scikit-image, tifffile, zarr, ome-zarr, bioio, dask, xarray)
 #   clowder                  Clowder v1/v2 data pull/push CLI and optional SCIDESKTOP_CLOWDER_URL launcher tile
 #   jupyterlab-clowder       JupyterLab Clowder Data Sync panel (browse, pull, push, job cancel) wrapping clowder
