@@ -938,6 +938,9 @@ async function checkLargeTiff(cdp, lab) {
   const bytes = () => [...chunks.values()].reduce((sum, n) => sum + n, 0);
   async function checkOverview(label, centre, viewer) {
     chunks.clear();
+    pending.clear();
+    whole.length = 0;
+    errors.length = 0;
     if (!await openFromFileBrowser(lab, "smoke_large.tiff", viewer)) return;
     for (let i = 0; i < 150 && bytes() < 8 * 1024 * 1024 && !whole.length && !errors.length; i++) {
       await new Promise(r => setTimeout(r, 200));
@@ -1391,13 +1394,14 @@ async function main() {
           return r.width && r.height ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
         })()`, 10000);
         if (namePt) await lab.clickAt(namePt.x, namePt.y, 2);
+        const errorBody = `[...document.querySelectorAll('.jp-NiivueWidget iframe')].find(f => f.clientWidth)?.contentDocument?.body`;
         const escaped = namePt && await lab.waitFor(`(() => {
-          const frame = [...document.querySelectorAll('.jp-NiivueWidget iframe')].find(f => f.clientWidth);
-          const body = frame?.contentDocument?.body;
+          const body = ${errorBody};
           return body?.innerText.includes('Failed to load image') && body.innerHTML.includes('smoke_tract_&lt;b&gt;.trk');
         })()`, 15000);
         if (escaped) pass("NiiVue escapes file names");
-        else fail("NiiVue escapes file names in the error tile");
+        else fail("NiiVue escapes file names in the error tile",
+          namePt ? await lab.eval(`${errorBody}?.innerText?.slice(0, 500) || 'no visible error tile'`) : "test file missing");
         await cdp.send("Fetch.disable", {}, lab.sessionId);
       } else {
         const dialog = await lab.eval(`document.querySelector('.jp-Dialog')?.innerText || ''`);
