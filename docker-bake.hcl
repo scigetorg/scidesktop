@@ -295,7 +295,7 @@ variable "FREEBROWSE_SRC" { default = "https://github.com/neurodesk/freebrowse.g
 
 # Google Neuroglancer standalone web client (Apache-2.0, v2.41.2) for OME-Zarr,
 # N5, Precomputed, NIfTI and mesh datasets on microdesktop (Renovate tracks master).
-variable "NEUROGLANCER_COMMIT" { default = "e13f1f4c62918f2ea07b12f2116bdcb6767b1499" }
+variable "NEUROGLANCER_COMMIT" { default = "7785746bf23bd05438b27b76a4efe7be4909235c" }
 variable "NEUROGLANCER_SRC" { default = "https://github.com/google/neuroglancer.git#${NEUROGLANCER_COMMIT}" }
 
 # Slurm Queue Manager extension for JupyterLab (NERSC/jupyterlab-slurm,
