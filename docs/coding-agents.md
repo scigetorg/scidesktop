@@ -334,7 +334,7 @@ or notice in the image.
 | OpenCode | MIT | `/opt/coding-agents/licenses/opencode-LICENSE` |
 | Claude Code | proprietary: "© Anthropic PBC. All rights reserved. Use is subject to Anthropic's Commercial Terms of Service" | `/opt/coding-agents/licenses/claude-code-LICENSE.md` |
 | T3 Code | MIT; its bundled packages are listed with their licences | `/opt/t3-code/app/LICENSE`, `/opt/t3-code/app/client/third-party-licenses.json` |
-| the tile's icon | BSD-3-Clause (JupyterLab's code icon) | `/opt/t3-code/lib/scigent.svg` |
+| the tile's icon | MIT (original SciGet / scidesktop artwork, repository [LICENSE](../LICENSE)) | `/opt/t3-code/lib/scigent.svg` |
 
 Claude Code is not open source and its terms grant no redistribution right in
 so many words. The image carries Anthropic's own release binary, unmodified
