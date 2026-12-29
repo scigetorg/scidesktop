@@ -54,10 +54,11 @@ COPY --from=build /out/ /
 
 FROM os AS test
 COPY --from=component / /
+COPY --chmod=0644 test_handlers.py /tmp/test_handlers.py
 USER ${NB_UID}
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=jupyter-env,source=/usr/local/etc/jupyter,target=/usr/local/etc/jupyter \
-    PATH="/opt/conda/bin:${PATH}" /opt/conda/bin/python -W error::UserWarning -c 'import sys, importlib.metadata as m; sys.path.append("/opt/jupyterlab-slurm/lib"); import jupyterlab_slurm, jupyterlab_slurm.handlers as h; assert jupyterlab_slurm.__version__ == m.version("jupyterlab-slurm"); assert "scidesktop-slurm-process-identity" in open(h.__file__).read()' \
+    PATH="/opt/conda/bin:${PATH}" /opt/conda/bin/python -W error::UserWarning /tmp/test_handlers.py \
     && labs="$(PATH="/opt/conda/bin:${PATH}" jupyter labextension list 2>&1)" \
     && printf '%s\n' "${labs}" \
     && printf '%s\n' "${labs}" | grep -q "jupyterlab-slurm .*enabled.*OK" \
