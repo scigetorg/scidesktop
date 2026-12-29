@@ -30,8 +30,9 @@ if [ -n "${seen}" ]; then
     git fetch --quiet origin "${seen}"
     proposed="$(git diff "origin/main...${seen}" | change)"
     # This script's commit names its own change, so an edited one shows.
-    if [ "$(git log --format='%(trailers:key=Coding-Agents-Update,valueonly,separator=%x2C)' \
-        "origin/main..${seen}")" != "${proposed}" ]; then
+    commits="$(git rev-list --count "origin/main..${seen}")"
+    if [ "${commits}" != 0 ] && { [ -z "${proposed}" ] || [ "$(git log --format='%(trailers:key=Coding-Agents-Update,valueonly,separator=%x2C)' \
+        "origin/main..${seen}")" != "${proposed}" ]; }; then
         if [ -n "${number}" ]; then
             echo "::warning::Pull request ${number} has commits of others; not refreshed."
             exit 0
@@ -39,12 +40,15 @@ if [ -n "${seen}" ]; then
         echo "::error::${branch} has commits of others and no open pull request. Delete the branch to get updates again."
         exit 1
     fi
-    if [ "${proposed}" = "${new}" ]; then
-        if [ -n "${number}" ]; then
-            echo "Pull request ${number} already has this change."
-            exit 0
-        fi
-        if [ "$(pulls closed " | any(.headRefOid == \"${seen}\")")" = true ]; then
+    if [ -n "${number}" ] && [ "${proposed}" = "${new}" ]; then
+        echo "Pull request ${number} already has this change."
+        exit 0
+    fi
+    # The versions, not the change: that also moves with what is around it.
+    if [ -z "${number}" ] && [ "${commits}" != 0 ] &&
+        [ "$(git log -1 --format=%b "${seen}" | grep -F -- ' -> ')" = "$(cat "${update}/changes.txt")" ]; then
+        declined="$(pulls closed " | any(.headRefOid == \"${seen}\")")"
+        if [ "${declined}" != false ]; then
             echo "::notice::This change was declined: its pull request was closed. Delete ${branch} to propose it again."
             exit 0
         fi

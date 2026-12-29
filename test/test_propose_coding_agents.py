@@ -13,6 +13,7 @@ GH = """#!/bin/bash
 echo "$1 $2" >> "${STATE}/calls"
 case "$1 $2" in
     "pr list")
+        [[ "$*" == *"--state open" || ! -e "${STATE}/failing" ]] || exit 1
         [[ "$*" == *"--state open" ]] || { cat "${STATE}/closed" 2>/dev/null || echo false; exit; }
         cat "${STATE}/open" 2>/dev/null || true
         ;;
@@ -117,6 +118,14 @@ class Propose(unittest.TestCase):
         self.assertEqual(self.propose("3"), (0, ["pr list"]))
         self.assertEqual(self.proposed(), theirs)
 
+    def test_leaves_a_reverted_change_alone(self):
+        self.propose("2")
+        self.git("revert", "--no-edit", "HEAD")
+        self.git("push", "--quiet", "origin", f"HEAD:{BRANCH}")
+        theirs = self.proposed()
+        self.assertEqual(self.propose("3"), (0, ["pr list"]))
+        self.assertEqual(self.proposed(), theirs)
+
     def test_a_declined_change_waits_for_a_newer_one(self):
         self.propose("2")
         (self.top / "open").unlink()
@@ -125,6 +134,16 @@ class Propose(unittest.TestCase):
         (self.top / "open").unlink()
         (self.top / "closed").write_text("true")
         self.assertEqual(self.propose("2"), (0, ["pr list", "pr list"]))
+        # Also when the lines around it have changed since.
+        self.checkout = self.clone("main")
+        text = (self.checkout / "docker-bake.hcl").read_text()
+        (self.checkout / "docker-bake.hcl").write_text(text.replace("line 0", "another line"))
+        self.git("commit", "--quiet", "-am", "another")
+        self.git("push", "--quiet", "origin", "main")
+        self.assertEqual(self.propose("2"), (0, ["pr list", "pr list"]))
+        (self.top / "failing").touch()
+        self.assertEqual(self.propose("2"), (1, ["pr list", "pr list"]))
+        (self.top / "failing").unlink()
         self.assertEqual(self.propose("3"), (0, ["pr list", "pr create"]))
 
     def test_a_commit_that_arrives_during_the_run_stays(self):
