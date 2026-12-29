@@ -233,7 +233,7 @@ test("CSS styles Applications markdown elements without disturbing external-link
   assert.ok(css.includes('content: "\\2197";'));
 });
 
-test("formatActionButton produces clean labels and preserves raw binary names in tooltips", () => {
+test("formatActionButton produces clean labels and preserves raw launcher names in tooltips", () => {
   assert.deepEqual(
     formatActionButton("libreoffice", "24.8 · omop", {
       id: "c1",
@@ -251,25 +251,24 @@ test("formatActionButton produces clean labels and preserves raw binary names in
     formatActionButton("libreoffice", "24.8 · omop", {
       id: "c2",
       label: "Writer",
-      rawLabel: "lowriter",
+      rawLabel: "libreofficeWriter",
     }),
     {
       label: "Writer",
-      title: "libreoffice · 24.8 · omop · Writer (lowriter)",
-      ariaLabel: "Open Writer for libreoffice (lowriter)",
+      title: "libreoffice · 24.8 · omop · Writer (libreofficeWriter)",
+      ariaLabel: "Open Writer for libreoffice (libreofficeWriter)",
     }
   );
 
   assert.deepEqual(
     formatActionButton("whiterabbit", "0.10.0 · omop", {
       id: "c3",
-      label: "Rabbit in a Hat",
-      rawLabel: "rabbitInAHat",
+      label: "Rabbit-in-a-Hat",
     }),
     {
-      label: "Rabbit in a Hat",
-      title: "whiterabbit · 0.10.0 · omop · Rabbit in a Hat (rabbitInAHat)",
-      ariaLabel: "Open Rabbit in a Hat for whiterabbit (rabbitInAHat)",
+      label: "Rabbit-in-a-Hat",
+      title: "whiterabbit · 0.10.0 · omop · Rabbit-in-a-Hat",
+      ariaLabel: "Open Rabbit-in-a-Hat for whiterabbit",
     }
   );
 
@@ -286,7 +285,7 @@ test("formatActionButton produces clean labels and preserves raw binary names in
   );
 });
 
-test("filterApplications searches plain markdown descriptions, clean labels, and raw binary names", () => {
+test("filterApplications searches plain markdown descriptions, clean labels, raw names, and Open-prefixed tools", () => {
   const apps = [
     {
       name: "libreoffice",
@@ -299,8 +298,8 @@ test("filterApplications searches plain markdown descriptions, clean labels, and
           description: "Edit **documents** and `spreadsheets` cleanly.",
           actions: [
             { id: "lo-main", label: "Open", rawLabel: "libreoffice" },
-            { id: "lo-writer", label: "Writer", rawLabel: "lowriter" },
-            { id: "lo-calc", label: "Calc", rawLabel: "localc" },
+            { id: "lo-writer", label: "Writer", rawLabel: "libreofficeWriter" },
+            { id: "lo-calc", label: "Calc", rawLabel: "libreofficeCalc" },
             { id: "lo-term", label: "Terminal" },
           ],
         },
@@ -316,17 +315,34 @@ test("filterApplications searches plain markdown descriptions, clean labels, and
           categories: ["data management"],
           description: "Scan source tables for **OMOP CDM** ETL design.",
           actions: [
-            { id: "wr-main", label: "Open", rawLabel: "whiteRabbit" },
-            { id: "wr-riah", label: "Rabbit in a Hat", rawLabel: "rabbitInAHat" },
+            { id: "wr-main", label: "Open", rawLabel: "WhiteRabbit" },
+            { id: "wr-riah", label: "Rabbit-in-a-Hat" },
             { id: "wr-term", label: "Terminal" },
+          ],
+        },
+      ],
+    },
+    {
+      name: "suite",
+      icon: "",
+      variants: [
+        {
+          version: "1.0",
+          origin: "biomech",
+          categories: ["simulation"],
+          description: "Bundled tools.",
+          actions: [
+            { id: "suite-main", label: "Open", rawLabel: "suite" },
+            { id: "suite-opensim", label: "OpenSim" },
+            { id: "suite-term", label: "Terminal" },
           ],
         },
       ],
     },
   ];
 
-  // Searching by raw binary name promotes the corresponding clean action.
-  const byRaw = filterApplications(apps, "lowriter", "", "");
+  // Searching by raw launcher name promotes the corresponding clean action.
+  const byRaw = filterApplications(apps, "libreofficewriter", "", "");
   assert.equal(byRaw.length, 1);
   assert.equal(byRaw[0].variants[0].actions[0].id, "lo-writer");
   assert.equal(byRaw[0].variants[0].actions[0].label, "Writer");
@@ -336,10 +352,11 @@ test("filterApplications searches plain markdown descriptions, clean labels, and
   assert.equal(byClean.length, 1);
   assert.equal(byClean[0].variants[0].actions[0].id, "lo-calc");
 
-  // Searching by camelCase raw launcher name finds and promotes Rabbit in a Hat.
-  const byCamel = filterApplications(apps, "rabbitinahat", "", "");
-  assert.equal(byCamel.length, 1);
-  assert.equal(byCamel[0].variants[0].actions[0].id, "wr-riah");
+  // Searching for a sub-app starting with "Open" (OpenSim) matches and promotes it.
+  const byOpenSim = filterApplications(apps, "opensim", "", "");
+  assert.equal(byOpenSim.length, 1);
+  assert.equal(byOpenSim[0].name, "suite");
+  assert.equal(byOpenSim[0].variants[0].actions[0].id, "suite-opensim");
 
   // Searching across formatted description words works without markdown punctuation getting in the way.
   const byDesc = filterApplications(apps, "edit documents", "", "");
@@ -348,7 +365,7 @@ test("filterApplications searches plain markdown descriptions, clean labels, and
 
   // Launch type filtering preserves Terminal vs Graphical distinction.
   const termOnly = filterApplications(apps, "", "", "terminal");
-  assert.equal(termOnly.length, 2);
+  assert.equal(termOnly.length, 3);
   for (const app of termOnly) {
     assert.deepEqual(
       app.variants[0].actions.map((a) => a.label),
@@ -359,14 +376,23 @@ test("filterApplications searches plain markdown descriptions, clean labels, and
   assert.equal(guiOnly.length, 1);
   assert.deepEqual(
     guiOnly[0].variants[0].actions.map((a) => a.label),
-    ["Open", "Rabbit in a Hat"]
+    ["Open", "Rabbit-in-a-Hat"]
   );
 });
 
-test("parseInlineMarkdown handles empty and non-string inputs safely", () => {
+test("parseInlineMarkdown handles empty, non-string, and over-length inputs safely", () => {
   assert.deepEqual(parseInlineMarkdown(""), []);
   assert.deepEqual(parseInlineMarkdown(null), []);
   assert.deepEqual(parseInlineMarkdown(undefined), []);
+
+  // Over-length pathological input falls back to a single plain text token.
+  const huge = " *a **b".repeat(200);
+  assert.ok(huge.length > 1000);
+  const tokens = parseInlineMarkdown(huge);
+  assert.deepEqual(tokens, [{ type: "text", text: huge }]);
+  const root = renderToContainer(huge);
+  assert.deepEqual(collectElements(root), []);
+  assert.equal(root.textContent, huge);
 });
 
 console.log(`\nAll ${passed} Applications UI unit tests passed.`);

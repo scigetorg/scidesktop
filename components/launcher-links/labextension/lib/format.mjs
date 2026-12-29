@@ -1,4 +1,5 @@
 const MAX_MARKDOWN_DEPTH = 4;
+const MAX_MARKDOWN_LENGTH = 1000;
 const LEFT_EM_BOUNDARY = /[\s([{"'/-]/;
 const RIGHT_EM_BOUNDARY = /[\s)\]}.,;:!?"'/-]/;
 
@@ -143,6 +144,9 @@ function findClosingEmphasis(text, start) {
  */
 export function parseInlineMarkdown(text, { allowLinks = true, depth = 0 } = {}) {
   if (typeof text !== "string" || !text) return [];
+  if (depth === 0 && text.length > MAX_MARKDOWN_LENGTH) {
+    return [{ type: "text", text }];
+  }
   const tokens = [];
   let buf = "";
   let i = 0;
@@ -365,7 +369,7 @@ export function filterApplications(apps, query, category, mode) {
       );
       if (!actions.length) continue;
       const actionTerms = actions.map(a => {
-        const clean = a.label.replace(/^Open ?/, "").toLowerCase();
+        const clean = a.label === "Open" ? "" : a.label.toLowerCase();
         const raw = typeof a.rawLabel === "string" ? a.rawLabel.toLowerCase() : "";
         return raw && raw !== clean ? [clean, raw] : [clean];
       });

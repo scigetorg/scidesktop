@@ -22,6 +22,7 @@ CATEGORY_NAMES = {
     "Biology": "molecular biology",
 }
 EESSI_LABEL = re.compile(r" \(EESSI(?:/([^()]+))?\)$")
+_ARCH_SUFFIXES = ("_arm64", "-arm64", "_aarch64", "-aarch64")
 _SMALL_WORDS = frozenset({
     "a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "with",
 })
@@ -29,7 +30,6 @@ _UPPER_TOKENS = frozenset({
     "2d", "3d", "api", "cli", "cpu", "csv", "gpu", "gui", "html", "http", "https",
     "ide", "json", "pdf", "sql", "svg", "ui", "vnc", "x11", "xml",
 })
-_CAMEL_TOKEN_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|\b)|[A-Z]?[a-z]+|\d+[A-Za-z]?|[A-Z]+")
 _icon_index_cache = (None, None, {})
 
 
@@ -80,7 +80,7 @@ def neurocontainer_icon(tool):
         return ""
     index = _neurocontainer_icon_index()
     candidates = [key]
-    for suffix in ("_arm64", "-arm64", "_aarch64", "-aarch64"):
+    for suffix in _ARCH_SUFFIXES:
         if key.endswith(suffix):
             candidates.append(key.removesuffix(suffix))
     for candidate in candidates:
@@ -149,9 +149,12 @@ def _norm_key(text):
     return re.sub(r"[^a-z0-9]+", "", str(text or "").casefold())
 
 
-def _is_subsequence(needle, haystack):
-    it = iter(haystack)
-    return all(ch in it for ch in needle)
+def _strip_arch_suffix(name):
+    low = name.casefold()
+    for suffix in _ARCH_SUFFIXES:
+        if low.endswith(suffix) and len(name) > len(suffix):
+            return name[:-len(suffix)]
+    return name
 
 
 def _title_word(word, *, is_first, is_last):
@@ -160,10 +163,10 @@ def _title_word(word, *, is_first, is_last):
         return word.upper()
     if word.isupper() and len(word) > 1:
         return word
+    if any(ch.isupper() for ch in word) and any(ch.islower() for ch in word):
+        return word
     if not is_first and not is_last and low in _SMALL_WORDS:
         return low
-    if word[:1].isupper() and any(ch.isupper() for ch in word[1:]):
-        return word
     return word[:1].upper() + word[1:].lower()
 
 
@@ -175,15 +178,6 @@ def _format_words(words):
     )
 
 
-def _split_camel(token):
-    parts = _CAMEL_TOKEN_RE.findall(token)
-    if not parts or "".join(parts) != token:
-        return [token]
-    if (token[0].islower() and len(parts) >= 2) or len(parts) >= 3:
-        return parts
-    return [token]
-
-
 def _humanize_label(text):
     cleaned = " ".join(str(text or "").split())
     if not cleaned:
@@ -193,75 +187,40 @@ def _humanize_label(text):
             return _format_words(cleaned.split(" "))
         return cleaned
     if "_" in cleaned or "/" in cleaned or ("-" in cleaned and cleaned.islower()):
-        words = []
-        for seg in re.split(r"[_/\-]+", cleaned):
-            if seg:
-                words.extend(_split_camel(seg))
+        words = [seg for seg in re.split(r"[_/\-]+", cleaned) if seg]
         return _format_words(words) if words else cleaned
     if "-" in cleaned:
         return cleaned
     if cleaned.islower():
         return cleaned.upper() if cleaned in _UPPER_TOKENS else cleaned[:1].upper() + cleaned[1:]
-    if cleaned.isupper():
-        return cleaned
-    parts = _split_camel(cleaned)
-    return _format_words(parts) if len(parts) > 1 else cleaned
+    return cleaned
 
 
 def _strip_app_prefix(text, app_name):
-    match = re.match(rf"^{re.escape(app_name)}[\s._:/-]+(.+)$", text, re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    if (
-        len(app_name) >= 2
-        and len(text) > len(app_name)
-        and text[:len(app_name)].casefold() == app_name.casefold()
-        and text[:len(app_name)].islower()
-        and text[len(app_name)].isupper()
-    ):
-        return text[len(app_name):]
-    return text
-
-
-def _shared_abbrev_prefixes(app_name, raw_labels):
-    """Detect a shared short initialism prefix (e.g. lo* for LibreOffice, pv*
-    for ParaView) across 3+ lowercase single-word sub-app launchers."""
-    name_alpha = re.sub(r"[^a-z]+", "", app_name.casefold())
-    if len(name_alpha) < 4:
-        return {}
-    groups = {}
-    for raw in dict.fromkeys(raw_labels):
-        if re.fullmatch(r"[a-z]{5,}", raw):
-            groups.setdefault(raw[:2], []).append(raw)
-    stripped = {}
-    for group in groups.values():
-        if len(group) < 3:
+    for prefix in dict.fromkeys((app_name, _strip_arch_suffix(app_name))):
+        if not prefix:
             continue
-        lcp = os.path.commonprefix(group)
-        for plen in range(min(len(lcp), 4), 1, -1):
-            prefix = lcp[:plen]
-            if (
-                plen >= len(name_alpha)
-                or prefix[0] != name_alpha[0]
-                or name_alpha.startswith(prefix)
-                or not _is_subsequence(prefix, name_alpha)
-            ):
-                continue
-            remainders = [raw[plen:] for raw in group]
-            if (
-                all(len(rem) >= 3 and any(ch in "aeiouy" for ch in rem) for rem in remainders)
-                and len(set(remainders)) == len(remainders)
-            ):
-                for raw in group:
-                    stripped[raw] = prefix
-                break
-    return stripped
+        match = re.match(rf"^{re.escape(prefix)}[\s._:/-]+(.+)$", text, re.IGNORECASE)
+        if match:
+            remainder = match.group(1).strip()
+            if remainder and remainder[0].isalnum():
+                return remainder
+        if (
+            len(prefix) >= 2
+            and len(text) > len(prefix)
+            and text[:len(prefix)].casefold() == prefix.casefold()
+            and text[:len(prefix)].islower()
+            and text[len(prefix)].isupper()
+        ):
+            return text[len(prefix):]
+    return text
 
 
 def format_catalog_actions(app_name, launchers, target):
     """Build (display_label, argv, raw_label) entries for a catalog app while
     preserving exact launch arguments."""
-    app_key = _norm_key(app_name)
+    base_name = _strip_arch_suffix(app_name)
+    app_keys = {k for k in (_norm_key(app_name), _norm_key(base_name)) if k}
     entries = []
     seen_argv = set()
     primary_seen = False
@@ -274,23 +233,18 @@ def format_catalog_actions(app_name, launchers, target):
         if argv_key in seen_argv:
             continue
         seen_argv.add(argv_key)
-        is_primary = (not primary_seen) and bool(app_key) and _norm_key(raw) == app_key
+        is_primary = (not primary_seen) and (_norm_key(raw) in app_keys)
         if is_primary:
             primary_seen = True
         entries.append((raw, argv, is_primary))
 
-    abbrev = _shared_abbrev_prefixes(
-        app_name, [raw for raw, _, is_primary in entries if not is_primary]
-    )
     formatted = []
     for raw, argv, is_primary in entries:
         if is_primary:
             label = "Open"
         else:
-            trimmed = raw[len(abbrev[raw]):] if raw in abbrev else _strip_app_prefix(raw, app_name)
+            trimmed = _strip_app_prefix(raw, app_name)
             label = _humanize_label(trimmed) or raw
-            # Reserve "Terminal" and "Open" for shell/primary actions so launch-type
-            # filtering never misclassifies a graphical sub-app.
             if label in ("Open", "Terminal"):
                 fallback = _humanize_label(raw)
                 label = fallback if fallback not in ("Open", "Terminal") else f"Launch {raw}"
@@ -303,6 +257,10 @@ def format_catalog_actions(app_name, launchers, target):
     for item in formatted:
         if not item[3] and counts.get(item[0].casefold(), 0) > 1:
             item[0] = item[2]
+        # Reserve "Terminal" and "Open" for shell/primary actions even after
+        # collision fallback so launch-type filtering never misclassifies a GUI.
+        if not item[3] and item[0] in ("Open", "Terminal"):
+            item[0] = f"Launch {item[2]}"
 
     actions = []
     for label, argv, raw, is_primary in formatted:
