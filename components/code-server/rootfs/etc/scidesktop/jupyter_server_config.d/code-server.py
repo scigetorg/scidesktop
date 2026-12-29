@@ -14,6 +14,7 @@ c.ServerProxy.servers.update({  # noqa: F821
             "--auth", "none",
             "--disable-telemetry",
             "--disable-update-check",
+            "--disable-getting-started-override",
             # The release's own extensions and those other components add
             # (components/code-server/install-extension).
             "--builtin-extensions-dir", "/usr/local/share/code-server/extensions",

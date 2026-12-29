@@ -6,6 +6,7 @@ the container.
 Only test_first_request_starts_code_server opens the tile: code-server not
 running before it is part of what it checks.
 """
+import json
 from urllib.parse import urlsplit
 
 import pytest
@@ -87,14 +88,25 @@ def test_tile_and_icon(code_server):
 def test_first_request_starts_code_server(code_server):
     """In order: nothing runs until the tile is opened; the first request
     starts code-server and is answered by the editor, not by an error from a
-    server still starting; code-server listens on no TCP port."""
+    server still starting; Coder's promo override is off while Workspace Trust
+    stays on; code-server listens on no TCP port."""
     assert not running(code_server), "code-server runs before the tile is opened"
     code, body = http(code_server, "/vscode/", "-L", timeout=90, user=None)
     assert code == "200" and "vscode-workbench-web-configuration" in body, \
         f"the first request opens the editor (HTTP {code}): {body[-500:]}"
+    assert "isEnabledCoderGettingStarted&quot;:false" in body, \
+        "Coder getting-started promotional override must be disabled"
+    assert "enableWorkspaceTrust&quot;:true" in body, \
+        "VS Code Workspace Trust must remain enabled"
     code, body = http(code_server, "/vscode/healthz", user=None)
     assert code == "200" and '"status"' in body, f"code-server through the proxy: HTTP {code}: {body[-500:]}"
     assert running(code_server), "no code-server process of the notebook user"
+    cmdline = code_server.sh(
+        'pgrep -u jovyan -af "^/opt/code-server/lib/node /opt/code-server"',
+        user=None, login=False,
+    ).stdout
+    assert "--disable-getting-started-override" in cmdline, cmdline
+    assert "--disable-workspace-trust" not in cmdline, cmdline
     probe = code_server.exec("/opt/conda/bin/python", "-c", LISTENERS, user=None).stdout.split()
     assert len(probe) == 2 and probe[0] == "OK" and int(probe[1]) >= 1, \
         f"code-server opens no TCP port (probe: {' '.join(probe) or 'FAIL'})"
@@ -109,5 +121,24 @@ def test_editor_needs_the_login(code_server):
 
 
 def test_new_home_gets_settings(code_server):
-    assert code_server.sh('[ -s "${HOME}/.local/share/code-server/User/settings.json" ]',
-                          user=None, login=False).returncode == 0, "no code-server settings in the new home"
+    raw = code_server.sh(
+        'cat "${HOME}/.local/share/code-server/User/settings.json"',
+        user=None, login=False,
+    )
+    assert raw.returncode == 0 and raw.stdout.strip(), "no code-server settings in the new home"
+    settings = json.loads(raw.stdout)
+    assert settings.get("chat.disableAIFeatures") is True, settings
+    assert settings.get("chat.defaultToCopilotHarness") is False, settings
+    assert settings.get("chat.editor.preferCopilotHarness") is False, settings
+    assert settings.get("workbench.startupEditor") == "none", settings
+    assert settings.get("workbench.secondarySideBar.defaultVisibility") == "hidden", settings
+    assert settings.get("workbench.welcomePage.walkthroughs.openOnInstall") is False, settings
+    assert settings.get("workbench.welcomePage.experimentalOnboarding") is False, settings
+    assert settings.get("security.workspace.trust.enabled") is not False, settings
+    assert not any(k.startswith("security.workspace.trust") for k in settings), settings
+    assert "/home/jovyan" not in raw.stdout, "default settings must not globally trust /home/jovyan"
+    excludes = settings.get("files.exclude", {})
+    for hidden in ("**/.ipynb_checkpoints", "**/.cache", "**/.local", "**/.vscode-oss-shared"):
+        assert excludes.get(hidden) is True, (hidden, excludes)
+    for kept in (".gitignore", ".env", ".bashrc", ".profile", ".config", ".ssh"):
+        assert not any(kept in pat for pat in excludes), (kept, excludes)
