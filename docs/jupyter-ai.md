@@ -52,6 +52,11 @@ from neurodesktop (`components/jupyter-env/patches/acp_client_workarounds.py`):
 - It refuses OpenCode 2. OpenCode 2 speaks the same protocol, so the version
   check admits it.
 
+One is applied to `jupyter-ai-persona-manager` 0.2.2
+(`components/jupyter-env/patches/persona_manager_mcp_port.py`). The Jupyter MCP
+server listens on a free port the system picks, but the agents were given
+port 0. They now get the real port.
+
 Each is tied to the exact upstream text, and the build fails when that text
 changes, so an update cannot keep or misapply a workaround silently.
 
@@ -99,7 +104,8 @@ confirming the agent launchers receive their expected flags.
 ## Checks
 
 `components/jupyter-env`'s test checks the extensions load, are compatible
-with this JupyterLab and carry the workarounds. `test/core/test_common.py` checks on
+with this JupyterLab and carry the workarounds, and lists the Jupyter MCP
+server's tools at the address the agents get. `test/core/test_common.py` checks on
 every image that JupyterLab's page loads the chat extensions and the
 notebook server loads theirs. `components/acp-adapters/tests/` starts each adapter in a session, verifies
 `initialize` and `session/new` against both the default launchers and a
