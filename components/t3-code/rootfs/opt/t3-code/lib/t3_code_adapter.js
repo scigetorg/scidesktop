@@ -21,6 +21,7 @@
   const SIGN_IN_PAGES = new Set([
     'https://accounts.google.com/o/oauth2/auth',
     'https://accounts.google.com/o/oauth2/v2/auth',
+    'https://claude.ai/oauth/authorize',
     'https://claude.com/cai/oauth/authorize',
     'https://platform.claude.com/oauth/authorize'
   ]);
