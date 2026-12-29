@@ -9,7 +9,10 @@ the patched code asks the MCP extension of the same Jupyter server for its
 port, and offers no built-in MCP server while there is none. Other ports and
 ``PersonaManager.builtin_mcp_servers`` work as before.
 
-The build fails when the upstream line changes.
+Upstream: https://github.com/jupyterlab/jupyter-ai/issues/1557 (a fixed port
+fails when it is taken). This patch can go when the persona manager itself
+passes on the port the server uses. The build fails when the upstream line
+changes.
 """
 import importlib.util
 import sys
