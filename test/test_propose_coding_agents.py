@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Unit tests for .github/scripts/propose-coding-agents, on a scratch remote with a stand-in for gh."""
+import itertools
 import os
 from pathlib import Path
 import subprocess
@@ -30,6 +31,7 @@ class Propose(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.top = Path(folder.name)
+        self.runs = itertools.count()
         (self.top / "gh").write_text(GH)
         (self.top / "gh").chmod(0o755)
         self.git("init", "--quiet", "--bare", "-b", "main", "remote.git", cwd=self.top)
@@ -55,7 +57,7 @@ class Propose(unittest.TestCase):
 
     def propose(self, version, file="docker-bake.hcl"):
         """Runs the script on a fresh checkout, with a change to `file`; its exit code and calls to gh."""
-        self.checkout = self.clone(tempfile.mktemp(dir=self.top))
+        self.checkout = self.clone(f"run-{next(self.runs)}")
         path = self.checkout / file
         path.write_text(path.read_text().replace("agent = 1", f"agent = {version}") if path.exists() else version)
         self.git("add", "--intent-to-add", ".")
