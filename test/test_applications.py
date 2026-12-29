@@ -143,6 +143,115 @@ class ApplicationsTest(unittest.TestCase):
         self.assertNotIn("eessi-launch", json.dumps(data))
         self.assertNotIn("--viewer", json.dumps(data))
 
+    def test_multi_entry_action_labels_preserve_commands_and_raw_metadata(self):
+        catalog = [
+            dict(
+                name="libreoffice/24.8", tool="libreoffice", version="24.8", catalog="office",
+                categories=["productivity"], description="Office suite with **Writer** and `localc`.",
+                shadowed=False, launchers=[
+                    dict(label="lowriter", args=["lowriter", "--norestore"]),
+                    dict(label="localc", args=["localc"]),
+                    dict(label="loimpress", args=["loimpress"]),
+                    dict(label="lodraw", args=["lodraw"]),
+                    dict(label="lomath", args=["lomath"]),
+                    dict(label="libreoffice", args=["libreoffice"]),
+                ],
+            ),
+            dict(
+                name="whiterabbit/0.10.0", tool="whiterabbit", version="0.10.0", catalog="omop",
+                categories=["data management"], description="Scan source tables for OMOP ETL.",
+                shadowed=False, launchers=[
+                    dict(label="whiteRabbit", args=["whiteRabbit", "--gui"]),
+                    dict(label="rabbitInAHat", args=["rabbitInAHat"]),
+                ],
+            ),
+            dict(
+                name="suite/1.0", tool="suite", version="1.0", catalog="general",
+                categories=["tools"], description="Mixed launcher naming patterns.",
+                shadowed=False, launchers=[
+                    dict(label="whiteRabbit", args=["whiteRabbit"]),
+                    dict(label="suite-gui", args=["suite-gui"]),
+                    dict(label="suite_3d_viewer", args=["suite_3d_viewer"]),
+                    dict(label="FSLeyes", args=["fsleyes"]),
+                    dict(label="ITK-SNAP", args=["itksnap"]),
+                    dict(label="terminal", args=["suite-term-gui"]),
+                ],
+            ),
+            dict(
+                name="container/2.0", tool="container", version="2.0", catalog="general",
+                categories=["tools"], description="Non-abbreviated shared word stems stay intact.",
+                shadowed=False, launchers=[
+                    dict(label="convert", args=["convert"]),
+                    dict(label="config", args=["config"]),
+                    dict(label="connect", args=["connect"]),
+                ],
+            ),
+            dict(
+                name="dups/1.0", tool="dups", version="1.0", catalog="general",
+                categories=["tools"], description="Colliding formatted labels fall back to raw labels.",
+                shadowed=False, launchers=[
+                    dict(label="dups-alpha", args=["alpha1"]),
+                    dict(label="dups_alpha", args=["alpha2"]),
+                ],
+            ),
+        ]
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(catalog))):
+            data, commands = apps.applications()
+
+        by_name = {app["name"]: app for app in data["apps"]}
+
+        # LibreOffice: primary "Open" first, clean Writer/Calc/Impress/Draw/Math labels,
+        # raw binary names kept in rawLabel, and exact sciget exec argv preserved.
+        lo_actions = by_name["libreoffice"]["variants"][0]["actions"]
+        self.assertEqual(
+            [a["label"] for a in lo_actions],
+            ["Open", "Writer", "Calc", "Impress", "Draw", "Math", "Terminal"],
+        )
+        self.assertEqual(
+            [a.get("rawLabel", "") for a in lo_actions],
+            ["libreoffice", "lowriter", "localc", "loimpress", "lodraw", "lomath", ""],
+        )
+        lo_target = ["--catalog", "office", "--", "libreoffice/24.8"]
+        self.assertEqual(commands[lo_actions[0]["id"]], [apps.SCIGET, "exec", *lo_target, "libreoffice"])
+        self.assertEqual(commands[lo_actions[1]["id"]], [apps.SCIGET, "exec", *lo_target, "lowriter", "--norestore"])
+        self.assertEqual(commands[lo_actions[2]["id"]], [apps.SCIGET, "exec", *lo_target, "localc"])
+        self.assertEqual(commands[lo_actions[-1]["id"]], [apps.SCIGET, "shell", *lo_target])
+        self.assertNotIn("--norestore", json.dumps(data))
+
+        # WhiteRabbit: primary matches tool name -> "Open"; rabbitInAHat -> "Rabbit in a Hat".
+        wr_actions = by_name["whiterabbit"]["variants"][0]["actions"]
+        self.assertEqual([a["label"] for a in wr_actions], ["Open", "Rabbit in a Hat", "Terminal"])
+        self.assertEqual([a.get("rawLabel", "") for a in wr_actions], ["whiteRabbit", "rabbitInAHat", ""])
+        wr_target = ["--catalog", "omop", "--", "whiterabbit/0.10.0"]
+        self.assertEqual(commands[wr_actions[0]["id"]], [apps.SCIGET, "exec", *wr_target, "whiteRabbit", "--gui"])
+        self.assertEqual(commands[wr_actions[1]["id"]], [apps.SCIGET, "exec", *wr_target, "rabbitInAHat"])
+        self.assertNotIn("--gui", json.dumps(data))
+
+        # General naming rules: camelCase, redundant prefix stripping, acronyms, brand names,
+        # and reserving "Terminal" for the shell action.
+        suite_actions = by_name["suite"]["variants"][0]["actions"]
+        self.assertEqual(
+            [a["label"] for a in suite_actions],
+            ["White Rabbit", "GUI", "3D Viewer", "FSLeyes", "ITK-SNAP", "Launch terminal", "Terminal"],
+        )
+        self.assertEqual(
+            commands[suite_actions[5]["id"]],
+            [apps.SCIGET, "exec", "--catalog", "general", "--", "suite/1.0", "suite-term-gui"],
+        )
+
+        # Shared contiguous word stems ("con" in "container") must not be stripped.
+        container_actions = by_name["container"]["variants"][0]["actions"]
+        self.assertEqual([a["label"] for a in container_actions], ["Convert", "Config", "Connect", "Terminal"])
+
+        # Colliding formatted labels keep their raw labels so distinct commands stay distinguishable.
+        dup_actions = by_name["dups"]["variants"][0]["actions"]
+        self.assertEqual([a["label"] for a in dup_actions], ["dups-alpha", "dups_alpha", "Terminal"])
+
+    def test_applications_ui_node_dom_unit_tests(self):
+        script = REPO_ROOT / "components/launcher-links/test_applications_ui.mjs"
+        res = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(res.returncode, 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}")
+
     def test_shortcuts_survive_catalog_failure_and_refresh(self):
         self.entry("hidden", "Hidden", "false", "Hidden=true")
         self.entry("bad", "Bad", '"unterminated')

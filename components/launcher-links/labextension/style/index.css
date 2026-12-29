@@ -191,6 +191,30 @@
   margin: 4px 0;
   line-height: 1.45;
 }
+.sd-apps-description code {
+  font-family: var(--jp-code-font-family);
+  font-size: 0.9em;
+  padding: 0.05em 0.3em;
+  border-radius: 3px;
+  background: var(--jp-layout-color2);
+  border: 1px solid var(--jp-border-color2);
+  color: var(--jp-ui-font-color0);
+}
+.sd-apps-description strong {
+  font-weight: 600;
+  color: var(--jp-ui-font-color0);
+}
+.sd-apps-description em {
+  font-style: italic;
+}
+.sd-apps-description a.sd-apps-desc-link {
+  color: var(--jp-brand-color1);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sd-apps-description a.sd-apps-desc-link:hover {
+  color: var(--jp-brand-color0);
+}
 .sd-apps-tags::first-letter { text-transform: uppercase; }
 .sd-apps-controls {
   display: flex;
