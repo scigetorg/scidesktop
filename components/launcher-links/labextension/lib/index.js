@@ -49,32 +49,80 @@ const WEBAPPS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
   <path d="M5.9 10h12.2M5.9 14h12.2" fill="none" stroke="#93c5fd" stroke-width="1.3"/>
 </svg>`;
 
-const ICONS = {
-  webknossos: new LabIcon({
-    name: "scidesktop-launcher-links:webknossos",
-    svgstr: WEBKNOSSOS_SVG,
-  }),
-  openmetadata: new LabIcon({
-    name: "scidesktop-launcher-links:openmetadata",
-    svgstr: OPENMETADATA_SVG,
-  }),
-  webapps: new LabIcon({
-    name: "scidesktop-launcher-links:webapps",
-    svgstr: WEBAPPS_SVG,
-  }),
-  external: new LabIcon({
-    name: "scidesktop-launcher-links:external",
-    svgstr: EXTERNAL_SVG,
-  }),
-  app: new LabIcon({
-    name: "scidesktop-launcher-links:app",
-    svgstr: APP_SVG,
-  }),
-  eessi: new LabIcon({
-    name: "scidesktop-launcher-links:eessi",
-    svgstr: EESSI_SVG,
-  }),
+const COMPASS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <rect x="2" y="2" width="20" height="20" rx="4" fill="#132238" stroke="#fb923c" stroke-width="1.5"/>
+  <circle cx="12" cy="12" r="6.4" fill="none" stroke="#93c5fd" stroke-width="1.4"/>
+  <polygon points="15.8,8.2 13.4,13.4 10.6,10.6" fill="#fb923c"/>
+  <polygon points="8.2,15.8 10.6,10.6 13.4,13.4" fill="#e2e8f0"/>
+  <circle cx="12" cy="12" r="1.2" fill="#132238" stroke="#f8fafc" stroke-width="0.9"/>
+</svg>`;
+
+const METRICS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <rect x="2" y="2" width="20" height="20" rx="4" fill="#132238" stroke="#34d399" stroke-width="1.5"/>
+  <rect x="6" y="13" width="2.8" height="4.5" rx="0.7" fill="#38bdf8"/>
+  <rect x="10.6" y="10.5" width="2.8" height="7" rx="0.7" fill="#34d399"/>
+  <rect x="15.2" y="7.5" width="2.8" height="10" rx="0.7" fill="#10b981"/>
+  <path d="M7.4 10.8 L12 8.4 L16.6 5.8" fill="none" stroke="#facc15" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="16.6" cy="5.8" r="1.2" fill="#facc15"/>
+</svg>`;
+
+const PIPELINE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <rect x="2" y="2" width="20" height="20" rx="4" fill="#132238" stroke="#a78bfa" stroke-width="1.5"/>
+  <ellipse cx="7.8" cy="8.6" rx="2.3" ry="1.2" fill="#22d3ee"/>
+  <path d="M5.5 8.6v6.8c0 .66 1.03 1.2 2.3 1.2s2.3-.54 2.3-1.2V8.6" fill="none" stroke="#22d3ee" stroke-width="1.35"/>
+  <path d="M5.5 12c0 .66 1.03 1.2 2.3 1.2s2.3-.54 2.3-1.2" fill="none" stroke="#22d3ee" stroke-width="1.15"/>
+  <path d="M11 12h2.7M12.6 10.5L14 12l-1.4 1.5" fill="none" stroke="#f8fafc" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="16.7,8.4 18.9,12 16.7,15.6 14.5,12" fill="#a78bfa"/>
+  <circle cx="16.7" cy="12" r="1.1" fill="#f8fafc"/>
+</svg>`;
+
+const SEARCH_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <rect x="2" y="2" width="20" height="20" rx="4" fill="#132238" stroke="#fbbf24" stroke-width="1.5"/>
+  <path d="M5.8 7.5h4.2M5.8 11h2.8M5.8 14.5h4.2M5.8 17.5h6.5" fill="none" stroke="#93c5fd" stroke-width="1.5" stroke-linecap="round"/>
+  <circle cx="14.2" cy="10.6" r="3.4" fill="#132238" stroke="#fbbf24" stroke-width="1.7"/>
+  <path d="M16.7 13.1L18.9 15.3" fill="none" stroke="#fbbf24" stroke-width="1.9" stroke-linecap="round"/>
+</svg>`;
+
+const DASHBOARD_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <rect x="2" y="2" width="20" height="20" rx="4" fill="#132238" stroke="#f472b6" stroke-width="1.5"/>
+  <path d="M5.5 16.8 C7.8 16.8 8.4 10.2 11.4 11.8 C13.6 13 15 8.5 18.5 9.6 L18.5 17.5 L5.5 17.5 Z" fill="#38bdf8" opacity="0.28"/>
+  <path d="M5.5 16.8 C7.8 16.8 8.4 10.2 11.4 11.8 C13.6 13 15 8.5 18.5 9.6" fill="none" stroke="#f472b6" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M8.2 5.2 L8.8 7 L10.6 7.6 L8.8 8.2 L8.2 10 L7.6 8.2 L5.8 7.6 L7.6 7 Z" fill="#fde047"/>
+</svg>`;
+
+const ICON_SVGS = {
+  webknossos: WEBKNOSSOS_SVG,
+  openmetadata: OPENMETADATA_SVG,
+  webapps: WEBAPPS_SVG,
+  external: EXTERNAL_SVG,
+  app: APP_SVG,
+  eessi: EESSI_SVG,
+  compass: COMPASS_SVG,
+  metrics: METRICS_SVG,
+  pipeline: PIPELINE_SVG,
+  search: SEARCH_SVG,
+  dashboard: DASHBOARD_SVG,
 };
+
+const ICONS = Object.fromEntries(
+  Object.entries(ICON_SVGS).map(([key, svgstr]) => [
+    key,
+    new LabIcon({
+      name: `scidesktop-launcher-links:${key}`,
+      svgstr,
+    }),
+  ])
+);
+
+const EXTERNAL_ICONS = Object.fromEntries(
+  Object.entries(ICON_SVGS).map(([key, svgstr]) => [
+    key,
+    new LabIcon({
+      name: `scidesktop-launcher-links:ext-${key}`,
+      svgstr,
+    }),
+  ])
+);
 
 const PROXY_SOURCE_CMD = "server-proxy:open";
 const PROXY_OPEN_CMD = "scidesktop-launcher-links:open-proxy";
@@ -343,9 +391,16 @@ async function registerLinks(app, launcher) {
     const cmdId = `scidesktop-launcher-links:open-${item.id || item.title}`;
     const iconHref = safeSessionUrl(settings.baseUrl, item.icon_url);
     const icon = iconHref
-      ? makeImageIcon("link", item.id || item.title, iconHref, ++linkIconSeq)
-      : ICONS[item.icon] || (isSessionLink ? ICONS.app : ICONS.external);
-    const label = isSessionLink ? item.title : `${item.title} [\u2197]`;
+      ? makeImageIcon(
+          isSessionLink ? "link" : "ext-link",
+          item.id || item.title,
+          iconHref,
+          ++linkIconSeq
+        )
+      : isSessionLink
+        ? ICONS[item.icon] || ICONS.app
+        : EXTERNAL_ICONS[item.icon] || EXTERNAL_ICONS.external;
+    const label = item.title;
     if (!app.commands.hasCommand(cmdId)) {
       app.commands.addCommand(cmdId, {
         label,

@@ -34,7 +34,16 @@ env = {
 }
 links = collect_links(environ=env)
 assert [l["id"] for l in links] == ["atlas", "ares", "data2evidence", "hecate", "ohdsi-shiny"], links
-assert all(l["category"] == "Scidesktop" and l["icon"] == "external" for l in links), links
+expected_icons = {
+    "atlas": "compass",
+    "ares": "metrics",
+    "data2evidence": "pipeline",
+    "hecate": "search",
+    "ohdsi-shiny": "dashboard",
+}
+assert {l["id"]: l["icon"] for l in links} == expected_icons, links
+assert len({l["icon"] for l in links}) == len(links), links
+assert all(l["category"] == "Scidesktop" and l["icon"] != "external" for l in links), links
 PY
 
 # 2. User-owned 0555 directories (not on an ST_RDONLY mount) MUST be rejected

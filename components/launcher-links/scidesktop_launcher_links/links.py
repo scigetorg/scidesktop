@@ -22,7 +22,19 @@ LINKS_ENV = "SCIDESKTOP_LAUNCHER_LINKS"
 FLAVOUR_ENV = "SCIDESKTOP_FLAVOUR"
 WEBAPPS_URL_ENV = "SCIDESKTOP_WEBAPPS_URL"
 LINKS_DIR = Path("/etc/scidesktop/launcher-links.d")
-ALLOWED_ICONS = {"webknossos", "openmetadata", "webapps", "external", "app", "eessi"}
+ALLOWED_ICONS = {
+    "webknossos",
+    "openmetadata",
+    "webapps",
+    "external",
+    "app",
+    "eessi",
+    "compass",
+    "metrics",
+    "pipeline",
+    "search",
+    "dashboard",
+}
 
 WEBAPPS_DISABLE_VALUES = frozenset({"0", "false", "no", "off", "none"})
 DEFAULT_WEBAPPS = (
