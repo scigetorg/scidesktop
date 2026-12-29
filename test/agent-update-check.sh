@@ -165,7 +165,7 @@ touch "$agents/no-automatic-updates"
 "$worker" 0
 [ "$("$agent" --version)" = "$original" ]
 rm "$agents/no-automatic-updates"
-printf '#!/bin/bash\necho Avail; echo 100\n' > df
+printf '#!/bin/bash\necho Avail; echo 100\n' > "$work/df"
 chmod +x df
 "$worker" 0
 [ "$("$agent" --version)" = "$original" ]
