@@ -47,10 +47,10 @@ complete() {
 
 # Lock before reading the current version, so overlapping updates cannot
 # mistake each other's release for the one to keep. A home directory that does
-# not support locks can still update.
+# not support locks can still update by hand.
 if [[ ${1:-} == update ]]; then
-    if [[ $# != 1 && "$*" != "update --compatible" ]]; then
-        echo "Usage: $agent update [--compatible]" >&2
+    if [[ $# != 1 && "$*" != "update --automatic" ]]; then
+        echo "Usage: $agent update [--automatic]" >&2
         exit 2
     fi
     umask 077
@@ -60,6 +60,10 @@ if [[ ${1:-} == update ]]; then
     flock -n -E 75 9 || status=$?
     if [[ $status == 75 ]]; then
         echo "Another $agent update is running." >&2
+        exit 1
+    fi
+    if [[ $status != 0 && ${2:-} == --automatic ]]; then
+        echo "No automatic $agent update: this home does not support locks." >&2
         exit 1
     fi
     # Holding the lock, so what an update killed with its container left here
@@ -101,15 +105,17 @@ checksum=sha256sum
 case "$agent" in
     codex)
         npm=https://registry.npmjs.org/@openai/codex
-        download "$npm/latest" "$stage/latest"
-        release=$(jq -er '.version' "$stage/latest")
-        [[ $release =~ $stable ]]
-        # codex-acp accepts only patch releases of the Codex it is built for.
-        image=@IMAGE_VERSION@
-        if [[ ${2:-} == --compatible && ${release%.*} != "${image%.*}" ]]; then
-            echo "$agent $current stays: this image's Jupyter AI needs ${image%.*}.x, and $release is the newest."
-            exit 0
+        if [[ ${2:-} == --automatic ]]; then
+            # codex-acp accepts only patch releases of the Codex it is built for.
+            image=@IMAGE_VERSION@
+            download "$npm" "$stage/releases"
+            release=$(jq -er --arg minor "${image%.*}." '[.versions | keys[] | select(startswith($minor)) |
+                ltrimstr($minor) | select(test("^[0-9]+$")) | tonumber] | $minor + (max | tostring)' "$stage/releases")
+        else
+            download "$npm/latest" "$stage/latest"
+            release=$(jq -er '.version' "$stage/latest")
         fi
+        [[ $release =~ $stable ]]
         download "$npm/$release-linux-$node" "$metadata"
         url="$npm/-/codex-$release-linux-$node.tgz"
         member="package/vendor/$machine-unknown-linux-musl/bin/codex"
@@ -149,6 +155,15 @@ fi
 if dpkg --compare-versions "$release" le "$current"; then
     echo "$agent $current is up to date."
     exit 0
+fi
+if [[ ${2:-} == --automatic ]]; then
+    # The download, unpacked beside the release it replaces.
+    needed=2048
+    free=$(df --output=avail -B1M "$directory" | tail -n 1 | tr -d ' ')
+    if [[ ! $free =~ ^[0-9]+$ || $free -lt $needed ]]; then
+        echo "No automatic $agent update: ${free:-unknown} MiB free in the home, $needed needed." >&2
+        exit 1
+    fi
 fi
 download "$url" "$payload"
 printf '%s  %s\n' "$digest" "$payload" | "$checksum" --check --status

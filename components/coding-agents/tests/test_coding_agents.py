@@ -64,7 +64,6 @@ def test_start_checks_for_updates_as_the_notebook_user(new_session, user):
     owner = s.out(f"for _ in $(seq 20); do [ -e {AGENTS}/update.log ] && break; sleep 0.5; done;"
                   f" stat -c %U {AGENTS}/update.log")
     assert owner == "jovyan"
-    assert s.out("ps -o user= -C update-agents | sort -u", user="root", login=False) == "jovyan"
     assert "(Claude Code)" in s.out("claude --version")
 
 

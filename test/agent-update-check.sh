@@ -15,6 +15,7 @@ set -eu
 while [[ $1 != -o ]]; do shift; done
 case "$3" in
     */codex-*.tgz|*/cli-linux-*.tgz|https://*/cli.tar.gz|https://*/claude) cp payload "$2" ;;
+    */@openai/codex) cp releases.json "$2" ;;
     */@openai/codex/latest|*/@openai/codex/*-linux-*) cp codex.json "$2" ;;
     */@opencode/cli-linux-*/latest) cp opencode.json "$2" ;;
     */claude-code-releases/stable) test -e claude.json; echo 99.0.0 > "$2" ;;
@@ -85,6 +86,14 @@ echo corrupt > payload
 if "$agent" update; then echo "accepted a corrupt download" >&2; exit 1; fi
 [ "$("$agent" --version)" = "$original" ]
 mv good payload
+# A sound release that is not the one the vendor announced.
+metadata=$agent.json
+cp "$metadata" announced
+perl -pi -e 's/(sha512-|"checksum":"|"sha512":")(.)/$1 . ($2 eq "a" ? "b" : "a")/ge' "$metadata"
+if cmp -s "$metadata" announced; then echo "the digest was not changed" >&2; exit 1; fi
+if "$agent" update; then echo "accepted a release with another digest" >&2; exit 1; fi
+[ "$("$agent" --version)" = "$original" ]
+mv announced "$metadata"
 if [[ $agent == codex ]]; then
     # An upgrade without its code-mode host cannot run tools; update replaces it.
     mkdir -p "$HOME/.local/share/scidesktop/agents"
@@ -106,7 +115,7 @@ if "$agent" update 2>busy; then echo "ignored a running update" >&2; exit 1; fi
 grep -Fxq "Another $agent update is running." busy
 exec 8>&-
 if "$agent" update --force </dev/null 2>usage; then echo "forwarded update flags" >&2; exit 1; fi
-grep -Fxq "Usage: $agent update [--compatible]" usage
+grep -Fxq "Usage: $agent update [--automatic]" usage
 candidate="$HOME/.local/share/scidesktop/agents/$agent"
 if [[ $agent == codex ]]; then
     # Codex runs the code-mode host found beside its resolved executable.
@@ -165,21 +174,31 @@ touch "$agents/no-automatic-updates"
 "$worker" 0
 [ "$("$agent" --version)" = "$original" ]
 rm "$agents/no-automatic-updates"
-printf '#!/bin/bash\necho Avail; echo 100\n' > "$work/df"
-chmod +x df
-"$worker" 0
-[ "$("$agent" --version)" = "$original" ]
-grep -q "^No update: 100 MiB free" "$agents/update.log"
-rm df
 if [[ $agent == codex ]]; then
     # The newest Codex is outside the range that codex-acp accepts.
-    "$worker" 0
-    [ "$(codex --version)" = "$original" ]
-    grep -q "stays: this image's Jupyter AI needs" "$agents/update.log"
-    image=${original#codex-cli }
-    codex_package "${image%.*}.9999"
-    version="codex-cli ${image%.*}.9999"
+    minor=${original#codex-cli }
+    minor=${minor%.*}
+    codex_package "$minor.9999"
+    version="codex-cli $minor.9999"
+    jq -n --arg minor "$minor" '{versions: ({} | .["\($minor).9998"] = {} | .["\($minor).9999"] = {} |
+        .["\($minor).10000-alpha.1"] = {} | .["99.0.0"] = {})}' > releases.json
 fi
+refused() {
+    "$worker" 0
+    grep "^No automatic $agent update: $1" "$agents/update.log"
+    [ "$("$agent" --version)" = "$original" ]
+    rm "$2"
+}
+# Too little space, a home that does not say, and one without locks.
+printf '#!/bin/bash\necho Avail; echo " 100"\n' > "$work/df"
+chmod +x df
+refused "100 MiB free" df
+printf '#!/bin/bash\necho Avail\n' > "$work/df"
+chmod +x df
+refused "Avail MiB free" df
+printf '#!/bin/bash\nexit 1\n' > flock
+chmod +x flock
+refused "this home does not support locks" flock
 "$worker" 0
 cat "$agents/update.log"
 [ "$("$agent" --version)" = "$version" ]
