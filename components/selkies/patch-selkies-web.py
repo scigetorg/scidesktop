@@ -20,22 +20,29 @@
      offer_primary() so an explicit Cmd+V whose text echoes CLIPBOARD leaves
      CLIPBOARD's owner untouched (preserving rich HTML / file-manager cuts)
      while re-claiming PRIMARY for Shift+Insert in VTE terminals.
+3. Clean scientific desktop web UI chrome:
+   - Replaces raw upstream "Selkies" page/manifest/initial document title with
+     "SciDesktop" (matching SELKIES_UI_TITLE in start_selkies.sh) and aligns
+     the PWA background/theme color with the dark-slate desktop (#182230).
+   - Removes the upstream academic paper citation prompt link while preserving
+     all MPL-2.0 license/copyright notices and the upstream Selkies project
+     attribution link.
+   - Defaults gamepad, touch-gamepad, and gaming-mode controls (and their
+     entries in the keyboard shortcuts list) off unless explicitly enabled by
+     server settings, keeping core desktop controls intact.
 """
 import pathlib
 import shutil
-import selkies
 
-SELKIES_DIR = pathlib.Path(selkies.__file__).parent
-WEB_DIR = SELKIES_DIR / "selkies_web"
-CORE_JS = WEB_DIR / "selkies-core.js"
-INDEX_HTML = WEB_DIR / "index.html"
-INPUT_HANDLER_PY = SELKIES_DIR / "input_handler.py"
 SHIM_SRC = pathlib.Path(__file__).resolve().parent / "mac-clipboard-shim.js"
-SHIM_DST = WEB_DIR / "mac-clipboard-shim.js"
 
 DENSITY_MARKER = "__scidesktopCapDensity"
 CLIPBOARD_JS_MARKER = "__scidesktopMacClipboard"
 INDEX_MARKER = "mac-clipboard-shim.js"
+INDEX_TITLE_MARKER = "<title>SciDesktop</title>"
+MANIFEST_MARKER = '"name":"SciDesktop"'
+CORE_TITLE_MARKER = "document.title=`SciDesktop`"
+UI_TIDY_MARKER = "__scidesktopUiTidy"
 INPUT_HANDLER_MARKER = "def offer_primary("
 
 HELPER = (
@@ -151,6 +158,81 @@ INDEX_PATCHES = [
         "index_shim_script",
         '<script type="module" src="selkies-core.js"></script>',
         '<script src="mac-clipboard-shim.js"></script><script type="module" src="selkies-core.js"></script>',
+    ),
+]
+
+INDEX_TITLE_PATCHES = [
+    (
+        "index_title",
+        "<title>Selkies</title>",
+        "<title>SciDesktop</title>",
+    ),
+]
+
+MANIFEST_PATCHES = [
+    (
+        "manifest_branding",
+        '"name":"Selkies","short_name":"Selkies","display":"fullscreen","background_color":"#000000","theme_color":"#000000"',
+        '"name":"SciDesktop","short_name":"SciDesktop","display":"fullscreen","background_color":"#182230","theme_color":"#182230"',
+    ),
+]
+
+CORE_TITLE_PATCHES = [
+    (
+        "core_default_title",
+        "function Fe(){document.title=`Selkies`,fetch(`manifest.json`).then(e=>e.json()).then(e=>{e.name&&!Pe&&(document.title=e.name)}).catch(()=>{})}",
+        "function Fe(){document.title=`SciDesktop`,fetch(`manifest.json`).then(e=>e.json()).then(e=>{e.name&&!Pe&&(document.title=e.name)}).catch(()=>{})}",
+    ),
+]
+
+UI_TIDY_PATCHES = [
+    (
+        "ui_title_fallback",
+        "uiTitle:t?.ui_title?.value??`Selkies`",
+        "uiTitle:t?.ui_title?.value??`SciDesktop`",
+    ),
+    (
+        "ui_hide_citation_prompt",
+        "cite:t.shortcuts",
+        "cite:!1/*__scidesktopUiTidy*/",
+    ),
+    (
+        "ui_default_gamepads_off",
+        "r.gamepads=n(`ui_sidebar_show_gamepads`)",
+        "r.gamepads=t.ui_sidebar_show_gamepads?.value===!0",
+    ),
+    (
+        "ui_default_gaming_mode_off",
+        "r.gamingMode=n(`ui_sidebar_show_gaming_mode`)",
+        "r.gamingMode=t.ui_sidebar_show_gaming_mode?.value===!0",
+    ),
+    (
+        "ui_default_gamepad_toggle_off",
+        "r.gamepadToggle=G(t.gamepad_enabled)",
+        "r.gamepadToggle=t.gamepad_enabled?.value===!0&&G(t.gamepad_enabled)",
+    ),
+    (
+        "ui_gate_touch_gamepad",
+        "touchGamepad:r&&n?{className:`touch-gamepad-button`",
+        "touchGamepad:r&&n&&t.gamepads?{className:`touch-gamepad-button`",
+    ),
+    (
+        "ui_shortcuts_list_tags",
+        "var Lf=[{label:Q(`sections.shortcuts.fullscreen`),combo:`Ctrl + Shift + F`},"
+        "{label:Q(`sections.shortcuts.gamingMode`),combo:`Ctrl + Shift + X`},"
+        "{label:Q(`sections.shortcuts.openMenu`),combo:`Ctrl + Shift + M`},"
+        "{label:Q(`sections.shortcuts.toggleGamepad`),combo:`Ctrl + Shift + G`},"
+        "{label:Q(`sections.shortcuts.pointerLock`),combo:`Ctrl + Shift + Left Click`}];",
+        "var Lf=[{label:Q(`sections.shortcuts.fullscreen`),combo:`Ctrl + Shift + F`},"
+        "{label:Q(`sections.shortcuts.gamingMode`),combo:`Ctrl + Shift + X`,show:`gamingMode`},"
+        "{label:Q(`sections.shortcuts.openMenu`),combo:`Ctrl + Shift + M`},"
+        "{label:Q(`sections.shortcuts.toggleGamepad`),combo:`Ctrl + Shift + G`,show:`gamepads`},"
+        "{label:Q(`sections.shortcuts.pointerLock`),combo:`Ctrl + Shift + Left Click`}];",
+    ),
+    (
+        "ui_shortcuts_filter",
+        "Lf.map((e,t)=>(0,V.jsxs)(`div`,{className:`shortcut-item",
+        "Lf.filter(r=>!r.show||e[r.show]).map((e,t)=>(0,V.jsxs)(`div`,{className:`shortcut-item",
     ),
 ]
 
@@ -330,14 +412,44 @@ def apply_patches(path: pathlib.Path, marker: str, patches: list[tuple[str, str,
     path.write_text(text, encoding="utf-8")
 
 
+def _find_ui_bundle(web_dir: pathlib.Path) -> pathlib.Path:
+    matches = sorted((web_dir / "assets").glob("index-*.js"))
+    if len(matches) != 1:
+        raise SystemExit(
+            f"patch-selkies-web: expected 1 assets/index-*.js in {web_dir}, found {len(matches)}"
+        )
+    return matches[0]
+
+
+def patch_selkies_tree(
+    selkies_dir: pathlib.Path,
+    shim_src: pathlib.Path = SHIM_SRC,
+) -> None:
+    if not shim_src.is_file():
+        raise SystemExit(f"patch-selkies-web: missing {shim_src}")
+    web_dir = selkies_dir / "selkies_web"
+    core_js = web_dir / "selkies-core.js"
+    index_html = web_dir / "index.html"
+    manifest_json = web_dir / "manifest.json"
+    ui_bundle = _find_ui_bundle(web_dir)
+    input_handler_py = selkies_dir / "input_handler.py"
+    shim_dst = web_dir / "mac-clipboard-shim.js"
+
+    apply_patches(core_js, DENSITY_MARKER, DENSITY_PATCHES)
+    apply_patches(core_js, CLIPBOARD_JS_MARKER, CLIPBOARD_JS_PATCHES)
+    apply_patches(core_js, CORE_TITLE_MARKER, CORE_TITLE_PATCHES)
+    shutil.copyfile(shim_src, shim_dst)
+    apply_patches(index_html, INDEX_MARKER, INDEX_PATCHES)
+    apply_patches(index_html, INDEX_TITLE_MARKER, INDEX_TITLE_PATCHES)
+    apply_patches(manifest_json, MANIFEST_MARKER, MANIFEST_PATCHES)
+    apply_patches(ui_bundle, UI_TIDY_MARKER, UI_TIDY_PATCHES)
+    apply_patches(input_handler_py, INPUT_HANDLER_MARKER, INPUT_HANDLER_PATCHES)
+
+
 def main() -> None:
-    if not SHIM_SRC.is_file():
-        raise SystemExit(f"patch-selkies-web: missing {SHIM_SRC}")
-    apply_patches(CORE_JS, DENSITY_MARKER, DENSITY_PATCHES)
-    apply_patches(CORE_JS, CLIPBOARD_JS_MARKER, CLIPBOARD_JS_PATCHES)
-    shutil.copyfile(SHIM_SRC, SHIM_DST)
-    apply_patches(INDEX_HTML, INDEX_MARKER, INDEX_PATCHES)
-    apply_patches(INPUT_HANDLER_PY, INPUT_HANDLER_MARKER, INPUT_HANDLER_PATCHES)
+    import selkies
+
+    patch_selkies_tree(pathlib.Path(selkies.__file__).parent)
 
 
 if __name__ == "__main__":

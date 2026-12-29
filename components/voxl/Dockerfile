@@ -189,7 +189,7 @@ assert srv["command"] == ["/opt/voxl/voxl.sh", "{port}"]
 le = srv["launcher_entry"]
 assert le["enabled"] is True
 assert le["path_info"] == "desktop-voxl/"
-assert le["title"] == "Desktop (voxl)"
+assert le["title"] == "Desktop (voxl) — Low-Latency"
 assert le["category"] == "Scidesktop"
 assert le["icon_path"] == "/opt/voxl/voxl.svg"
 PY
@@ -214,4 +214,5 @@ grep -q 'xauth_bin.*-q source -' /opt/voxl/voxl.sh
 # VOXL_PASSWORD must be stripped from Xvfb and desktop session children.
 grep -q 'env -u VOXL_PASSWORD.*xvfb_bin' /opt/voxl/voxl.sh
 grep -q 'setsid env -u VOXL_PASSWORD' /opt/voxl/voxl.sh
+grep -q -- '--title "SciDesktop (voxl)"' /opt/voxl/voxl.sh
 EOF

@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <title>Desktop (Standard) — Full desktop with audio, clipboard, and file transfer</title>
   <rect x="2" y="3" width="20" height="14" rx="2.5" fill="#132238" stroke="#38bdf8" stroke-width="1.6"/>
   <rect x="4.5" y="5.5" width="7" height="5" rx="1" fill="#22d3ee" opacity="0.85"/>
   <rect x="13" y="5.5" width="6.5" height="9" rx="1" fill="#818cf8" opacity="0.8"/>

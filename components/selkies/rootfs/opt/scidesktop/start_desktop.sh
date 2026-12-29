@@ -140,13 +140,23 @@ xsettings="${HOME}/.xsettingsd"
     >"${xsettings}.tmp" && mv -f "${xsettings}.tmp" "${xsettings}"
 xsettingsd >"${XDG_RUNTIME_DIR}/xsettingsd.log" 2>&1 9>&- &
 
+# Paint a subtle dark-slate root background before IceWM starts so fresh
+# sessions do not open onto a pitch-black void. Runs before icewm-session so
+# user ~/.icewm/startup wallpaper scripts still win, and yields to icewmbg when
+# the user set DesktopBackgroundImage in their own IceWM config.
+apply_desktop_background
+
 # IceWM's pixel sizes follow the DPI Selkies sets from the browser: its
 # configuration comes from a runtime folder that desktop_scale.py rewrites.
 export ICEWM_PRIVCFG="${XDG_RUNTIME_DIR}/icewm"
 /opt/selkies/bin/python /opt/scidesktop/desktop_scale.py setup
-# Without icewmbg: painting the oversized screen's background delays Selkies'
-# start by about 0.5 s.
-/usr/bin/icewm-session --nobg >"${XDG_RUNTIME_DIR}/icewm.log" 2>&1 9>&- &
+# Without icewmbg unless the user configured a custom wallpaper: painting the
+# oversized screen's background delays Selkies' start by about 0.5 s.
+icewm_session_args=(--nobg)
+if icewm_user_has_bg_image; then
+    icewm_session_args=()
+fi
+/usr/bin/icewm-session "${icewm_session_args[@]}" >"${XDG_RUNTIME_DIR}/icewm.log" 2>&1 9>&- &
 /opt/selkies/bin/python /opt/scidesktop/desktop_scale.py watch >"${XDG_RUNTIME_DIR}/desktop-scale.log" 2>&1 9>&- &
 echo "[desktop] IceWM session started"
 

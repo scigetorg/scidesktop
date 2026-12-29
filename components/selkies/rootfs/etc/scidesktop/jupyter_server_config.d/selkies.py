@@ -39,9 +39,13 @@ c.ServerProxy.servers.update({  # noqa: F821
             label='Desktop',
         ),
         'rewrite_response': make_rewrite_response(strip_set_cookie=True),
+        # jupyter-server-proxy 4.6.x LauncherEntry exposes only title (used for
+        # both the card label and hover tooltip), category, path_info, enabled,
+        # and icon_path. Clarify this as the standard full desktop alongside
+        # Desktop (voxl) while keeping the "Desktop" prefix expected by tests.
         'launcher_entry': {
             'path_info': 'desktop',
-            'title': 'Desktop',
+            'title': 'Desktop (Standard)',
             'icon_path': '/opt/scidesktop/desktop.svg',
             'category': 'Scidesktop',
         },
