@@ -18,11 +18,13 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "components" / "launcher-links"))
 
 from scidesktop_launcher_links.links import (  # noqa: E402
+    ALLOWED_ICONS,
     DEFAULT_WEBAPPS,
     _ConnectivityCache,
     _probe_url_once,
     collect_links,
 )
+import xml.etree.ElementTree as ET
 
 
 class _StubHandler(BaseHTTPRequestHandler):
@@ -351,6 +353,123 @@ class TestConnectivityProbe(unittest.TestCase):
             )
         )
         self.assertEqual(seen_envs, [None, "http://proxy.internal:3128"])
+
+
+class TestServiceTileIconsAndLayout(unittest.TestCase):
+    INDEX_JS = REPO / "components/launcher-links/labextension/lib/index.js"
+    STYLE_CSS = REPO / "components/launcher-links/labextension/style/index.css"
+    OMOP_DROPIN_DIR = REPO / "components/omop-runtime/rootfs/etc/scidesktop/launcher-links.d"
+    OPENMETADATA_DROPIN_DIR = REPO / "components/datascience-env/rootfs/etc/scidesktop/launcher-links.d"
+    WEBKNOSSOS_DROPIN_DIR = REPO / "components/microscopy-env/rootfs/etc/scidesktop/launcher-links.d"
+
+    def _parse_js_icon_svgs(self) -> dict[str, str]:
+        src = self.INDEX_JS.read_text(encoding="utf-8")
+        consts = dict(re.findall(r"const\s+([A-Z0-9_]+_SVG)\s*=\s*`([^`]+)`", src))
+        m = re.search(r"const\s+ICON_SVGS\s*=\s*\{([^}]+)\};", src)
+        self.assertIsNotNone(m, "ICON_SVGS map missing from index.js")
+        mapping: dict[str, str] = {}
+        for key, var in re.findall(r"([a-z0-9_-]+)\s*:\s*([A-Z0-9_]+_SVG)", m.group(1)):
+            self.assertIn(var, consts, f"missing SVG constant {var} for icon {key}")
+            mapping[key] = consts[var]
+        return mapping
+
+    def test_allowed_icons_match_js_svgs_and_are_distinct_valid_svg(self):
+        svgs = self._parse_js_icon_svgs()
+        self.assertEqual(set(svgs.keys()), ALLOWED_ICONS)
+        self.assertEqual(len(set(svgs.values())), len(svgs), "every built-in icon must have distinct SVG artwork")
+        for name, svg in svgs.items():
+            root = ET.fromstring(svg)
+            self.assertTrue(root.tag.endswith("svg"), name)
+            self.assertEqual(root.attrib.get("viewBox"), "0 0 24 24", name)
+            self.assertNotIn("<script", svg.lower(), name)
+            self.assertNotIn("id=", svg, f"{name}: avoid DOM id collisions across repeated inline SVGs")
+
+    def test_omop_service_tiles_have_distinct_icons_and_strict_validation(self):
+        self.assertEqual(collect_links(environ={}, links_dir=self.OMOP_DROPIN_DIR), [])
+        env = {
+            "SCIDESKTOP_ATLAS_URL": "https://atlas.example.org/atlas",
+            "SCIDESKTOP_ARES_URL": "https://ares.example.org",
+            "SCIDESKTOP_DATA2EVIDENCE_URL": "https://d2e.example.org",
+            "SCIDESKTOP_HECATE_URL": "https://hecate.example.org",
+            "SCIDESKTOP_SHINY_URL": "https://shiny.example.org",
+        }
+        links = collect_links(environ=env, links_dir=self.OMOP_DROPIN_DIR)
+        expected = {
+            "atlas": "compass",
+            "ares": "metrics",
+            "data2evidence": "pipeline",
+            "hecate": "search",
+            "ohdsi-shiny": "dashboard",
+        }
+        self.assertEqual({l["id"]: l["icon"] for l in links}, expected)
+        self.assertEqual(len({l["icon"] for l in links}), len(expected))
+        for icon in expected.values():
+            self.assertIn(icon, ALLOWED_ICONS)
+            self.assertNotEqual(icon, "external")
+
+        # Empty, whitespace, unsafe schemes, and credential-bearing URLs fail closed.
+        bad_env = {
+            "SCIDESKTOP_ATLAS_URL": "",
+            "SCIDESKTOP_ARES_URL": "   ",
+            "SCIDESKTOP_DATA2EVIDENCE_URL": "javascript:alert(1)",
+            "SCIDESKTOP_HECATE_URL": "ftp://hecate.example.org",
+            "SCIDESKTOP_SHINY_URL": "https://user:secret@shiny.example.org",
+        }
+        self.assertEqual(collect_links(environ=bad_env, links_dir=self.OMOP_DROPIN_DIR), [])
+
+    def test_openmetadata_and_webknossos_conditional_dropins(self):
+        cases = [
+            (
+                self.OPENMETADATA_DROPIN_DIR,
+                "SCIDESKTOP_OPENMETADATA_URL",
+                "openmetadata",
+                "OpenMetadata",
+                "https://openmetadata.example.org",
+            ),
+            (
+                self.WEBKNOSSOS_DROPIN_DIR,
+                "SCIDESKTOP_WEBKNOSSOS_URL",
+                "webknossos",
+                "WEBKNOSSOS",
+                "https://webknossos.example.org/jh-auth/login",
+            ),
+        ]
+        for dropin_dir, env_var, expected_id, expected_title, valid_url in cases:
+            self.assertEqual(collect_links(environ={}, links_dir=dropin_dir), [], env_var)
+            self.assertEqual(collect_links(environ={env_var: "   "}, links_dir=dropin_dir), [], env_var)
+            for bad_url in (
+                "javascript:alert(1)",
+                "data:text/html,<script>alert(1)</script>",
+                "ftp://service.example.org",
+                "https://user:pass@service.example.org",
+            ):
+                self.assertEqual(
+                    collect_links(environ={env_var: bad_url}, links_dir=dropin_dir),
+                    [],
+                    f"{env_var}={bad_url!r}",
+                )
+            links = collect_links(environ={env_var: valid_url}, links_dir=dropin_dir)
+            self.assertEqual(len(links), 1, links)
+            self.assertEqual(links[0]["id"], expected_id)
+            self.assertEqual(links[0]["title"], expected_title)
+            self.assertEqual(links[0]["icon"], expected_id)
+            self.assertEqual(links[0]["url"], valid_url)
+            self.assertIn(expected_id, ALLOWED_ICONS)
+
+    def test_external_link_badge_uses_corner_css_not_inline_label_suffix(self):
+        js = self.INDEX_JS.read_text(encoding="utf-8")
+        css = self.STYLE_CSS.read_text(encoding="utf-8")
+        # Label must not append " [↗]" to tile text (which caused orphaned arrow wraps).
+        self.assertNotIn("[\\u2197]", js)
+        self.assertNotIn("[\u2197]", js)
+        self.assertIn("const label = item.title;", js)
+        # External icons carry the ext- prefix so CSS can render the corner badge.
+        self.assertIn("scidesktop-launcher-links:ext-", js)
+        self.assertIn('isSessionLink ? "link" : "ext-link"', js)
+        self.assertIn('svg[data-icon^="scidesktop-launcher-links:ext-"]', css)
+        self.assertIn('content: "\\2197";', css)
+        self.assertIn("position: absolute;", css)
+        self.assertIn("text-wrap: balance;", css)
 
 
 if __name__ == "__main__":

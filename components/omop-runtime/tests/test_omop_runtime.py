@@ -42,7 +42,15 @@ env = {
 links = [l for l in collect_links(environ=env) if l["id"] in omop_ids]
 assert [l["id"] for l in links] == ["atlas", "ares", "data2evidence", "hecate", "ohdsi-shiny"], links
 assert [l["title"] for l in links] == ["ATLAS 3", "Ares", "Data2Evidence", "Hecate", "OHDSI Shiny"], links
-assert all(l["icon"] == "external" for l in links), links
+expected_icons = {
+    "atlas": "compass",
+    "ares": "metrics",
+    "data2evidence": "pipeline",
+    "hecate": "search",
+    "ohdsi-shiny": "dashboard",
+}
+assert {l["id"]: l["icon"] for l in links} == expected_icons, links
+assert len({l["icon"] for l in links}) == len(links), links
 
 # Credential-bearing URLs are rejected.
 bad = collect_links(environ={"SCIDESKTOP_ATLAS_URL": "https://user:pass@atlas.example.org"})
