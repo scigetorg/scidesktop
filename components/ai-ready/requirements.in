@@ -3,3 +3,5 @@
 # AI_READY_COMMIT, which ./lock fetches and compiles with this file. Only what
 # the image adds is listed here.
 ipykernel==7.4.0
+# nbconvert 7.18.0+ replaces deprecated bleach (GHSA-g75f-g53v-794x) with turbohtml.
+nbconvert>=7.18.0
