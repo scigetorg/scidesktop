@@ -30,7 +30,8 @@ if [ -n "${number}" ]; then
         echo "Pull request ${number} is approved; the next run after its merge brings the rest."
         exit 0
     fi
-    if git log --format=%ae "origin/main..origin/${branch}" | grep -vqxF "${bot}"; then
+    others="$(git log --format=%ae "origin/main..origin/${branch}" | grep -vxF "${bot}" || true)"
+    if [ -n "${others}" ]; then
         echo "::warning::Pull request ${number} has commits of others; not refreshed."
         exit 0
     fi
