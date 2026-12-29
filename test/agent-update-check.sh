@@ -94,6 +94,7 @@ if cmp -s "$metadata" announced; then echo "the digest was not changed" >&2; exi
 if "$agent" update; then echo "accepted a release with another digest" >&2; exit 1; fi
 [ "$("$agent" --version)" = "$original" ]
 mv announced "$metadata"
+rm "$HOME/.local/share/scidesktop/agents/.refused-$agent"
 if [[ $agent == codex ]]; then
     # An upgrade without its code-mode host cannot run tools; update replaces it.
     mkdir -p "$HOME/.local/share/scidesktop/agents"
@@ -183,7 +184,7 @@ if [[ $agent == codex ]]; then
     jq -n --arg minor "$minor" '{versions: ({} | .["\($minor).9998"] = {} | .["\($minor).9999"] = {} |
         .["\($minor).10000-alpha.1"] = {} | .["99.0.0"] = {})}' > releases.json
 fi
-refused() {
+worker_refuses() {
     "$worker" 0
     grep "^No automatic $agent update: $1" "$agents/update.log"
     [ "$("$agent" --version)" = "$original" ]
@@ -192,14 +193,42 @@ refused() {
 # Too little space, a home that does not say, and one without locks.
 printf '#!/bin/bash\necho Avail; echo " 100"\n' > "$work/df"
 chmod +x df
-refused "100 MiB free" df
+worker_refuses "100 MiB free" df
 printf '#!/bin/bash\necho Avail\n' > "$work/df"
 chmod +x df
-refused "Avail MiB free" df
+worker_refuses "Avail MiB free" df
 printf '#!/bin/bash\nexit 1\n' > flock
 chmod +x flock
-refused "this home does not support locks" flock
+worker_refuses "this home does not support locks" flock
 "$worker" 0
 cat "$agents/update.log"
 [ "$("$agent" --version)" = "$version" ]
 [ "$(grep -c "was not updated.$" "$agents/update.log")" = 2 ]
+
+# A checked release starts without another check of its version.
+cat > slow-timeout <<'SH'
+#!/bin/bash
+echo "checked again" >&2
+exit 124
+SH
+chmod +x slow-timeout
+mv slow-timeout timeout
+[ "$("$agent" --version)" = "$version" ]
+rm timeout
+# A release that fails its check is not downloaded again for a day.
+rm -rf "$candidate" "$agents/.verified-$agent"
+cp "$metadata" announced
+perl -pi -e 's/(sha512-|"checksum":"|"sha512":")(.)/$1 . ($2 eq "a" ? "b" : "a")/ge' "$metadata"
+"$worker" 0
+grep -q "^Could not verify or install the $agent" "$agents/update.log"
+worker_refuses "[0-9.]* failed its check" announced
+touch -d "2 days ago" "$agents/.refused-$agent"
+"$worker" 0
+grep -q "^Could not verify or install the $agent" "$agents/update.log"
+# Copies that are no newer than the image, and those an administrator recalls.
+sed "s/99.0.0/0.0.1/" new > "$candidate"
+chmod +x "$candidate"
+mkdir -p "$agents/codex-0.0.1.aaaaaaaa"
+"$worker" --remove
+[ "$(find "$agents" -mindepth 1 ! -name ".*")" = "$agents/update.log" ]
+[ "$("$agent" --version)" = "$original" ]

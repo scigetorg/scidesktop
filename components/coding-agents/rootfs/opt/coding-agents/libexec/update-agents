@@ -3,8 +3,18 @@
 # An agent that cannot be updated keeps its version.
 #
 #   update-agents <seconds to wait first>
+#   update-agents --remove      go back to the image's versions
 set -u
 directory="${HOME:?}/.local/share/scidesktop/agents"
+if [ "$1" = --remove ]; then
+    [ -d "${directory}" ] || exit 0
+    for agent in claude codex opencode agy; do
+        rm -rf "${directory:?}/${agent}" "${directory}/.verified-${agent}" || exit 1
+    done
+    rm -rf "${directory}"/codex-[0-9]*.*.*.????????
+    echo "[coding-agents] using the image's agents only"
+    exit 0
+fi
 umask 077
 mkdir -p "${directory}" || exit 1
 exec > "${directory}/update.log" 2>&1

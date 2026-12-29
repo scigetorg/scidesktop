@@ -18,7 +18,11 @@ if [[ -z ${HOME:-} || $EUID == 0 ]]; then
 fi
 directory="$HOME/.local/share/scidesktop/agents"
 candidate="$directory/$agent"
+verified="$directory/.verified-$agent"
 stable='^[0-9]+\.[0-9]+\.[0-9]+$'
+
+# The state of a file, which changes when its content does.
+state() { stat -L -c '%i %s %.Y' "$1"; }
 
 version() {
     local output
@@ -71,12 +75,19 @@ if [[ ${1:-} == update ]]; then
     [[ $status != 0 ]] || rm -rf "$directory/.update-$agent."????????
 fi
 
+# What an update recorded about the copy it verified, while that is unchanged.
+recorded() {
+    local release state
+    { read -r release state < "$verified"; } 2>/dev/null && [[ $state == "$(state "$candidate")" ]] &&
+        printf '%s\n' "$release"
+}
+
 # The build already verified the bundled version. Only probe the mutable copy.
 current=@IMAGE_VERSION@
 selected=$bundled
 if [[ -f $candidate && -x $candidate && ! $candidate -ef $0 ]] &&
     complete "$candidate" &&
-    local_version=$(version "$candidate") &&
+    local_version=$(recorded || version "$candidate") &&
     dpkg --compare-versions "$local_version" gt "$current"; then
     selected=$candidate
     current=$local_version
@@ -91,7 +102,7 @@ trap 'echo "Could not verify or install the $agent update. The previous version 
 stage=$(mktemp -d "$directory/.update-$agent.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 download() {
-    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "$2" "$1" 9>&-
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "$2" "$1" "${@:3}" 9>&-
 }
 arch=@TARGETARCH@
 case "$arch" in
@@ -108,7 +119,7 @@ case "$agent" in
         if [[ ${2:-} == --automatic ]]; then
             # codex-acp accepts only patch releases of the Codex it is built for.
             image=@IMAGE_VERSION@
-            download "$npm" "$stage/releases"
+            download "$npm" "$stage/releases" -H 'Accept: application/vnd.npm.install-v1+json' --compressed
             release=$(jq -er --arg minor "${image%.*}." '[.versions | keys[] | select(startswith($minor)) |
                 ltrimstr($minor) | select(test("^[0-9]+$")) | tonumber] | $minor + (max | tostring)' "$stage/releases")
         else
@@ -153,9 +164,15 @@ if [[ $agent == codex || $agent == opencode ]]; then
 fi
 [[ $release =~ $stable ]]
 if dpkg --compare-versions "$release" le "$current"; then
+    if [[ $selected == "$bundled" ]]; then
+        # The image has caught up with the copies in the home.
+        rm -rf "$candidate" "$verified"
+        [[ $agent != codex ]] || rm -rf "$directory"/codex-[0-9]*.*.*.????????
+    fi
     echo "$agent $current is up to date."
     exit 0
 fi
+refused="$directory/.refused-$agent"
 if [[ ${2:-} == --automatic ]]; then
     # The download, unpacked beside the release it replaces.
     needed=2048
@@ -164,8 +181,13 @@ if [[ ${2:-} == --automatic ]]; then
         echo "No automatic $agent update: ${free:-unknown} MiB free in the home, $needed needed." >&2
         exit 1
     fi
+    if [[ -n $(find "$refused" -mtime -1 2>/dev/null) && $(cat "$refused") == "$release" ]]; then
+        echo "No automatic $agent update: $release failed its check in the last day." >&2
+        exit 1
+    fi
 fi
 download "$url" "$payload"
+printf '%s\n' "$release" > "$refused"
 printf '%s  %s\n' "$digest" "$payload" | "$checksum" --check --status
 if [[ $agent == claude ]]; then
     mv "$payload" "$stage/$agent"
@@ -187,6 +209,9 @@ if [[ $agent == codex ]]; then
     ln -s "$install/codex" "$stage/codex"
 fi
 mv -fT "$stage/$agent" "$candidate"
+printf '%s %s\n' "$release" "$(state "$candidate")" > "$stage/verified"
+mv -fT "$stage/verified" "$verified"
+rm -f "$refused"
 trap - ERR
 if [[ $agent == codex && -n $previous ]]; then
     # Keep the release just replaced for sessions still running it.

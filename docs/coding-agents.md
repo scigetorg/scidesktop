@@ -27,15 +27,19 @@ What an agent stores (its sign-in, settings and history) is in your home:
 Each session checks for newer releases in the background, up to a minute after
 it starts, and installs them for the user. It checks Claude Code's `stable` channel and the
 newest OpenCode and Antigravity. Codex stays within the image's minor version
-(for example 0.180.x), because Jupyter AI's Codex adapter accepts no other.
+(for example 0.180.x), because Jupyter AI's Codex adapter supports no other.
 New chats use the new version. If an update fails, or the home has less than
-2 GiB free, the agent keeps its version. The result is in
-`~/.local/share/scidesktop/agents/update.log`.
+2 GiB free or does not support file locks, the agent keeps its version. The
+result is in `~/.local/share/scidesktop/agents/update.log`. The copies take up
+to 1.7 GB in the home. An update removes a copy that the image has caught up
+with.
 
 To turn the check off:
 
 - for one user: `touch ~/.local/share/scidesktop/agents/no-automatic-updates`
-- for a deployment: set `SCIDESKTOP_AGENT_UPDATES=no`
+- for a deployment: set `SCIDESKTOP_AGENT_UPDATES=no`. `image` also removes
+  the releases already in a home when its session starts, for example to
+  recall a bad one.
 
 T3 can report a new Codex or Claude release without showing an update
 button for the bundled CLI. To update without waiting for the next session,
@@ -56,7 +60,8 @@ that file is a link into a `codex-<version>.<id>/` directory, which holds `codex
 `codex-code-mode-host` it runs tools with. The previous version's directory is
 kept for running sessions. The upgrade persists with the home directory.
 Refresh the provider in **Settings → Providers** and start a new chat.
-Running processes keep their version.
+Running processes keep their version. Where several machines share the home
+over NFS, an update on one can stop an agent that runs on another; restart it.
 User-configured provider paths take precedence.
 
 An older, prerelease, unresponsive or unreadable user binary, or a Codex
