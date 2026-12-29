@@ -31,6 +31,17 @@ returning browsers never reuse cached unpatched copies. The build fails loudly
 if the installed files are not 0.0.4, prompting reassessment on an upstream
 release.
 
+Upstream tracking: no upstream issue filed yet; track against
+https://github.com/jupyter-ai-contrib/jupyter-ai-chat-commands and
+https://github.com/jupyterlab/jupyter-ai.
+Removal conditions:
+- Remove the ``/get-example`` hunk (frontend chunk + ``extension_app.py``) once
+  a released ``jupyter-ai-chat-commands`` drops the template ``get-example``
+  client call and server ``RouteHandler``.
+- Remove the ``@jupyter/chat`` shared-singleton range hunk once a released
+  ``jupyter-ai-chat-commands`` widens its ``@jupyter/chat`` dependency to cover
+  ``jupyterlab-chat`` ``0.26+``.
+
     python jupyter_ai_chat_commands_compat.py [prefix]
 """
 

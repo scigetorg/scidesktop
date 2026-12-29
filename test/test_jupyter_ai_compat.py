@@ -164,10 +164,16 @@ class ChatCommandsCompatPatchTest(unittest.TestCase):
 
     def test_webpack_semver_range_accepts_0_26_x_and_rejects_out_of_range(self):
         # Verify webpack 5's Module Federation range evaluator with our range array.
-        script = r"""
+        m = re.search(r",!1,(\[[^\n]+\])\)$", chat_patcher.CHAT_RANGE_AFTER)
+        self.assertIsNotNone(m, chat_patcher.CHAT_RANGE_AFTER)
+        range_expr = m.group(1)
+        script = (
+            r"""
 const t=e=>{var r=e=>e.split(".").map(e=>+e==e?+e:e),t=/^([^-+]+)?(?:-([^+]+))?(?:\+(.+))?$/.exec(e),n=t[1]?r(t[1]):[];return t[2]&&(n.length++,n.push.apply(n,r(t[2]))),t[3]&&(n.push([]),n.push.apply(n,r(t[3]))),n};
 const o=(e,r)=>{if(0 in e){r=t(r);var n=e[0],a=n<0;a&&(n=-n-1);for(var i=0,u=1,l=!0;;u++,i++){var s,d,c=u<e.length?(typeof e[u])[0]:"";if(i>=r.length||"o"==(d=(typeof(s=r[i]))[0]))return!l||("u"==c?u>n&&!a:""==c!=a);if("u"==d){if(!l||"u"!=c)return!1}else if(l)if(c==d)if(u<=n){if(s!=e[u])return!1}else{if(a?s>e[u]:s<e[u])return!1;s!=e[u]&&(l=!1)}else if("s"!=c&&"n"!=c){if(a||u<=n)return!1;l=!1,u--}else{if(u<=n||d<c!=a)return!1;l=!1}else"s"!=c&&"n"!=c&&(l=!1,u--)}}var f=[],p=f.pop.bind(f);for(i=1;i<e.length;i++){var h=e[i];f.push(1==h?p()|p():2==h?p()&p():h?o(h,r):!p())}return!!p()};
-const range = [,[-1,1],[0,0,17,0],2];
+const range = """
+            + range_expr
+            + r""";
 process.stdout.write(JSON.stringify({
   low: o(range, "0.16.9"),
   min: o(range, "0.17.0"),
@@ -175,6 +181,7 @@ process.stdout.write(JSON.stringify({
   major: o(range, "1.0.0"),
 }));
 """
+        )
         out = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
         self.assertEqual(
             json.loads(out.stdout),

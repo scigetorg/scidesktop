@@ -13,12 +13,25 @@ In notebook-intelligence 6.3.0:
    completions quietly idle while preserving full opt-in configuration (for
    GitHub Copilot, OpenAI-compatible, LiteLLM, Ollama, Claude Code, or ACP) in
    ``~/.jupyter/nbi/config.json`` or via ``NBI_*`` operator env overrides.
+   Note: because the unconfigured fallback is ``{"provider": "none", "model": "none"}``,
+   operators using ``NBI_CHAT_MODEL_*`` or ``NBI_INLINE_COMPLETION_MODEL_*`` env
+   overrides must set both provider and model ID together.
 2. ``OllamaLLMProvider.update_chat_model_list()`` is invoked during every
    initial ``GET /notebook-intelligence/capabilities`` call and logs a
    ``WARNING`` whenever no local Ollama daemon is listening on port 11434.
    Demoting ``ConnectionError`` (unreachable local daemon) to ``DEBUG`` keeps
    startup logs clean while preserving model discovery whenever Ollama is
    running and keeping warnings for non-connection errors.
+
+Upstream tracking: no upstream issue filed yet against
+https://github.com/plmbr/notebook-intelligence (related Ollama startup
+enumeration context: https://github.com/plmbr/notebook-intelligence/issues/427).
+Removal conditions:
+- Remove the idle-default hunk once Notebook Intelligence defaults to
+  unconfigured/``none`` or supports clean non-patched system defaults without
+  colliding with ``jupyter-env``'s ``/opt/conda``.
+- Remove the Ollama hunk once Notebook Intelligence logs unreachable default
+  Ollama probes at ``DEBUG``.
 """
 
 from pathlib import Path

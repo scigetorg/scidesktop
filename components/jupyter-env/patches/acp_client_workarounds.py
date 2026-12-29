@@ -14,9 +14,13 @@ statements to DEBUG so the server log stays readable at its default INFO level.
 OpenCode 2.x support (formerly patched here for 0.3.4) shipped upstream in
 ``jupyter-ai-acp-client==0.4.0`` (``max_version = (3, 0, 0)``).
 
-No fixed release exists for the per-event INFO logging yet. Exact anchors make
-a future package update fail loudly instead of silently retaining or
-misapplying this workaround.
+Upstream tracking:
+https://github.com/jupyter-ai-contrib/jupyter-ai-acp-client/issues/18 (and
+closed PR https://github.com/jupyter-ai-contrib/jupyter-ai-acp-client/pull/64).
+Remove this patch once a released ``jupyter-ai-acp-client`` demotes per-chunk
+``session_update`` and ``tool_call_*`` logs to ``DEBUG`` or exposes a
+configuration toggle. Exact anchors make a future package update fail loudly
+instead of silently retaining or misapplying this workaround.
 """
 
 from __future__ import annotations
