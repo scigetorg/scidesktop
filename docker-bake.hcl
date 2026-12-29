@@ -87,9 +87,9 @@ variable "CODEX_ACP_RANGE_EXCEPTION" { default = "" }
 variable "CLAUDE_CODE_VERSION" { default = "2.1.352" }
 variable "CLAUDE_CODE_SHA256_AMD64" { default = "8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa" }
 variable "CLAUDE_CODE_SHA256_ARM64" { default = "c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588" }
-variable "OPENCODE_VERSION" { default = "2.6.7" }
-variable "OPENCODE_SHA256_AMD64" { default = "fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab" }
-variable "OPENCODE_SHA256_ARM64" { default = "844e642c5e194f58e0fa30d975edf222ba16549f449a51b726377f034640d5c7" }
+variable "OPENCODE_VERSION" { default = "2.7.0" }
+variable "OPENCODE_SHA256_AMD64" { default = "f639c89ca8bf2f48f38f24aef00120238594540cacf89f32272e16dcc2e996e1" }
+variable "OPENCODE_SHA256_ARM64" { default = "c6ce12e19eb0f8fd62f2f6e9c711c468ffded55ab4c1e76dc1b44c034f8446e6" }
 
 # Node.js for build stages (acp-adapters, astra-viewer, jupyterlab-freebrowse,
 # jupyterlab-myst, jupyterlab-neuroglancer, jupyterlab-scigethelpers,
