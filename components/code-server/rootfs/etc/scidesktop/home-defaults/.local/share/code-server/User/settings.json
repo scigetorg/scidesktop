@@ -3,5 +3,25 @@
     "extensions.autoUpdate": false,
     "remote.autoForwardPorts": false,
     "remote.restoreForwardedPorts": false,
-    "terminal.integrated.inheritEnv": true
+    "terminal.integrated.inheritEnv": true,
+    "telemetry.telemetryLevel": "off",
+    "chat.disableAIFeatures": true,
+    "chat.defaultToCopilotHarness": false,
+    "chat.editor.preferCopilotHarness": false,
+    "workbench.startupEditor": "none",
+    "workbench.secondarySideBar.defaultVisibility": "hidden",
+    "workbench.welcomePage.walkthroughs.openOnInstall": false,
+    "workbench.welcomePage.experimentalOnboarding": false,
+    "files.exclude": {
+        "**/.ipynb_checkpoints": true,
+        "**/.cache": true,
+        "**/.local": true,
+        "**/.vscode-oss-shared": true,
+        "**/.dbus": true,
+        "**/.lmod.d": true,
+        "**/.apptainer": true,
+        "**/.pki": true,
+        "**/.nv": true,
+        "**/.npm": true
+    }
 }
