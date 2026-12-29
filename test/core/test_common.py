@@ -72,6 +72,18 @@ def test_server_answers_with_its_settings(session):
     assert code == "200"
 
 
+def test_resource_usage_reports_cpu_and_disk(session):
+    """jupyter-resource-usage reports memory, CPU and home-partition disk metrics."""
+    code, body = http(session, "/api/metrics/v1")
+    assert code == "200", f"/api/metrics/v1 returned {code}: {body[:200]}"
+    metrics = json.loads(body)
+    assert "rss" in metrics, metrics
+    assert isinstance(metrics.get("cpu_percent"), (int, float)), metrics
+    assert isinstance(metrics.get("cpu_count"), int) and metrics["cpu_count"] >= 1, metrics
+    assert isinstance(metrics.get("disk_used"), int) and metrics["disk_used"] >= 0, metrics
+    assert isinstance(metrics.get("disk_total"), int) and metrics["disk_total"] > 0, metrics
+
+
 def test_docker_healthcheck_ignores_mcp_runtime_record(session):
     run = session.exec("/opt/conda/bin/python", "-", "/etc/jupyter/docker_healthcheck.py", input=r'''
 import json

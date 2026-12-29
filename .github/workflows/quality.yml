@@ -80,6 +80,11 @@ jobs:
       - name: Conda lock audit unit tests
         run: python3 test/test_audit_conda_locks.py
 
+      - name: Coding agent update unit tests
+        run: |
+          python3 test/test_update_coding_agents.py
+          python3 test/test_propose_coding_agents.py
+
       - name: OSV retry unit tests
         run: python3 test/test_osv_retry.py
 

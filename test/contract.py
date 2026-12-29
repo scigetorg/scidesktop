@@ -53,6 +53,9 @@ MANIFESTS = "/opt/scidesktop/manifest.d"
 # Bake variables that carry no "# renovate:" comment, and why.
 NOT_RENOVATED = {
     "APT_SNAPSHOT": "moved by .github/workflows/apt-snapshot.yml",
+    "CODEX_VERSION": "moved by .github/workflows/coding-agents.yml",
+    "CLAUDE_CODE_VERSION": "moved by .github/workflows/coding-agents.yml",
+    "OPENCODE_VERSION": "moved by .github/workflows/coding-agents.yml",
     "CVMFS_CONFIG_VERSION": "no release feed to track",
     "NB_USER": "setting, not a version",
     "NB_UID": "setting, not a version",
@@ -101,7 +104,7 @@ NOT_RENOVATED = {
     "ESPIRIT_COMMIT": "tracked by its own Renovate rule (git-refs on master)",
     "MRTOGETHERTHON_COMMIT": "tracked by its own Renovate rule (git-refs on main)",
     "MRTOGETHERTHON_SRC": "built from MRTOGETHERTHON_COMMIT",
-    "ANTIGRAVITY_ACP_VERSION": "Google CLI version and build ID from the platform manifest",
+    "ANTIGRAVITY_ACP_VERSION": "moved by .github/workflows/coding-agents.yml",
     "ANTIGRAVITY_ACP_SHA256_AMD64": "checksum of the pinned Google CLI archive",
     "ANTIGRAVITY_ACP_SHA256_ARM64": "checksum of the pinned Google CLI archive",
     "CODEX_ACP_RANGE_EXCEPTION": "explicit override for verify_codex_acp_compatibility.cjs, not a version",

@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Pins the current releases of the coding agents and of their ACP adapters.
+
+    .github/scripts/update-coding-agents
+
+Rewrites their versions and checksums in docker-bake.hcl, and the adapters in
+components/acp-adapters. Prints one line per change. Needs npm.
+
+- Claude Code: the vendor's stable channel. claude-agent-acp: its newest
+  release made for that version or an older one.
+- codex-acp: its newest release. Codex: the newest release that adapter
+  accepts, which the build checks.
+- OpenCode and Antigravity: the newest release.
+
+A version never goes down, a release keeps the build it was pinned with, and the checksums of a pinned version never change.
+Nothing is written unless every checksum was found.
+"""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BAKE = ROOT / "docker-bake.hcl"
+ADAPTERS = ROOT / "components/acp-adapters/package.json"
+NPM = "https://registry.npmjs.org"
+CLAUDE = "https://downloads.claude.ai/claude-code-releases"
+AGY = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
+AGY_ARCHIVE = re.compile(
+    r"https://storage\.googleapis\.com/antigravity-public/antigravity-cli/"
+    r"(?P<pin>(?P<version>\d+\.\d+\.\d+)-\d+)/linux-(?:x64|arm)/cli_linux_(?:x64|arm64)\.tar\.gz")
+STABLE = re.compile(r"\d+\.\d+\.\d+")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def fetch(url):
+    request = urllib.request.Request(url)
+    if url.startswith("https://api.github.com/") and os.environ.get("GH_TOKEN"):
+        request.add_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
+    with urllib.request.urlopen(request, timeout=120) as response:
+        return response.read()
+
+
+def fetch_json(url):
+    return json.loads(fetch(url))
+
+
+def number(version):
+    return tuple(int(part) for part in version.split("-")[0].split("."))
+
+
+def matching(pattern, text, what):
+    if not pattern.fullmatch(text):
+        sys.exit(f"unexpected {what}: {text!r}")
+    return text
+
+
+def verified_sha256(url, algorithm, digest):
+    """The SHA-256 of a download whose published digest is of another kind."""
+    body = fetch(url)
+    if hashlib.new(algorithm, body).digest() != digest:
+        sys.exit(f"{url}: {algorithm} mismatch")
+    return hashlib.sha256(body).hexdigest()
+
+
+def claude():
+    version = matching(STABLE, fetch(f"{CLAUDE}/stable").decode().strip(), "Claude Code version")
+    platforms = fetch_json(f"{CLAUDE}/{version}/manifest.json")["platforms"]
+    return {"CLAUDE_CODE_VERSION": version,
+            "CLAUDE_CODE_SHA256_AMD64": platforms["linux-x64"]["checksum"],
+            "CLAUDE_CODE_SHA256_ARM64": platforms["linux-arm64"]["checksum"]}
+
+
+def codex_versions(accepted):
+    versions = json.loads(subprocess.run(
+        ["npm", "view", f"@openai/codex@{accepted}", "version", "--json"],
+        check=True, capture_output=True, text=True).stdout)
+    return [versions] if isinstance(versions, str) else versions
+
+
+def codex(accepted):
+    version = max((v for v in codex_versions(accepted) if STABLE.fullmatch(v)), key=number)
+    release = fetch_json(f"https://api.github.com/repos/openai/codex/releases/tags/rust-v{version}")
+    digests = {asset["name"]: asset["digest"].removeprefix("sha256:") for asset in release["assets"]
+               if asset["digest"]}
+    pins = {"CODEX_VERSION": version}
+    for program, variable in (("codex", "CODEX"), ("codex-code-mode-host", "CODEX_CODE_MODE_HOST")):
+        for machine, arch in (("x86_64", "AMD64"), ("aarch64", "ARM64")):
+            pins[f"{variable}_SHA256_{arch}"] = digests[f"{program}-{machine}-unknown-linux-musl.tar.gz"]
+    return pins
+
+
+def opencode():
+    version = matching(STABLE, fetch_json(f"{NPM}/@opencode/cli/latest")["version"], "OpenCode version")
+    pins = {"OPENCODE_VERSION": version}
+    for node, arch in (("x64", "AMD64"), ("arm64", "ARM64")):
+        dist = fetch_json(f"{NPM}/@opencode/cli-linux-{node}/{version}")["dist"]
+        algorithm, _, digest = dist["integrity"].partition("-")
+        pins[f"OPENCODE_SHA256_{arch}"] = verified_sha256(dist["tarball"], algorithm, base64.b64decode(digest))
+    return pins
+
+
+def antigravity():
+    pins = {}
+    for arch in ("amd64", "arm64"):
+        manifest = fetch_json(f"{AGY}/linux_{arch}.json")
+        archive = AGY_ARCHIVE.fullmatch(manifest["url"])
+        if not archive or archive["version"] != manifest["version"]:
+            sys.exit(f"unexpected Antigravity archive: {manifest['url']!r}")
+        if pins.setdefault("ANTIGRAVITY_ACP_VERSION", archive["pin"]) != archive["pin"]:
+            sys.exit("Antigravity's architectures are at different releases")
+        pins[f"ANTIGRAVITY_ACP_SHA256_{arch.upper()}"] = verified_sha256(
+            manifest["url"], "sha512", bytes.fromhex(manifest["sha512"]))
+    return pins
+
+
+def claude_adapter(claude_version):
+    """The newest claude-agent-acp whose SDK is not made for a newer Claude Code."""
+    releases = fetch_json(f"{NPM}/@agentclientprotocol/claude-agent-acp")["versions"]
+    for version in sorted(filter(STABLE.fullmatch, releases), key=number, reverse=True):
+        sdk = releases[version]["dependencies"]["@anthropic-ai/claude-agent-sdk"]
+        made_for = fetch_json(f"{NPM}/@anthropic-ai/claude-agent-sdk/{sdk}")["claudeCodeVersion"]
+        if number(made_for) <= number(claude_version):
+            return version
+    sys.exit(f"no claude-agent-acp for Claude Code {claude_version}")
+
+
+def lock():
+    subprocess.run([ADAPTERS.with_name("lock")], check=True, stdout=sys.stderr)
+
+
+def pinned(text, name):
+    return re.search(rf'^variable "{name}" {{ default = "([^"]*)" }}$', text, re.MULTILINE)[1]
+
+
+def main():
+    text = BAKE.read_text()
+    adapters = json.loads(ADAPTERS.read_text())
+    dependencies = adapters["dependencies"]
+    changes = []
+
+    def update_adapter(package, version):
+        name = f"@agentclientprotocol/{package}"
+        if number(version) > number(dependencies[name]):
+            changes.append(f"{package} {dependencies[name]} -> {version}")
+            dependencies[name] = version
+
+    def update_agent(name, pins):
+        nonlocal text
+        variable, version = next(iter(pins.items()))
+        old = pinned(text, variable)
+        if version != old and number(version) <= number(old):
+            return
+        for key, value in pins.items():
+            if key != variable:
+                matching(SHA256, value, key)
+                if version == old and value != pinned(text, key):
+                    sys.exit(f"{name} {version} was published again with another checksum: {key}")
+            text = text.replace(f'variable "{key}" {{ default = "{pinned(text, key)}" }}',
+                                f'variable "{key}" {{ default = "{value}" }}')
+        if version != old:
+            changes.append(f"{name} {old} -> {version}")
+
+    update_agent("Claude Code", claude())
+    update_adapter("claude-agent-acp", claude_adapter(pinned(text, "CLAUDE_CODE_VERSION")))
+    latest = fetch_json(f"{NPM}/@agentclientprotocol/codex-acp/latest")
+    update_adapter("codex-acp", matching(STABLE, latest["version"], "codex-acp version"))
+    accepted = fetch_json(f"{NPM}/@agentclientprotocol/codex-acp/{dependencies['@agentclientprotocol/codex-acp']}")
+    update_agent("Codex", codex(accepted["dependencies"]["@openai/codex"]))
+    update_agent("OpenCode", opencode())
+    update_agent("Antigravity", antigravity())
+
+    BAKE.write_text(text)
+    if any(change.split()[0].endswith("-acp") for change in changes):
+        ADAPTERS.write_text(json.dumps(adapters, indent=2) + "\n")
+        lock()
+    for change in changes:
+        print(change)
+
+
+if __name__ == "__main__":
+    main()
