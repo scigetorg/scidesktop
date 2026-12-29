@@ -102,6 +102,17 @@ class Update(unittest.TestCase):
         self.web[f"{script.CLAUDE}/2.1.8/manifest.json"] = self.web[f"{script.CLAUDE}/2.1.10/manifest.json"]
         self.assertFalse([change for change in self.update() if change.startswith("Claude Code")])
 
+    def test_another_build_of_a_pinned_release_is_left_out(self):
+        self.update()
+        before = script.BAKE.read_text()
+        for arch in ("amd64", "arm64"):
+            manifest = self.web[f"{script.AGY}/linux_{arch}.json"]
+            manifest["url"] = manifest["url"].replace("1.1.0-7", "1.1.0-6")
+            manifest["sha512"] = hashlib.sha512(b"another").hexdigest()
+            self.web[manifest["url"]] = b"another"
+        self.assertEqual(self.update(), [])
+        self.assertEqual(script.BAKE.read_text(), before)
+
     def test_a_corrupt_archive_is_refused(self):
         self.web["https://example.org/arm64.tgz"] = b"corrupt"
         self.assert_refused("sha512 mismatch")

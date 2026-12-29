@@ -18,21 +18,27 @@ if [ -n "${unexpected}" ] || [ -n "$(git diff --cached --summary)" ]; then
 fi
 
 change() { git patch-id --stable | cut -d' ' -f1; }
-number="$(gh pr list --state open --head "${branch}" --json number --jq '.[0].number // empty')"
+number="$(gh pr list --state open --base main --head "${branch}" --json number,isCrossRepository \
+    --jq 'map(select(.isCrossRepository | not))[0].number // empty')"
+# The commit this run judges; the push below fails if the branch has moved on.
+seen="$(git ls-remote origin "refs/heads/${branch}" | cut -f1)"
+if [ -n "${seen}" ]; then
+    git fetch --quiet origin "${seen}"
+    authors="$(git log --format=%ae "origin/main..${seen}")"
+    if grep -qvxF -e "${bot}" -e '' <<< "${authors}"; then
+        echo "::warning::${branch} has commits of others; not refreshed."
+        exit 0
+    fi
+fi
 if [ -n "${number}" ]; then
-    git fetch --quiet origin "+refs/heads/${branch}:refs/remotes/origin/${branch}"
-    if [ "$(git diff "origin/main...origin/${branch}" | change)" = "$(git diff --cached | change)" ]; then
+    if [ "$(git diff "origin/main...${seen}" | change)" = "$(git diff --cached | change)" ]; then
         echo "Pull request ${number} already has this change."
         exit 0
     fi
-    if [ "$(gh pr view "${number}" --json reviewDecision,latestReviews \
-        --jq '.reviewDecision == "APPROVED" or any(.latestReviews[]; .state == "APPROVED")')" = true ]; then
+    approved="$(gh pr view "${number}" --json reviewDecision,latestReviews \
+        --jq '.reviewDecision == "APPROVED" or any(.latestReviews[]; .state == "APPROVED")')"
+    if [ "${approved}" != false ]; then
         echo "Pull request ${number} is approved; the next run after its merge brings the rest."
-        exit 0
-    fi
-    others="$(git log --format=%ae "origin/main..origin/${branch}" | grep -vxF "${bot}" || true)"
-    if [ -n "${others}" ]; then
-        echo "::warning::Pull request ${number} has commits of others; not refreshed."
         exit 0
     fi
 fi
@@ -48,7 +54,7 @@ git config user.name 'github-actions[bot]'
 git config user.email "${bot}"
 git switch --quiet -C "${branch}"
 git commit --quiet -m "${title}" -m "$(cat "${update}/changes.txt")"
-git push --force origin "HEAD:refs/heads/${branch}"
+git push --force-with-lease="refs/heads/${branch}:${seen}" origin "HEAD:refs/heads/${branch}"
 if [ -n "${number}" ]; then
     gh pr edit "${number}" --body "${body}"
 else

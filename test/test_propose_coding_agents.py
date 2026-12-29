@@ -12,7 +12,11 @@ GH = """#!/bin/bash
 echo "$1 $2" >> "${STATE}/calls"
 case "$1 $2" in
     "pr list") cat "${STATE}/open" 2>/dev/null || true ;;
-    "pr view") cat "${STATE}/approved" 2>/dev/null || echo false ;;
+    "pr view")
+        [ ! -e "${STATE}/failing" ] || exit 1
+        [ ! -e "${STATE}/late" ] || . "${STATE}/late"
+        cat "${STATE}/approved" 2>/dev/null || echo false
+        ;;
     "pr create") echo 7 > "${STATE}/open" ;;
 esac
 """
@@ -92,8 +96,27 @@ class Propose(unittest.TestCase):
         self.git("commit", "--quiet", "--allow-empty", "-m", "fix")
         self.git("push", "--quiet", "origin", f"HEAD:{BRANCH}")
         theirs = self.proposed()
-        self.assertEqual(self.propose("3"), (0, ["pr list", "pr view"]))
+        self.assertEqual(self.propose("3"), (0, ["pr list"]))
+        (self.top / "open").unlink()
+        self.assertEqual(self.propose("3"), (0, ["pr list"]))
         self.assertEqual(self.proposed(), theirs)
+
+    def test_a_commit_that_arrives_during_the_run_stays(self):
+        self.propose("2")
+        self.git("commit", "--quiet", "--allow-empty", "-m", "fix")
+        theirs = self.git("rev-parse", "HEAD").split()
+        (self.top / "late").write_text(f"git -C {self.checkout} push --quiet origin HEAD:{BRANCH}\n")
+        code, calls = self.propose("3")
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("pr edit", calls)
+        self.assertEqual(self.proposed(), theirs)
+
+    def test_an_unanswered_approval_question_stops_the_run(self):
+        self.propose("2")
+        first = self.proposed()
+        (self.top / "failing").touch()
+        self.assertNotEqual(self.propose("3")[0], 0)
+        self.assertEqual(self.proposed(), first)
 
     def test_refuses_any_other_file(self):
         self.assertEqual(self.propose("x", file="other.sh"), (1, []))

@@ -12,7 +12,7 @@ components/acp-adapters. Prints one line per change. Needs npm.
   accepts, which the build checks.
 - OpenCode and Antigravity: the newest release.
 
-A version never goes down, and the checksums of a pinned version never change.
+A version never goes down, a release keeps the build it was pinned with, and the checksums of a pinned version never change.
 Nothing is written unless every checksum was found.
 """
 
@@ -155,7 +155,7 @@ def main():
         nonlocal text
         variable, version = next(iter(pins.items()))
         old = pinned(text, variable)
-        if number(version) < number(old):
+        if version != old and number(version) <= number(old):
             return
         for key, value in pins.items():
             if key != variable:
