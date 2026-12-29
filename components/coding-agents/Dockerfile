@@ -79,8 +79,8 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && fetch "https://registry.npmjs.org/@opencode/${package}/-/${package}-${OPENCODE_VERSION}.tgz" \
         "${!sha256}" /tmp/opencode.tgz \
     && tar -xzf /tmp/opencode.tgz -C /tmp --no-same-owner package/bin/opencode \
-    && install -m 0755 /tmp/package/bin/opencode /opt/coding-agents/bin/opencode \
-    && test "$(HOME=/tmp/home /opt/coding-agents/bin/opencode --version)" = "opencode v${OPENCODE_VERSION}" \
+    && install -m 0755 /tmp/package/bin/opencode /opt/coding-agents/libexec/opencode \
+    && test "$(HOME=/tmp/home /opt/coding-agents/libexec/opencode --version)" = "opencode v${OPENCODE_VERSION}" \
     && curl -fsSL --retry 5 -o /opt/coding-agents/licenses/opencode-LICENSE \
         "https://raw.githubusercontent.com/anomalyco/opencode/v${OPENCODE_VERSION}/LICENSE" \
     && grep -q "MIT License" /opt/coding-agents/licenses/opencode-LICENSE \
@@ -93,15 +93,17 @@ FROM ${UBUNTU_IMAGE} AS rootfs
 ARG TARGETARCH
 COPY rootfs/ /rootfs/
 RUN --mount=type=bind,from=components,source=agent-launcher,target=/agent-launcher \
-    install -Dm755 /agent-launcher /rootfs/opt/coding-agents/bin/codex \
-    && install -Dm755 /agent-launcher /rootfs/opt/coding-agents/bin/claude \
-    && sed -i "s/@TARGETARCH@/${TARGETARCH:?}/" /rootfs/opt/coding-agents/bin/codex /rootfs/opt/coding-agents/bin/claude \
+    for agent in codex claude opencode; do \
+        install -Dm755 /agent-launcher "/rootfs/opt/coding-agents/bin/${agent}" \
+        && sed -i "s/@TARGETARCH@/${TARGETARCH:?}/" "/rootfs/opt/coding-agents/bin/${agent}" || exit 1; \
+    done \
     && chmod -R a+rX,go-w /rootfs
 RUN --mount=type=bind,from=codex,source=/out/versions,target=/versions/codex \
     --mount=type=bind,from=claude-code,source=/out/versions,target=/versions/claude-code \
     --mount=type=bind,from=opencode,source=/out/versions,target=/versions/opencode \
     sed -i "s/@IMAGE_VERSION@/$(cat /versions/codex/codex)/" /rootfs/opt/coding-agents/bin/codex \
     && sed -i "s/@IMAGE_VERSION@/$(cat /versions/claude-code/claude-code)/" /rootfs/opt/coding-agents/bin/claude \
+    && sed -i "s/@IMAGE_VERSION@/$(cat /versions/opencode/opencode)/" /rootfs/opt/coding-agents/bin/opencode \
     && install -d -m 0755 /rootfs/opt/scidesktop/manifest.d \
     && printf '{"codex": "%s", "claude-code": "%s", "opencode": "%s"}\n' \
         "$(cat /versions/codex/codex)" "$(cat /versions/claude-code/claude-code)" \
@@ -118,4 +120,4 @@ COPY --from=component / /
 USER ${NB_UID}
 RUN --mount=type=bind,source=test.sh,target=/tmp/test.sh bash /tmp/test.sh
 RUN --network=none --mount=type=bind,from=tests,source=agent-update-check.sh,target=/agent-update-check.sh \
-    bash /agent-update-check.sh codex && bash /agent-update-check.sh claude
+    bash /agent-update-check.sh codex && bash /agent-update-check.sh claude && bash /agent-update-check.sh opencode

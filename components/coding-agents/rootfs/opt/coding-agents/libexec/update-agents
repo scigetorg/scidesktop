@@ -1,0 +1,26 @@
+#!/bin/bash
+# Installs the agents' newer releases for this user, one after another.
+# An agent that cannot be updated keeps its version.
+#
+#   update-agents <seconds to wait first>
+set -u
+directory="${HOME:?}/.local/share/scidesktop/agents"
+needed_mib=2048     # for the largest download, unpacked beside the release it replaces
+umask 077
+mkdir -p "${directory}" || exit 1
+exec > "${directory}/update.log" 2>&1
+if [ -e "${directory}/no-automatic-updates" ]; then
+    echo "Automatic updates are off: ${directory}/no-automatic-updates exists."
+    exit 0
+fi
+sleep "$1"
+for agent in /opt/coding-agents/bin/* /opt/antigravity-acp/bin/agy; do
+    [ -x "${agent}" ] || continue
+    free_mib="$(df --output=avail -B1M "${directory}" | tail -n 1)"
+    if [ "${free_mib}" -lt "${needed_mib}" ]; then
+        echo "No update: ${free_mib} MiB free in the home, ${needed_mib} needed."
+        exit 0
+    fi
+    timeout -k 10 900 nice -n 19 "${agent}" update --compatible ||
+        echo "${agent##*/} was not updated."
+done

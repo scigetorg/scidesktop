@@ -4,7 +4,7 @@
 set -euo pipefail
 agent=$(basename "$0")
 case "$agent" in
-    codex|claude) bundled="/opt/coding-agents/libexec/$agent" ;;
+    codex|claude|opencode) bundled="/opt/coding-agents/libexec/$agent" ;;
     agy)
         # Both the terminal and T3 enter here, even when T3 clears this
         # variable. Only the explicit, verified update below may replace agy.
@@ -27,6 +27,7 @@ version() {
     case "$agent:$output" in
         "codex:codex-cli "*) output=${output#codex-cli } ;;
         claude:*" (Claude Code)") output=${output% (Claude Code)} ;;
+        "opencode:opencode v"*) output=${output#opencode v} ;;
         agy:*) ;;
         *) return 1 ;;
     esac
@@ -48,8 +49,8 @@ complete() {
 # mistake each other's release for the one to keep. A home directory that does
 # not support locks can still update.
 if [[ ${1:-} == update ]]; then
-    if [[ $# != 1 ]]; then
-        echo "Usage: $agent update" >&2
+    if [[ $# != 1 && "$*" != "update --compatible" ]]; then
+        echo "Usage: $agent update [--compatible]" >&2
         exit 2
     fi
     umask 077
@@ -61,6 +62,9 @@ if [[ ${1:-} == update ]]; then
         echo "Another $agent update is running." >&2
         exit 1
     fi
+    # Holding the lock, so what an update killed with its container left here
+    # is nobody's.
+    [[ $status != 0 ]] || rm -rf "$directory/.update-$agent."????????
 fi
 
 # The build already verified the bundled version. Only probe the mutable copy.
@@ -96,19 +100,30 @@ payload="$stage/payload"
 checksum=sha256sum
 case "$agent" in
     codex)
-        download https://api.github.com/repos/openai/codex/releases/latest "$metadata"
-        release=$(jq -er '.tag_name | capture("^rust-v(?<version>[0-9.]+)$").version' "$metadata")
-        member="codex-$machine-unknown-linux-musl"
-        digest=$(jq -er --arg asset "$member.tar.gz" '.assets[] | select(.name == $asset) |
-            .digest | capture("^sha256:(?<hash>[a-f0-9]{64})$").hash' "$metadata")
-        url="https://github.com/openai/codex/releases/download/rust-v$release/$member.tar.gz"
-        host="codex-code-mode-host-$machine-unknown-linux-musl"
-        host_digest=$(jq -er --arg asset "$host.tar.gz" '.assets[] | select(.name == $asset) |
-            .digest | capture("^sha256:(?<hash>[a-f0-9]{64})$").hash' "$metadata")
+        npm=https://registry.npmjs.org/@openai/codex
+        download "$npm/latest" "$stage/latest"
+        release=$(jq -er '.version' "$stage/latest")
+        [[ $release =~ $stable ]]
+        # codex-acp accepts only patch releases of the Codex it is built for.
+        image=@IMAGE_VERSION@
+        if [[ ${2:-} == --compatible && ${release%.*} != "${image%.*}" ]]; then
+            echo "$agent $current stays: this image's Jupyter AI needs ${image%.*}.x, and $release is the newest."
+            exit 0
+        fi
+        download "$npm/$release-linux-$node" "$metadata"
+        url="$npm/-/codex-$release-linux-$node.tgz"
+        member="package/vendor/$machine-unknown-linux-musl/bin/codex"
+        ;;
+    opencode)
+        npm="https://registry.npmjs.org/@opencode/cli-linux-$node"
+        download "$npm/latest" "$metadata"
+        release=$(jq -er '.version' "$metadata")
+        url="$npm/-/cli-linux-$node-$release.tgz"
+        member=package/bin/opencode
         ;;
     claude)
         base=https://downloads.claude.ai/claude-code-releases
-        download "$base/latest" "$stage/latest"
+        download "$base/stable" "$stage/latest"
         release=$(cat "$stage/latest")
         [[ $release =~ $stable ]]
         download "$base/$release/manifest.json" "$metadata"
@@ -125,6 +140,11 @@ case "$agent" in
         member=antigravity
         ;;
 esac
+if [[ $agent == codex || $agent == opencode ]]; then
+    checksum=sha512sum
+    digest=$(jq -er '.dist.integrity | capture("^sha512-(?<hash>[A-Za-z0-9+/]{86}==)$").hash' "$metadata" |
+        base64 -d | od -An -v -tx1 | tr -d ' \n')
+fi
 [[ $release =~ $stable ]]
 if dpkg --compare-versions "$release" le "$current"; then
     echo "$agent $current is up to date."
@@ -140,13 +160,11 @@ fi
 chmod 700 "$stage/$agent"
 [[ $(version "$stage/$agent") == "$release" ]]
 if [[ $agent == codex ]]; then
-    download "${url%/*}/$host.tar.gz" "$stage/host.tar.gz"
-    printf '%s  %s\n' "$host_digest" "$stage/host.tar.gz" | sha256sum --check --status
     # One directory per install, so replacing the link switches both programs
     # at once and running sessions keep the host that matches them.
     mkdir "$stage/release"
     mv "$stage/codex" "$stage/release/codex"
-    tar -xOzf "$stage/host.tar.gz" "$host" > "$stage/release/codex-code-mode-host"
+    tar -xOzf "$payload" "$member-code-mode-host" > "$stage/release/codex-code-mode-host"
     chmod 700 "$stage/release/codex-code-mode-host"
     previous=$(readlink "$candidate" || true)
     install="codex-$release.${stage##*.}"

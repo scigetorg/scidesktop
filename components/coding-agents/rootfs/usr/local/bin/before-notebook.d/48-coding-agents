@@ -1,0 +1,10 @@
+#!/bin/bash
+# Checks for newer releases of the coding agents in the background, a while
+# after the start so that it takes nothing from it and a hub's sessions do not
+# all ask at once.
+#
+# SCIDESKTOP_AGENT_UPDATES: yes (default) | no
+[ "${SCIDESKTOP_AGENT_UPDATES:-yes}" = yes ] || exit 0
+/opt/scidesktop/run-as-user /opt/coding-agents/libexec/update-agents "$((10 + RANDOM % 50))" \
+    </dev/null >/dev/null 2>&1 &
+echo "[coding-agents] checking for agent updates in the background"

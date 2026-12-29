@@ -54,7 +54,7 @@ fi
 
 echo "browser smoke: ${IMAGE}"
 docker run -d --name "${NAME}" -p "127.0.0.1:${PORT}:8888" --shm-size=2g \
-    -e JUPYTER_TOKEN="${TOKEN}" \
+    -e JUPYTER_TOKEN="${TOKEN}" -e SCIDESKTOP_AGENT_UPDATES=no \
     -e SCIDESKTOP_WEBKNOSSOS_URL="https://webknossos.example.org/jh-auth/login" \
     -e SCIDESKTOP_OPENMETADATA_URL="https://openmetadata.example.org" \
     -e SCIDESKTOP_ATLAS_URL="https://atlas.example.org/atlas" \
@@ -764,7 +764,7 @@ if [ "${has_mrseq}" = yes ] || [ "${has_neuroglancer}" = yes ]; then
     hub_port="$((PORT + 1))"
     echo "browser smoke: ${IMAGE} at ${hub_url}"
     docker run -d --name "${NAME}-hub" -p "127.0.0.1:${hub_port}:8888" --shm-size=2g \
-        -e JUPYTER_TOKEN="${TOKEN}" -e JUPYTERHUB_SERVICE_PREFIX="${hub_url}" \
+        -e JUPYTER_TOKEN="${TOKEN}" -e SCIDESKTOP_AGENT_UPDATES=no -e JUPYTERHUB_SERVICE_PREFIX="${hub_url}" \
         "${IMAGE}" start-notebook.py "--ServerApp.base_url=${hub_url}" \
         '--ServerApp.tornado_settings={"headers":{"Content-Security-Policy":"frame-ancestors '\''none'\''; report-uri /hub/security/csp-report"}}' >/dev/null \
         || { echo "  FAIL  container did not start"; exit 1; }
