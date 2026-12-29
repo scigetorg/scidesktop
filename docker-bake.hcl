@@ -76,7 +76,6 @@ variable "SCIGET_GO_VERSION" { default = "1.27.5-bookworm@sha256:d545147393d9f53
 
 # The command-line coding agents (components/coding-agents). Each is its
 # upstream's release binary; docs/coding-agents.md has their licences.
-# renovate: datasource=github-releases depName=openai/codex extractVersion=^rust-v(?<version>.*)$
 variable "CODEX_VERSION" { default = "0.180.0" }
 variable "CODEX_SHA256_AMD64" { default = "5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008" }
 variable "CODEX_SHA256_ARM64" { default = "4ed8e88d543f90fb5d695303f739f3ec50a515cf1d8cf04f6c24e3d5c9b7409c" }
@@ -85,11 +84,9 @@ variable "CODEX_CODE_MODE_HOST_SHA256_ARM64" { default = "e8bf862489d767f387807d
 # Set to the exact CODEX_VERSION only for a deliberate out-of-range codex-acp
 # pairing; verify with CODEX_ACP_RANGE_EXCEPTION=<version> docker buildx bake acp-adapters-test.
 variable "CODEX_ACP_RANGE_EXCEPTION" { default = "" }
-# renovate: datasource=npm depName=claude-code packageName=@anthropic-ai/claude-code
 variable "CLAUDE_CODE_VERSION" { default = "2.1.352" }
 variable "CLAUDE_CODE_SHA256_AMD64" { default = "8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa" }
 variable "CLAUDE_CODE_SHA256_ARM64" { default = "c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588" }
-# renovate: datasource=npm depName=opencode packageName=@opencode/cli
 variable "OPENCODE_VERSION" { default = "2.6.7" }
 variable "OPENCODE_SHA256_AMD64" { default = "fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab" }
 variable "OPENCODE_SHA256_ARM64" { default = "844e642c5e194f58e0fa30d975edf222ba16549f449a51b726377f034640d5c7" }

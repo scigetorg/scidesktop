@@ -1,0 +1,80 @@
+name: Update coding agents
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coding-agents-update
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Find new releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.update.outputs.changed }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Pin the current releases
+        id: update
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/update"
+          .github/scripts/update-coding-agents | tee "${RUNNER_TEMP}/update/changes.txt"
+          git diff --binary > "${RUNNER_TEMP}/update/agents.patch"
+          if [ -s "${RUNNER_TEMP}/update/agents.patch" ]; then
+            echo 'changed=true' >> "${GITHUB_OUTPUT}"
+          else
+            echo 'Every agent is current.'
+          fi
+
+      - name: Keep the change
+        if: steps.update.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coding-agents-update
+          path: ${{ runner.temp }}/update
+          retention-days: 7
+
+  # The only job that can write. It runs nothing that the other one downloaded.
+  propose:
+    name: Open or refresh the pull request
+    needs: resolve
+    if: needs.resolve.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch the change
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coding-agents-update
+          path: ${{ runner.temp }}/update
+
+      - name: Open or refresh the pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/propose-coding-agents "${RUNNER_TEMP}/update"
