@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Unit tests for .github/scripts/propose-coding-agents, on a scratch remote with a stand-in for gh."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parent.parent / ".github/scripts/propose-coding-agents"
+BRANCH = "automation/coding-agents"
+GH = """#!/bin/bash
+echo "$1 $2" >> "${STATE}/calls"
+case "$1 $2" in
+    "pr list") cat "${STATE}/open" 2>/dev/null || true ;;
+    "pr view") cat "${STATE}/approved" 2>/dev/null || echo false ;;
+    "pr create") echo 7 > "${STATE}/open" ;;
+esac
+"""
+
+
+class Propose(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.top = Path(folder.name)
+        (self.top / "gh").write_text(GH)
+        (self.top / "gh").chmod(0o755)
+        self.git("init", "--quiet", "--bare", "-b", "main", "remote.git", cwd=self.top)
+        self.checkout = self.clone("setup")
+        self.pin("1", "1")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "start")
+        self.git("push", "--quiet", "origin", "main")
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(
+            ["git", "-c", "user.name=Someone", "-c", "user.email=someone@example.org", *args],
+            cwd=cwd or self.checkout, check=True, capture_output=True, text=True).stdout
+
+    def clone(self, name):
+        self.git("clone", "--quiet", str(self.top / "remote.git"), name, cwd=self.top)
+        return self.top / name
+
+    def pin(self, agent, other):
+        lines = [f"agent = {agent}", *(f"line {n}" for n in range(9)), f"other = {other}", ""]
+        (self.checkout / "docker-bake.hcl").write_text("\n".join(lines))
+
+    def propose(self, version, file="docker-bake.hcl"):
+        """Runs the script on a fresh checkout, with a change to `file`; its exit code and calls to gh."""
+        self.checkout = self.clone(tempfile.mktemp(dir=self.top))
+        path = self.checkout / file
+        path.write_text(path.read_text().replace("agent = 1", f"agent = {version}") if path.exists() else version)
+        self.git("add", "--intent-to-add", ".")
+        update = self.checkout.with_suffix(".update")
+        update.mkdir()
+        (update / "agents.patch").write_text(self.git("diff", "--binary"))
+        (update / "changes.txt").write_text(f"agent 1 -> {version}\n")
+        self.git("reset", "--quiet", "--hard")
+        (self.top / "calls").unlink(missing_ok=True)
+        run = subprocess.run([SCRIPT, update], cwd=self.checkout, capture_output=True, text=True,
+                             env={**os.environ, "PATH": f"{self.top}:{os.environ['PATH']}", "STATE": str(self.top)})
+        calls = self.top / "calls"
+        return run.returncode, calls.read_text().splitlines() if calls.exists() else []
+
+    def proposed(self):
+        return self.git("ls-remote", "origin", f"refs/heads/{BRANCH}").split()[:1]
+
+    def test_opens_one_pull_request_and_refreshes_it(self):
+        self.assertEqual(self.propose("2"), (0, ["pr list", "pr create"]))
+        first = self.proposed()
+        # The same change again, also after main moved elsewhere in the file.
+        self.assertEqual(self.propose("2"), (0, ["pr list"]))
+        self.checkout = self.clone("main")
+        self.pin("1", "5")
+        self.git("commit", "--quiet", "-am", "another")
+        self.git("push", "--quiet", "origin", "main")
+        self.assertEqual(self.propose("2"), (0, ["pr list"]))
+        self.assertEqual(self.proposed(), first)
+        self.assertEqual(self.propose("3"), (0, ["pr list", "pr view", "pr edit"]))
+        self.assertNotEqual(self.proposed(), first)
+        self.assertIn("agent = 3", self.git("show", f"origin/{BRANCH}:docker-bake.hcl"))
+
+    def test_leaves_an_approved_pull_request_alone(self):
+        self.propose("2")
+        first = self.proposed()
+        (self.top / "approved").write_text("true")
+        self.assertEqual(self.propose("3"), (0, ["pr list", "pr view"]))
+        self.assertEqual(self.proposed(), first)
+
+    def test_leaves_the_commits_of_others_alone(self):
+        self.propose("2")
+        self.git("commit", "--quiet", "--allow-empty", "-m", "fix")
+        self.git("push", "--quiet", "origin", f"HEAD:{BRANCH}")
+        theirs = self.proposed()
+        self.assertEqual(self.propose("3"), (0, ["pr list", "pr view"]))
+        self.assertEqual(self.proposed(), theirs)
+
+    def test_refuses_any_other_file(self):
+        self.assertEqual(self.propose("x", file="other.sh"), (1, []))
+        self.assertEqual(self.proposed(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

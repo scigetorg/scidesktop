@@ -255,9 +255,30 @@ integration were not:
 
 ## Updating
 
-Versions and checksums are in `docker-bake.hcl`; Renovate proposes new
-versions. A version bump fails the build until all checksums of that tool are
-updated:
+The agents and their ACP adapters are updated every day by
+`.github/workflows/coding-agents.yml`. It runs
+`.github/scripts/update-coding-agents` and opens one pull request, or
+refreshes the open one:
+
+| Tool | Version |
+| --- | --- |
+| Claude Code | the vendor's `stable` channel |
+| claude-agent-acp | the newest release made for that Claude Code or an older one |
+| codex-acp | the newest release |
+| Codex | the newest release that codex-acp accepts |
+| OpenCode, Antigravity | the newest release |
+
+A person with write access chooses **Approve workflows to run** in the pull
+request, because GitHub holds the checks of a pull request that a workflow
+opened. When they pass, it can be merged. The job leaves a pull request alone
+once it is approved or has a commit from somebody else.
+
+To update at another time, run the workflow by hand, or run the script (it
+needs npm) and commit its changes.
+
+Renovate proposes new versions of T3 Code. Every version is in
+`docker-bake.hcl` with its checksums, and the build fails until all checksums
+of that tool are updated:
 
 | Tool | Where the checksums come from |
 | --- | --- |
