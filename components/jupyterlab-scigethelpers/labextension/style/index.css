@@ -185,6 +185,130 @@
   color: var(--jp-warn-color1, #ef6c00);
 }
 
+.jp-ScigetHelpers-badge-neutral {
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color1);
+  border: 1px solid var(--jp-border-color2);
+  font-family: var(--jp-ui-font-family);
+  font-weight: 500;
+}
+
+.jp-ScigetHelpers-inlineCode {
+  font-family: var(--jp-code-font-family);
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--jp-layout-color2);
+  border: 1px solid var(--jp-border-color3, var(--jp-border-color2));
+  color: var(--jp-ui-font-color0);
+  word-break: break-word;
+}
+
+.jp-ScigetHelpers-detailsGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.jp-ScigetHelpers-details {
+  background: var(--jp-layout-color0);
+  border: 1px solid var(--jp-border-color3, var(--jp-border-color2));
+  border-radius: 4px;
+  padding: 6px 10px;
+}
+
+.jp-ScigetHelpers-detailsSummary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 0.92em;
+  font-weight: 500;
+  color: var(--jp-ui-font-color1);
+  list-style: none;
+  user-select: none;
+}
+
+.jp-ScigetHelpers-detailsSummary::-webkit-details-marker {
+  display: none;
+}
+
+.jp-ScigetHelpers-detailsSummary::before {
+  content: "▸";
+  display: inline-block;
+  width: 1em;
+  flex-shrink: 0;
+  color: var(--jp-ui-font-color2);
+  transition: transform 0.12s ease;
+}
+
+.jp-ScigetHelpers-details[open] > .jp-ScigetHelpers-detailsSummary::before {
+  transform: rotate(90deg);
+}
+
+.jp-ScigetHelpers-detailsLabel {
+  flex: 1;
+}
+
+.jp-ScigetHelpers-countBadge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--jp-layout-color2);
+  border: 1px solid var(--jp-border-color2);
+  color: var(--jp-ui-font-color2);
+  font-family: var(--jp-code-font-family);
+  font-size: 0.84em;
+  font-weight: 600;
+}
+
+.jp-ScigetHelpers-slugList {
+  list-style: none;
+  padding: 8px 0 2px;
+  margin: 8px 0 0;
+  border-top: 1px solid var(--jp-border-color3, var(--jp-border-color2));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.jp-ScigetHelpers-slugItem {
+  margin: 0;
+}
+
+.jp-ScigetHelpers-slugCode {
+  display: inline-block;
+  font-family: var(--jp-code-font-family);
+  font-size: 0.84em;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--jp-layout-color1);
+  border: 1px solid var(--jp-border-color2);
+  color: var(--jp-ui-font-color1);
+}
+
+.jp-ScigetHelpers-diagnosticsKv {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--jp-border-color3, var(--jp-border-color2));
+  grid-template-columns: 120px 1fr;
+  font-size: 0.92em;
+}
+
+.jp-ScigetHelpers-cmdList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.jp-ScigetHelpers-checkDetail {
+  word-break: break-word;
+}
+
 .jp-ScigetHelpers-cmdRow {
   display: flex;
   align-items: center;
