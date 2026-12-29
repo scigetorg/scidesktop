@@ -18,6 +18,7 @@ a T3 release that moves an anchor fails the build, not a session.
 import asyncio
 import atexit
 import errno
+import html
 import json
 import logging
 import os
@@ -30,6 +31,8 @@ import time
 from pathlib import Path
 
 ROUTE = "t3-code"
+BRAND_NAME = "scigent.ai"
+ICON_ROUTE = "/scigent.svg"
 LIB = Path(__file__).resolve().parent
 SERVE = LIB / "t3_code_serve.py"
 ADAPTER = LIB / "t3_code_adapter.js"
@@ -41,16 +44,50 @@ SESSION_FILE = "jupyter-proxy-session.json"
 # accepts T3's own origins only.
 CONNECT_PATH = Path("/etc/scidesktop/t3-code/connect-path")
 
+
+def brand_icon_url(prefix):
+    """The scigent.ai SVG icon URL under this proxy prefix."""
+    return prefix + ICON_ROUTE.lstrip("/")
+
+
+def server_proxy_icon_url(prefix):
+    """The notebook server's icon URL for this proxy entry, available before T3 starts."""
+    suffix = f"{ROUTE}/"
+    base = prefix[:-len(suffix)] if prefix.endswith(suffix) else "/"
+    return base + f"server-proxy/icon/{ROUTE}"
+
+
 # T3 accepts connections a moment before it can serve, and answers 503 until
 # then. The proxy takes any answer for readiness, so the first page can be one.
-STARTING_PAGE = b"""<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta http-equiv="refresh" content="1">
-<title>scigent.ai</title>
-<body style="font: 1rem system-ui, sans-serif; margin: 3rem">T3 Code is starting.</body>
-</html>
-"""
+def starting_page(prefix=f"/{ROUTE}/"):
+    """HTML served with HTTP 503 while T3 Code starts, branded for scigent.ai."""
+    icon = html.escape(server_proxy_icon_url(prefix), quote=True)
+    return (
+        "<!doctype html>\n"
+        "<html lang=\"en\">\n"
+        "<meta charset=\"utf-8\">\n"
+        "<meta http-equiv=\"refresh\" content=\"1\">\n"
+        f"<title>{BRAND_NAME}</title>\n"
+        f"<link rel=\"icon\" type=\"image/svg+xml\" href=\"{icon}\">\n"
+        "<style>"
+        "body{font:1rem/1.5 system-ui,sans-serif;margin:0;min-height:100vh;"
+        "display:flex;align-items:center;justify-content:center;"
+        "background:#fff;color:#1b1b1b}"
+        "@media(prefers-color-scheme:dark){body{background:#111827;color:#e5e7eb}}"
+        ".card{display:flex;align-items:center;gap:.75rem;padding:1.25rem 1.5rem}"
+        "img{width:32px;height:32px;display:block}"
+        "strong{display:block;font-size:1.05rem}"
+        "span{font-size:.9rem;opacity:.75}"
+        "</style>\n"
+        "<body><div class=\"card\">"
+        f"<img src=\"{icon}\" alt=\"{BRAND_NAME}\">"
+        f"<div><strong>{BRAND_NAME}</strong><span>T3 Code is starting.</span></div>"
+        "</div></body>\n"
+        "</html>\n"
+    ).encode("utf-8")
+
+
+STARTING_PAGE = starting_page()
 
 ROUTER_ANCHOR = "context:{},defaultPreload:`intent`"
 PRELOAD_ANCHOR = "return`/`+e"
@@ -73,12 +110,81 @@ def _replace_once(text, anchor, replacement, what):
     return text.replace(anchor, replacement)
 
 
+def _brand_shell(text, prefix):
+    """Apply scigent.ai title, favicon, and splash branding to T3's HTML shell."""
+    icon_href = html.escape(brand_icon_url(prefix), quote=True)
+    icon_tag = f'<link rel="icon" type="image/svg+xml" href="{icon_href}" />'
+    text, title_count = re.subn(
+        r"<title>[^<]*</title>",
+        lambda _: f"<title>{BRAND_NAME}</title>",
+        text,
+        count=1,
+    )
+    if title_count != 1:
+        raise ValueError(f"T3 Code's page title changed; update the branding adapter in {__file__}")
+    # Replace upstream icon links with the scigent.ai SVG icon so browser tabs
+    # stay consistent with the JupyterLab launcher tile.
+    text = re.sub(r'\s*<link\b[^>]*\brel="apple-touch-icon"[^>]*>', "", text)
+    text, icon_count = re.subn(
+        r'<link\b[^>]*\brel="(?:shortcut )?icon"[^>]*>',
+        lambda _: icon_tag,
+        text,
+        count=1,
+    )
+    if icon_count == 0:
+        text = _replace_once(text, "<head>", "<head>" + icon_tag, "page head")
+    else:
+        first_end = text.find(icon_tag) + len(icon_tag)
+        text = text[:first_end] + re.sub(
+            r'\s*<link\b[^>]*\brel="(?:shortcut )?icon"[^>]*>',
+            "",
+            text[first_end:],
+        )
+    text = re.sub(
+        r'(<div\b[^>]*\bid="boot-shell-card"[^>]*\baria-label=")[^"]*(")',
+        lambda m: f"{m[1]}{BRAND_NAME} splash screen{m[2]}",
+        text,
+        count=1,
+    )
+    text = re.sub(
+        r'<img\b[^>]*\bid="boot-shell-logo"[^>]*>',
+        lambda _: f'<img id="boot-shell-logo" src="{icon_href}" alt="{BRAND_NAME}" />',
+        text,
+        count=1,
+    )
+    return text
+
+
 def rewrite_client(body, content_type, path, prefix):
     """One response of T3's web client, adapted to live under `prefix`.
 
-    Only the application shell, its script bundles and its stylesheets are
-    changed. API payloads and files the user previews pass through as sent.
+    Only the application shell, its web manifest, its script bundles and its
+    stylesheets are changed. API payloads and files the user previews pass
+    through as sent.
     """
+    if path == "/manifest.webmanifest":
+        try:
+            manifest = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return body
+        if not isinstance(manifest, dict):
+            return body
+        manifest.update({
+            "id": prefix,
+            "name": BRAND_NAME,
+            "short_name": BRAND_NAME,
+            "start_url": prefix,
+            "scope": prefix,
+            "icons": [
+                {
+                    "src": brand_icon_url(prefix),
+                    "sizes": "any",
+                    "type": "image/svg+xml",
+                    "purpose": "any",
+                }
+            ],
+        })
+        return json.dumps(manifest).encode("utf-8")
     if path.startswith("/assets/") and path.endswith(".js"):
         text = body.decode("utf-8")
         if re.fullmatch(r"/assets/main-[\w-]+\.js", path):
@@ -113,6 +219,7 @@ def rewrite_client(body, content_type, path, prefix):
             lambda m: re.sub(r'\s+crossorigin(?:="[^"]*")?', "", m[0])
             .replace("<link", '<link crossorigin="use-credentials"', 1),
             text)
+        text = _brand_shell(text, prefix)
         adapter = (ADAPTER.read_text()
                    .replace("__T3_CODE_PREFIX__", json.dumps(prefix).replace("<", "\\u003c"))
                    .replace("__T3_CODE_CONNECT__", json.dumps(connect_url(prefix)).replace("<", "\\u003c")))
@@ -145,19 +252,27 @@ STARTING_HEADERS = {
     "Retry-After": "1",
     "Cache-Control": "no-store",
     # T3's 503 readiness page sends frame-ancestors 'none'; allow only
-    # Jupyter on this origin to frame the starting page so its meta refresh
-    # runs inside the scigent.ai iframe.
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+    # Jupyter on this origin to frame the starting page and load its same-origin
+    # brand icon so its meta refresh runs inside the scigent.ai iframe.
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'self'",
+    "X-Frame-Options": "SAMEORIGIN",
+}
+
+ICON_HEADERS = {
+    "Content-Type": "image/svg+xml; charset=utf-8",
+    "Cache-Control": "no-cache",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "SAMEORIGIN",
 }
 
 
 def _is_page(path):
     """Whether a browser shows the answer to this path of T3's."""
-    return not path.startswith(("/api/", "/assets/", "/.well-known/"))
+    return path != ICON_ROUTE and not path.startswith(("/api/", "/assets/", "/.well-known/"))
 
 
-def rewrite_response(response, path):
+def rewrite_response(response, path, request=None):
     """Jupyter Server Proxy's rewrite_response hook."""
     # T3 answers one user behind the notebook server's login: nothing of it is
     # for other origins, and its own cookies would be set for the whole host.
@@ -165,8 +280,20 @@ def rewrite_response(response, path):
         if header in response.headers:
             del response.headers[header]
     path = path.split("?", 1)[0]
+    method = getattr(request, "method", None)
+    if path == ICON_ROUTE and method in (None, "GET", "HEAD") and response.code in (200, 404, 503):
+        response.code = 200
+        if hasattr(response, "reason"):
+            response.reason = "OK"
+        response.body = b"" if method == "HEAD" else ICON.read_bytes()
+        for header in ("ETag", "Last-Modified", "Retry-After"):
+            if header in response.headers:
+                del response.headers[header]
+        for header, value in ICON_HEADERS.items():
+            response.headers[header] = value
+        return
     if response.code == 503 and _is_page(path):
-        response.body = STARTING_PAGE
+        response.body = starting_page(_prefix())
         for header, value in STARTING_HEADERS.items():
             response.headers[header] = value
         return
@@ -562,7 +689,7 @@ def require_own_server(handler):
     handler.set_status(503)
     for header, value in STARTING_HEADERS.items():
         handler.set_header(header, value)
-    raise Finish(STARTING_PAGE)
+    raise Finish(starting_page(_prefix()))
 
 
 def server_entry():
@@ -580,7 +707,7 @@ def server_entry():
         "new_browser_tab": False,
         "launcher_entry": {
             "enabled": True,
-            "title": "scigent.ai",
+            "title": BRAND_NAME,
             "icon_path": str(ICON),
             "category": "Scidesktop",
         },
