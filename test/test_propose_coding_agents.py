@@ -11,7 +11,10 @@ BRANCH = "automation/coding-agents"
 GH = """#!/bin/bash
 echo "$1 $2" >> "${STATE}/calls"
 case "$1 $2" in
-    "pr list") cat "${STATE}/open" 2>/dev/null || true ;;
+    "pr list")
+        [[ "$*" == *"--state open" ]] || { cat "${STATE}/closed" 2>/dev/null || echo false; exit; }
+        cat "${STATE}/open" 2>/dev/null || true
+        ;;
     "pr view")
         [ ! -e "${STATE}/failing" ] || exit 1
         [ ! -e "${STATE}/late" ] || . "${STATE}/late"
@@ -38,7 +41,8 @@ class Propose(unittest.TestCase):
 
     def git(self, *args, cwd=None):
         return subprocess.run(
-            ["git", "-c", "user.name=Someone", "-c", "user.email=someone@example.org", *args],
+            ["git", "-c", "user.name=github-actions[bot]",
+             "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com", *args],
             cwd=cwd or self.checkout, check=True, capture_output=True, text=True).stdout
 
     def clone(self, name):
@@ -97,9 +101,29 @@ class Propose(unittest.TestCase):
         self.git("push", "--quiet", "origin", f"HEAD:{BRANCH}")
         theirs = self.proposed()
         self.assertEqual(self.propose("3"), (0, ["pr list"]))
+        # Without its pull request nobody would see that updates have stopped.
         (self.top / "open").unlink()
+        self.assertEqual(self.propose("3"), (1, ["pr list"]))
+        self.assertEqual(self.proposed(), theirs)
+
+    def test_leaves_an_edited_commit_alone(self):
+        self.propose("2")
+        self.pin("2", "edited")
+        self.git("commit", "--quiet", "--amend", "--no-edit", "-a")
+        self.git("push", "--quiet", "--force", "origin", f"HEAD:{BRANCH}")
+        theirs = self.proposed()
         self.assertEqual(self.propose("3"), (0, ["pr list"]))
         self.assertEqual(self.proposed(), theirs)
+
+    def test_a_declined_change_waits_for_a_newer_one(self):
+        self.propose("2")
+        (self.top / "open").unlink()
+        # A pull request that never opened is not a declined one.
+        self.assertEqual(self.propose("2"), (0, ["pr list", "pr list", "pr create"]))
+        (self.top / "open").unlink()
+        (self.top / "closed").write_text("true")
+        self.assertEqual(self.propose("2"), (0, ["pr list", "pr list"]))
+        self.assertEqual(self.propose("3"), (0, ["pr list", "pr create"]))
 
     def test_a_commit_that_arrives_during_the_run_stays(self):
         self.propose("2")

@@ -1,13 +1,13 @@
 #!/bin/bash
 # Opens the pull request with the agents' new versions, or refreshes the open
 # one. Leaves it alone when it already has this change, when it is approved,
-# or when somebody else has committed to it.
+# or when somebody else has committed to it. Does not propose a change again
+# after its pull request was closed.
 #
 #   .github/scripts/propose-coding-agents <folder with agents.patch and changes.txt>
 set -euo pipefail
 update="$1"
 branch=automation/coding-agents
-bot='41898282+github-actions[bot]@users.noreply.github.com'
 
 git apply --index "${update}/agents.patch"
 unexpected="$(git diff --cached --name-only |
@@ -18,23 +18,39 @@ if [ -n "${unexpected}" ] || [ -n "$(git diff --cached --summary)" ]; then
 fi
 
 change() { git patch-id --stable | cut -d' ' -f1; }
-number="$(gh pr list --state open --base main --head "${branch}" --json number,isCrossRepository \
-    --jq 'map(select(.isCrossRepository | not))[0].number // empty')"
+new="$(git diff --cached | change)"
+pulls() {
+    gh pr list --base main --head "${branch}" --json number,headRefOid,isCrossRepository \
+        --jq "map(select(.isCrossRepository | not))$2" --state "$1"
+}
+number="$(pulls open '[0].number // empty')"
 # The commit this run judges; the push below fails if the branch has moved on.
 seen="$(git ls-remote origin "refs/heads/${branch}" | cut -f1)"
 if [ -n "${seen}" ]; then
     git fetch --quiet origin "${seen}"
-    authors="$(git log --format=%ae "origin/main..${seen}")"
-    if grep -qvxF -e "${bot}" -e '' <<< "${authors}"; then
-        echo "::warning::${branch} has commits of others; not refreshed."
-        exit 0
+    proposed="$(git diff "origin/main...${seen}" | change)"
+    # This script's commit names its own change, so an edited one shows.
+    if [ "$(git log --format='%(trailers:key=Coding-Agents-Update,valueonly,separator=%x2C)' \
+        "origin/main..${seen}")" != "${proposed}" ]; then
+        if [ -n "${number}" ]; then
+            echo "::warning::Pull request ${number} has commits of others; not refreshed."
+            exit 0
+        fi
+        echo "::error::${branch} has commits of others and no open pull request. Delete the branch to get updates again."
+        exit 1
+    fi
+    if [ "${proposed}" = "${new}" ]; then
+        if [ -n "${number}" ]; then
+            echo "Pull request ${number} already has this change."
+            exit 0
+        fi
+        if [ "$(pulls closed " | any(.headRefOid == \"${seen}\")")" = true ]; then
+            echo "::notice::This change was declined: its pull request was closed. Delete ${branch} to propose it again."
+            exit 0
+        fi
     fi
 fi
 if [ -n "${number}" ]; then
-    if [ "$(git diff "origin/main...${seen}" | change)" = "$(git diff --cached | change)" ]; then
-        echo "Pull request ${number} already has this change."
-        exit 0
-    fi
     approved="$(gh pr view "${number}" --json reviewDecision,latestReviews \
         --jq '.reviewDecision == "APPROVED" or any(.latestReviews[]; .state == "APPROVED")')"
     if [ "${approved}" != false ]; then
@@ -51,9 +67,9 @@ body="$(printf '%s\n\n' 'New releases of the coding agents and their ACP adapter
     printf '\n%s\n' 'The checksums are the ones the vendors publish (`.github/scripts/update-coding-agents`).' \
         '' 'GitHub holds the checks of a pull request that a workflow opened: choose **Approve workflows to run** below. Merge when they pass.')"
 git config user.name 'github-actions[bot]'
-git config user.email "${bot}"
+git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 git switch --quiet -C "${branch}"
-git commit --quiet -m "${title}" -m "$(cat "${update}/changes.txt")"
+git commit --quiet -m "${title}" -m "$(cat "${update}/changes.txt")" -m "Coding-Agents-Update: ${new}"
 git push --force-with-lease="refs/heads/${branch}:${seen}" origin "HEAD:refs/heads/${branch}"
 if [ -n "${number}" ]; then
     gh pr edit "${number}" --body "${body}"

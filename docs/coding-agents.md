@@ -271,7 +271,9 @@ refreshes the open one:
 A person with write access chooses **Approve workflows to run** in the pull
 request, because GitHub holds the checks of a pull request that a workflow
 opened. When they pass, it can be merged. The job leaves a pull request alone
-once it is approved or has a commit from somebody else.
+once it is approved or has a commit from somebody else. To decline a set of
+versions, close the pull request and keep its branch: the job proposes nothing
+until a newer version appears.
 
 To update at another time, run the workflow by hand, or run the script (it
 needs npm) and commit its changes.
