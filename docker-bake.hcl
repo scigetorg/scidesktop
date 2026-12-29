@@ -77,22 +77,22 @@ variable "SCIGET_GO_VERSION" { default = "1.27.5-bookworm@sha256:d545147393d9f53
 # The command-line coding agents (components/coding-agents). Each is its
 # upstream's release binary; docs/coding-agents.md has their licences.
 # renovate: datasource=github-releases depName=openai/codex extractVersion=^rust-v(?<version>.*)$
-variable "CODEX_VERSION" { default = "0.177.4" }
-variable "CODEX_SHA256_AMD64" { default = "ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c" }
-variable "CODEX_SHA256_ARM64" { default = "191243322a421a9d6004051abae7258438566b726ac748d91a10c6aaf01bfeff" }
-variable "CODEX_CODE_MODE_HOST_SHA256_AMD64" { default = "cef25d7c09536ee5cf7584e8fb0ace45c8ea589079919c6fcdc1dcca9a8190ae" }
-variable "CODEX_CODE_MODE_HOST_SHA256_ARM64" { default = "5137c24c435d6f1b1bc6961eb76774633e9672d4ae0ae4df915d021f2dac4dc4" }
+variable "CODEX_VERSION" { default = "0.180.0" }
+variable "CODEX_SHA256_AMD64" { default = "5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008" }
+variable "CODEX_SHA256_ARM64" { default = "4ed8e88d543f90fb5d695303f739f3ec50a515cf1d8cf04f6c24e3d5c9b7409c" }
+variable "CODEX_CODE_MODE_HOST_SHA256_AMD64" { default = "2de8c46ca180946201e04e0ccbdadc595c859b95a4530310ae07b9e6a9636c98" }
+variable "CODEX_CODE_MODE_HOST_SHA256_ARM64" { default = "e8bf862489d767f387807ddfd3b1c2c5fd51ecfba38d9fc432a35c83b92590e8" }
 # Set to the exact CODEX_VERSION only for a deliberate out-of-range codex-acp
 # pairing; verify with CODEX_ACP_RANGE_EXCEPTION=<version> docker buildx bake acp-adapters-test.
 variable "CODEX_ACP_RANGE_EXCEPTION" { default = "" }
 # renovate: datasource=npm depName=claude-code packageName=@anthropic-ai/claude-code
-variable "CLAUDE_CODE_VERSION" { default = "2.1.316" }
-variable "CLAUDE_CODE_SHA256_AMD64" { default = "fd13c70000fec3f2116dfbcbb6121210b4a29328bf0e46210a59dd594a67d824" }
-variable "CLAUDE_CODE_SHA256_ARM64" { default = "55cdb8e162d190432696ea54010e0fca2e18d06fa7a7127fd563b9ffd4f22624" }
+variable "CLAUDE_CODE_VERSION" { default = "2.1.352" }
+variable "CLAUDE_CODE_SHA256_AMD64" { default = "8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa" }
+variable "CLAUDE_CODE_SHA256_ARM64" { default = "c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588" }
 # renovate: datasource=npm depName=opencode packageName=@opencode/cli
-variable "OPENCODE_VERSION" { default = "2.2.5" }
-variable "OPENCODE_SHA256_AMD64" { default = "92690eee07a680d3cb760ca02ba43878de9eab1b4e5d5dfae8795518c53628f4" }
-variable "OPENCODE_SHA256_ARM64" { default = "f8c5a82075fede9b5b044ed6c8a6d13ad807a7e62caea1cd0a878adef49eb053" }
+variable "OPENCODE_VERSION" { default = "2.6.7" }
+variable "OPENCODE_SHA256_AMD64" { default = "fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab" }
+variable "OPENCODE_SHA256_ARM64" { default = "844e642c5e194f58e0fa30d975edf222ba16549f449a51b726377f034640d5c7" }
 
 # Node.js for build stages (acp-adapters, astra-viewer, jupyterlab-freebrowse,
 # jupyterlab-myst, jupyterlab-neuroglancer, jupyterlab-scigethelpers,
@@ -110,9 +110,9 @@ variable "T3_CODE_SHA256_ARM64" { default = "16e3f22dcad0a3263d8c8908961ab085a7c
 
 # Google Antigravity ACP server for Gemini models in T3 Code (components/antigravity-acp).
 # Google publishes the native CLI under a version and build ID.
-variable "ANTIGRAVITY_ACP_VERSION" { default = "1.5.30-6546581994995712" }
-variable "ANTIGRAVITY_ACP_SHA256_AMD64" { default = "716f4af3c71492cb6b42a71bce39cce7f861c301f6919ba5348c295adb036060" }
-variable "ANTIGRAVITY_ACP_SHA256_ARM64" { default = "7e03cd5ba796e4ee2c961e3085a1fe6561e7bb554e5f27f4c7535171c33ed192" }
+variable "ANTIGRAVITY_ACP_VERSION" { default = "1.6.5-6320729260687360" }
+variable "ANTIGRAVITY_ACP_SHA256_AMD64" { default = "308f1921e3148e6bd0a3414c033b2e131eca530016c633bb3a0283c7c2d5130b" }
+variable "ANTIGRAVITY_ACP_SHA256_ARM64" { default = "d6e8f61839a3a4a6fa9e81c2c2621dca02949173f1fa6bc5676f89b8b65abd77" }
 
 # The relay client T3 Connect uses (components/t3-connect): cloudflared's
 # release executable. T3 Code checks the version it is given.

@@ -1807,9 +1807,10 @@ async function main() {
           const host = app.__t3CodePopupHost;
           const auth = 'https://accounts.google.com/o/oauth2/auth';
           return typeof host === 'function' && host(auth + '?state=fixture') === window &&
-            ['https://accounts.google.com/o/oauth2/v2/auth', 'https://claude.com/cai/oauth/authorize?code=true',
+            ['https://accounts.google.com/o/oauth2/v2/auth', 'https://claude.ai/oauth/authorize?code=true',
+             'https://claude.com/cai/oauth/authorize?code=true',
              'https://platform.claude.com/oauth/authorize'].every(url => host(url) === window) &&
-            ['https://claude.com/', 'https://claude.com.example.org/cai/oauth/authorize',
+            ['https://claude.ai/', 'https://claude.com/', 'https://claude.com.example.org/cai/oauth/authorize',
              auth.replace('https:', 'http:'), auth.replace('.com/', '.com.example.org/'),
              auth.replace('.com/', '.com:8443/'), auth.replace('accounts', 'user@accounts'),
              auth + '/other', '/user/test/', 'about:blank'].every(url => host(url) === app);

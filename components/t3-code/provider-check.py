@@ -143,7 +143,7 @@ def check_claude_sign_in(ws):
             assert state["phase"] in ("idle", "starting", "waiting"), state["message"]
     # The adapter opens only this exact page outside JupyterLab's sandbox.
     address = state["interaction"]["url"].split("?")[0]
-    assert address == "https://claude.com/cai/oauth/authorize", f"unexpected sign-in address: {address}"
+    assert address == "https://claude.ai/oauth/authorize", f"unexpected sign-in address: {address}"
     assert state["interaction"]["acceptsCallback"], "no field for the sign-in code"
     call(ws, "provider.auth.cancel", instanceId="claudeAgent", flowId=state["flowId"])
     print("Claude sign-in shows its link and code field")
