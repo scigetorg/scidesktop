@@ -6,12 +6,12 @@
 #   update-agents --remove      go back to the image's versions
 set -u
 directory="${HOME:?}/.local/share/scidesktop/agents"
+agents=(/opt/coding-agents/bin/* /opt/antigravity-acp/bin/agy)
 if [ "$1" = --remove ]; then
     [ -d "${directory}" ] || exit 0
-    for agent in claude codex opencode agy; do
-        rm -rf "${directory:?}/${agent}" "${directory}/.verified-${agent}" || exit 1
+    for agent in "${agents[@]}"; do
+        [ ! -x "${agent}" ] || "${agent}" update --remove
     done
-    rm -rf "${directory}"/codex-[0-9]*.*.*.????????
     echo "[coding-agents] using the image's agents only"
     exit 0
 fi
@@ -23,7 +23,7 @@ if [ -e "${directory}/no-automatic-updates" ]; then
     exit 0
 fi
 sleep "$1"
-for agent in /opt/coding-agents/bin/* /opt/antigravity-acp/bin/agy; do
+for agent in "${agents[@]}"; do
     [ -x "${agent}" ] || continue
     timeout -k 10 900 nice -n 19 "${agent}" update --automatic ||
         echo "${agent##*/} was not updated."

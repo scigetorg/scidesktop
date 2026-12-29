@@ -37,9 +37,9 @@ with.
 To turn the check off:
 
 - for one user: `touch ~/.local/share/scidesktop/agents/no-automatic-updates`
-- for a deployment: set `SCIDESKTOP_AGENT_UPDATES=no`. `image` also removes
-  the releases already in a home when its session starts, for example to
-  recall a bad one.
+- for a deployment: set `SCIDESKTOP_AGENT_UPDATES=no`. With `image`,
+  sessions run the image's versions only: the releases already in a home are
+  removed at the start. Use it to recall a bad release.
 
 T3 can report a new Codex or Claude release without showing an update
 button for the bundled CLI. To update without waiting for the next session,

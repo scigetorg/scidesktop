@@ -116,7 +116,7 @@ if "$agent" update 2>busy; then echo "ignored a running update" >&2; exit 1; fi
 grep -Fxq "Another $agent update is running." busy
 exec 8>&-
 if "$agent" update --force </dev/null 2>usage; then echo "forwarded update flags" >&2; exit 1; fi
-grep -Fxq "Usage: $agent update [--automatic]" usage
+grep -Fxq "Usage: $agent update [--automatic|--remove]" usage
 candidate="$HOME/.local/share/scidesktop/agents/$agent"
 if [[ $agent == codex ]]; then
     # Codex runs the code-mode host found beside its resolved executable.
@@ -225,10 +225,41 @@ worker_refuses "[0-9.]* failed its check" announced
 touch -d "2 days ago" "$agents/.refused-$agent"
 "$worker" 0
 grep -q "^Could not verify or install the $agent" "$agents/update.log"
-# Copies that are no newer than the image, and those an administrator recalls.
+# A copy that does not answer may belong to another session: it stays.
+rm "$agents/.refused-$agent"
+if [[ $agent == claude ]]; then
+    cp curl curl.new
+    sed -i 's/echo 99.0.0 >/echo 0.0.2 >/' curl
+    printf '#!/bin/bash\nexit 1\n' > "$candidate"
+    chmod +x "$candidate"
+    claude update
+    test -e "$candidate"
+    # The image has caught up with a copy that does.
+    sed "s/99.0.0/0.0.1/" new > "$candidate"
+    chmod +x "$candidate"
+    claude update
+    test ! -e "$candidate"
+    mv curl.new curl
+fi
+# Copies that an administrator recalls.
 sed "s/99.0.0/0.0.1/" new > "$candidate"
 chmod +x "$candidate"
 mkdir -p "$agents/codex-0.0.1.aaaaaaaa"
+exec 8> "$agents/.update-$agent.lock"
+flock 8
+"$worker" --remove
+test -e "$candidate"
+exec 8>&-
+sed "s/99.0.0/999.0.0/" new > "$candidate"
+if [[ $agent == codex ]]; then
+    mv "$candidate" "$agents/codex-0.0.1.aaaaaaaa/codex"
+    chmod +x "$agents/codex-0.0.1.aaaaaaaa/codex"
+    install -m 0755 new-host "$agents/codex-0.0.1.aaaaaaaa/codex-code-mode-host"
+    ln -s codex-0.0.1.aaaaaaaa/codex "$candidate"
+fi
+[ "$("$agent" --version)" != "$original" ]
+[ "$(SCIDESKTOP_AGENT_UPDATES=image "$agent" --version)" = "$original" ]
+if SCIDESKTOP_AGENT_UPDATES=image "$agent" update; then echo "updated a recalled agent" >&2; exit 1; fi
 "$worker" --remove
 [ "$(find "$agents" -mindepth 1 ! -name ".*")" = "$agents/update.log" ]
 [ "$("$agent" --version)" = "$original" ]

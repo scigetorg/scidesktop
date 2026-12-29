@@ -13,7 +13,7 @@ case "$agent" in
         ;;
     *) exit 2 ;;
 esac
-if [[ -z ${HOME:-} || $EUID == 0 ]]; then
+if [[ -z ${HOME:-} || $EUID == 0 || ( ${SCIDESKTOP_AGENT_UPDATES:-} == image && ${1:-} != update ) ]]; then
     exec "$bundled" "$@"
 fi
 directory="$HOME/.local/share/scidesktop/agents"
@@ -21,8 +21,14 @@ candidate="$directory/$agent"
 verified="$directory/.verified-$agent"
 stable='^[0-9]+\.[0-9]+\.[0-9]+$'
 
-# The state of a file, which changes when its content does.
-state() { stat -L -c '%i %s %.Y' "$1"; }
+remove_copies() {
+    rm -rf "$candidate" "$verified"
+    [[ $agent != codex ]] || rm -rf "$directory"/codex-[0-9]*.*.*.????????
+}
+
+# The state of a file, which changes when its content does. Machines of
+# another architecture may share the home.
+state() { stat -L -c '@TARGETARCH@ %i %s %.Y' "$1"; }
 
 version() {
     local output
@@ -53,9 +59,13 @@ complete() {
 # mistake each other's release for the one to keep. A home directory that does
 # not support locks can still update by hand.
 if [[ ${1:-} == update ]]; then
-    if [[ $# != 1 && "$*" != "update --automatic" ]]; then
-        echo "Usage: $agent update [--automatic]" >&2
+    if [[ $# != 1 && "$*" != "update --automatic" && "$*" != "update --remove" ]]; then
+        echo "Usage: $agent update [--automatic|--remove]" >&2
         exit 2
+    fi
+    if [[ ${SCIDESKTOP_AGENT_UPDATES:-} == image && ${2:-} != --remove ]]; then
+        echo "This deployment uses the image's $agent only." >&2
+        exit 1
     fi
     umask 077
     mkdir -p "$directory"
@@ -73,6 +83,10 @@ if [[ ${1:-} == update ]]; then
     # Holding the lock, so what an update killed with its container left here
     # is nobody's.
     [[ $status != 0 ]] || rm -rf "$directory/.update-$agent."????????
+    if [[ ${2:-} == --remove ]]; then
+        remove_copies
+        exit
+    fi
 fi
 
 # What an update recorded about the copy it verified, while that is unchanged.
@@ -164,10 +178,9 @@ if [[ $agent == codex || $agent == opencode ]]; then
 fi
 [[ $release =~ $stable ]]
 if dpkg --compare-versions "$release" le "$current"; then
-    if [[ $selected == "$bundled" ]]; then
-        # The image has caught up with the copies in the home.
-        rm -rf "$candidate" "$verified"
-        [[ $agent != codex ]] || rm -rf "$directory"/codex-[0-9]*.*.*.????????
+    # The image has caught up with a copy whose version is known.
+    if [[ $selected == "$bundled" && -n ${local_version:-} ]]; then
+        remove_copies
     fi
     echo "$agent $current is up to date."
     exit 0
