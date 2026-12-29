@@ -21,10 +21,13 @@ c.ServerProxy.servers.update({  # noqa: F821
             label='Desktop (voxl)',
         ),
         'rewrite_response': make_rewrite_response(strip_set_cookie=True),
+        # jupyter-server-proxy 4.6.x LauncherEntry exposes only title (used for
+        # both the card label and hover tooltip). Distinguish voxl as the
+        # low-latency alternative while keeping the "Desktop (voxl)" prefix.
         'launcher_entry': {
             'enabled': os.access('/opt/voxl/bin/voxl', os.X_OK),
             'path_info': 'desktop-voxl/',
-            'title': 'Desktop (voxl)',
+            'title': 'Desktop (voxl) — Low-Latency',
             'icon_path': '/opt/voxl/voxl.svg',
             'category': 'Scidesktop',
         },

@@ -63,6 +63,19 @@ export SELKIES_ENABLE_DUAL_MODE="${SELKIES_ENABLE_DUAL_MODE:-false}"
 # frame rate, so a still desktop costs little CPU. The sidebar can turn it on.
 export SELKIES_VIDEO_STREAMING_MODE="${SELKIES_VIDEO_STREAMING_MODE:-false}"
 
+# Clean scientific desktop UI defaults: replace raw Selkies chrome with
+# SciDesktop branding and hide gaming/gamepad controls while preserving core
+# desktop controls (display, audio, clipboard, file transfer, keyboard) and
+# operator overrides.
+export SELKIES_UI_TITLE="${SELKIES_UI_TITLE:-SciDesktop}"
+export SELKIES_UI_SHOW_LOGO="${SELKIES_UI_SHOW_LOGO:-false}"
+export SELKIES_GAMEPAD_ENABLED="${SELKIES_GAMEPAD_ENABLED:-false|locked}"
+export SELKIES_UI_SIDEBAR_SHOW_GAMEPADS="${SELKIES_UI_SIDEBAR_SHOW_GAMEPADS:-false}"
+export SELKIES_UI_SIDEBAR_SHOW_GAMING_MODE="${SELKIES_UI_SIDEBAR_SHOW_GAMING_MODE:-false}"
+export SELKIES_ENABLE_PLAYER2="${SELKIES_ENABLE_PLAYER2:-false}"
+export SELKIES_ENABLE_PLAYER3="${SELKIES_ENABLE_PLAYER3:-false}"
+export SELKIES_ENABLE_PLAYER4="${SELKIES_ENABLE_PLAYER4:-false}"
+
 # Honor container-level download restrictions (e.g. SciGet Cloud
 # jupyter.disableDownloadUI.enabled=true). Enforces server-side 403 on Selkies
 # file browse/download/archive and PDF print-to-browser endpoints, and locks
