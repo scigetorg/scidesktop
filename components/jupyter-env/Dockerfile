@@ -86,6 +86,7 @@ COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 FROM os AS test
 COPY --from=component / /
 COPY --chmod=0755 test-page-config-hook.py /tmp/test-page-config-hook.py
+COPY test-mcp-port.py /tmp/test-mcp-port.py
 ENV PATH=/opt/conda/bin:${PATH}
 USER ${NB_UID}
 RUN set -e \
@@ -132,6 +133,7 @@ RUN set -e \
          grep -q "${e} .*enabled.*OK" <<<"${labs}" || { echo "JupyterLab extension ${e} not OK"; printf '%s\n' "${labs}"; exit 1; }; \
        done \
     && python -c 'import pathlib, jupyter_ai_acp_client as c; d = pathlib.Path(c.__file__).parent; assert "scidesktop-acp-per-event-debug-log" in (d / "default_acp_client.py").read_text(); assert "scidesktop-acp-opencode-2" in (d / "acp_personas/opencode.py").read_text()' \
+    && python -c 'import inspect, jupyter_ai_persona_manager.persona_manager as m; assert "scidesktop-mcp-real-port" in inspect.getsource(m)' \
     && python -c 'import inspect, jupyterlab_rise.app as a; assert "scidesktop-rise-extension-isolation" in inspect.getsource(a)' \
     # The desktop's readiness poll is capped (patches/simpervisor_ready_backoff.py).
     && python -c 'import inspect, simpervisor.process as p; assert "min(2 * wait_time, 0.1)" in inspect.getsource(p)' \
@@ -146,7 +148,9 @@ RUN set -e \
     # page_config_hook (including JupyterHub's) and drops @jupyterhub/jupyter-server-proxy
     # from disabledExtensions at render time for legacy Neurodesktop homes without
     # mutating disk or overriding operator/deliberate disables.
-    && python /tmp/test-page-config-hook.py
+    && python /tmp/test-page-config-hook.py \
+    # Jupyter AI's agents can reach the Jupyter MCP server (patches/persona_manager_mcp_port.py).
+    && python /tmp/test-mcp-port.py
 # Startup bytecode is pre-compiled: initializing ServerApp must not trigger a
 # bulk recompile/copy-up storm into /opt/conda.
 RUN python - <<'PY'
