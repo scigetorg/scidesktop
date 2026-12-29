@@ -215,6 +215,12 @@ chmod +x slow-timeout
 mv slow-timeout timeout
 [ "$("$agent" --version)" = "$version" ]
 rm timeout
+# A copy from a machine of another architecture is replaced, even when
+# emulation can run it.
+sed -i -E 's/^([^ ]+) [^ ]+/\1 other/' "$agents/.verified-$agent"
+[ "$("$agent" --version)" = "$original" ]
+"$worker" 0
+[ "$("$agent" --version)" = "$version" ]
 # A release that fails its check is not downloaded again for a day.
 rm -rf "$candidate" "$agents/.verified-$agent"
 cp "$metadata" announced

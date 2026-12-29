@@ -26,9 +26,8 @@ remove_copies() {
     [[ $agent != codex ]] || rm -rf "$directory"/codex-[0-9]*.*.*.????????
 }
 
-# The state of a file, which changes when its content does. Machines of
-# another architecture may share the home.
-state() { stat -L -c '@TARGETARCH@ %i %s %.Y' "$1"; }
+# The state of a file, which changes when its content does.
+state() { stat -L -c '%i %s %.Y' "$1"; }
 
 version() {
     local output
@@ -89,11 +88,16 @@ if [[ ${1:-} == update ]]; then
     fi
 fi
 
-# What an update recorded about the copy it verified, while that is unchanged.
-recorded() {
-    local release state
-    { read -r release state < "$verified"; } 2>/dev/null && [[ $state == "$(state "$candidate")" ]] &&
-        printf '%s\n' "$release"
+# The version of the copy: what an update recorded, while the copy is unchanged.
+# Machines of another architecture may share the home, and emulation could run
+# their copy, so it has no version here.
+copy_version() {
+    local release arch state
+    if { read -r release arch state < "$verified"; } 2>/dev/null && [[ $state == "$(state "$candidate")" ]]; then
+        [[ $arch == @TARGETARCH@ ]] && printf '%s\n' "$release"
+    else
+        version "$candidate"
+    fi
 }
 
 # The build already verified the bundled version. Only probe the mutable copy.
@@ -101,7 +105,7 @@ current=@IMAGE_VERSION@
 selected=$bundled
 if [[ -f $candidate && -x $candidate && ! $candidate -ef $0 ]] &&
     complete "$candidate" &&
-    local_version=$(recorded || version "$candidate") &&
+    local_version=$(copy_version) &&
     dpkg --compare-versions "$local_version" gt "$current"; then
     selected=$candidate
     current=$local_version
@@ -222,7 +226,7 @@ if [[ $agent == codex ]]; then
     ln -s "$install/codex" "$stage/codex"
 fi
 mv -fT "$stage/$agent" "$candidate"
-printf '%s %s\n' "$release" "$(state "$candidate")" > "$stage/verified"
+printf '%s %s %s\n' "$release" "$arch" "$(state "$candidate")" > "$stage/verified"
 mv -fT "$stage/verified" "$verified"
 rm -f "$refused"
 trap - ERR
