@@ -1,23 +1,22 @@
 #!/usr/bin/env python3
-"""Patch two jupyter-ai-acp-client 0.3.4 behaviors at image build time.
+"""Demote jupyter-ai-acp-client per-event INFO logs to DEBUG at image build time.
 
 From neurodesk/neurodesktop (config/jupyter/patch_jupyter_ai_acp_client.py,
 MIT, Copyright (c) 2021 NeuroDesk), with this image's markers.
 
-``jupyter-ai-acp-client==0.3.4`` logs every streamed agent message chunk at
+``jupyter-ai-acp-client==0.4.0`` logs every streamed agent message chunk at
 INFO — two lines per chunk, where a chunk is often a handful of characters —
 plus one line per tool-call start and per once-a-second tool-call progress
 tick. A single agent reply floods the Jupyter server log with thousands of
-lines, burying everything else. The first workaround demotes the four
-per-event log statements to DEBUG so the server log stays readable at its
-default INFO level.
+lines, burying everything else. This workaround demotes the four per-event log
+statements to DEBUG so the server log stays readable at its default INFO level.
 
-Its OpenCode persona also refuses every OpenCode release from 2.0 on, although
-OpenCode 2 still speaks the same Agent Client Protocol through ``opencode acp``.
-The second workaround admits the 2.x line the coding-agents component installs.
+OpenCode 2.x support (formerly patched here for 0.3.4) shipped upstream in
+``jupyter-ai-acp-client==0.4.0`` (``max_version = (3, 0, 0)``).
 
-No fixed release exists yet. Exact anchors make a future package update fail
-loudly instead of silently retaining or misapplying either workaround.
+No fixed release exists for the per-event INFO logging yet. Exact anchors make
+a future package update fail loudly instead of silently retaining or
+misapplying this workaround.
 """
 
 from __future__ import annotations
@@ -39,12 +38,16 @@ MESSAGE_CHUNK_AFTER = f"""\
 """
 
 SESSION_UPDATE_BEFORE = """\
-            persona.log.info(f"session_update: {type(update).__name__} for session {session_id}")
+            persona.log.info(
+                f"session_update: {type(update).__name__} for session {session_id}"
+            )
 """
 
 SESSION_UPDATE_AFTER = f"""\
             # {MARKER}
-            persona.log.debug(f"session_update: {{type(update).__name__}} for session {{session_id}}")
+            persona.log.debug(
+                f"session_update: {{type(update).__name__}} for session {{session_id}}"
+            )
 """
 
 TOOL_CALL_START_BEFORE = """\
@@ -79,34 +82,12 @@ MANAGER_SEAMS = (
     ("tool call progress", TOOL_CALL_PROGRESS_BEFORE, TOOL_CALL_PROGRESS_AFTER),
 )
 
-OPENCODE_MARKER = "scidesktop-acp-opencode-2"
-
-OPENCODE_VERSION_BEFORE = """\
-    if current_version < (1, 0, 0) or current_version[0] >= 2:
-        raise PersonaRequirementsUnmet(
-            f"opencode version {version_str} is installed,"
-            " but version >=1.0.0,<2 is required."
-"""
-
-OPENCODE_VERSION_AFTER = f"""\
-    # {OPENCODE_MARKER}
-    if current_version < (1, 0, 0) or current_version[0] >= 3:
-        raise PersonaRequirementsUnmet(
-            f"opencode version {{version_str}} is installed,"
-            " but version >=1.0.0,<3 is required."
-"""
-
-OPENCODE_SEAMS = (
-    ("OpenCode version guard", OPENCODE_VERSION_BEFORE, OPENCODE_VERSION_AFTER),
-)
-
 WORKAROUNDS = (
     (
         "per-event log-level",
         MARKER,
         {"default_acp_client.py": CLIENT_SEAMS, "tool_call_manager.py": MANAGER_SEAMS},
     ),
-    ("OpenCode 2 persona", OPENCODE_MARKER, {"acp_personas/opencode.py": OPENCODE_SEAMS}),
 )
 
 

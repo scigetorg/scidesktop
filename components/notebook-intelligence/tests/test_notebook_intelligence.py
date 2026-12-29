@@ -65,6 +65,17 @@ def test_welcome_tour_does_not_open_by_itself(nbi):
     assert code == 200 and json.loads(body)["tour_disabled"] is True, f"HTTP {code}: {body[:120]}"
 
 
+def test_unconfigured_defaults_are_idle_and_preserve_providers(nbi):
+    code, body = get(nbi[1], "/notebook-intelligence/capabilities")
+    assert code == 200, f"HTTP {code}: {body[:120]}"
+    caps = json.loads(body)
+    assert caps["chat_model"] == {"provider": "none", "model": "none"}, caps["chat_model"]
+    assert caps["inline_completion_model"] == {"provider": "none", "model": "none"}, caps["inline_completion_model"]
+    assert caps["using_github_copilot_service"] is False, caps["using_github_copilot_service"]
+    provider_ids = {p["id"] for p in caps.get("llm_providers", [])}
+    assert {"github-copilot", "openai-compatible", "litellm-compatible", "ollama"} <= provider_ids, provider_ids
+
+
 def test_vendored_claude_binary_is_removed(nbi):
     bundled = "/opt/notebook-intelligence/lib/claude_agent_sdk/_bundled"
     assert nbi[0].exec("test", "-e", bundled, user=None).returncode != 0, f"{bundled} still present"
