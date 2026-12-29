@@ -34,7 +34,7 @@ if [ -n "${missing}" ]; then echo "T3's browser cannot start without:${missing}"
 # in its bundle exactly once (rewrite_client raises otherwise), and nothing
 # the page loads is left at the root of the origin.
 PYTHONPATH="${lib}" "${python}" - <<'PYTHON'
-import mimetypes, pathlib, re
+import json, mimetypes, pathlib, re
 import t3_code_proxy as proxy
 
 prefix = "/user/someone/t3-code/"
@@ -54,6 +54,27 @@ shell = proxy.rewrite_client((client / "index.html").read_bytes(), "text/html; c
 local = re.findall(r'(?:src|href)="(/(?!/)[^"]*)"', shell)
 assert local and all(url.startswith(prefix) for url in local), f"the page still loads from the root of the origin: {local}"
 assert f"const prefix = \"{prefix}\"" in shell and 'crossorigin="use-credentials"' in shell
+assert "<title>scigent.ai</title>" in shell and "T3 Code (Beta)" not in shell
+assert f'<link rel="icon" type="image/svg+xml" href="{prefix}scigent.svg" />' in shell
+assert "favicon.ico" not in shell and "apple-touch-icon" not in shell
+assert f'<img id="boot-shell-logo" src="{prefix}scigent.svg" alt="scigent.ai" />' in shell
+assert 'aria-label="scigent.ai splash screen"' in shell
+assert "window.__t3CodeFormatTitle" in shell
+# The web manifest is rewritten to match the scigent.ai identity and base path.
+manifest = json.loads(proxy.rewrite_client(
+    (client / "manifest.webmanifest").read_bytes(),
+    "application/manifest+json",
+    "/manifest.webmanifest",
+    prefix,
+).decode())
+assert manifest["name"] == "scigent.ai" and manifest["short_name"] == "scigent.ai", manifest
+assert manifest["id"] == prefix and manifest["start_url"] == prefix and manifest["scope"] == prefix, manifest
+assert manifest["icons"] == [{
+    "src": f"{prefix}scigent.svg",
+    "sizes": "any",
+    "type": "image/svg+xml",
+    "purpose": "any",
+}], manifest
 # The sidebar-footer injection in t3_code_adapter.js depends on T3's footer slot
 # and menu-button styling; fail at build time if a T3 update renames them.
 client_js = b"".join(f.read_bytes() for f in sorted((client / "assets").glob("*.js")))
@@ -85,7 +106,11 @@ for path, payload, policy, allowed in (
 # The 503 starting page is served inside the JupyterLab iframe on cold start, so
 # it must override T3's frame-ancestors 'none' while keeping API 503s untouched.
 starting_csp = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
-allowed_starting_csp = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'"
+allowed_starting_csp = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'self'"
+expected_starting = proxy.starting_page(prefix)
+assert b"<title>scigent.ai</title>" in expected_starting
+assert b"/user/someone/server-proxy/icon/t3-code" in expected_starting
+assert b"T3 Code is starting." in expected_starting
 for path, extra_headers, is_page in (
     ("/", {}, True),
     ("/settings", {"X-Frame-Options": "DENY"}, True),
@@ -95,13 +120,37 @@ for path, extra_headers, is_page in (
     response = SimpleNamespace(code=503, body=b"starting", headers=headers)
     proxy.rewrite_response(response, path)
     if is_page:
-        assert response.body == proxy.STARTING_PAGE
+        assert response.body == expected_starting
         assert response.headers.get_list("Content-Security-Policy") == [allowed_starting_csp]
         assert response.headers.get_list("X-Frame-Options") == ["SAMEORIGIN"]
     else:
         assert response.body == b"starting"
         assert response.headers.get_list("Content-Security-Policy") == [starting_csp]
         assert response.headers.get_list("X-Frame-Options") == ["DENY"]
+
+# The proxy serves scigent.svg under its own prefix with strict SVG headers on
+# GET/HEAD (even if upstream answered 404 or 503), and leaves POST untouched.
+icon_bytes = proxy.ICON.read_bytes()
+for code in (200, 404, 503):
+    resp = SimpleNamespace(code=code, reason="Not Found", body=b"upstream", headers=HTTPHeaders({
+        "Content-Type": "text/html",
+        "Access-Control-Allow-Origin": "*",
+        "Set-Cookie": "t3_sid=leak",
+        "ETag": '"old"',
+    }))
+    proxy.rewrite_response(resp, "/scigent.svg", SimpleNamespace(method="GET"))
+    assert resp.code == 200 and resp.body == icon_bytes
+    assert resp.headers.get("Content-Type") == "image/svg+xml; charset=utf-8"
+    assert resp.headers.get("Content-Security-Policy") == "default-src 'none'; sandbox"
+    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+    assert "Access-Control-Allow-Origin" not in resp.headers and "Set-Cookie" not in resp.headers
+    assert "ETag" not in resp.headers
+head_resp = SimpleNamespace(code=404, reason="Not Found", body=b"", headers=HTTPHeaders())
+proxy.rewrite_response(head_resp, "/scigent.svg", SimpleNamespace(method="HEAD"))
+assert head_resp.code == 200 and head_resp.body == b""
+post_resp = SimpleNamespace(code=405, reason="Method Not Allowed", body=b"no", headers=HTTPHeaders())
+proxy.rewrite_response(post_resp, "/scigent.svg", SimpleNamespace(method="POST"))
+assert post_resp.code == 405 and post_resp.body == b"no"
 print(f"adapter fits the client: {len(adapted)} files adapted")
 PYTHON
 

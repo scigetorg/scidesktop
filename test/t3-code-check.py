@@ -62,13 +62,16 @@ status, _, body = fetch(BASE + "server-proxy/servers-info")
 tiles = {entry["name"]: entry for entry in json.loads(body)["server_processes"]} if status == 200 else {}
 tile = tiles.get("t3-code", {})
 check(tile.get("launcher_entry", {}).get("title") == "scigent.ai" and tile["launcher_entry"]["enabled"]
+      and tile.get("launcher_entry", {}).get("category") == "Scidesktop"
       and tile.get("new_browser_tab") is False,
       "the launcher has a scigent.ai tile that opens in JupyterLab", tile or status)
-status, headers, body = fetch(BASE + "server-proxy/icon/t3-code")
-check(status == 200 and b"<svg" in body, "the tile's icon is served", status)
+status, headers, launcher_icon = fetch(BASE + "server-proxy/icon/t3-code")
+check(status == 200 and b"<svg" in launcher_icon and b'viewBox="0 0 24 24"' in launcher_icon
+      and b"jp-icon3" not in launcher_icon,
+      "the tile's scigent.ai brand icon is served", status)
 
-# The notebook server's login comes first, for pages, API calls and sockets.
-for path in ("", "api/auth/session", "assets/x.js"):
+# The notebook server's login comes first, for pages, API calls, icons and sockets.
+for path in ("", "api/auth/session", "assets/x.js", "scigent.svg"):
     status, _, _ = fetch(T3 + path, authenticated=False)
     check(status in (302, 403), f"t3-code/{path} needs the notebook server's login", status)
 status, _, _ = fetch(T3 + "api/auth/websocket-ticket", authenticated=False, data=b"")
@@ -91,10 +94,15 @@ while status == 503 and time.monotonic() - started < 120:
     csp_values = headers.get_all("Content-Security-Policy") or []
     xfo_values = headers.get_all("X-Frame-Options") or []
     starting_503_checked = True
-    if (csp_values != ["default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'"]
+    if (csp_values != ["default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'self'"]
             or xfo_values != ["SAMEORIGIN"]):
         starting_503_ok = False
         starting_503_detail = f"CSP={csp_values} XFO={xfo_values}"
+        break
+    if (b"<title>scigent.ai</title>" not in body
+            or f'href="{urlsplit(BASE).path}server-proxy/icon/t3-code"'.encode() not in body):
+        starting_503_ok = False
+        starting_503_detail = f"missing scigent.ai branding in starting page: {body[:200]}"
         break
     if b"T3 Code is starting" not in body or headers.get("Retry-After") != "1":
         break
@@ -108,8 +116,22 @@ shell = body.decode(errors="replace")
 if not check(status == 200 and '<div id="root">' in shell, "T3 Code starts and serves its page", f"{status} {shell}"):
     finish()
 print(f"        (first answer after {time.monotonic() - started:.1f} s)")
-check("window.__t3CodeTarget" in shell and f"const prefix = {json.dumps(PREFIX)}" in shell,
+check("window.__t3CodeTarget" in shell and "window.__t3CodeFormatTitle" in shell
+      and f"const prefix = {json.dumps(PREFIX)}" in shell,
       "the page carries the adapter for this session's path")
+check("<title>scigent.ai</title>" in shell and "T3 Code (Beta)" not in shell
+      and f'<link rel="icon" type="image/svg+xml" href="{PREFIX}scigent.svg" />' in shell
+      and f'<img id="boot-shell-logo" src="{PREFIX}scigent.svg" alt="scigent.ai" />' in shell,
+      "the page shell uses scigent.ai title, favicon, and splash branding")
+status, icon_headers, tab_icon = fetch(T3 + "scigent.svg")
+check(status == 200 and tab_icon == launcher_icon
+      and "image/svg+xml" in icon_headers.get("Content-Type", "")
+      and icon_headers.get("Content-Security-Policy") == "default-src 'none'; sandbox"
+      and icon_headers.get("X-Content-Type-Options") == "nosniff",
+      "the tab icon matches the launcher icon with strict SVG headers",
+      f"{status} {icon_headers.get('Content-Type')} {icon_headers.get('Content-Security-Policy')}")
+status, _, head_icon = fetch(T3 + "scigent.svg", method="HEAD")
+check(status == 200 and head_icon == b"", "a HEAD request for the tab icon is answered", status)
 check((headers.get_all("Content-Security-Policy") or []) == ["frame-ancestors 'self'"]
       and (headers.get_all("X-Frame-Options") or []) == ["SAMEORIGIN"],
       "only the notebook origin can frame the T3 shell",
@@ -141,7 +163,20 @@ if check(main is not None, "the entry script names the application bundle"):
     status, _, body = fetch(T3 + "assets/" + main[0], method="HEAD")
     check(status == 200 and body == b"", "a HEAD request for an adapted bundle is answered", status)
 status, headers, body = fetch(T3 + "manifest.webmanifest")
-check(status == 200, "the web manifest is served", status)
+manifest = json.loads(body) if status == 200 else {}
+check(status == 200
+      and manifest.get("name") == "scigent.ai"
+      and manifest.get("short_name") == "scigent.ai"
+      and manifest.get("id") == PREFIX
+      and manifest.get("start_url") == PREFIX
+      and manifest.get("scope") == PREFIX
+      and manifest.get("icons") == [{
+          "src": PREFIX + "scigent.svg",
+          "sizes": "any",
+          "type": "image/svg+xml",
+          "purpose": "any",
+      }],
+      "the web manifest is branded for scigent.ai under the session's path", manifest or status)
 
 # The proxy signs in to T3; the browser holds no T3 credential.
 status, headers, body = fetch(T3 + "api/auth/session")
