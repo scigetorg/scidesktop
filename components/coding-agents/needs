@@ -1,0 +1,3 @@
+# Components this one needs in the same image at runtime
+# (test/contract.py S9).
+startup  # the update at the session's start uses run-as-user

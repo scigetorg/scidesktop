@@ -52,3 +52,33 @@ def test_agent_runs_at_its_manifest_version(printed, agent, entry, line):
 def test_new_home_gets_the_agents_settings(printed, file):
     lines, _ = printed
     assert f"default={file}" in lines, lines
+
+
+AGENTS = "~/.local/share/scidesktop/agents"
+
+
+@pytest.mark.parametrize("user", [None, "root"])
+def test_start_checks_for_updates_as_the_notebook_user(new_session, user):
+    # Without a network: the check must not break an agent.
+    s = new_session(user=user, options=["--network", "none"], env={"SCIDESKTOP_AGENT_UPDATES": "yes"})
+    owner = s.out(f"for _ in $(seq 20); do [ -e {AGENTS}/update.log ] && break; sleep 0.5; done;"
+                  f" stat -c %U {AGENTS}/update.log")
+    assert owner == "jovyan"
+    assert "(Claude Code)" in s.out("claude --version")
+    # The start does not wait for the check, which begins after ten seconds or more.
+    s.out("SCIDESKTOP_AGENT_UPDATES=yes timeout 5 /usr/local/bin/before-notebook.d/48-coding-agents")
+
+
+def test_an_administrator_can_recall_the_releases_in_a_home(new_session):
+    s = new_session()
+    s.out(f"mkdir -p {AGENTS} && printf '#!/bin/sh\\necho \"99.0.0 (Claude Code)\"\\n' > {AGENTS}/claude"
+          f" && chmod +x {AGENTS}/claude")
+    assert s.out("claude --version") == "99.0.0 (Claude Code)"
+    s.exec("/usr/local/bin/before-notebook.d/48-coding-agents", user="root",
+           env={"SCIDESKTOP_AGENT_UPDATES": "image"})
+    assert s.out("claude --version") != "99.0.0 (Claude Code)"
+
+
+def test_updates_can_be_turned_off(new_session):
+    s = new_session()    # SCIDESKTOP_AGENT_UPDATES=no, as every session of the tests
+    s.out(f"[ ! -e {AGENTS} ]")

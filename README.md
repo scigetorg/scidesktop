@@ -175,6 +175,7 @@ publisher provides one. Renovate proposes updates rather than builds drifting si
 | `SCIDESKTOP_APPTAINER_SETUID` | unused | Removed: Apptainer is built `--without-suid` and `starter-suid` is not shipped |
 | `SCIDESKTOP_SCIGET_REFRESH` | `yes` | Download the sciget catalogs in the background at start |
 | `SCIDESKTOP_EESSI_CATALOG_REFRESH` | `yes` | Sync curated `<domain>/eessi.json` launchers when EESSI CVMFS is mounted (fail-soft to built-in fallbacks) |
+| `SCIDESKTOP_AGENT_UPDATES` | `yes` | Images with coding agents: install their newer releases in the user's home after the start; see [docs/coding-agents.md](docs/coding-agents.md#updating-your-agents) |
 | `SCIDESKTOP_SLURM` | `yes` | Start the session's Slurm queue; see [docs/slurm.md](docs/slurm.md) |
 | `AI_READY_PUBLIC_ORIGIN` | `http://127.0.0.1:8888` | AI images only: the origin users reach the session at; see [docs/ai-ready.md](docs/ai-ready.md) |
 | `T3_CODE_WORKDIR` | the home folder | Images with T3 Code: the folder it starts in; see [docs/coding-agents.md](docs/coding-agents.md) |

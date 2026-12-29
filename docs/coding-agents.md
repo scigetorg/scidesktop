@@ -24,15 +24,33 @@ What an agent stores (its sign-in, settings and history) is in your home:
 
 ### Updating your agents
 
+Each session checks for newer releases in the background, up to a minute after
+it starts, and installs them for the user. It checks Claude Code's `stable` channel and the
+newest OpenCode and Antigravity. Codex stays within the image's minor version
+(for example 0.180.x), because Jupyter AI's Codex adapter supports no other.
+New chats use the new version. If an update fails, or the home has less than
+2 GiB free or does not support file locks, the agent keeps its version. The
+result is in `~/.local/share/scidesktop/agents/update.log`. The copies take up
+to 1.7 GB in the home. An update removes a copy that the image has caught up
+with.
+
+To turn the check off:
+
+- for one user: `touch ~/.local/share/scidesktop/agents/no-automatic-updates`
+- for a deployment: set `SCIDESKTOP_AGENT_UPDATES=no`. With `image`,
+  sessions run the image's versions only: the releases already in a home are
+  removed at the start. Use it to recall a bad release.
+
 T3 can report a new Codex or Claude release without showing an update
-button for the bundled CLI. Run the matching command in a terminal as
-the notebook user. Use these commands without extra flags. Each checks
-the vendor's stable release and installs an upgrade only if it is newer.
-No sudo or npm is needed.
+button for the bundled CLI. To update without waiting for the next session,
+run the matching command in a terminal as the notebook user. Each installs the
+vendor's release only if it is newer. `codex update` also installs a new minor
+version, which Jupyter AI's adapter may not accept. No sudo or npm is needed.
 
 ```sh
 codex update
 claude update
+opencode update
 agy update
 ```
 
@@ -42,17 +60,18 @@ that file is a link into a `codex-<version>.<id>/` directory, which holds `codex
 `codex-code-mode-host` it runs tools with. The previous version's directory is
 kept for running sessions. The upgrade persists with the home directory.
 Refresh the provider in **Settings → Providers** and start a new chat.
-Running processes keep their version.
+Running processes keep their version. Where several machines share the home
+over NFS, an update on one can stop an agent that runs on another; restart it.
 User-configured provider paths take precedence.
 
 An older, prerelease, unresponsive or unreadable user binary, or a Codex
 without its `codex-code-mode-host`, falls back to the image. To return to the
-tested image version after an incompatible upgrade, move the corresponding
-file out of that directory. Jupyter AI's
+tested image version after an incompatible upgrade, turn the check off as
+above and move the corresponding file out of that directory. Jupyter AI's
 Codex and Claude adapters use the same launchers. The build verifies those
 adapters against the bundled versions.
 
-The `agy` launcher disables background self-updates. The image does the
+The `agy` launcher disables the agent's own background updates. The image does the
 same in new Codex, Claude and OpenCode config files. Existing files are
 preserved.
 

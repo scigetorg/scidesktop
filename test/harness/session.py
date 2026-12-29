@@ -17,6 +17,8 @@ import uuid
 
 NB_USER = "jovyan"
 TOKEN = "scidesktop-test"
+# The tests check the image's own agents, not the releases of the day.
+NO_UPDATES = {"SCIDESKTOP_AGENT_UPDATES": "no"}
 
 _teardown_depth = 0
 _cleanup_depth = 0
@@ -124,7 +126,7 @@ class Session:
         self.ref = ref
         self.name = f"sdtest-{uuid.uuid4().hex[:8]}"
         self.user = user
-        self.env = {"JUPYTER_TOKEN": TOKEN, **(env or {})}
+        self.env = {"JUPYTER_TOKEN": TOKEN, **NO_UPDATES, **(env or {})}
         # Fusion's nested Docker containers see the sidecar's cgroup. Supply
         # the session size as KubeSpawner does, retaining Docker's flags too.
         if os.environ.get("SMOKE_SPAWNER_LIMITS") == "1":
@@ -220,8 +222,9 @@ def run_once(ref, script, *, options=(), login=True, timeout=600):
     `docker run --rm` starts it: after the image's start hooks, with `options`
     as written. The container is removed even when the run times out."""
     name = f"sdtest-{uuid.uuid4().hex[:8]}"
+    no_updates = [part for key, value in NO_UPDATES.items() for part in ("-e", f"{key}={value}")]
     try:
-        return docker("run", "--rm", "--name", name, *options, ref, "bash", "-lc" if login else "-c", script,
+        return docker("run", "--rm", "--name", name, *no_updates, *options, ref, "bash", "-lc" if login else "-c", script,
                       check=False, timeout=timeout)
     finally:
         # A start that hangs outlives the killed docker client, and --rm with it.

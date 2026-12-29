@@ -4,7 +4,7 @@
 set -euo pipefail
 agent=$(basename "$0")
 case "$agent" in
-    codex|claude) bundled="/opt/coding-agents/libexec/$agent" ;;
+    codex|claude|opencode) bundled="/opt/coding-agents/libexec/$agent" ;;
     agy)
         # Both the terminal and T3 enter here, even when T3 clears this
         # variable. Only the explicit, verified update below may replace agy.
@@ -13,12 +13,21 @@ case "$agent" in
         ;;
     *) exit 2 ;;
 esac
-if [[ -z ${HOME:-} || $EUID == 0 ]]; then
+if [[ -z ${HOME:-} || $EUID == 0 || ( ${SCIDESKTOP_AGENT_UPDATES:-} == image && ${1:-} != update ) ]]; then
     exec "$bundled" "$@"
 fi
 directory="$HOME/.local/share/scidesktop/agents"
 candidate="$directory/$agent"
+verified="$directory/.verified-$agent"
 stable='^[0-9]+\.[0-9]+\.[0-9]+$'
+
+remove_copies() {
+    rm -rf "$candidate" "$verified"
+    [[ $agent != codex ]] || rm -rf "$directory"/codex-[0-9]*.*.*.????????
+}
+
+# The state of a file, which changes when its content does.
+state() { stat -L -c '%i %s %.Y' "$1"; }
 
 version() {
     local output
@@ -27,6 +36,7 @@ version() {
     case "$agent:$output" in
         "codex:codex-cli "*) output=${output#codex-cli } ;;
         claude:*" (Claude Code)") output=${output% (Claude Code)} ;;
+        "opencode:opencode v"*) output=${output#opencode v} ;;
         agy:*) ;;
         *) return 1 ;;
     esac
@@ -46,11 +56,15 @@ complete() {
 
 # Lock before reading the current version, so overlapping updates cannot
 # mistake each other's release for the one to keep. A home directory that does
-# not support locks can still update.
+# not support locks can still update by hand.
 if [[ ${1:-} == update ]]; then
-    if [[ $# != 1 ]]; then
-        echo "Usage: $agent update" >&2
+    if [[ $# != 1 && "$*" != "update --automatic" && "$*" != "update --remove" ]]; then
+        echo "Usage: $agent update [--automatic|--remove]" >&2
         exit 2
+    fi
+    if [[ ${SCIDESKTOP_AGENT_UPDATES:-} == image && ${2:-} != --remove ]]; then
+        echo "This deployment uses the image's $agent only." >&2
+        exit 1
     fi
     umask 077
     mkdir -p "$directory"
@@ -61,14 +75,37 @@ if [[ ${1:-} == update ]]; then
         echo "Another $agent update is running." >&2
         exit 1
     fi
+    if [[ $status != 0 && ${2:-} == --automatic ]]; then
+        echo "No automatic $agent update: this home does not support locks." >&2
+        exit 1
+    fi
+    # Holding the lock, so what an update killed with its container left here
+    # is nobody's.
+    [[ $status != 0 ]] || rm -rf "$directory/.update-$agent."????????
+    if [[ ${2:-} == --remove ]]; then
+        remove_copies
+        exit
+    fi
 fi
+
+# The version of the copy: what an update recorded, while the copy is unchanged.
+# Machines of another architecture may share the home, and emulation could run
+# their copy, so it has no version here.
+copy_version() {
+    local release arch state
+    if { read -r release arch state < "$verified"; } 2>/dev/null && [[ $state == "$(state "$candidate")" ]]; then
+        [[ $arch == @TARGETARCH@ ]] && printf '%s\n' "$release"
+    else
+        version "$candidate"
+    fi
+}
 
 # The build already verified the bundled version. Only probe the mutable copy.
 current=@IMAGE_VERSION@
 selected=$bundled
 if [[ -f $candidate && -x $candidate && ! $candidate -ef $0 ]] &&
     complete "$candidate" &&
-    local_version=$(version "$candidate") &&
+    local_version=$(copy_version) &&
     dpkg --compare-versions "$local_version" gt "$current"; then
     selected=$candidate
     current=$local_version
@@ -83,7 +120,7 @@ trap 'echo "Could not verify or install the $agent update. The previous version 
 stage=$(mktemp -d "$directory/.update-$agent.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 download() {
-    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "$2" "$1" 9>&-
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "$2" "$1" "${@:3}" 9>&-
 }
 arch=@TARGETARCH@
 case "$arch" in
@@ -96,19 +133,32 @@ payload="$stage/payload"
 checksum=sha256sum
 case "$agent" in
     codex)
-        download https://api.github.com/repos/openai/codex/releases/latest "$metadata"
-        release=$(jq -er '.tag_name | capture("^rust-v(?<version>[0-9.]+)$").version' "$metadata")
-        member="codex-$machine-unknown-linux-musl"
-        digest=$(jq -er --arg asset "$member.tar.gz" '.assets[] | select(.name == $asset) |
-            .digest | capture("^sha256:(?<hash>[a-f0-9]{64})$").hash' "$metadata")
-        url="https://github.com/openai/codex/releases/download/rust-v$release/$member.tar.gz"
-        host="codex-code-mode-host-$machine-unknown-linux-musl"
-        host_digest=$(jq -er --arg asset "$host.tar.gz" '.assets[] | select(.name == $asset) |
-            .digest | capture("^sha256:(?<hash>[a-f0-9]{64})$").hash' "$metadata")
+        npm=https://registry.npmjs.org/@openai/codex
+        if [[ ${2:-} == --automatic ]]; then
+            # codex-acp accepts only patch releases of the Codex it is built for.
+            image=@IMAGE_VERSION@
+            download "$npm" "$stage/releases" -H 'Accept: application/vnd.npm.install-v1+json' --compressed
+            release=$(jq -er --arg minor "${image%.*}." '[.versions | keys[] | select(startswith($minor)) |
+                ltrimstr($minor) | select(test("^[0-9]+$")) | tonumber] | $minor + (max | tostring)' "$stage/releases")
+        else
+            download "$npm/latest" "$stage/latest"
+            release=$(jq -er '.version' "$stage/latest")
+        fi
+        [[ $release =~ $stable ]]
+        download "$npm/$release-linux-$node" "$metadata"
+        url="$npm/-/codex-$release-linux-$node.tgz"
+        member="package/vendor/$machine-unknown-linux-musl/bin/codex"
+        ;;
+    opencode)
+        npm="https://registry.npmjs.org/@opencode/cli-linux-$node"
+        download "$npm/latest" "$metadata"
+        release=$(jq -er '.version' "$metadata")
+        url="$npm/-/cli-linux-$node-$release.tgz"
+        member=package/bin/opencode
         ;;
     claude)
         base=https://downloads.claude.ai/claude-code-releases
-        download "$base/latest" "$stage/latest"
+        download "$base/stable" "$stage/latest"
         release=$(cat "$stage/latest")
         [[ $release =~ $stable ]]
         download "$base/$release/manifest.json" "$metadata"
@@ -125,12 +175,36 @@ case "$agent" in
         member=antigravity
         ;;
 esac
+if [[ $agent == codex || $agent == opencode ]]; then
+    checksum=sha512sum
+    digest=$(jq -er '.dist.integrity | capture("^sha512-(?<hash>[A-Za-z0-9+/]{86}==)$").hash' "$metadata" |
+        base64 -d | od -An -v -tx1 | tr -d ' \n')
+fi
 [[ $release =~ $stable ]]
 if dpkg --compare-versions "$release" le "$current"; then
+    # The image has caught up with a copy whose version is known.
+    if [[ $selected == "$bundled" && -n ${local_version:-} ]]; then
+        remove_copies
+    fi
     echo "$agent $current is up to date."
     exit 0
 fi
+refused="$directory/.refused-$agent"
+if [[ ${2:-} == --automatic ]]; then
+    # The download, unpacked beside the release it replaces.
+    needed=2048
+    free=$(df --output=avail -B1M "$directory" | tail -n 1 | tr -d ' ')
+    if [[ ! $free =~ ^[0-9]+$ || $free -lt $needed ]]; then
+        echo "No automatic $agent update: ${free:-unknown} MiB free in the home, $needed needed." >&2
+        exit 1
+    fi
+    if [[ -n $(find "$refused" -mtime -1 2>/dev/null) && $(cat "$refused") == "$release" ]]; then
+        echo "No automatic $agent update: $release failed its check in the last day." >&2
+        exit 1
+    fi
+fi
 download "$url" "$payload"
+printf '%s\n' "$release" > "$refused"
 printf '%s  %s\n' "$digest" "$payload" | "$checksum" --check --status
 if [[ $agent == claude ]]; then
     mv "$payload" "$stage/$agent"
@@ -140,13 +214,11 @@ fi
 chmod 700 "$stage/$agent"
 [[ $(version "$stage/$agent") == "$release" ]]
 if [[ $agent == codex ]]; then
-    download "${url%/*}/$host.tar.gz" "$stage/host.tar.gz"
-    printf '%s  %s\n' "$host_digest" "$stage/host.tar.gz" | sha256sum --check --status
     # One directory per install, so replacing the link switches both programs
     # at once and running sessions keep the host that matches them.
     mkdir "$stage/release"
     mv "$stage/codex" "$stage/release/codex"
-    tar -xOzf "$stage/host.tar.gz" "$host" > "$stage/release/codex-code-mode-host"
+    tar -xOzf "$payload" "$member-code-mode-host" > "$stage/release/codex-code-mode-host"
     chmod 700 "$stage/release/codex-code-mode-host"
     previous=$(readlink "$candidate" || true)
     install="codex-$release.${stage##*.}"
@@ -154,6 +226,9 @@ if [[ $agent == codex ]]; then
     ln -s "$install/codex" "$stage/codex"
 fi
 mv -fT "$stage/$agent" "$candidate"
+printf '%s %s %s\n' "$release" "$arch" "$(state "$candidate")" > "$stage/verified"
+mv -fT "$stage/verified" "$verified"
+rm -f "$refused"
 trap - ERR
 if [[ $agent == codex && -n $previous ]]; then
     # Keep the release just replaced for sessions still running it.
