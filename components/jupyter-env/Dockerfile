@@ -91,7 +91,7 @@ USER ${NB_UID}
 RUN set -e \
     && jupyter lab --version \
     && jupyterhub-singleuser --version \
-    && python -c 'import jupyter_server_proxy, ipykernel, jupyterlab, ipywidgets, anywidget, ipycanvas, jupyterlab_git, jupyterlmod, jupyter_resource_usage, jupyter_scheduler, nbgitpuller, papermill, bash_kernel, jupyter_ai_acp_client, jupyterlab_chat, fastmcp; import importlib.metadata as im; assert tuple(int(p) for p in im.version("fastmcp").split(".")[:3]) >= (3, 4, 10), im.version("fastmcp")' \
+    && python -c 'import jupyter_server_proxy, ipykernel, jupyterlab, ipywidgets, anywidget, ipycanvas, jupyterlab_git, jupyterlmod, jupyter_resource_usage, jupyter_scheduler, nbgitpuller, papermill, bash_kernel, jupyter_ai_acp_client, jupyterlab_chat, fastmcp; import importlib.metadata as im; assert tuple(int(p) for p in im.version("fastmcp").split(".")[:3]) >= (3, 4, 10), im.version("fastmcp"); assert tuple(int(p) for p in im.version("jupyter-resource-usage").split(".")[:3]) >= (1, 3, 2), im.version("jupyter-resource-usage")' \
     && pip check \
     # .github/scan-exceptions.txt: setuptools' package_index module is not shipped.
     && [ -z "$(find /opt/conda -name package_index.py)" ] \
@@ -116,6 +116,9 @@ RUN set -e \
     && grep -q "terminado_settings = {'shell_command': \['/bin/bash', '-l'\]}" <<<"${cfg}" \
     && grep -q 'check_for_updates_class = .*NeverCheckForUpdate' <<<"${cfg}" \
     && grep -q "'scidesktop_page_config': True" <<<"${cfg}" \
+    && grep -q 'track_cpu_percent = True' <<<"${cfg}" \
+    && grep -q 'track_disk_usage = True' <<<"${cfg}" \
+    && grep -q 'enable_prometheus_metrics = False' <<<"${cfg}" \
     && test ! -d /opt/conda/pkgs -o -z "$(ls -A /opt/conda/pkgs 2>/dev/null | grep -v -E '^(cache|urls|urls.txt)$')" \
     && grep -E 'enabled|disabled' <<<"${exts}" \
     # rfc3987_syntax must not compile its parsers at import (patches/).
@@ -163,6 +166,11 @@ with tempfile.TemporaryDirectory() as tmp:
         f"--ServerApp.root_dir={tmp}",
         "--MCPExtensionApp.mcp_port=0",
     ])
+    ru = app.web_app.settings["jupyter_resource_usage_display_config"]
+    assert ru.track_cpu_percent is True, ru.track_cpu_percent
+    assert ru.track_disk_usage is True, ru.track_disk_usage
+    assert ru.enable_prometheus_metrics is False, ru.enable_prometheus_metrics
+    assert ru.disk_path == tmp, ru.disk_path
 after = set(prefix.rglob("*.pyc"))
 added = sorted(str(p) for p in (after - before))
 assert len(added) <= 50, f"startup wrote {len(added)} unexpected .pyc files: {added[:10]}"
