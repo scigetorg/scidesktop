@@ -172,10 +172,11 @@ def test_auth_and_xsrf_fail_closed(slurm):
         assert code == "403", f"cookie bad-xsrf {method} {path}: HTTP {code}: {body[:200]}"
 
 
-def test_disabled_slurm_returns_503_promptly(new_session):
-    """When SCIDESKTOP_SLURM=no, endpoints return 503 with a clear message
-    without hanging in Slurm's config retries, while unauthenticated access
-    still fails closed."""
+def test_disabled_slurm_returns_clear_errors_promptly(new_session):
+    """When SCIDESKTOP_SLURM=no, read/submit endpoints return 503 and
+    scancel/scontrol return 200 with success=false and a clear message (so the
+    Queue tab toast displays errorMessage), without hanging, while
+    unauthenticated access still fails closed."""
     s = new_session(env={"SCIDESKTOP_SLURM": "no"})
     assert http(s, "/jupyterlab_slurm/squeue", token=None, timeout=15)[0] in ("302", "401", "403")
     assert http(s, "/jupyterlab_slurm/status", timeout=15)[0] == "200"
@@ -183,31 +184,33 @@ def test_disabled_slurm_returns_503_promptly(new_session):
     assert code == "200" and '"user": "jovyan"' in body, f"HTTP {code}: {body[:200]}"
 
     t0 = time.monotonic()
-    for method, path, extra in (
-        ("GET", "/jupyterlab_slurm/squeue", ()),
-        ("GET", "/jupyterlab_slurm/sacct", ()),
-        ("GET", "/jupyterlab_slurm/job/1", ()),
-        ("POST", "/jupyterlab_slurm/sbatch", ("-H", "Content-Type: application/json", "-d", '{"inputPath":"/tmp/job.sh"}')),
-        ("PATCH", "/jupyterlab_slurm/scontrol/hold", ("-H", "Content-Type: application/json", "-d", '{"job_ids":["1"]}')),
-        ("DELETE", "/jupyterlab_slurm/scancel?job_ids=1", ()),
+    for method, path, extra, expected_code in (
+        ("GET", "/jupyterlab_slurm/squeue", (), "503"),
+        ("GET", "/jupyterlab_slurm/sacct", (), "503"),
+        ("GET", "/jupyterlab_slurm/job/1", (), "503"),
+        ("POST", "/jupyterlab_slurm/sbatch", ("-H", "Content-Type: application/json", "-d", '{"inputPath":"/tmp/job.sh"}'), "503"),
+        ("PATCH", "/jupyterlab_slurm/scontrol/hold", ("-H", "Content-Type: application/json", "-d", '{"job_ids":["1"]}'), "200"),
+        ("DELETE", "/jupyterlab_slurm/scancel?job_ids=1", (), "200"),
     ):
         code, body = http(s, path, "-X", method, *extra, timeout=15)
         parsed = json.loads(body)
-        assert code == "503", f"disabled {method} {path}: HTTP {code}: {body[:300]}"
+        assert code == expected_code, f"disabled {method} {path}: expected {expected_code}, got HTTP {code}: {body[:300]}"
         assert parsed.get("success") is False, parsed
         assert "Slurm is disabled in this session." in (parsed.get("errorMessage") or ""), parsed
     assert time.monotonic() - t0 < 15.0, "disabled Slurm endpoints hung instead of failing fast"
 
 
-def test_missing_slurm_conf_returns_503_promptly(new_session):
-    """A nonexistent external SLURM_CONF returns 503 immediately instead of
-    blocking 60 s in Slurm's s_p_parse_file retry loop, without echoing the path."""
-    s = new_session(env={"SLURM_CONF": "/nonexistent/private-site/slurm.conf"})
-    t0 = time.monotonic()
-    code, body = http(s, "/jupyterlab_slurm/squeue", timeout=15)
-    elapsed = time.monotonic() - t0
-    parsed = json.loads(body)
-    assert code == "503", f"missing SLURM_CONF: HTTP {code}: {body[:300]}"
-    assert elapsed < 10.0, f"missing SLURM_CONF blocked for {elapsed:.1f}s"
-    assert "configured SLURM_CONF file is missing or unreadable" in (parsed.get("errorMessage") or ""), parsed
-    assert "private-site" not in body, body
+def test_missing_or_empty_slurm_conf_returns_503_promptly(new_session):
+    """A nonexistent or empty explicit SLURM_CONF returns 503 immediately
+    instead of blocking 60 s in Slurm's s_p_parse_file retry loop, without
+    echoing the path."""
+    for conf_val in ("", "/nonexistent/private-site/slurm.conf"):
+        s = new_session(env={"SLURM_CONF": conf_val})
+        t0 = time.monotonic()
+        code, body = http(s, "/jupyterlab_slurm/squeue", timeout=15)
+        elapsed = time.monotonic() - t0
+        parsed = json.loads(body)
+        assert code == "503", f"SLURM_CONF={conf_val!r}: HTTP {code}: {body[:300]}"
+        assert elapsed < 10.0, f"SLURM_CONF={conf_val!r} blocked for {elapsed:.1f}s"
+        assert "configured SLURM_CONF file is missing or unreadable" in (parsed.get("errorMessage") or ""), parsed
+        assert "private-site" not in body, body

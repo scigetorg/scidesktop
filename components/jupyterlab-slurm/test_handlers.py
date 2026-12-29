@@ -10,10 +10,14 @@ stack:
     and pass XSRF on mutating routes (POST/PATCH/DELETE).
   - UserFetchHandler returns the OS process identity (and numeric UID fallback
     when pwd.getpwuid raises KeyError), not the Hub login name.
-  - Disabled/unavailable Slurm (SCIDESKTOP_SLURM=no, dangling session symlink,
-    missing SLURM_CONF, unreachable controller) returns HTTP 503 promptly with
-    clear messages while keeping unauthenticated requests fail-closed (403) and
-    leaving normal Slurm errors (accounting disabled, missing job id) intact.
+  - Configless Slurm (SLURM_CONF_SERVER or DNS SRV) works on the stock dangling
+    /etc/slurm/slurm.conf symlink, while failed DNS SRV lookup translates into
+    friendly session-aware messages (503 on squeue/sacct/job/sbatch, 200 with
+    success=false and errorMessage on scancel/scontrol so Queue tab toasts
+    preserve errorMessage).
+  - Explicit missing/empty SLURM_CONF short-circuits promptly without echoing
+    paths; controller outages preserve 503 in JobDetailsHandler even when sacct
+    reports accounting storage disabled; unhandled internal exceptions stay 500.
 """
 
 from __future__ import annotations
@@ -113,29 +117,43 @@ def main() -> None:
         mode_file.write_text("ok", encoding="utf-8")
 
         # Shared stub behavior controlled by mode_file:
-        #   ok          -> normal queue / job details / sacct accounting-disabled
-        #   sleep       -> would sleep 30s if the unavailable pre-check failed
-        #   unreachable -> exits 1 with "Unable to contact slurm controller"
-        #   notfound    -> exits 1 with "Invalid job id specified"
+        #   ok               -> normal queue / job details / sacct accounting-disabled
+        #   sleep            -> sleeps 30s to prove pre-check short-circuits explicit bad SLURM_CONF
+        #   no-config        -> mimics Slurm 25.11 DNS SRV failure on dangling symlink
+        #   unreachable      -> scontrol/squeue/sbatch/scancel fail with controller unreachable,
+        #                       while sacct fails with real scidesktop "accounting storage is disabled"
+        #   unreachable-dbok -> scontrol fails with controller unreachable, sacct returns a completed job
+        #   notfound         -> scontrol says invalid job id, sacct says accounting storage disabled
         common_guard = f"""
 mode="$(cat "{mode_file}")"
 if [ "$mode" = "sleep" ]; then
     sleep 30
     exit 1
 fi
-if [ "$mode" = "unreachable" ]; then
+if [ "$mode" = "no-config" ]; then
+    echo "squeue: error: resolve_ctls_from_dns_srv: res_nsearch error: Unknown host" >&2
+    echo "squeue: fatal: Could not establish a configuration source" >&2
+    exit 1
+fi
+"""
+        controller_guard = common_guard + """
+if [ "$mode" = "unreachable" ] || [ "$mode" = "unreachable-dbok" ]; then
     echo "slurm_load_jobs error: Unable to contact slurm controller (connect failure)" >&2
     exit 1
 fi
 """
         squeue_bin = write_script(
             slurm_bin / "squeue",
-            common_guard + "echo '123 scidesktop testjob jovyan R 0:05 1 node1'",
+            controller_guard + "echo '123 scidesktop testjob jovyan R 0:05 1 node1'",
         )
+        # Real scidesktop configures AccountingStorageType=accounting_storage/none,
+        # so sacct exits immediately with "Slurm accounting storage is disabled"
+        # even when slurmctld is unreachable.
         sacct_bin = write_script(
             slurm_bin / "sacct",
             common_guard
-            + """if [ "$mode" = "notfound" ]; then
+            + """if [ "$mode" = "unreachable-dbok" ]; then
+    echo "123|testjob|jovyan|scidesktop|acct|1|COMPLETED|0:0|2026-12-29T00:00:00|2026-12-29T00:01:00|00:01:00|2026-12-29T00:00:00|01:00:00|normal|node1|1|1|100M|10M|00:00:01|00:00:01|00:00:00|0|0|/tmp|/tmp/out|/tmp/err|sbatch /tmp/job.sh|0:0|cpu=1|cpu=1"
     exit 0
 fi
 echo "Slurm accounting storage is disabled" >&2
@@ -143,17 +161,17 @@ exit 1""",
         )
         scontrol_bin = write_script(
             slurm_bin / "scontrol",
-            common_guard
+            controller_guard
             + """if [ "$mode" = "notfound" ]; then
     echo "slurm_load_jobs error: Invalid job id specified" >&2
     exit 1
 fi
 echo "JobId=123 JobName=testjob UserId=jovyan(1000) JobState=RUNNING Partition=scidesktop" """,
         )
-        scancel_bin = write_script(slurm_bin / "scancel", common_guard + "exit 0")
+        scancel_bin = write_script(slurm_bin / "scancel", controller_guard + "exit 0")
         sbatch_bin = write_script(
             slurm_bin / "sbatch",
-            common_guard + "echo 'Submitted batch job 124'",
+            controller_guard + "echo 'Submitted batch job 124'",
         )
 
         # Point the patched handlers at our synthetic Slurm bin/config paths.
@@ -178,6 +196,7 @@ echo "JobId=123 JobName=testjob UserId=jovyan(1000) JobState=RUNNING Partition=s
             "SCIDESKTOP_SLURM": "yes",
         })
         os.environ.pop("SLURM_CONF", None)
+        os.environ.pop("SLURM_CONF_SERVER", None)
 
         app = JupyterHubSingleUser.initialize_server(argv=[
             f"--port={srv_port}",
@@ -316,23 +335,33 @@ echo "JobId=123 JobName=testjob UserId=jovyan(1000) JobState=RUNNING Partition=s
             code, _, resp_body = await req("/jupyterlab_slurm/job/999", headers=tok_hdr)
             assert code == 404, f"missing job id should stay 404: {code} {resp_body}"
 
-            # 6. Disabled Slurm (SCIDESKTOP_SLURM=no, dangling session symlink):
-            #    fast HTTP 503 with clear message, while unauthenticated stays 403.
+            # 6. Stock dangling /etc/slurm/slurm.conf symlink MUST NOT block configless
+            #    clusters (SLURM_CONF_SERVER or DNS SRV) when SLURM_CONF is unset.
             run_conf.unlink()
-            mode_file.write_text("sleep", encoding="utf-8")
+            mode_file.write_text("ok", encoding="utf-8")
             os.environ["SCIDESKTOP_SLURM"] = "no"
+            os.environ["SLURM_CONF_SERVER"] = "slurmctld.example.org:6817"
+            code, _, resp_body = await req("/jupyterlab_slurm/squeue", headers=tok_hdr)
+            assert code == 200 and "testjob" in resp_body, f"SLURM_CONF_SERVER blocked: {code} {resp_body}"
+            os.environ.pop("SLURM_CONF_SERVER", None)
 
+            # DNS SRV configless cluster on stock dangling symlink also runs unhindered.
+            code, _, resp_body = await req("/jupyterlab_slurm/squeue", headers=tok_hdr)
+            assert code == 200 and "testjob" in resp_body, f"DNS SRV configless blocked: {code} {resp_body}"
+
+            # 7. Disabled Slurm (SCIDESKTOP_SLURM=no, stock dangling symlink, no DNS SRV):
+            #    squeue/sacct/job/sbatch -> 503; scancel/scontrol -> 200 with success=false
+            #    and friendly errorMessage so Queue tab toasts display errorMessage;
+            #    unauthenticated access still fails closed with 403.
+            mode_file.write_text("no-config", encoding="utf-8")
             code, _, resp_body = await req("/jupyterlab_slurm/squeue")
             assert code == 403, f"unauth while disabled must stay 403: {code} {resp_body}"
 
-            t0 = time.monotonic()
             for method, ep, body in (
                 ("GET", "/jupyterlab_slurm/squeue", None),
                 ("GET", "/jupyterlab_slurm/sacct", None),
                 ("GET", "/jupyterlab_slurm/job/123", None),
                 ("POST", "/jupyterlab_slurm/sbatch", '{"inputPath":"/tmp/job.sh"}'),
-                ("PATCH", "/jupyterlab_slurm/scontrol/hold", '{"job_ids":["123"]}'),
-                ("DELETE", "/jupyterlab_slurm/scancel?job_ids=123", None),
             ):
                 hdr = {**tok_hdr, "Content-Type": "application/json"} if body else tok_hdr
                 code, _, resp_body = await req(ep, method=method, headers=hdr, body=body)
@@ -340,9 +369,19 @@ echo "JobId=123 JobName=testjob UserId=jovyan(1000) JobState=RUNNING Partition=s
                 assert code == 503, f"disabled {method} {ep}: expected 503, got {code} {resp_body}"
                 assert parsed["success"] is False, parsed
                 assert "Slurm is disabled in this session." in (parsed.get("errorMessage") or ""), parsed
-            assert time.monotonic() - t0 < 5.0, "disabled Slurm short-circuit must not invoke hanging CLI"
 
-            # 7. Foreign-UID / not-started session queue (SCIDESKTOP_SLURM=yes, dangling symlink).
+            for method, ep, body in (
+                ("PATCH", "/jupyterlab_slurm/scontrol/hold", '{"job_ids":["123"]}'),
+                ("DELETE", "/jupyterlab_slurm/scancel?job_ids=123", None),
+            ):
+                hdr = {**tok_hdr, "Content-Type": "application/json"} if body else tok_hdr
+                code, _, resp_body = await req(ep, method=method, headers=hdr, body=body)
+                parsed = json.loads(resp_body)
+                assert code == 200, f"disabled {method} {ep}: expected 200 so UI shows errorMessage, got {code} {resp_body}"
+                assert parsed["success"] is False, parsed
+                assert "Slurm is disabled in this session." in (parsed.get("errorMessage") or ""), parsed
+
+            # Foreign-UID / not-started session queue (SCIDESKTOP_SLURM=yes, dangling symlink).
             os.environ["SCIDESKTOP_SLURM"] = "yes"
             code, _, resp_body = await req("/jupyterlab_slurm/squeue", headers=tok_hdr)
             parsed = json.loads(resp_body)
@@ -350,34 +389,109 @@ echo "JobId=123 JobName=testjob UserId=jovyan(1000) JobState=RUNNING Partition=s
                 code, resp_body
             )
 
-            # 8. Missing external SLURM_CONF: fast 503 without leaking the path.
-            os.environ["SLURM_CONF"] = "/nonexistent/private-cluster/slurm.conf"
-            t0 = time.monotonic()
+            # Unreachable SLURM_CONF_SERVER translates config-source failure cleanly without leaking host.
+            os.environ["SLURM_CONF_SERVER"] = "internal-ctl.private:6817"
             code, _, resp_body = await req("/jupyterlab_slurm/squeue", headers=tok_hdr)
-            assert time.monotonic() - t0 < 5.0
             parsed = json.loads(resp_body)
             assert code == 503, (code, resp_body)
-            assert "configured SLURM_CONF file is missing or unreadable" in (parsed.get("errorMessage") or ""), parsed
-            assert "private-cluster" not in resp_body, resp_body
+            assert parsed.get("errorMessage") == "Slurm is unavailable: could not fetch configuration from SLURM_CONF_SERVER.", parsed
+            assert "internal-ctl.private" not in resp_body, resp_body
+            os.environ.pop("SLURM_CONF_SERVER", None)
+
+            # 8. Explicit missing or empty SLURM_CONF short-circuits BEFORE spawning Slurm's
+            #    60 s s_p_parse_file retry loop (proven via sleep-30 stub) without leaking path.
+            mode_file.write_text("sleep", encoding="utf-8")
+            for bad_conf in ("", "/nonexistent/private-cluster/slurm.conf"):
+                os.environ["SLURM_CONF"] = bad_conf
+                t0 = time.monotonic()
+                code, _, resp_body = await req("/jupyterlab_slurm/squeue", headers=tok_hdr)
+                assert time.monotonic() - t0 < 5.0, f"SLURM_CONF={bad_conf!r} did not short-circuit"
+                parsed = json.loads(resp_body)
+                assert code == 503, (bad_conf, code, resp_body)
+                assert "configured SLURM_CONF file is missing or unreadable" in (parsed.get("errorMessage") or ""), parsed
+                assert "private-cluster" not in resp_body, resp_body
             os.environ.pop("SLURM_CONF", None)
 
-            # 9. Controller unreachable with valid config: HTTP 503 across all handlers.
+            # 9. Controller unreachable with valid config and real accounting_storage/none:
+            #    JobDetailsHandler preserves scontrol's 503 instead of sacct turning it into 404,
+            #    scancel/scontrol stay 200 with errorMessage, and squeue/sbatch return 503.
             run_conf.write_text("ClusterName=scidesktop\n", encoding="utf-8")
             mode_file.write_text("unreachable", encoding="utf-8")
             for method, ep, body in (
                 ("GET", "/jupyterlab_slurm/squeue", None),
-                ("GET", "/jupyterlab_slurm/sacct", None),
                 ("GET", "/jupyterlab_slurm/job/123", None),
                 ("POST", "/jupyterlab_slurm/sbatch", '{"inputPath":"/tmp/job.sh"}'),
+            ):
+                hdr = {**tok_hdr, "Content-Type": "application/json"} if body else tok_hdr
+                code, _, resp_body = await req(ep, method=method, headers=hdr, body=body)
+                parsed = json.loads(resp_body)
+                assert code == 503, f"unreachable {method} {ep}: expected 503, got {code} {resp_body}"
+                assert "unable to contact slurm controller" in (parsed.get("errorMessage") or "").lower(), parsed
+
+            for method, ep, body in (
                 ("PATCH", "/jupyterlab_slurm/scontrol/hold", '{"job_ids":["123"]}'),
                 ("DELETE", "/jupyterlab_slurm/scancel?job_ids=123", None),
             ):
                 hdr = {**tok_hdr, "Content-Type": "application/json"} if body else tok_hdr
                 code, _, resp_body = await req(ep, method=method, headers=hdr, body=body)
-                assert code == 503, f"unreachable {method} {ep}: expected 503, got {code} {resp_body}"
+                parsed = json.loads(resp_body)
+                assert code == 200 and parsed["success"] is False, (method, ep, code, resp_body)
+                assert "unable to contact slurm controller" in (parsed.get("errorMessage") or "").lower(), parsed
+
+            # When slurmdbd/sacct IS available while slurmctld is unreachable, JobDetailsHandler still returns 200.
+            mode_file.write_text("unreachable-dbok", encoding="utf-8")
+            code, _, resp_body = await req("/jupyterlab_slurm/job/123", headers=tok_hdr)
+            assert code == 200 and json.loads(resp_body)["data"]["source"] == "sacct", (code, resp_body)
+
+            # 10. Internal unhandled exceptions (exitCode == -1) stay HTTP 500 (not masked as 503
+            #     or 200), while actual command timeouts (exitCode == -1, "command timed out")
+            #     return 503.
+            with patch.object(h.SqueueHandler, "get_command", side_effect=RuntimeError("boom")):
+                code, _, resp_body = await req("/jupyterlab_slurm/squeue", headers=tok_hdr)
+                assert code == 500, f"internal squeue exception should stay 500: {code} {resp_body}"
+
+            with patch.object(h.SacctHandler, "get_command", side_effect=RuntimeError("boom")):
+                code, _, resp_body = await req("/jupyterlab_slurm/sacct", headers=tok_hdr)
+                assert code == 500, f"internal sacct exception should stay 500: {code} {resp_body}"
+
+            async def fake_sbatch_internal(_self, _script=None, _out=None):
+                return {
+                    "success": False,
+                    "responseMessage": "Failure: sbatch",
+                    "errorMessage": "Unhandled Exception: internal bug",
+                    "exitCode": -1,
+                    "data": {},
+                }
+
+            with patch.object(h.SbatchHandler, "run_command", fake_sbatch_internal):
+                code, _, resp_body = await req(
+                    "/jupyterlab_slurm/sbatch",
+                    method="POST",
+                    headers={**tok_hdr, "Content-Type": "application/json"},
+                    body='{"inputPath":"/tmp/job.sh"}',
+                )
+                assert code == 500, f"internal sbatch exception should stay 500: {code} {resp_body}"
+
+            async def fake_timeout(*_args, **_kwargs):
+                return {"stdout": "", "stderr": "command timed out after 60.0s", "returncode": -1}
+
+            with patch.object(h.SlurmCommandHandler, "_run_command", fake_timeout):
+                code, _, resp_body = await req("/jupyterlab_slurm/squeue", headers=tok_hdr)
+                assert code == 503, f"squeue timeout should return 503: {code} {resp_body}"
+                code, _, resp_body = await req("/jupyterlab_slurm/sacct", headers=tok_hdr)
+                assert code == 503, f"sacct timeout should return 503: {code} {resp_body}"
+                code, _, resp_body = await req(
+                    "/jupyterlab_slurm/sbatch",
+                    method="POST",
+                    headers={**tok_hdr, "Content-Type": "application/json"},
+                    body='{"inputPath":"/tmp/job.sh"}',
+                )
+                assert code == 503, f"sbatch timeout should return 503: {code} {resp_body}"
 
             assert common.is_infra_failure(1, "squeue: fatal: Could not establish a configuration source")
             assert common.is_infra_failure(1, "squeue: fatal: Unable to process configuration file")
+            assert common.is_infra_failure(-1, "command timed out after 60.0s")
+            assert not common.is_infra_failure(-1, "Unhandled Exception: boom")
             print("jupyterlab-slurm handler, JupyterHub 5.5.5 auth/XSRF, and unavailable-Slurm tests passed")
 
         try:

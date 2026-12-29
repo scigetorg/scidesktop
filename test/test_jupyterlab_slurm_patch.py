@@ -44,7 +44,9 @@ UPSTREAM_HANDLERS = """import asyncio
 import json
 import os
 import shutil
+import time
 
+SLURM_COMMAND_TIMEOUT_SECONDS = 60.0
 MAX_CONCURRENT_SLURM_PROCESSES = 8
 _slurm_process_semaphore = asyncio.Semaphore(MAX_CONCURRENT_SLURM_PROCESSES)
 
@@ -85,45 +87,14 @@ class SlurmCommandHandler:
             self._serverlog.warning('Command resolution failed for %s: %s', exe, e)
 
         # Execute with timeout. Bound the number of concurrently running Slurm
-        return {"stdout": "", "stderr": "", "returncode": 0}
-
-    async def run_command(self):
-        returncode = 1
-        cmd_stdout = ""
-        cmd_stderr = ""
-        job_ids = "1"
-        http_status = 200
-        try:
-            if returncode != 0:
-                response_message = "Failure: {} {} {}".format(self._slurm_command, job_ids, cmd_stdout)
-                error_message = cmd_stderr
-                if returncode == 127:
-                    http_status = 503
-        finally:
-            pass
-        return http_status, response_message, error_message
-
-
-class ScontrolHandler:
-    async def patch(self, action):
-        success = False
-        errors = []
-        exit_codes = [1]
-        requested = ["1"]
-        changed = []
-        try:
-            if action == "hold":
-                resp = {
-                    "success": success,
-                    "responseMessage": f"{('Success' if success else 'Partial/Failure')} {self._slurm_command} {action}",
-                    "errorMessage": None if success else "\\n".join(errors) if errors else "",
-                    "exitCode": 0 if success else (exit_codes[0] if exit_codes else -1),
-                    "data": {"requestedIds": requested, "changedIds": changed}
-                }
-                await self.finish(json.dumps(resp))
-                return
-        except Exception:
-            pass
+        stdout = b""
+        stderr = b""
+        proc = type("P", (), {"returncode": 0})()
+        return {
+            "stdout": stdout.decode(errors='replace').strip(),
+            "stderr": stderr.decode(errors='replace').strip(),
+            "returncode": proc.returncode
+        }
 
 
 class SbatchHandler:
@@ -147,13 +118,54 @@ class SqueueHandler:
             pass
 
 
+class SacctHandler:
+    async def get(self):
+        try:
+            out = await self.run_command(user=None)
+            if not out.get("success", False):
+                # the frontend's Job History view.
+                if is_infra_failure(out.get("exitCode"), out.get("errorMessage")):
+                    self.set_status(503)
+            await self.finish(json.dumps(out))
+        except Exception:
+            pass
+
+
 class JobDetailsHandler:
     async def _run_with_hooks(self, command_name: str, argv: list, env: dict, context: dict):
         start = time.time()
         async def _exec(cmdv, envv):
             proc = await asyncio.create_subprocess_exec(*cmdv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=envv or None)
-            return proc
+            try:
+                out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=SLURM_COMMAND_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.communicate()
+                return -1, "", "command timed out after {}s".format(SLURM_COMMAND_TIMEOUT_SECONDS)
+            except asyncio.CancelledError:
+                proc.kill()
+                await proc.communicate()
+                raise
+            return proc.returncode, out_b.decode(errors='replace'), err_b.decode(errors='replace')
         return _exec, start
+
+    async def get(self, rc=1, out="", err=""):
+        try:
+            if rc == 0 and out:
+                return
+            else:
+                # Fallback to sacct for completed jobs
+                source = 'sacct'
+                if rc == 0 and out.strip():
+                    return source
+                else:
+                    if self._is_infra_failure(rc, err):
+                        # A genuinely missing job and an unreachable
+                        self.set_status(503)
+                    else:
+                        self.set_status(404)
+        except Exception:
+            pass
 """
 
 
@@ -186,8 +198,11 @@ class PatchJupyterlabSlurmTests(unittest.TestCase):
             self.assertIn("scidesktop-slurm-process-identity", handlers_src)
             self.assertIn("scidesktop-slurm-unavailable-check", handlers_src)
             self.assertEqual(handlers_src.count("def _slurm_unavailable_reason("), 1)
+            self.assertEqual(handlers_src.count("def _friendly_slurm_error("), 1)
             self.assertIn("could not establish a configuration source", common_src)
             self.assertIn("unable to process configuration file", common_src)
+            self.assertIn("command timed out", common_src)
+            self.assertNotIn("if rc in (127, -1):", common_src)
 
     def test_patch_fails_atomically_on_anchor_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -208,32 +223,36 @@ class PatchJupyterlabSlurmTests(unittest.TestCase):
                 patcher.patch_handler(pkg / "handlers.py")
             self.assertEqual((pkg / "_common.py").read_text(encoding="utf-8"), UPSTREAM_COMMON)
 
-    def test_is_infra_failure_classifies_config_and_session_outages(self) -> None:
+    def test_is_infra_failure_distinguishes_outages_from_internal_bugs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pkg = seed_upstream_package(Path(tmp))
             patcher.patch_handler(pkg)
             common = load_module("jlslurm_common_test", pkg / "_common.py")
 
-            for err in (
-                "squeue: fatal: Unable to process configuration file",
-                "squeue: fatal: Could not establish a configuration source",
-                "slurm_load_jobs error: Unable to contact slurm controller (connect failure)",
-                "Slurm is disabled in this session.",
-                "Slurm is not running in this session.",
-                "Slurm is unavailable: the configured SLURM_CONF file is missing or unreadable.",
+            for rc, err in (
+                (127, ""),
+                (-1, "command timed out after 60.0s"),
+                (1, "squeue: fatal: Unable to process configuration file"),
+                (1, "squeue: fatal: Could not establish a configuration source"),
+                (1, "slurm_load_jobs error: Unable to contact slurm controller (connect failure)"),
+                (1, "Slurm is disabled in this session."),
+                (1, "Slurm is not running in this session."),
+                (1, "Slurm is unavailable: the configured SLURM_CONF file is missing or unreadable."),
             ):
-                with self.subTest(infra=err):
-                    self.assertTrue(common.is_infra_failure(1, err))
+                with self.subTest(infra=(rc, err)):
+                    self.assertTrue(common.is_infra_failure(rc, err))
 
-            for err in (
-                "Slurm accounting storage is disabled",
-                "slurm_load_jobs error: Invalid job id specified",
-                "sacct: error: Invalid user id: nobody",
+            for rc, err in (
+                (-1, "Unhandled Exception: division by zero"),
+                (-1, "Missing key before running command: 'job_ids'"),
+                (1, "Slurm accounting storage is disabled"),
+                (1, "slurm_load_jobs error: Invalid job id specified"),
+                (1, "sacct: error: Invalid user id: nobody"),
             ):
-                with self.subTest(non_infra=err):
-                    self.assertFalse(common.is_infra_failure(1, err))
+                with self.subTest(non_infra=(rc, err)):
+                    self.assertFalse(common.is_infra_failure(rc, err))
 
-    def test_slurm_unavailable_reason_matrix(self) -> None:
+    def test_unavailable_precheck_and_friendly_configless_translation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             pkg = seed_upstream_package(root)
@@ -261,7 +280,7 @@ class PatchJupyterlabSlurmTests(unittest.TestCase):
             default_conf = etc_slurm / "slurm.conf"
             default_conf.symlink_to(session_conf)
 
-            def check(exe, env):
+            def precheck(exe, env):
                 return handlers._slurm_unavailable_reason(
                     exe,
                     environ=env,
@@ -270,81 +289,107 @@ class PatchJupyterlabSlurmTests(unittest.TestCase):
                     bin_prefix=str(slurm_bin),
                 )
 
-            # Custom site wrapper outside /opt/slurm/bin/ is never blocked.
-            self.assertIsNone(check(str(wrapper), {"SCIDESKTOP_SLURM": "no"}))
+            def translate(err, exe, env):
+                return handlers._friendly_slurm_error(
+                    err,
+                    exe=exe,
+                    environ=env,
+                    default_conf=str(default_conf),
+                    session_conf=str(session_conf),
+                    bin_prefix=str(slurm_bin),
+                )
 
-            # Dangling session symlink with SCIDESKTOP_SLURM=no/false -> disabled.
+            dns_srv_err = (
+                "squeue: error: resolve_ctls_from_dns_srv: res_nsearch error: Unknown host\n"
+                "squeue: fatal: Could not establish a configuration source"
+            )
+
+            # Custom site wrapper outside /opt/slurm/bin/ is never blocked or rewritten.
+            self.assertIsNone(precheck(str(wrapper), {"SLURM_CONF": ""}))
+            self.assertEqual(translate(dns_srv_err, str(wrapper), {"SCIDESKTOP_SLURM": "no"}), dns_srv_err)
+
+            # Stock dangling symlink with SLURM_CONF unset MUST NOT short-circuit,
+            # so configless clusters (SLURM_CONF_SERVER and DNS SRV) work on the stock image.
+            for env in (
+                {},
+                {"SCIDESKTOP_SLURM": "no"},
+                {"SCIDESKTOP_SLURM": "no", "SLURM_CONF_SERVER": "ctl.hpc.edu:6817"},
+                {"SCIDESKTOP_SLURM": "yes"},
+            ):
+                self.assertIsNone(precheck(str(squeue_link), env), env)
+
+            # When DNS SRV configless discovery fails on the stock dangling symlink,
+            # translate the raw error into a clear session-aware message.
             for val in ("no", "false", "0"):
                 self.assertEqual(
-                    check(str(squeue_link), {"SCIDESKTOP_SLURM": val}),
+                    translate(dns_srv_err, str(squeue_link), {"SCIDESKTOP_SLURM": val}),
                     "Slurm is disabled in this session.",
                 )
-
-            # Bare command resolved through PATH works identically to absolute path.
-            self.assertEqual(
-                check("squeue", {"PATH": str(usr_bin), "SCIDESKTOP_SLURM": "no"}),
-                "Slurm is disabled in this session.",
-            )
-
-            # Dangling session symlink with SCIDESKTOP_SLURM unset, yes, or empty -> not running.
             for env in ({}, {"SCIDESKTOP_SLURM": "yes"}, {"SCIDESKTOP_SLURM": ""}):
                 self.assertEqual(
-                    check(str(squeue_link), env),
+                    translate(dns_srv_err, str(squeue_link), env),
                     "Slurm is not running in this session.",
                 )
-
-            # Explicit SLURM_CONF pointing to default_conf still uses session messaging.
             self.assertEqual(
-                check(str(squeue_link), {"SCIDESKTOP_SLURM": "no", "SLURM_CONF": str(default_conf)}),
+                translate(dns_srv_err, str(squeue_link), {"SLURM_CONF_SERVER": "ctl.hpc.edu:6817"}),
+                "Slurm is unavailable: could not fetch configuration from SLURM_CONF_SERVER.",
+            )
+            # Non-config errors pass through untouched.
+            self.assertEqual(
+                translate("Slurm accounting storage is disabled", str(squeue_link), {"SCIDESKTOP_SLURM": "no"}),
+                "Slurm accounting storage is disabled",
+            )
+
+            # Explicit empty SLURM_CONF="" and missing SLURM_CONF short-circuit before 60 s retries.
+            for bad_val in ("", "   ", "/nonexistent/secret-hpc/slurm.conf", str(etc_slurm)):
+                msg = precheck(str(squeue_link), {"SLURM_CONF": bad_val})
+                self.assertEqual(
+                    msg,
+                    "Slurm is unavailable: the configured SLURM_CONF file is missing or unreadable.",
+                )
+                self.assertNotIn("secret-hpc", msg)
+
+            # Explicit SLURM_CONF pointing to the stock dangling symlink short-circuits cleanly too.
+            self.assertEqual(
+                precheck(str(squeue_link), {"SCIDESKTOP_SLURM": "no", "SLURM_CONF": str(default_conf)}),
                 "Slurm is disabled in this session.",
             )
-
-            # Missing external SLURM_CONF fails fast without leaking the path.
-            missing_msg = check(str(squeue_link), {"SLURM_CONF": "/nonexistent/secret-hpc/slurm.conf"})
             self.assertEqual(
-                missing_msg,
-                "Slurm is unavailable: the configured SLURM_CONF file is missing or unreadable.",
+                precheck("squeue", {"PATH": str(usr_bin), "SCIDESKTOP_SLURM": "yes", "SLURM_CONF": str(default_conf)}),
+                "Slurm is not running in this session.",
             )
-            self.assertNotIn("secret-hpc", missing_msg)
 
-            # Directory passed as SLURM_CONF is rejected.
-            self.assertIsNotNone(check(str(squeue_link), {"SLURM_CONF": str(etc_slurm)}))
-
-            # Valid external SLURM_CONF works even if SCIDESKTOP_SLURM=no.
+            # Valid explicit SLURM_CONF passes even when SCIDESKTOP_SLURM=no.
             ext_conf = root / "external-slurm.conf"
             ext_conf.write_text("ClusterName=hpc\n", encoding="utf-8")
-            self.assertIsNone(check(str(squeue_link), {"SCIDESKTOP_SLURM": "no", "SLURM_CONF": str(ext_conf)}))
+            self.assertIsNone(precheck(str(squeue_link), {"SCIDESKTOP_SLURM": "no", "SLURM_CONF": str(ext_conf)}))
 
             # Once slurm-session writes session_conf, local Slurm is available.
             session_conf.parent.mkdir(parents=True)
             session_conf.write_text("ClusterName=scidesktop\n", encoding="utf-8")
-            self.assertIsNone(check(str(squeue_link), {"SCIDESKTOP_SLURM": "yes"}))
+            self.assertIsNone(precheck(str(squeue_link), {"SCIDESKTOP_SLURM": "yes"}))
             session_conf.unlink()
 
-            # Dangling symlink pointing to an external target reports default config unreadable.
-            default_conf.unlink()
-            default_conf.symlink_to(root / "other-missing.conf")
-            self.assertEqual(
-                check(str(squeue_link), {}),
-                "Slurm is unavailable: /etc/slurm/slurm.conf is missing or unreadable.",
-            )
-
-            # Unreadable regular default_conf reports not readable.
+            # Unreadable regular default_conf short-circuits with a clear message.
             default_conf.unlink()
             default_conf.write_text("ClusterName=site\n", encoding="utf-8")
             default_conf.chmod(0o000)
             try:
                 if os.geteuid() != 0:
                     self.assertEqual(
-                        check(str(squeue_link), {}),
+                        precheck(str(squeue_link), {}),
                         "Slurm is unavailable: /etc/slurm/slurm.conf is not readable.",
                     )
             finally:
                 default_conf.chmod(0o644)
 
-            # Removed /etc/slurm/slurm.conf (configless DNS SRV deployment) is not blocked.
+            # Removed /etc/slurm/slurm.conf (configless site) translates failed DNS SRV generically.
             default_conf.unlink()
-            self.assertIsNone(check(str(squeue_link), {}))
+            self.assertIsNone(precheck(str(squeue_link), {}))
+            self.assertEqual(
+                translate(dns_srv_err, str(squeue_link), {}),
+                "Slurm is unavailable: no Slurm configuration was found.",
+            )
 
 
 if __name__ == "__main__":
