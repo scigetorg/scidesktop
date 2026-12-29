@@ -86,7 +86,7 @@ COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 FROM os AS test
 COPY --from=component / /
 COPY --chmod=0755 test-page-config-hook.py /tmp/test-page-config-hook.py
-COPY test-mcp-port.py /tmp/test-mcp-port.py
+COPY --chmod=0644 test-mcp-port.py /tmp/test-mcp-port.py
 ENV PATH=/opt/conda/bin:${PATH}
 USER ${NB_UID}
 RUN set -e \

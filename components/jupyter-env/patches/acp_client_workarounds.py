@@ -18,9 +18,9 @@ Upstream tracking:
 https://github.com/jupyter-ai-contrib/jupyter-ai-acp-client/issues/18 (and
 closed PR https://github.com/jupyter-ai-contrib/jupyter-ai-acp-client/pull/64).
 Remove this patch once a released ``jupyter-ai-acp-client`` demotes per-chunk
-``session_update`` and ``tool_call_*`` logs to ``DEBUG`` or exposes a
-configuration toggle. Exact anchors make a future package update fail loudly
-instead of silently retaining or misapplying this workaround.
+``agent_message_chunk``, ``session_update``, and ``tool_call_*`` logs to
+``DEBUG`` or exposes a configuration toggle. Exact anchors make a future package
+update fail loudly instead of silently retaining or misapplying this workaround.
 """
 
 from __future__ import annotations

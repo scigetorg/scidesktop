@@ -23,9 +23,15 @@ In notebook-intelligence 6.3.0:
    startup logs clean while preserving model discovery whenever Ollama is
    running and keeping warnings for non-connection errors.
 
-Upstream tracking: no upstream issue filed yet against
-https://github.com/plmbr/notebook-intelligence (related Ollama startup
-enumeration context: https://github.com/plmbr/notebook-intelligence/issues/427).
+Upstream tracking:
+- Default ``github-copilot`` fallback context:
+  https://github.com/plmbr/notebook-intelligence/issues/489 and
+  https://github.com/plmbr/notebook-intelligence/pull/490 (no dedicated upstream
+  issue filed yet for defaulting unconfigured workspaces to ``none``).
+- Ollama startup enumeration context:
+  https://github.com/plmbr/notebook-intelligence/issues/427 and
+  https://github.com/plmbr/notebook-intelligence/pull/428 (no dedicated upstream
+  issue filed yet for demoting unreachable default Ollama probes to ``DEBUG``).
 Removal conditions:
 - Remove the idle-default hunk once Notebook Intelligence defaults to
   unconfigured/``none`` or supports clean non-patched system defaults without
