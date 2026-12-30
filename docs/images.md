@@ -266,6 +266,9 @@ A component it copies must be copied whole and be a bake context of the image.
      `SMOKE_APPTAINER=0` skips the Apptainer run, which pulls `SMOKE_ALPINE`
      (default `alpine:3.22`); `SMOKE_BUILD=1` also builds a container in a
      privileged one.
+   - `test_security_profiles.py` on `scidesktop` (or on any image when
+     `SMOKE_SECURITY_PROFILES=1`): verifies `deploy/seccomp-apptainer.json`
+     and `deploy/apparmor-scidesktop` at runtime.
    - `test_flavour.py` on domain images whose added components only add
      kernels, catalogs, Jupyter server config parts, or VS Code extensions
      (`surfaces` returns `flavour`): the desktop route, loopback-only

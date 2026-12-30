@@ -881,9 +881,11 @@ def static():
         if not m or not re.search(r"@sha256:[0-9a-f]{64}$", m.group(1)):
             fail("S5", f"docker-bake.hcl: variable {var_name} must pin an immutable @sha256:<64-hex> digest")
 
-    # Validate the narrow Apptainer seccomp profile shipped under deploy/.
+    # Validate the narrow Apptainer seccomp and AppArmor profiles shipped under deploy/.
     seccomp_path = ROOT / "deploy" / "seccomp-apptainer.json"
-    if seccomp_path.is_file():
+    if not seccomp_path.is_file():
+        fail("S6", f"{rel(seccomp_path)}: missing Apptainer seccomp profile")
+    else:
         try:
             seccomp_doc = json.loads(seccomp_path.read_text())
         except ValueError as err:
@@ -891,18 +893,95 @@ def static():
         else:
             if seccomp_doc.get("defaultAction") != "SCMP_ACT_ERRNO":
                 fail("S6", f"{rel(seccomp_path)}: defaultAction must be SCMP_ACT_ERRNO")
-            allowed = {
-                name
-                for rule in seccomp_doc.get("syscalls") or []
-                if rule.get("action") == "SCMP_ACT_ALLOW"
-                for name in rule.get("names") or []
+            sub_arches = {
+                sub
+                for entry in seccomp_doc.get("archMap") or []
+                for sub in entry.get("subArchitectures") or []
             }
+            if "SCMP_ARCH_X32" in sub_arches:
+                fail("S6", f"{rel(seccomp_path)}: SCMP_ARCH_X32 compat ABI must not be enabled")
+            rules = [r for r in seccomp_doc.get("syscalls") or [] if r.get("action") == "SCMP_ACT_ALLOW"]
+            allowed = {name for rule in rules for name in rule.get("names") or []}
             for req in ("unshare", "clone", "clone3", "setns", "mount", "umount2", "pivot_root"):
                 if req not in allowed:
                     fail("S6", f"{rel(seccomp_path)}: missing required Apptainer syscall {req!r}")
-            for blocked in ("io_uring_setup", "io_uring_enter", "io_uring_register", "bpf", "userfaultfd", "kexec_load", "kexec_file_load", "open_by_handle_at", "perf_event_open"):
+            for blocked in (
+                "io_uring_setup", "io_uring_enter", "io_uring_register",
+                "bpf", "userfaultfd", "kexec_load", "kexec_file_load",
+                "open_by_handle_at", "name_to_handle_at", "perf_event_open",
+                "ptrace", "keyctl", "add_key", "request_key",
+                "init_module", "finit_module", "delete_module",
+                "reboot", "swapon", "swapoff",
+                "modify_ldt", "adjtimex", "clock_adjtime", "clock_adjtime64",
+                "fanotify_init", "fanotify_mark", "remap_file_pages",
+                "memfd_secret", "pidfd_getfd", "setdomainname", "socketcall",
+            ):
                 if blocked in allowed:
                     fail("S6", f"{rel(seccomp_path)}: high-risk syscall {blocked!r} must remain blocked")
+            socket_rules = [r for r in rules if "socket" in (r.get("names") or [])]
+            if not socket_rules or any(not r.get("args") for r in socket_rules):
+                fail("S6", f"{rel(seccomp_path)}: socket must be argument-filtered (not unconditionally allowed)")
+            for rule in socket_rules:
+                args_by_idx = {a.get("index"): a for a in rule.get("args") or []}
+                fam = (args_by_idx.get(0) or {}).get("value")
+                if fam not in (1, 2, 10, 16):
+                    fail("S6", f"{rel(seccomp_path)}: unexpected allowed socket family {fam!r}")
+                if fam in (2, 10):
+                    arg1 = args_by_idx.get(1) or {}
+                    if arg1.get("op") != "SCMP_CMP_MASKED_EQ" or arg1.get("value") != 15 or arg1.get("valueTwo") not in (1, 2):
+                        fail("S6", f"{rel(seccomp_path)}: AF_INET/AF_INET6 must restrict type to SOCK_STREAM (1) or SOCK_DGRAM (2) via SCMP_CMP_MASKED_EQ")
+                if fam == 16 and (args_by_idx.get(2) or {}).get("value") not in (0, 4, 15):
+                    fail("S6", f"{rel(seccomp_path)}: AF_NETLINK must allow only NETLINK_ROUTE (0), SOCK_DIAG (4), or KOBJECT_UEVENT (15)")
+            socketpair_rules = [r for r in rules if "socketpair" in (r.get("names") or [])]
+            if not socketpair_rules or any(r.get("args") != [{"index": 0, "value": 1, "op": "SCMP_CMP_EQ"}] for r in socketpair_rules):
+                fail("S6", f"{rel(seccomp_path)}: socketpair must be restricted to AF_UNIX (1)")
+            ioctl_rules = [r for r in rules if "ioctl" in (r.get("names") or [])]
+            expected_ioctl_args = {
+                (1 << bit, (~0x5412) & (1 << bit))
+                for bit in range(32)
+            }
+            actual_ioctl_args = set()
+            for rule in ioctl_rules:
+                rargs = rule.get("args") or []
+                if len(rargs) != 1 or rargs[0].get("index") != 1 or rargs[0].get("op") != "SCMP_CMP_MASKED_EQ":
+                    fail("S6", f"{rel(seccomp_path)}: ioctl must use per-bit SCMP_CMP_MASKED_EQ rules blocking low-32-bit TIOCSTI (0x5412)")
+                    break
+                actual_ioctl_args.add((rargs[0].get("value"), rargs[0].get("valueTwo")))
+            else:
+                if actual_ioctl_args != expected_ioctl_args:
+                    fail("S6", f"{rel(seccomp_path)}: ioctl rules must cover all 32 low bits to block TIOCSTI (0x5412)")
+            default_errno = seccomp_doc.get("defaultErrnoRet", 1)
+            socketcall_denies = [
+                r for r in seccomp_doc.get("syscalls") or []
+                if "socketcall" in (r.get("names") or [])
+                and r.get("action") == "SCMP_ACT_ERRNO"
+                and r.get("errnoRet") not in (None, default_errno)
+            ]
+            if not socketcall_denies:
+                fail("S6", f"{rel(seccomp_path)}: must explicitly deny socketcall with SCMP_ACT_ERRNO and errnoRet != defaultErrnoRet")
+
+    apparmor_path = ROOT / "deploy" / "apparmor-scidesktop"
+    if not apparmor_path.is_file():
+        fail("S6", f"{rel(apparmor_path)}: missing Apptainer AppArmor profile")
+    else:
+        aa_lines = [
+            line.split("#", 1)[0].strip()
+            for line in apparmor_path.read_text().splitlines()
+            if line.split("#", 1)[0].strip()
+        ]
+        for forbidden in ("network,", "capability,", "mount,"):
+            if forbidden in aa_lines:
+                fail("S6", f"{rel(apparmor_path)}: overly broad rule {forbidden!r} must remain narrowed")
+        for required in (
+            "userns,",
+            "pivot_root,",
+            "signal (receive) peer=runc,",
+            "signal (receive) peer=crun,",
+            "deny @{PROC}/sys/** w,",
+            "deny /sys/** wklx,",
+        ):
+            if required not in aa_lines:
+                fail("S6", f"{rel(apparmor_path)}: missing required rule {required!r}")
 
     strip_shell_comments_and_heredocs = _strip_shell_comments_and_heredocs
 
