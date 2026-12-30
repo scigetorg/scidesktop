@@ -8,3 +8,5 @@ apache-airflow-providers-postgres
 dnspython>=2.9.2
 # Security floor over Airflow 3.4.0's constraints pin (PYSEC-2026-4396).
 apache-airflow-providers-smtp>=3.2.2
+# Security floor over Airflow's constraints pin (PYSEC-2026-4322 / GHSA-9v8h-qqgm-4m35; bundled Brotli OOB write).
+pyarrow>=26.0.1

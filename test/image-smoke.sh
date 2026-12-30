@@ -54,7 +54,7 @@ case "${part}" in
 esac
 # The two ai-ready tests run in about 6 min, in containers of their own at
 # --cpus=2 --memory=4g, so two workers take four CPUs.
-ai_ready=(python3 -m pytest "${here}/../components" --ref "${ref}" --component ai-ready -n 2 --dist load)
+ai_ready=(python3 -m pytest "${here}/../components" --ref "${ref}" --component ai-ready -n 2 --dist load --durations=20)
 
 # Each check runs as a job of this script and is waited for, so a signal to
 # the script stops it at once: INT and TERM end the script (130, 143), and the
@@ -156,7 +156,7 @@ if [ -z "${SMOKE_WORKERS:-}" ] && [ -n "${ai_ready_pid}" ]; then
     workers=0
 fi
 run python3 -m pytest "${pytest_paths[@]}" --ref "${ref}" "${pytest_args[@]}" \
-    -n "${workers}" --dist loadfile
+    -n "${workers}" --dist loadfile --durations=20
 if [ -x "${here}/../images/${image}/smoke.sh" ]; then
     run "${here}/../images/${image}/smoke.sh" "${ref}"
 fi
