@@ -28,7 +28,7 @@ variable "UBUNTU" { default = "26.04@sha256:065aa8626841f16057b78b027b464cd59c4f
 # renovate: datasource=docker depName=docker/dockerfile
 variable "BUILDKIT_DOCKERFILE_VERSION" { default = "1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183" }
 # Ubuntu archive snapshot; moved weekly by .github/workflows/apt-snapshot.yml.
-variable "APT_SNAPSHOT" { default = "20261221T000000Z" }
+variable "APT_SNAPSHOT" { default = "20261228T000000Z" }
 # renovate: datasource=github-releases depName=cvmfs/cvmfs extractVersion=^cvmfs-(?<version>.*)$
 variable "CVMFS_VERSION" { default = "2.14.2" }
 variable "CVMFS_SHA256_AMD64" { default = "d9b363f4e8c5461f905aeb8585a46373f6434d0804ba9c98b1c3701eb64a922a" }
