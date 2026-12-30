@@ -25,8 +25,10 @@ conditions and publish summaries) and store `QUAY_USERNAME` and
 restricted via a custom deployment branch policy to the `main` branch only.
 To migrate existing unscoped repository secrets without downtime, add
 `QUAY_USERNAME` and `QUAY_ROBOT_TOKEN` to the `quay-publish` environment first
-(environment secrets override repository secrets of the same name), confirm a
-`main` mirror run succeeds, and then remove the repository-level copies.
+(environment secrets override repository secrets of the same name), confirm
+both names appear under `quay-publish` (for example with
+`gh secret list --env quay-publish`) and that a `main` mirror run succeeds,
+and then remove the repository-level copies.
 
 Every tag is one image for amd64 and arm64; each node pulls its own
 architecture.

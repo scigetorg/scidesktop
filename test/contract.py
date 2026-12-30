@@ -570,19 +570,40 @@ def _job_environment_name(job):
     return None
 
 
-def _job_references_quay_secrets(job):
-    """Return True when any string value in `job` references `secrets.QUAY_*`."""
-    stack = [job]
+_QUAY_SECRET_REF_RE = re.compile(
+    r"""(?:\bsecrets\s*(?:\.\s*quay_[a-z0-9_]+\b|\[\s*['"]quay_[a-z0-9_]+['"]\s*\])|\btojson\s*\(\s*secrets\s*\))""",
+    re.IGNORECASE,
+)
+
+
+def _job_references_quay_secrets(obj):
+    """Return True when any string value in `obj` references `secrets.QUAY_*`."""
+    stack = [obj]
     while stack:
         cur = stack.pop()
         if isinstance(cur, str):
-            if re.search(r"\bsecrets\.QUAY_[A-Z0-9_]+\b", cur):
+            if _QUAY_SECRET_REF_RE.search(cur):
                 return True
         elif isinstance(cur, dict):
             stack.extend(cur.values())
         elif isinstance(cur, list):
             stack.extend(cur)
     return False
+
+
+def _quay_secret_violations(workflows_dir):
+    """Return error strings for any workflow referencing Quay secrets outside `environment: quay-publish`."""
+    errors = []
+    for path in sorted(workflows_dir.glob("*.y*ml")):
+        doc = yaml.safe_load(path.read_text()) or {}
+        if _job_references_quay_secrets(doc.get("env")):
+            errors.append(f"{path.name}: top-level env references `secrets.QUAY_*` outside `environment: quay-publish`")
+        for jname, job in (doc.get("jobs") or {}).items():
+            if _job_references_quay_secrets(job) and _job_environment_name(job) != "quay-publish":
+                errors.append(
+                    f"{path.name}: jobs.{jname} references `secrets.QUAY_*` outside `environment: quay-publish`"
+                )
+    return errors
 
 
 def _workflow_if_disabled(entry):
@@ -813,11 +834,8 @@ def static():
     if _job_environment_name(mirror_job) != "quay-publish":
         fail("S6", f"{rel(CI)}: jobs.mirror-quay must target `environment: quay-publish` "
                    f"(got {mirror_job.get('environment')!r})")
-    for path in sorted(CI.parent.glob("*.y*ml")):
-        wf_jobs = (yaml.safe_load(path.read_text()) or {}).get("jobs") or {}
-        for jname, job in wf_jobs.items():
-            if _job_references_quay_secrets(job) and _job_environment_name(job) != "quay-publish":
-                fail("S6", f"{rel(path)}: jobs.{jname} references `secrets.QUAY_*` outside `environment: quay-publish`")
+    for violation in _quay_secret_violations(CI.parent):
+        fail("S6", f".github/workflows/{violation}")
 
     # Reusable workflow jobs must follow least-privilege token scoping:
     # `build` and `components` omit permissions so they inherit the caller
