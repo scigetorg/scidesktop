@@ -77,7 +77,13 @@ def require_own_origin(handler, label="Proxied service"):
     if request.method in SAFE_METHODS or handler.token_authenticated:
         return
     origin = request.headers.get("Origin")
-    if origin is None or not handler.check_origin() or not _origin_matches_request_host(origin, request):
+    if origin is None or not _origin_matches_request_host(origin, request):
+        raise HTTPError(403, f"{label} accepts changes from this session's own pages only")
+    try:
+        origin_allowed = handler.check_origin()
+    except ValueError:
+        origin_allowed = False
+    if not origin_allowed:
         raise HTTPError(403, f"{label} accepts changes from this session's own pages only")
 
 

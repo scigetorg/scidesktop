@@ -1,12 +1,13 @@
 /*
- * Make an X server's SysV shared-memory framebuffer private to its owner.
+ * Verify and enforce that an X server's SysV shared-memory framebuffer is
+ * private to its owner.
  *
- * Xvfb -shmem creates its framebuffer segment with mode 0777. On hosts where
- * users share an IPC namespace (Apptainer on HPC nodes), anyone could attach
- * it and read or write the desktop. This sets every segment the given process
- * created, and the caller owns, to mode 0600. It then requires that process
- * to be the segment's only attachment: a peer that attached before the mode
- * change would keep its mapping, so the framebuffer must be discarded.
+ * Stock Xvfb -shmem creates its framebuffer segment with mode 0777; our
+ * bundled Xvfb is patched to create it with mode 0600 atomically. On hosts
+ * where users share an IPC namespace (Apptainer on HPC nodes), anyone who
+ * attached a world-accessible segment could read or write the desktop. This
+ * helper sets every segment the given process created, and the caller owns,
+ * to mode 0600 and requires that process to be the segment's only attachment.
  *
  * Usage: scidesktop-shm-private PID
  * Exit 0: at least one segment found, all private and unshared.

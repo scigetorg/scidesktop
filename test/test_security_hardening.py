@@ -231,6 +231,9 @@ class AstraAndBakeHardeningTests(unittest.TestCase):
         self.assertFalse(fn(".git/annex/objects/../../etc/passwd"))
 
     def test_cvmfs_domain_modules_cleans_mkdir_lock_fallback(self):
+        import hashlib
+        import json
+
         script = ROOT / "components/sciget-all/rootfs/opt/scidesktop/cvmfs-domain-modules"
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -242,16 +245,15 @@ class AstraAndBakeHardeningTests(unittest.TestCase):
             flock_stub.chmod(0o755)
             home = tmp_path / "home"
             home.mkdir()
-            cvmfs_mods = tmp_path / "cvmfs"
-            cvmfs_mods.mkdir()
-            cat_file = tmp_path / "catalogs.yaml"
+            cvmfs_root = tmp_path / "cvmfs"
+            (cvmfs_root / "containers/modules").mkdir(parents=True)
+            cat_file = tmp_path / "catalogs.json"
+            cat_url = "https://example.invalid/apps.json"
             cat_file.write_text(
-                "catalogs:\n  - name: demo\n    url: https://example.invalid/apps.json\n    domain: demo\n",
+                json.dumps([{"name": "demo", "url": cat_url, "domain": "demo", "dir": str(cvmfs_root)}]),
                 encoding="utf-8",
             )
-            cat_hash = __import__("hashlib").sha256(
-                b"https://example.invalid/apps.json\ndemo"
-            ).hexdigest()[:12]
+            cat_hash = hashlib.sha256(f"{cat_url}\ndemo".encode()).hexdigest()[:12]
             apps_dir = home / ".cache/sciget/catalogs" / f"demo-{cat_hash}"
             apps_dir.mkdir(parents=True)
             (apps_dir / "apps.json").write_text("{}\n", encoding="utf-8")
@@ -259,17 +261,26 @@ class AstraAndBakeHardeningTests(unittest.TestCase):
             env = dict(os.environ)
             env["PATH"] = f"{fake_bin}:{env.get('PATH', '/usr/bin:/bin')}"
             env["HOME"] = str(home)
-            env["SCIGET_CATALOGS_FILE"] = str(cat_file)
-            env["SCIGET_CACHE_DIR"] = str(home / ".cache/sciget")
-            env["SCIDESKTOP_CVMFS_MODULES_ROOT"] = str(cvmfs_mods)
+            env["XDG_CACHE_HOME"] = str(home / ".cache")
+            env["XDG_CONFIG_HOME"] = str(home / ".config")
+            env["SCIGET_SYSTEM_CATALOGS"] = str(cat_file)
+            env["SCIGET_SYSTEM_CONFIG"] = str(tmp_path / "no-sys-config.json")
+            env["SCIGET_CONFIG"] = str(tmp_path / "no-user-config.json")
+            env["NEURODESK_CVMFS_ROOT"] = str(cvmfs_root)
+            env["SCIDESKTOP_CVMFS_MODE"] = "external"
             env["SCIDESKTOP_LMOD_CACHE_WARMUP"] = "no"
 
+            view_base = home / ".cache/sciget/cvmfs-modules"
             for _ in range(2):
                 t0 = time.monotonic()
                 subprocess.run([str(script), "--sync"], env=env, check=True, capture_output=True)
                 self.assertLess(time.monotonic() - t0, 5.0)
-                lock_dirs = list((home / ".cache/scidesktop/cvmfs-modules").rglob("*.lock.d"))
+                stamps = list(view_base.rglob(f"demo-{cat_hash}.stamp"))
+                self.assertEqual(len(stamps), 1)
+                lock_dirs = list(view_base.rglob("*.lock.d"))
                 self.assertEqual(lock_dirs, [])
+                snapshots = list(view_base.rglob(".apps-snapshot.*"))
+                self.assertEqual(snapshots, [])
 
     def test_bake_args_write_only_modes_omit_cache_from_and_keep_cache_to(self):
         script = ROOT / ".github/scripts/bake-args"

@@ -181,17 +181,17 @@ class ProxyHardeningTests(unittest.TestCase):
         )
         self.assertEqual(fn()["Cookie"], "")
 
-        # Malformed Origin must fail closed with 403, not ValueError (500).
-        _FakeCallContext.set(
-            _FakeCallContext.JUPYTER_HANDLER,
-            _handler(
-                "POST",
-                headers={"Origin": "http://[::1"},
-                origin_ok=True,
-                host="hub.example",
-                protocol="https",
-            ),
+        # Malformed Origin must fail closed with 403, not ValueError (500),
+        # even when Jupyter's default check_origin() would raise ValueError.
+        malformed_handler = _handler(
+            "POST",
+            headers={"Origin": "http://[::1"},
+            origin_ok=True,
+            host="hub.example",
+            protocol="https",
         )
+        malformed_handler.check_origin = lambda: (_ for _ in ()).throw(ValueError("Invalid IPv6 URL"))
+        _FakeCallContext.set(_FakeCallContext.JUPYTER_HANDLER, malformed_handler)
         with self.assertRaises(_FakeHTTPError) as ctx:
             fn()
         self.assertEqual(ctx.exception.status_code, 403)
