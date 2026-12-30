@@ -167,6 +167,15 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
         -work-dir "${HOME}/vsh-nf-work" \
         --id s1 --name nf --output out.txt --publish_dir "${HOME}/vsh-nf-out" \
     && [ "$(cat "${HOME}/vsh-nf-out/out.txt")" = "hello-nf" ] \
+    && printf 'process PROV_OK {\n    output: path "p.txt"\n    script: "echo prov-ok > p.txt"\n}\nworkflow { PROV_OK() }\n' > "${HOME}/prov.nf" \
+    && NXF_OFFLINE=true SCIDESKTOP_NEXTFLOW_PROVENANCE_DIR="${HOME}/prov-out" \
+        nextflow run "${HOME}/prov.nf" \
+        -c /etc/scidesktop/nextflow/scidesktop.config -profile provenance \
+        -work-dir "${HOME}/prov-work" \
+    && test -s "${HOME}/prov-out/execution_report.html" \
+    && test -s "${HOME}/prov-out/execution_trace.tsv" \
+    && test -s "${HOME}/prov-out/execution_timeline.html" \
+    && test -s "${HOME}/prov-out/pipeline_dag.mmd" \
     && snakemake --version \
     && snakemake --executor slurm --help >/dev/null \
     && printf 'rule all:\n    output: "done.txt"\n    shell: "echo smk-ok > {output}"\n' > "${HOME}/Snakefile" \
