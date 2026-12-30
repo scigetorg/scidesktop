@@ -6,13 +6,18 @@ folder and create a chat there. A chat is a `.chat` file in that folder, and
 the agent works in that folder.
 
 Jupyter AI 3 has no model of its own. It talks to the coding agents an image
-has, over the Agent Client Protocol, and each agent appears in the chat as a
-persona to `@`-mention:
+has, over the Agent Client Protocol. Each agent is a persona in the menu below
+the chat's text box:
 
 | Image | Personas |
 | --- | --- |
 | `scidesktop` and every image built on it (`microdesktop`, `datadesktop`, `dermdesktop`, `ecodesktop`, `preclinicaldesktop`, `molecularimagingdesktop`, `genomicsdesktop`, `omopdesktop`, `neurodesktop`, `mrseqdesktop`, `molecularmodelingdesktop`, `engineeringdesktop`, `astronomydesktop`) | **OpenCode**, **Codex** and **Claude** |
 | a custom image without `coding-agents` or `acp-adapters` | none (or **OpenCode** only, with `coding-agents` alone) |
+
+A message goes to the agent selected in that menu. A new chat has **OpenCode**
+selected, and each chat can use another. An `@`-mention of an agent does not
+send it the message, although the text box still says "@ to mention"; `@file:`
+attaches a file. With **No one** selected, nothing answers.
 
 The agent a persona runs is the image's own, started for the chat as the
 notebook user. It uses that agent's sign-in and configuration: what `codex`,
@@ -33,6 +38,11 @@ provider through the agent's own extension points
 neurodesktop does: its `neurodesk-agents` component names the Neurodesk
 provider for OpenCode, and the OpenCode persona in neurodesktop's chat uses
 it, with `NEURODESK_API_KEY` from the deployment.
+
+The agent a new chat has selected is a setting of `coding-agents`
+(`PersonaManager.default_persona_id`, in its part of the Jupyter
+configuration). A user can name another, or `None`, in
+`~/.jupyter/jupyter_server_config.py`.
 
 ## What is installed
 
