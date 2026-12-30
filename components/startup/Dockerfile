@@ -34,14 +34,14 @@ ENV CONDA_DIR=/opt/conda
 RUN printf '#!/bin/bash\necho hook-ran\n' > /usr/local/bin/before-notebook.d/10-probe \
     && chmod +x /usr/local/bin/before-notebook.d/10-probe \
     && out=$(start.sh id -un 2>&1) && echo "${out}" \
-    && echo "${out}" | grep -q hook-ran \
+    && grep -q hook-ran <<<"${out}" \
     && echo "${out}" | tail -1 | grep -qx "${NB_USER}" \
     && start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
     && start.sh grep -qx 'CapBnd:[[:space:]]*0000000000000000' /proc/self/status \
     && start.sh grep -qx 'CapAmb:[[:space:]]*0000000000000000' /proc/self/status \
     && start.sh grep -qx 'CapInh:[[:space:]]*0000000000000000' /proc/self/status \
     && out=$(runuser -u "${NB_USER}" -- start.sh id -un 2>&1) && echo "${out}" \
-    && echo "${out}" | grep -q hook-ran \
+    && grep -q hook-ran <<<"${out}" \
     && echo "${out}" | tail -1 | grep -qx "${NB_USER}" \
     && runuser -u "${NB_USER}" -- start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
     && runuser -u "${NB_USER}" -- env _START_SH_EXECUTED=1 start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
