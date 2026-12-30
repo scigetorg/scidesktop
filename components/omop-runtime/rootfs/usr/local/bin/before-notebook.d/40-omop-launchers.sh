@@ -46,7 +46,10 @@ _omop_l_scrub_bindpath() {
         WHITERABBIT_EXTRA_JDBC_DIR \
         OMOP_AGENT_ASSETS_DIR \
         USAGI_WORK_DIR \
-        DBT_PROFILES_DIR; do
+        DBT_PROFILES_DIR \
+        PGPASSFILE \
+        PGSERVICEFILE \
+        PGSSLROOTCERT; do
         if [ -n "${!_other_var:-}" ] && [ "${!_other_var}" = "${target}" ]; then
             return 0
         fi

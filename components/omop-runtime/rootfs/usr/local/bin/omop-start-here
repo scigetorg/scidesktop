@@ -286,16 +286,20 @@ def collect_summary(env: dict[str, str] | os._Environ[str] = os.environ) -> tupl
     home_raw = env.get("HOME", "").strip()
     home = Path(home_raw) if home_raw else Path.home()
     etl_dir = (env.get("OMOP_ETL_DATA_DIR", "").strip() or DEFAULT_ETL_DIR).rstrip("/") or "/"
-    explicit_ws = env.get("OMOP_WORKSHOP_SOURCE_DIR", "").strip()
+    raw_explicit_ws = env.get("OMOP_WORKSHOP_SOURCE_DIR") or ""
     startup_rejected = env.get("OMOP_WORKSHOP_SOURCE_REJECTED", "").strip().lower() in TRUTHY
-    explicit_invalid = bool(explicit_ws) and _has_symlink_or_unsafe_path(explicit_ws)
-    explicit_valid_dir = bool(explicit_ws) and (not explicit_invalid) and _is_real_readable_dir(explicit_ws)
+    explicit_invalid = bool(raw_explicit_ws) and (
+        raw_explicit_ws != raw_explicit_ws.strip()
+        or _has_symlink_or_unsafe_path(raw_explicit_ws)
+    )
+    explicit_ws = raw_explicit_ws if (raw_explicit_ws and not explicit_invalid) else ""
+    explicit_valid_dir = bool(explicit_ws) and _is_real_readable_dir(explicit_ws)
 
     ws_rejected = explicit_invalid or (startup_rejected and not explicit_valid_dir)
     if explicit_invalid:
-        workshop_src: str | None = explicit_ws.rstrip("/") or "/"
+        workshop_src: str | None = raw_explicit_ws
         err_msg: str | None = (
-            f"Refusing symlinked or unsafe OMOP_WORKSHOP_SOURCE_DIR: {explicit_ws!r}."
+            f"Refusing symlinked or unsafe OMOP_WORKSHOP_SOURCE_DIR: {raw_explicit_ws!r}."
         )
     elif ws_rejected:
         workshop_src = None

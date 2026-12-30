@@ -66,13 +66,18 @@ def is_safe_abs_path(raw: str | None) -> bool:
 
 def resolve_source_dir(env: dict[str, str] | os._Environ[str] = os.environ) -> tuple[str | None, bool, bool]:
     """Return (source_path_or_None, is_safe, rejected_at_startup)."""
-    explicit = env.get("OMOP_WORKSHOP_SOURCE_DIR", "").strip()
-    if explicit:
-        cleaned = explicit.rstrip("/") or "/"
+    raw_explicit = env.get("OMOP_WORKSHOP_SOURCE_DIR") or ""
+    if raw_explicit:
+        if raw_explicit != raw_explicit.strip():
+            return raw_explicit, False, False
+        cleaned = raw_explicit.rstrip("/") or "/"
         return cleaned, is_safe_abs_path(cleaned), False
     if env.get("OMOP_WORKSHOP_SOURCE_REJECTED", "").strip().lower() in TRUTHY:
         return None, False, True
-    etl = env.get("OMOP_ETL_DATA_DIR", "").strip() or DEFAULT_ETL_DIR
+    raw_etl = env.get("OMOP_ETL_DATA_DIR") or ""
+    if raw_etl and raw_etl != raw_etl.strip():
+        return os.path.join(raw_etl, WORKSHOP_SUBDIR), False, False
+    etl = raw_etl or DEFAULT_ETL_DIR
     cleaned_etl = etl.rstrip("/") or "/"
     if not is_safe_abs_path(cleaned_etl):
         return os.path.join(cleaned_etl, WORKSHOP_SUBDIR), False, False

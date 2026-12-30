@@ -1039,6 +1039,34 @@ class StartHereAndLaunchersTests(unittest.TestCase):
         self.assertIn(f"{real_default_etl}:{real_default_etl}:ro", bind_d)
         self.assertIn(f"{vocab}:{vocab}:ro", bind_d)
 
+        # Case E: Rejected ETL symlink resolves to PGSSLROOTCERT -> PG cert bind MUST be preserved.
+        pg_cert = self.tmp / "root.crt"
+        pg_cert.write_text("-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n", encoding="utf-8")
+        etl_to_cert = self.tmp / "etl-to-pgcert-link"
+        etl_to_cert.symlink_to(pg_cert)
+        res_pg = subprocess.run(
+            ["bash", "-c", run_chain_b],
+            env=_base_env(
+                self.home,
+                {
+                    "_SCIDESKTOP_BINDPATH_AUTO": "1",
+                    "OMOP_APPS_DIR": str(APPS_DIR),
+                    "OMOP_REQUIRE_RO_MOUNTS": "0",
+                    "PGHOST": "db.internal",
+                    "PGSSLROOTCERT": str(pg_cert),
+                    "OMOP_ETL_DATA_DIR": str(etl_to_cert),
+                },
+            ),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(res_pg.returncode, 0, res_pg.stderr)
+        etl_e, aenv_e, _, bind_e = res_pg.stdout.split("|")
+        self.assertEqual(etl_e, "")
+        self.assertEqual(aenv_e, "")
+        self.assertIn(f"{pg_cert}:{pg_cert}:ro", bind_e)
+
     def test_rejected_workshop_source_does_not_fall_back_to_etl_workshop(self) -> None:
         # Valid distinct ETL workshop exists, while OMOP_WORKSHOP_SOURCE_DIR is a symlink.
         (self.ws / "Start here.ipynb").write_text('{"from": "etl"}\n', encoding="utf-8")
@@ -1099,10 +1127,14 @@ class StartHereAndLaunchersTests(unittest.TestCase):
         self.assertIsNone(sh_payload["start_here_doc"])
         self.assertIsNotNone(sh_payload["error"])
 
-        # Symlinked OMOP_WORKSHOP_SOURCE_DIR override MUST NOT clear rejection or fall back to ETL guide.
+        # Symlinked or whitespace/newline-tainted OMOP_WORKSHOP_SOURCE_DIR overrides
+        # MUST NOT clear rejection or fall back to ETL guide.
         for bad_override_env in (
             {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": str(ws_symlink)},
             _base_env(self.home, {"OMOP_ETL_DATA_DIR": etl_val, "OMOP_WORKSHOP_SOURCE_DIR": str(ws_symlink)}),
+            {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": "/usr/share\n"},
+            _base_env(self.home, {"OMOP_ETL_DATA_DIR": etl_val, "OMOP_WORKSHOP_SOURCE_DIR": "/usr/share\n"}),
+            {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": f" {other_ws}"},
         ):
             r_sh_bad = _run_py_cli(START_HERE, ["--json"], bad_override_env)
             self.assertEqual(r_sh_bad.returncode, 1)
@@ -1111,6 +1143,10 @@ class StartHereAndLaunchersTests(unittest.TestCase):
             self.assertFalse(bad_payload["workshop_source_available"])
             self.assertIsNone(bad_payload["start_here_doc"])
             self.assertIsNotNone(bad_payload["error"])
+
+        r_ws_nl = _run_py_cli(WORKSHOP_OPEN, ["--json"], {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": "/usr/share\n"})
+        self.assertEqual(r_ws_nl.returncode, 1)
+        self.assertFalse((self.home / "omop-workshop").exists())
 
         # Explicit valid CLI override of OMOP_WORKSHOP_SOURCE_DIR clears the block and succeeds.
         override_env = {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": str(other_ws)}
