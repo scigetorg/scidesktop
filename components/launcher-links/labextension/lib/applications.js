@@ -2,6 +2,12 @@ import { MainAreaWidget } from "@jupyterlab/apputils";
 import { URLExt } from "@jupyterlab/coreutils";
 import { ServerConnection } from "@jupyterlab/services";
 import { Widget } from "@lumino/widgets";
+import {
+  filterApplications,
+  formatActionButton,
+  markdownToPlainText,
+  renderMarkdownText,
+} from "./format.mjs";
 
 const COMMAND = "scidesktop-launcher-links:applications";
 const DESKTOP = "scidesktop-desktop";
@@ -116,36 +122,7 @@ export function openDesktop(tab = window.open("", DESKTOP)) {
 }
 
 function matches(apps, query, category, mode) {
-  const terms = query.trim().toLowerCase().split(/\s+/);
-  const results = [];
-  for (const app of apps) {
-    const name = app.name.toLowerCase();
-    const variants = [];
-    let score = name === terms[0] ? 0 : name.startsWith(terms[0]) ? 1 :
-      terms.some(t => name.includes(t)) ? 2 : 4;
-    for (const variant of app.variants) {
-      if (category && !variant.categories.includes(category)) continue;
-      const actions = variant.actions.filter(a =>
-        !mode || (mode === "terminal") === (a.label === "Terminal")
-      );
-      if (!actions.length) continue;
-      const labels = actions.map(a => a.label.replace(/^Open ?/, "").toLowerCase());
-      const text = [name, ...labels, variant.version, variant.origin, ...variant.categories,
-        variant.description].join(" ").toLowerCase();
-      if (!terms.every(t => text.includes(t))) continue;
-      // Searching for a bundled program (e.g. FSLeyes) should open that program.
-      const index = labels.findIndex(label => label && label !== "terminal" &&
-        terms.some(t => t.length > 1 && label.startsWith(t)));
-      if (index >= 0 && !name.startsWith(terms[0])) {
-        score = Math.min(score, 3);
-        actions.unshift(...actions.splice(index, 1));
-      }
-      // A launch-type filter changes the available actions, not the build.
-      variants.push({ ...variant, buildId: variant.actions[0].id, actions });
-    }
-    if (variants.length) results.push({ ...app, variants, score });
-  }
-  return results.sort((a, b) => a.score - b.score);
+  return filterApplications(apps, query, category, mode);
 }
 
 class Applications extends Widget {
@@ -317,20 +294,22 @@ class Applications extends Widget {
     controls.append(choices);
     const show = () => {
       const variant = app.variants[build.selectedIndex];
-      description.textContent = variant.description;
-      description.title = variant.description;
+      const rawDescription = variant.description || "";
+      description.replaceChildren(renderMarkdownText(rawDescription));
+      description.title = markdownToPlainText(rawDescription);
       const topics = variant.categories.slice(0, 3);
       if (hasEessi && !variant.origin.startsWith("EESSI")) topics.push("EESSI available");
       tags.textContent = topics.join("  ·  ");
       choices.replaceChildren();
       const [first, ...others] = variant.actions;
+      const buildLabel = builds[build.selectedIndex][1];
       const launch = (action, style) => {
-        const label = action.label === "Terminal" ? "Open terminal" : action.label;
-        const b = button(label, () => this.start(app, action, b), style);
+        const meta = formatActionButton(app.name, buildLabel, action);
+        const b = button(meta.label, () => this.start(app, action, b), style);
         b.dataset.action = action.id;
         b.disabled = this.pending.has(action.id);
-        b.title = [app.name, builds[build.selectedIndex][1], label].join(" · ");
-        b.setAttribute("aria-label", label === "Open" ? "Open " + app.name : label + " for " + app.name);
+        b.title = meta.title;
+        b.setAttribute("aria-label", meta.ariaLabel);
         return b;
       };
       choices.append(launch(first, "sd-apps-start"));

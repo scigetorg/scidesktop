@@ -143,6 +143,175 @@ class ApplicationsTest(unittest.TestCase):
         self.assertNotIn("eessi-launch", json.dumps(data))
         self.assertNotIn("--viewer", json.dumps(data))
 
+    def test_multi_entry_action_labels_preserve_commands_and_raw_metadata(self):
+        catalog = [
+            dict(
+                name="libreoffice/24.8", tool="libreoffice", version="24.8", catalog="office",
+                categories=["productivity"], description="Office suite with **Writer** and `localc`.",
+                shadowed=False, launchers=[
+                    dict(label="libreofficeWriter", args=["lowriter", "--norestore"]),
+                    dict(label="libreofficeCalc", args=["localc"]),
+                    dict(label="libreofficeImpress", args=["loimpress"]),
+                    dict(label="libreofficeDraw", args=["lodraw"]),
+                    dict(label="libreofficeMath", args=["lomath"]),
+                    dict(label="libreoffice", args=["libreoffice"]),
+                ],
+            ),
+            dict(
+                name="libreoffice_arm64/24.8", tool="libreoffice_arm64", version="24.8", catalog="office",
+                categories=["productivity"], description="ARM64 Office suite.",
+                shadowed=False, launchers=[
+                    dict(label="libreofficeWriter", args=["lowriter"]),
+                    dict(label="libreofficeCalc", args=["localc"]),
+                    dict(label="libreoffice", args=["libreoffice"]),
+                ],
+            ),
+            dict(
+                name="whiterabbit/0.10.0", tool="whiterabbit", version="0.10.0", catalog="omop",
+                categories=["data management"], description="Scan source tables for OMOP ETL.",
+                shadowed=False, launchers=[
+                    dict(label="WhiteRabbit", args=["whiteRabbit", "--gui"]),
+                    dict(label="Rabbit-in-a-Hat", args=["rabbitInAHat"]),
+                ],
+            ),
+            dict(
+                name="plantseg/1.8", tool="plantseg", version="1.8", catalog="microscopy",
+                categories=["image analysis"], description="Cell segmentation.",
+                shadowed=False, launchers=[
+                    dict(label="PlantSeg (PanSeg)", args=["plantseg-gui"]),
+                ],
+            ),
+            dict(
+                name="suite/1.0", tool="suite", version="1.0", catalog="general",
+                categories=["tools"], description="Mixed launcher naming patterns.",
+                shadowed=False, launchers=[
+                    dict(label="nnInteractive", args=["nnInteractive"]),
+                    dict(label="PyFluxPro", args=["PyFluxPro"]),
+                    dict(label="fMRIPrep", args=["fmriprep"]),
+                    dict(label="MRIcroGL", args=["MRIcroGL"]),
+                    dict(label="OpenSim", args=["opensim"]),
+                    dict(label="suite-gui", args=["suite-gui"]),
+                    dict(label="suite_3d_viewer", args=["suite_3d_viewer"]),
+                    dict(label="suite_dMRIPrep", args=["suite-dmriprep"]),
+                    dict(label="FSLeyes", args=["fsleyes"]),
+                    dict(label="ITK-SNAP", args=["itksnap"]),
+                    dict(label="terminal", args=["suite-term-gui"]),
+                ],
+            ),
+            dict(
+                name="cellprofiler/4.2", tool="cellprofiler", version="4.2", catalog="microscopy",
+                categories=["image analysis"], description="Shared leading letters must not be stripped.",
+                shadowed=False, launchers=[
+                    dict(label="clean", args=["clean"]),
+                    dict(label="clear", args=["clear"]),
+                    dict(label="cluster", args=["cluster"]),
+                ],
+            ),
+            dict(
+                name="freesurfer/7.4", tool="freesurfer", version="7.4", catalog="neuroimaging",
+                categories=["image analysis"], description="Shared fs prefix must not be stripped.",
+                shadowed=False, launchers=[
+                    dict(label="fsleyes", args=["fsleyes"]),
+                    dict(label="fslview", args=["fslview"]),
+                    dict(label="fsaverage", args=["fsaverage"]),
+                ],
+            ),
+            dict(
+                name="dups/1.0", tool="dups", version="1.0", catalog="general",
+                categories=["tools"], description="Colliding formatted labels fall back safely.",
+                shadowed=False, launchers=[
+                    dict(label="dups-alpha", args=["alpha1"]),
+                    dict(label="dups_alpha", args=["alpha2"]),
+                    dict(label="Terminal", args=["gui-term-1"]),
+                    dict(label="terminal", args=["gui-term-2"]),
+                ],
+            ),
+        ]
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(catalog))):
+            data, commands = apps.applications()
+
+        by_name = {app["name"]: app for app in data["apps"]}
+
+        # LibreOffice (sciget catalog keys): primary "Open" first, clean Writer/Calc/Impress/Draw/Math
+        # labels, raw launcher names in rawLabel, and exact sciget exec argv preserved.
+        lo_actions = by_name["libreoffice"]["variants"][0]["actions"]
+        self.assertEqual(
+            [a["label"] for a in lo_actions],
+            ["Open", "Writer", "Calc", "Impress", "Draw", "Math", "Terminal"],
+        )
+        self.assertEqual(
+            [a.get("rawLabel", "") for a in lo_actions],
+            [
+                "libreoffice", "libreofficeWriter", "libreofficeCalc",
+                "libreofficeImpress", "libreofficeDraw", "libreofficeMath", "",
+            ],
+        )
+        lo_target = ["--catalog", "office", "--", "libreoffice/24.8"]
+        self.assertEqual(commands[lo_actions[0]["id"]], [apps.SCIGET, "exec", *lo_target, "libreoffice"])
+        self.assertEqual(commands[lo_actions[1]["id"]], [apps.SCIGET, "exec", *lo_target, "lowriter", "--norestore"])
+        self.assertEqual(commands[lo_actions[2]["id"]], [apps.SCIGET, "exec", *lo_target, "localc"])
+        self.assertEqual(commands[lo_actions[-1]["id"]], [apps.SCIGET, "shell", *lo_target])
+        self.assertNotIn("--norestore", json.dumps(data))
+
+        # _arm64 tool suffix strips cleanly for primary and prefix matching.
+        lo_arm_actions = by_name["libreoffice_arm64"]["variants"][0]["actions"]
+        self.assertEqual([a["label"] for a in lo_arm_actions], ["Open", "Writer", "Calc", "Terminal"])
+        self.assertEqual(
+            commands[lo_arm_actions[1]["id"]],
+            [apps.SCIGET, "exec", "--catalog", "office", "--", "libreoffice_arm64/24.8", "lowriter"],
+        )
+
+        # WhiteRabbit: primary matches tool name -> "Open"; Rabbit-in-a-Hat stays intact.
+        wr_actions = by_name["whiterabbit"]["variants"][0]["actions"]
+        self.assertEqual([a["label"] for a in wr_actions], ["Open", "Rabbit-in-a-Hat", "Terminal"])
+        self.assertEqual([a.get("rawLabel", "") for a in wr_actions], ["WhiteRabbit", "", ""])
+        wr_target = ["--catalog", "omop", "--", "whiterabbit/0.10.0"]
+        self.assertEqual(commands[wr_actions[0]["id"]], [apps.SCIGET, "exec", *wr_target, "whiteRabbit", "--gui"])
+        self.assertEqual(commands[wr_actions[1]["id"]], [apps.SCIGET, "exec", *wr_target, "rabbitInAHat"])
+        self.assertNotIn("--gui", json.dumps(data))
+
+        # Parenthetical suffix must not lose its leading app name.
+        ps_actions = by_name["plantseg"]["variants"][0]["actions"]
+        self.assertEqual([a["label"] for a in ps_actions], ["PlantSeg (PanSeg)", "Terminal"])
+
+        # Mixed-case product names stay intact; redundant app prefixes and acronyms normalize cleanly.
+        suite_actions = by_name["suite"]["variants"][0]["actions"]
+        self.assertEqual(
+            [a["label"] for a in suite_actions],
+            [
+                "nnInteractive", "PyFluxPro", "fMRIPrep", "MRIcroGL", "OpenSim",
+                "GUI", "3D Viewer", "dMRIPrep", "FSLeyes", "ITK-SNAP", "Launch terminal", "Terminal",
+            ],
+        )
+        self.assertEqual(
+            commands[suite_actions[10]["id"]],
+            [apps.SCIGET, "exec", "--catalog", "general", "--", "suite/1.0", "suite-term-gui"],
+        )
+
+        # No speculative abbreviation stripping on ordinary words or shared fs prefixes.
+        self.assertEqual(
+            [a["label"] for a in by_name["cellprofiler"]["variants"][0]["actions"]],
+            ["Clean", "Clear", "Cluster", "Terminal"],
+        )
+        self.assertEqual(
+            [a["label"] for a in by_name["freesurfer"]["variants"][0]["actions"]],
+            ["Fsleyes", "Fslview", "Fsaverage", "Terminal"],
+        )
+
+        # Colliding formatted labels keep raw labels, and post-collision fallback still
+        # reserves exact "Terminal" exclusively for the shell action.
+        dup_actions = by_name["dups"]["variants"][0]["actions"]
+        self.assertEqual(
+            [a["label"] for a in dup_actions],
+            ["dups-alpha", "dups_alpha", "Launch Terminal", "terminal", "Terminal"],
+        )
+        self.assertEqual(sum(1 for a in dup_actions if a["label"] == "Terminal"), 1)
+
+    def test_applications_ui_node_dom_unit_tests(self):
+        script = REPO_ROOT / "components/launcher-links/test_applications_ui.mjs"
+        res = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(res.returncode, 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}")
+
     def test_shortcuts_survive_catalog_failure_and_refresh(self):
         self.entry("hidden", "Hidden", "false", "Hidden=true")
         self.entry("bad", "Bad", '"unterminated')

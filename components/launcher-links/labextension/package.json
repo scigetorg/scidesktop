@@ -8,6 +8,7 @@
   "styleModule": "style/index.js",
   "files": [
     "lib/*.js",
+    "lib/*.mjs",
     "style/*.css",
     "style/*.js"
   ],

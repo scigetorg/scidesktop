@@ -22,6 +22,14 @@ CATEGORY_NAMES = {
     "Biology": "molecular biology",
 }
 EESSI_LABEL = re.compile(r" \(EESSI(?:/([^()]+))?\)$")
+_ARCH_SUFFIXES = ("_arm64", "-arm64", "_aarch64", "-aarch64")
+_SMALL_WORDS = frozenset({
+    "a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "with",
+})
+_UPPER_TOKENS = frozenset({
+    "2d", "3d", "api", "cli", "cpu", "csv", "gpu", "gui", "html", "http", "https",
+    "ide", "json", "pdf", "sql", "svg", "ui", "vnc", "x11", "xml",
+})
 _icon_index_cache = (None, None, {})
 
 
@@ -72,7 +80,7 @@ def neurocontainer_icon(tool):
         return ""
     index = _neurocontainer_icon_index()
     candidates = [key]
-    for suffix in ("_arm64", "-arm64", "_aarch64", "-aarch64"):
+    for suffix in _ARCH_SUFFIXES:
         if key.endswith(suffix):
             candidates.append(key.removesuffix(suffix))
     for candidate in candidates:
@@ -137,6 +145,131 @@ def shortcuts():
             yield name, version, origin, categories, comment, shortcut_icon(de, path), [(label, argv)]
 
 
+def _norm_key(text):
+    return re.sub(r"[^a-z0-9]+", "", str(text or "").casefold())
+
+
+def _strip_arch_suffix(name):
+    low = name.casefold()
+    for suffix in _ARCH_SUFFIXES:
+        if low.endswith(suffix) and len(name) > len(suffix):
+            return name[:-len(suffix)]
+    return name
+
+
+def _title_word(word, *, is_first, is_last):
+    low = word.casefold()
+    if low in _UPPER_TOKENS:
+        return word.upper()
+    if word.isupper() and len(word) > 1:
+        return word
+    if any(ch.isupper() for ch in word) and any(ch.islower() for ch in word):
+        return word
+    if not is_first and not is_last and low in _SMALL_WORDS:
+        return low
+    return word[:1].upper() + word[1:].lower()
+
+
+def _format_words(words):
+    last = len(words) - 1
+    return " ".join(
+        _title_word(word, is_first=(i == 0), is_last=(i == last))
+        for i, word in enumerate(words)
+    )
+
+
+def _humanize_label(text):
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned:
+        return ""
+    if " " in cleaned:
+        if cleaned.islower():
+            return _format_words(cleaned.split(" "))
+        return cleaned
+    if "_" in cleaned or "/" in cleaned or ("-" in cleaned and cleaned.islower()):
+        words = [seg for seg in re.split(r"[_/\-]+", cleaned) if seg]
+        return _format_words(words) if words else cleaned
+    if "-" in cleaned:
+        return cleaned
+    if cleaned.islower():
+        return cleaned.upper() if cleaned in _UPPER_TOKENS else cleaned[:1].upper() + cleaned[1:]
+    return cleaned
+
+
+def _strip_app_prefix(text, app_name):
+    for prefix in dict.fromkeys((app_name, _strip_arch_suffix(app_name))):
+        if not prefix:
+            continue
+        match = re.match(rf"^{re.escape(prefix)}[\s._:/-]+(.+)$", text, re.IGNORECASE)
+        if match:
+            remainder = match.group(1).strip()
+            if remainder and remainder[0].isalnum():
+                return remainder
+        if (
+            len(prefix) >= 2
+            and len(text) > len(prefix)
+            and text[:len(prefix)].casefold() == prefix.casefold()
+            and text[:len(prefix)].islower()
+            and text[len(prefix)].isupper()
+        ):
+            return text[len(prefix):]
+    return text
+
+
+def format_catalog_actions(app_name, launchers, target):
+    """Build (display_label, argv, raw_label) entries for a catalog app while
+    preserving exact launch arguments."""
+    base_name = _strip_arch_suffix(app_name)
+    app_keys = {k for k in (_norm_key(app_name), _norm_key(base_name)) if k}
+    entries = []
+    seen_argv = set()
+    primary_seen = False
+    for launcher in launchers:
+        raw = _clean_label(launcher.get("label", ""))
+        if not raw:
+            continue
+        argv = [SCIGET, "exec", *target, *launcher["args"]]
+        argv_key = tuple(argv)
+        if argv_key in seen_argv:
+            continue
+        seen_argv.add(argv_key)
+        is_primary = (not primary_seen) and (_norm_key(raw) in app_keys)
+        if is_primary:
+            primary_seen = True
+        entries.append((raw, argv, is_primary))
+
+    formatted = []
+    for raw, argv, is_primary in entries:
+        if is_primary:
+            label = "Open"
+        else:
+            trimmed = _strip_app_prefix(raw, app_name)
+            label = _humanize_label(trimmed) or raw
+            if label in ("Open", "Terminal"):
+                fallback = _humanize_label(raw)
+                label = fallback if fallback not in ("Open", "Terminal") else f"Launch {raw}"
+        formatted.append([label, argv, raw, is_primary])
+
+    counts = {}
+    for label, _, _, is_primary in formatted:
+        if not is_primary:
+            counts[label.casefold()] = counts.get(label.casefold(), 0) + 1
+    for item in formatted:
+        if not item[3] and counts.get(item[0].casefold(), 0) > 1:
+            item[0] = item[2]
+        # Reserve "Terminal" and "Open" for shell/primary actions even after
+        # collision fallback so launch-type filtering never misclassifies a GUI.
+        if not item[3] and item[0] in ("Open", "Terminal"):
+            item[0] = f"Launch {item[2]}"
+
+    actions = []
+    for label, argv, raw, is_primary in formatted:
+        action = (label, argv, raw)
+        actions.insert(0 if is_primary else len(actions), action)
+    actions.append(("Terminal", [SCIGET, "shell", *target], ""))
+    return actions
+
+
 def catalog():
     output = subprocess.run([SCIGET, "find", "--json"], check=True, capture_output=True, timeout=5)
     # sciget sorts versions numerically, oldest first.
@@ -146,14 +279,7 @@ def catalog():
             continue
         name = app["tool"]
         target = ["--catalog", app["catalog"], "--", app["name"]]
-        actions = []
-        for launcher in app["launchers"]:
-            label = launcher["label"].strip()
-            primary = label.casefold() == name.casefold()
-            action = ("Open" if primary else f"Open {label}", [SCIGET, "exec", *target, *launcher["args"]])
-            if action not in actions:
-                actions.insert(0 if primary else len(actions), action)
-        actions.append(("Terminal", [SCIGET, "shell", *target]))
+        actions = format_catalog_actions(name, app["launchers"], target)
         yield name, app["version"], app["catalog"], app["categories"], app["description"], neurocontainer_icon(name), actions
 
 
@@ -170,11 +296,16 @@ def applications(*, include_catalog=True):
             tasks = [c.strip() for c in categories or [] if c.strip()]
             variant = dict(version=version, origin=origin, categories=tasks or ["other"],
                            description=" ".join(description.split())[:500], actions=[])
-            for label, argv in actions:
+            for item in actions:
+                label, argv, *rest = item
+                raw_label = rest[0] if rest else ""
                 key = source + hashlib.sha256(json.dumps([name, version, origin, argv]).encode()).hexdigest()
                 if key not in commands:
                     commands[key] = argv
-                    variant["actions"].append(dict(id=key, label=label))
+                    entry = dict(id=key, label=label)
+                    if raw_label and raw_label != label:
+                        entry["rawLabel"] = raw_label
+                    variant["actions"].append(entry)
             if variant["actions"]:
                 group["variants"].append(variant)
 
