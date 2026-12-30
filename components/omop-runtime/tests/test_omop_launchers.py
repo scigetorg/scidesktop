@@ -1,0 +1,684 @@
+#!/usr/bin/env python3
+"""Unit and smoke tests for generic OMOP VRE UX launchers:
+
+- omop-workshop-open (safe staging copy, umask 077, atomic publish, concurrency,
+  partial-copy cleanup, symlink/traversal rejection, trainee work preservation,
+  WORKSHOP_VERSION staleness warning, Hub-prefixed JupyterLab URLs)
+- omop-hades-shell (OMOP_HADES_MODULE override & default fallback on Lmod/sciget,
+  no hardcoded version pin, independent of ohdsihades-rstudio)
+- omop-start-here & 40-omop-launchers.sh (dynamic SCIDESKTOP_*_URL filtering,
+  staged START_HERE.md/README.md read-only discovery, SCIDESKTOP_APP_DIRS
+  registration, .desktop integration, SCIDESKTOP_DISABLE_DOWNLOADS compatibility)
+
+Runs standalone via `python3 -m unittest` / `pytest`, inside `omop-runtime-test`
+(`OMOP_LAUNCHERS_INSTALLED=1`), and in `image-smoke.sh omopdesktop`.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import configparser
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+INSTALLED = os.environ.get("OMOP_LAUNCHERS_INSTALLED") == "1"
+if INSTALLED:
+    BIN_DIR = Path("/usr/local/bin")
+    HOOK_PATH = Path("/usr/local/bin/before-notebook.d/40-omop-launchers.sh")
+    APPS_DIR = Path("/etc/scidesktop/omop-apps.d")
+    REPO_ROOT: Path | None = None
+else:
+    REPO_ROOT = Path(__file__).resolve().parents[3]
+    ROOTFS = REPO_ROOT / "components/omop-runtime/rootfs"
+    BIN_DIR = ROOTFS / "usr/local/bin"
+    HOOK_PATH = BIN_DIR / "before-notebook.d/40-omop-launchers.sh"
+    APPS_DIR = ROOTFS / "etc/scidesktop/omop-apps.d"
+
+WORKSHOP_OPEN = BIN_DIR / "omop-workshop-open"
+HADES_SHELL = BIN_DIR / "omop-hades-shell"
+START_HERE = BIN_DIR / "omop-start-here"
+
+
+def _run_py_cli(script: Path, args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    cmd = [str(script), *args] if INSTALLED else [sys.executable, "-I", str(script), *args]
+    return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
+
+
+def _run_sh_cli(script: Path, args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    cmd = [str(script), *args] if INSTALLED else ["bash", str(script), *args]
+    return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
+
+
+def _base_env(home: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(home),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+    }
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _chmod_tree_ro(root: Path) -> None:
+    for p in sorted(root.rglob("*"), reverse=True):
+        if p.is_symlink():
+            continue
+        p.chmod(0o555 if p.is_dir() else 0o444)
+    root.chmod(0o555)
+
+
+def _chmod_tree_rw(root: Path) -> None:
+    try:
+        root.chmod(0o755)
+    except OSError:
+        pass
+    for p in root.rglob("*"):
+        if p.is_symlink():
+            continue
+        try:
+            p.chmod(0o755 if p.is_dir() else 0o644)
+        except OSError:
+            pass
+
+
+class WorkshopOpenTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="sdtest-omop-ws-"))
+        self.home = self.tmp / "home"
+        self.home.mkdir(mode=0o700)
+        self.etl = self.tmp / "etl-source"
+        self.src = self.etl / "workshop-cdm55"
+        self.src.mkdir(parents=True)
+        (self.src / "Start here.ipynb").write_text('{"cells": [], "nbformat": 4}\n', encoding="utf-8")
+        (self.src / "WORKSHOP_VERSION").write_text("1.2.0\n", encoding="utf-8")
+        sub = self.src / "sql"
+        sub.mkdir()
+        (sub / "query.sql").write_text("SELECT 1;\n", encoding="utf-8")
+        script = sub / "run.sh"
+        script.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+        script.chmod(0o755)
+
+    def tearDown(self) -> None:
+        _chmod_tree_rw(self.tmp)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_missing_share_fails_cleanly_without_creating_dest(self) -> None:
+        missing = self.tmp / "does-not-exist"
+        res = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--no-open"],
+            _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(missing)}),
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("not found", res.stderr.lower())
+        self.assertIn("OMOP_WORKSHOP_SOURCE_DIR", res.stderr)
+        self.assertNotIn("Traceback", res.stderr)
+        self.assertFalse((self.home / "omop-workshop").exists())
+
+    def test_unreadable_share_fails_cleanly(self) -> None:
+        locked = self.tmp / "unreadable"
+        locked.mkdir()
+        locked.chmod(0o000)
+        try:
+            if os.geteuid() == 0:
+                self.skipTest("root bypasses DAC 0000 permissions")
+            res = _run_py_cli(
+                WORKSHOP_OPEN,
+                ["--no-open"],
+                _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(locked)}),
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("not readable", res.stderr.lower())
+            self.assertFalse((self.home / "omop-workshop").exists())
+        finally:
+            locked.chmod(0o755)
+
+    def test_first_copy_from_etl_dir_enforces_umask_077_and_ro_mount_compat(self) -> None:
+        _chmod_tree_ro(self.etl)
+        res = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--json"],
+            _base_env(
+                self.home,
+                {
+                    "OMOP_ETL_DATA_DIR": str(self.etl),
+                    "JUPYTERHUB_SERVICE_PREFIX": "/user/trainee/",
+                    "SCIDESKTOP_DISABLE_DOWNLOADS": "true",
+                },
+            ),
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        data = json.loads(res.stdout)
+        self.assertTrue(data["copied"])
+        self.assertEqual(data["local_version"], "1.2.0")
+        self.assertEqual(data["staged_version"], "1.2.0")
+        self.assertIsNone(data["version_warning"])
+        self.assertTrue(data["downloads_disabled"])
+        self.assertEqual(data["jupyter_url"], "/user/trainee/lab/tree/omop-workshop/Start%20here.ipynb")
+
+        dest = self.home / "omop-workshop"
+        self.assertTrue(dest.is_dir())
+        # Verify umask 077: no group/other permissions on any copied dir or file,
+        # and trainee files are user-writable even when copied from a 0444 mount.
+        for p in [dest, *dest.rglob("*")]:
+            mode = stat.S_IMODE(os.lstat(p).st_mode)
+            self.assertEqual(mode & 0o077, 0, f"{p} leaked group/other bits: {oct(mode)}")
+            self.assertTrue(mode & 0o200, f"{p} should be user-writable: {oct(mode)}")
+        self.assertEqual(stat.S_IMODE(os.lstat(dest / "sql" / "query.sql").st_mode), 0o600)
+        # No leftover staging directories.
+        leftovers = [p for p in self.home.iterdir() if p.name.startswith(".omop-workshop.tmp.")]
+        self.assertEqual(leftovers, [])
+
+    def test_existing_trainee_work_is_never_overwritten_and_stale_version_warns(self) -> None:
+        dest = self.home / "omop-workshop"
+        dest.mkdir(mode=0o700)
+        nb = dest / "Start here.ipynb"
+        nb.write_text('{"trainee": "custom work"}\n', encoding="utf-8")
+        extra = dest / "my_analysis.ipynb"
+        extra.write_text('{"keep": true}\n', encoding="utf-8")
+        (dest / "WORKSHOP_VERSION").write_text("1.2.0\n", encoding="utf-8")
+        (self.src / "WORKSHOP_VERSION").write_text("1.10.0\n", encoding="utf-8")
+
+        before_stat = os.stat(nb)
+        res = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--no-open"],
+            _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(self.src)}),
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("older than the staged workshop", res.stderr)
+        self.assertIn("1.2.0", res.stderr)
+        self.assertIn("1.10.0", res.stderr)
+        # Trainee files remain completely untouched.
+        self.assertEqual(nb.read_text(encoding="utf-8"), '{"trainee": "custom work"}\n')
+        self.assertEqual(extra.read_text(encoding="utf-8"), '{"keep": true}\n')
+        self.assertEqual(os.stat(nb).st_ino, before_stat.st_ino)
+        self.assertEqual(os.stat(nb).st_mtime_ns, before_stat.st_mtime_ns)
+        self.assertFalse((dest / "sql").exists())
+
+    def test_newer_or_matching_local_version_emits_no_warning(self) -> None:
+        dest = self.home / "omop-workshop"
+        dest.mkdir(mode=0o700)
+        (dest / "WORKSHOP_VERSION").write_text("2.0.0\n", encoding="utf-8")
+        res = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--json"],
+            _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(self.src)}),
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        data = json.loads(res.stdout)
+        self.assertFalse(data["copied"])
+        self.assertIsNone(data["version_warning"])
+
+    def test_existing_copy_still_opens_when_staged_share_missing(self) -> None:
+        dest = self.home / "omop-workshop"
+        dest.mkdir(mode=0o700)
+        (dest / "Start here.ipynb").write_text("{}\n", encoding="utf-8")
+        res = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--json"],
+            _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(self.tmp / "gone")}),
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        data = json.loads(res.stdout)
+        self.assertEqual(data["status"], "ok")
+        self.assertFalse(data["copied"])
+        self.assertEqual(data["jupyter_url"], "/lab/tree/omop-workshop/Start%20here.ipynb")
+
+    def test_rejects_symlinks_and_path_traversal_and_cleans_temp_dir(self) -> None:
+        # 1. Path traversal in OMOP_WORKSHOP_SOURCE_DIR
+        res_trav = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--no-open"],
+            _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": f"{self.src}/../workshop-cdm55"}),
+        )
+        self.assertEqual(res_trav.returncode, 1)
+        self.assertIn("unsafe", res_trav.stderr.lower())
+
+        # 2. Symlinked workshop source root (including trailing slash)
+        src_link = self.tmp / "ws-symlink"
+        src_link.symlink_to(self.src)
+        for variant in (str(src_link), f"{src_link}/"):
+            res_root = _run_py_cli(
+                WORKSHOP_OPEN,
+                ["--no-open"],
+                _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": variant}),
+            )
+            self.assertEqual(res_root.returncode, 1)
+            self.assertIn("symlink", res_root.stderr.lower())
+
+        # 3. Symlinked file inside staged source
+        (self.src / "escape.txt").symlink_to("/etc/hostname")
+        res_inner = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--no-open"],
+            _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(self.src)}),
+        )
+        self.assertEqual(res_inner.returncode, 1)
+        self.assertIn("symlink", res_inner.stderr.lower())
+        self.assertFalse((self.home / "omop-workshop").exists())
+        leftovers = [p for p in self.home.iterdir() if p.name.startswith(".omop-workshop.tmp.")]
+        self.assertEqual(leftovers, [])
+        (self.src / "escape.txt").unlink()
+
+        # 4. Symlinked subdirectory inside staged source
+        (self.src / "dir_escape").symlink_to("/etc")
+        res_dir = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--no-open"],
+            _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(self.src)}),
+        )
+        self.assertEqual(res_dir.returncode, 1)
+        self.assertIn("symlink", res_dir.stderr.lower())
+        self.assertFalse((self.home / "omop-workshop").exists())
+        (self.src / "dir_escape").unlink()
+
+        # 5. Pre-existing symlink at ~/omop-workshop
+        target_dir = self.tmp / "decoy"
+        target_dir.mkdir()
+        (self.home / "omop-workshop").symlink_to(target_dir)
+        res_dest = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--no-open"],
+            _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(self.src)}),
+        )
+        self.assertEqual(res_dest.returncode, 1)
+        self.assertIn("symlink", res_dest.stderr.lower())
+        self.assertEqual(list(target_dir.iterdir()), [])
+
+    def test_partial_temp_copy_cleanup_and_orphan_removal(self) -> None:
+        orphan = self.home / ".omop-workshop.tmp.orphaned123"
+        orphan.mkdir(mode=0o700)
+        (orphan / "partial.txt").write_text("stale\n", encoding="utf-8")
+
+        # Trigger a mid-copy failure via a FIFO inside the source tree.
+        fifo = self.src / "sql" / "pipe.fifo"
+        os.mkfifo(fifo)
+        try:
+            res_fail = _run_py_cli(
+                WORKSHOP_OPEN,
+                ["--no-open"],
+                _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(self.src)}),
+            )
+            self.assertEqual(res_fail.returncode, 1)
+            self.assertFalse((self.home / "omop-workshop").exists())
+            leftovers = [p for p in self.home.iterdir() if p.name.startswith(".omop-workshop.tmp.")]
+            self.assertEqual(leftovers, [])
+        finally:
+            fifo.unlink()
+
+        # Re-seed an orphan and verify a successful copy cleans it up.
+        orphan2 = self.home / ".omop-workshop.tmp.orphaned456"
+        orphan2.mkdir(mode=0o700)
+        res_ok = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--json"],
+            _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(self.src)}),
+        )
+        self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+        self.assertFalse(orphan2.exists())
+        self.assertTrue((self.home / "omop-workshop" / "Start here.ipynb").is_file())
+
+    def test_concurrent_launches_publish_atomically_once(self) -> None:
+        env = _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(self.src)})
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(_run_py_cli, WORKSHOP_OPEN, ["--json"], env) for _ in range(6)]
+            results = [f.result() for f in futs]
+
+        copied_count = 0
+        for res in results:
+            self.assertEqual(res.returncode, 0, res.stderr)
+            payload = json.loads(res.stdout)
+            self.assertEqual(payload["status"], "ok")
+            if payload["copied"]:
+                copied_count += 1
+        self.assertEqual(copied_count, 1, "exactly one concurrent launch should perform the initial copy")
+        leftovers = [p for p in self.home.iterdir() if p.name.startswith(".omop-workshop.tmp.")]
+        self.assertEqual(leftovers, [])
+        self.assertEqual(
+            (self.home / "omop-workshop" / "sql" / "query.sql").read_text(encoding="utf-8"),
+            "SELECT 1;\n",
+        )
+
+    def test_hub_prefixed_public_url_and_credential_rejection(self) -> None:
+        res = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--print-url"],
+            _base_env(
+                self.home,
+                {
+                    "OMOP_WORKSHOP_SOURCE_DIR": str(self.src),
+                    "JUPYTERHUB_SERVICE_PREFIX": "/jupyter/user/alice",
+                    "JUPYTERHUB_PUBLIC_URL": "https://vre.example.org/ignored-path",
+                },
+            ),
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(
+            res.stdout.strip(),
+            "https://vre.example.org/jupyter/user/alice/lab/tree/omop-workshop/Start%20here.ipynb",
+        )
+
+        # Credential-bearing public URL falls back to relative Hub-prefixed path.
+        res_bad = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--print-url"],
+            _base_env(
+                self.home,
+                {
+                    "OMOP_WORKSHOP_SOURCE_DIR": str(self.src),
+                    "JUPYTERHUB_SERVICE_PREFIX": "/user/alice/",
+                    "JUPYTERHUB_PUBLIC_URL": "https://user:secret@vre.example.org",
+                },
+            ),
+        )
+        self.assertEqual(res_bad.returncode, 0, res_bad.stderr)
+        self.assertEqual(res_bad.stdout.strip(), "/user/alice/lab/tree/omop-workshop/Start%20here.ipynb")
+
+
+class HadesShellTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="sdtest-omop-hades-"))
+        self.home = self.tmp / "home"
+        self.home.mkdir(mode=0o700)
+        self.stub_bin = self.tmp / "bin"
+        self.stub_bin.mkdir()
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write_stub_lmod(self, available: list[str]) -> Path:
+        avail_space = " ".join(available)
+        r_bin = self.stub_bin / "R"
+        r_bin.write_text("#!/bin/sh\nprintf 'HADES_R_OK mod=%s args=%s\\n' \"${LOADED_MOD:-}\" \"$*\"\n", encoding="utf-8")
+        r_bin.chmod(0o755)
+        lmod_init = self.tmp / "lmod_init.sh"
+        lmod_init.write_text(
+            f"""
+module() {{
+    if [ "$1" = "load" ]; then
+        for avail in {avail_space}; do
+            if [ "$2" = "$avail" ]; then
+                export LOADED_MOD="$2"
+                export PATH="{self.stub_bin}:$PATH"
+                return 0
+            fi
+        done
+        return 1
+    fi
+    return 1
+}}
+""",
+            encoding="utf-8",
+        )
+        return lmod_init
+
+    def _write_stub_sciget(self, catalog_json: list[dict]) -> Path:
+        sciget = self.stub_bin / "sciget"
+        payload = json.dumps(catalog_json)
+        sciget.write_text(
+            f"""#!/bin/sh
+if [ "$1" = "find" ] && [ "$2" = "--json" ]; then
+    printf '%s\\n' '{payload}'
+    exit 0
+fi
+if [ "$1" = "exec" ]; then
+    shift
+    [ "$1" = "--" ] && shift
+    printf 'SCIGET_EXEC target=%s cmd=%s\\n' "$1" "$2"
+    exit 0
+fi
+exit 1
+""",
+            encoding="utf-8",
+        )
+        sciget.chmod(0o755)
+        return sciget
+
+    def test_no_hardcoded_version_or_rstudio_dependency(self) -> None:
+        source = HADES_SHELL.read_text(encoding="utf-8")
+        self.assertNotIn("1.23.0", source)
+        self.assertNotIn("ohdsihades-rstudio", source)
+
+    def test_lmod_default_and_override_and_fallback(self) -> None:
+        lmod = self._write_stub_lmod(["ohdsihades", "ohdsihades/2.0.0"])
+        base = _base_env(
+            self.home,
+            {
+                "OMOP_HADES_BACKEND": "lmod",
+                "OMOP_LMOD_INIT": str(lmod),
+                "OMOP_LMOD_MODULEPATH_INIT": str(self.tmp / "none"),
+            },
+        )
+        # 1. Default uses ohdsihades
+        r1 = _run_sh_cli(HADES_SHELL, [], base)
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertIn("HADES_R_OK mod=ohdsihades", r1.stdout)
+
+        # 2. Explicit OMOP_HADES_MODULE override
+        r2 = _run_sh_cli(HADES_SHELL, [], {**base, "OMOP_HADES_MODULE": "ohdsihades/2.0.0"})
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("HADES_R_OK mod=ohdsihades/2.0.0", r2.stdout)
+
+        # 3. Missing versioned override falls back cleanly to module default
+        r3 = _run_sh_cli(HADES_SHELL, [], {**base, "OMOP_HADES_MODULE": "ohdsihades/9.9.9"})
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertIn("falling back to 'ohdsihades'", r3.stderr)
+        self.assertIn("HADES_R_OK mod=ohdsihades", r3.stdout)
+
+    def test_sciget_backend_default_override_and_fallback(self) -> None:
+        sciget = self._write_stub_sciget([{"name": "ohdsihades/2.1.0", "tool": "ohdsihades"}])
+        base = _base_env(
+            self.home,
+            {
+                "OMOP_HADES_BACKEND": "sciget",
+                "OMOP_SCIGET_BIN": str(sciget),
+            },
+        )
+        # 1. Default
+        r1 = _run_sh_cli(HADES_SHELL, [], base)
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertIn("SCIGET_EXEC target=ohdsihades cmd=R", r1.stdout)
+
+        # 2. Exact catalog version override
+        r2 = _run_sh_cli(HADES_SHELL, [], {**base, "OMOP_HADES_MODULE": "ohdsihades/2.1.0"})
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("SCIGET_EXEC target=ohdsihades/2.1.0 cmd=R", r2.stdout)
+
+        # 3. Missing catalog version falls back to module default
+        r3 = _run_sh_cli(HADES_SHELL, [], {**base, "OMOP_HADES_MODULE": "ohdsihades/9.9.9"})
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertIn("falling back to 'ohdsihades'", r3.stderr)
+        self.assertIn("SCIGET_EXEC target=ohdsihades cmd=R", r3.stdout)
+
+    def test_rejects_invalid_module_name_and_reports_missing_backends(self) -> None:
+        for bad in ("ohdsihades;id", "../evil", "-flag", "ohdsi hades"):
+            res = _run_sh_cli(
+                HADES_SHELL,
+                [],
+                _base_env(self.home, {"OMOP_HADES_MODULE": bad}),
+            )
+            self.assertEqual(res.returncode, 2, f"expected rc=2 for {bad!r}")
+            self.assertIn("invalid OMOP_HADES_MODULE", res.stderr)
+
+        res_missing = _run_sh_cli(
+            HADES_SHELL,
+            [],
+            _base_env(
+                self.home,
+                {
+                    "OMOP_LMOD_INIT": str(self.tmp / "no-lmod"),
+                    "OMOP_LMOD_MODULEPATH_INIT": str(self.tmp / "no-mp"),
+                    "OMOP_SCIGET_BIN": str(self.tmp / "no-sciget"),
+                },
+            ),
+        )
+        self.assertEqual(res_missing.returncode, 1)
+        self.assertIn("could not start", res_missing.stderr)
+
+
+class StartHereAndLaunchersTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="sdtest-omop-start-"))
+        self.home = self.tmp / "home"
+        self.home.mkdir(mode=0o700)
+        self.etl = self.tmp / "etl-source"
+        self.ws = self.etl / "workshop-cdm55"
+        self.ws.mkdir(parents=True)
+
+    def tearDown(self) -> None:
+        _chmod_tree_rw(self.tmp)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_dynamic_url_filtering_and_zero_hardcoded_hostnames(self) -> None:
+        # Check source files contain no hardcoded site hostnames.
+        for path in (WORKSHOP_OPEN, HADES_SHELL, START_HERE, HOOK_PATH):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"https?://[A-Za-z0-9.-]+\.[A-Za-z]{2,}", f"hardcoded URL in {path}")
+
+        # Empty env -> zero services listed.
+        r_empty = _run_py_cli(
+            START_HERE,
+            ["--json"],
+            _base_env(self.home, {"OMOP_ETL_DATA_DIR": str(self.etl)}),
+        )
+        self.assertEqual(r_empty.returncode, 0, r_empty.stderr)
+        d_empty = json.loads(r_empty.stdout)
+        self.assertEqual(d_empty["services"], [])
+        self.assertIsNone(d_empty["start_here_doc"])
+        self.assertFalse(d_empty["downloads_disabled"])
+
+        # Subset + invalid/credentialed URLs + query string stripping.
+        env = _base_env(
+            self.home,
+            {
+                "OMOP_ETL_DATA_DIR": str(self.etl),
+                "SCIDESKTOP_ATLAS_URL": "https://atlas.example.org/atlas?token=leak#frag",
+                "SCIDESKTOP_SHINY_URL": "https://shiny.example.org:8443/app",
+                "SCIDESKTOP_ARES_URL": "https://user:pass@ares.example.org",
+                "SCIDESKTOP_HECATE_URL": "javascript:alert(1)",
+                "SCIDESKTOP_DISABLE_DOWNLOADS": "true",
+            },
+        )
+        r_sub = _run_py_cli(START_HERE, ["--json"], env)
+        self.assertEqual(r_sub.returncode, 0, r_sub.stderr)
+        d_sub = json.loads(r_sub.stdout)
+        self.assertEqual(
+            d_sub["services"],
+            [
+                {
+                    "env": "SCIDESKTOP_ATLAS_URL",
+                    "id": "atlas",
+                    "title": "ATLAS 3",
+                    "url": "https://atlas.example.org/atlas",
+                },
+                {
+                    "env": "SCIDESKTOP_SHINY_URL",
+                    "id": "ohdsi-shiny",
+                    "title": "OHDSI Shiny",
+                    "url": "https://shiny.example.org:8443/app",
+                },
+            ],
+        )
+        self.assertNotIn("leak", r_sub.stdout)
+        self.assertNotIn("pass", r_sub.stdout)
+        self.assertTrue(d_sub["downloads_disabled"])
+
+    def test_staged_start_here_doc_read_only_and_rejects_symlinks(self) -> None:
+        doc = self.ws / "START_HERE.md"
+        doc.write_text("# Staged OMOP Guide\nFollow the session checklist.\n", encoding="utf-8")
+        _chmod_tree_ro(self.etl)
+
+        env = _base_env(
+            self.home,
+            {
+                "OMOP_ETL_DATA_DIR": str(self.etl),
+                "SCIDESKTOP_DISABLE_DOWNLOADS": "true",
+            },
+        )
+        r_txt = _run_py_cli(START_HERE, [], env)
+        self.assertEqual(r_txt.returncode, 0, r_txt.stderr)
+        self.assertIn("Staged OMOP Guide", r_txt.stdout)
+        self.assertIn("downloads are disabled", r_txt.stdout.lower())
+
+        # Symlinked START_HERE.md is ignored fail-closed.
+        _chmod_tree_rw(self.etl)
+        doc.unlink()
+        doc.symlink_to("/etc/hostname")
+        r_sym = _run_py_cli(START_HERE, ["--json"], env)
+        self.assertEqual(r_sym.returncode, 0, r_sym.stderr)
+        self.assertIsNone(json.loads(r_sym.stdout)["start_here_doc"])
+
+    def test_startup_hook_registers_app_dirs_and_preserves_download_policy(self) -> None:
+        (self.ws / "README.md").write_text("# Workshop README\n", encoding="utf-8")
+        cmd = (
+            f"OMOP_APPS_DIR='{APPS_DIR}' "
+            f"OMOP_ETL_DATA_DIR='{self.etl}' "
+            f"SCIDESKTOP_APP_DIRS='/opt/sciget/applications:/etc/scidesktop/eessi-apps.d' "
+            f"SCIDESKTOP_DISABLE_DOWNLOADS='true' "
+            f"bash -c '. \"{HOOK_PATH}\"; . \"{HOOK_PATH}\"; "
+            f"printf \"%s|%s|%s\" \"${{SCIDESKTOP_APP_DIRS}}\" \"${{OMOP_START_HERE_FILE:-}}\" \"${{SCIDESKTOP_DISABLE_DOWNLOADS}}\"'"
+        )
+        res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=15)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        app_dirs, start_file, dl = res.stdout.split("|")
+        self.assertEqual(
+            app_dirs,
+            f"/opt/sciget/applications:/etc/scidesktop/eessi-apps.d:{APPS_DIR}",
+        )
+        self.assertEqual(start_file, str(self.ws / "README.md"))
+        self.assertEqual(dl, "true")
+
+    def test_desktop_entries_valid_and_discoverable_by_applications_browser(self) -> None:
+        expected = {
+            "omop-workshop.desktop": ("OMOP Workshop", "/usr/local/bin/omop-workshop-open"),
+            "omop-hades-shell.desktop": ("HADES R Terminal", "/usr/local/bin/omop-hades-shell"),
+            "omop-start-here.desktop": ("OMOP Start Here", "/usr/local/bin/omop-start-here"),
+        }
+        found_files = {p.name for p in APPS_DIR.glob("*.desktop")}
+        self.assertEqual(found_files, set(expected))
+
+        for filename, (name, exe) in expected.items():
+            cfg = configparser.ConfigParser(interpolation=None, strict=False)
+            cfg.read(APPS_DIR / filename, encoding="utf-8")
+            de = cfg["Desktop Entry"]
+            self.assertEqual(de["Type"], "Application")
+            self.assertEqual(de["Name"], name)
+            self.assertTrue(de.getboolean("Terminal"))
+            argv = shlex.split(de["Exec"])
+            self.assertEqual(argv[0], exe)
+
+        # In checkout runs, verify integration directly against scidesktop_apps.py.
+        if REPO_ROOT is not None:
+            apps_mod_dir = REPO_ROOT / "components/selkies/rootfs/opt/scidesktop"
+            sys.path.insert(0, str(apps_mod_dir))
+            try:
+                import scidesktop_apps
+
+                with patch.dict(os.environ, {"SCIDESKTOP_APP_DIRS": str(APPS_DIR)}):
+                    data, commands = scidesktop_apps.applications(include_catalog=False)
+                names = {app["name"] for app in data["apps"]}
+                self.assertEqual(names, {"OMOP Workshop", "HADES R Terminal", "OMOP Start Here"})
+                for app in data["apps"]:
+                    action = app["variants"][0]["actions"][0]
+                    self.assertEqual(action["label"], "Terminal")
+                    argv = commands[action["id"]]
+                    self.assertEqual(argv[:3], ["xfce4-terminal", "--disable-server", "-x"])
+            finally:
+                if str(apps_mod_dir) in sys.path:
+                    sys.path.remove(str(apps_mod_dir))
+
+
+if __name__ == "__main__":
+    unittest.main()

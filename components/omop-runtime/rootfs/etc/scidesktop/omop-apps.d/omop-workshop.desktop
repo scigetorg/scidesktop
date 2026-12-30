@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OMOP Workshop
+Comment=Copy the staged OMOP workshop into ~/omop-workshop and open it
+Exec=/usr/local/bin/omop-workshop-open --interactive
+Terminal=true
+X-Scidesktop-Category=omop;data management
+Categories=Science;Education;
