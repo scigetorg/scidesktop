@@ -5,8 +5,7 @@
     {
       "architecture": "SCMP_ARCH_X86_64",
       "subArchitectures": [
-        "SCMP_ARCH_X86",
-        "SCMP_ARCH_X32"
+        "SCMP_ARCH_X86"
       ]
     },
     {
@@ -22,7 +21,6 @@
         "accept",
         "accept4",
         "access",
-        "adjtimex",
         "alarm",
         "bind",
         "brk",
@@ -33,8 +31,6 @@
         "chmod",
         "chown",
         "chown32",
-        "clock_adjtime",
-        "clock_adjtime64",
         "clock_getres",
         "clock_getres_time64",
         "clock_gettime",
@@ -68,7 +64,6 @@
         "fadvise64",
         "fadvise64_64",
         "fallocate",
-        "fanotify_mark",
         "fchdir",
         "fchmod",
         "fchmodat",
@@ -140,7 +135,6 @@
         "inotify_init1",
         "inotify_rm_watch",
         "io_cancel",
-        "ioctl",
         "io_destroy",
         "io_getevents",
         "io_pgetevents",
@@ -172,7 +166,6 @@
         "map_shadow_stack",
         "membarrier",
         "memfd_create",
-        "memfd_secret",
         "mincore",
         "mkdir",
         "mkdirat",
@@ -201,7 +194,6 @@
         "munlock",
         "munlockall",
         "munmap",
-        "name_to_handle_at",
         "nanosleep",
         "newfstatat",
         "_newselect",
@@ -209,7 +201,6 @@
         "openat",
         "openat2",
         "pause",
-        "pidfd_getfd",
         "pidfd_open",
         "pidfd_send_signal",
         "pipe",
@@ -241,7 +232,6 @@
         "recvmmsg",
         "recvmmsg_time64",
         "recvmsg",
-        "remap_file_pages",
         "removexattr",
         "rename",
         "renameat",
@@ -322,9 +312,6 @@
         "signalfd4",
         "sigprocmask",
         "sigreturn",
-        "socket",
-        "socketcall",
-        "socketpair",
         "splice",
         "stat",
         "stat64",
@@ -373,20 +360,197 @@
         "write",
         "writev",
         "arch_prctl",
-        "modify_ldt",
         "chroot",
         "clone",
         "clone3",
         "mount",
         "pivot_root",
         "sethostname",
-        "setdomainname",
         "setns",
         "umount2",
         "unshare"
       ],
       "action": "SCMP_ACT_ALLOW",
-      "comment": "Docker default syscall allowlist plus targeted unprivileged Apptainer user-namespace syscalls (unshare, clone, clone3, setns, mount, umount2, pivot_root, chroot, sethostname, setdomainname). High-risk kernel interfaces (io_uring_*, bpf, userfaultfd, kexec_*, open_by_handle_at, perf_event_open, init_module, reboot, swapon, ptrace, keyctl) remain blocked."
+      "comment": "Narrowed Docker default allowlist plus unprivileged Apptainer user-namespace syscalls (unshare, clone, clone3, setns, mount, umount2, pivot_root, chroot, sethostname). High-risk and unnecessary syscalls (io_uring_*, bpf, userfaultfd, kexec_*, open_by_handle_at, name_to_handle_at, perf_event_open, init_module, finit_module, delete_module, reboot, swapon, swapoff, ptrace, keyctl, add_key, request_key, modify_ldt, adjtimex, clock_adjtime*, fanotify_*, remap_file_pages, memfd_secret, pidfd_getfd, setdomainname, socketcall) remain blocked."
+    },
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 0,
+          "value": 1,
+          "op": "SCMP_CMP_EQ"
+        }
+      ],
+      "comment": "Allow AF_UNIX sockets (X11, PipeWire, D-Bus, Slurm, Apptainer IPC, Jupyter)."
+    },
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 0,
+          "value": 2,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 1,
+          "value": 15,
+          "valueTwo": 1,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow AF_INET SOCK_STREAM sockets (TCP); blocks AF_INET SOCK_RAW."
+    },
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 0,
+          "value": 2,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 1,
+          "value": 15,
+          "valueTwo": 2,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow AF_INET SOCK_DGRAM sockets (UDP, unprivileged ICMP)."
+    },
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 0,
+          "value": 10,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 1,
+          "value": 15,
+          "valueTwo": 1,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow AF_INET6 SOCK_STREAM sockets (TCP); blocks AF_INET6 SOCK_RAW."
+    },
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 0,
+          "value": 10,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 1,
+          "value": 15,
+          "valueTwo": 2,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow AF_INET6 SOCK_DGRAM sockets (UDP, unprivileged ICMPv6)."
+    },
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 0,
+          "value": 16,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 2,
+          "value": 0,
+          "op": "SCMP_CMP_EQ"
+        }
+      ],
+      "comment": "Allow AF_NETLINK NETLINK_ROUTE (glibc getifaddrs, Go net.Interfaces, Apptainer loopback); blocks NETLINK_NETFILTER (nf_tables), NETLINK_XFRM, NETLINK_AUDIT, and other netlink subsystems."
+    },
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 0,
+          "value": 16,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 2,
+          "value": 4,
+          "op": "SCMP_CMP_EQ"
+        }
+      ],
+      "comment": "Allow AF_NETLINK NETLINK_SOCK_DIAG (socket diagnostics)."
+    },
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 0,
+          "value": 16,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 2,
+          "value": 15,
+          "op": "SCMP_CMP_EQ"
+        }
+      ],
+      "comment": "Allow AF_NETLINK NETLINK_KOBJECT_UEVENT (udev/PipeWire/DRM device events)."
+    },
+    {
+      "names": [
+        "socketpair"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 0,
+          "value": 1,
+          "op": "SCMP_CMP_EQ"
+        }
+      ],
+      "comment": "Allow AF_UNIX socketpair only."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 21522,
+          "op": "SCMP_CMP_NE"
+        }
+      ],
+      "comment": "Allow ioctl except TIOCSTI (0x5412, terminal input injection)."
     }
   ]
 }

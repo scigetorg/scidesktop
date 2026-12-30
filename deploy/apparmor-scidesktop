@@ -16,36 +16,104 @@ include <tunables/global>
 profile scidesktop-apptainer flags=(attach_disconnected,mediate_deleted) {
   include <abstractions/base>
 
-  network,
-  capability,
+  # Restrict network mediation to TCP/UDP over IPv4/IPv6, UNIX domain sockets
+  # (X11, PipeWire, D-Bus, Slurm, Apptainer IPC), and netlink (interface
+  # discovery). Blocks AF_PACKET, raw IP sockets, AF_ALG, AF_VSOCK, AF_CAN,
+  # AF_TIPC, and other high-risk kernel protocol families even inside an
+  # unprivileged user+network namespace.
+  network inet stream,
+  network inet dgram,
+  network inet6 stream,
+  network inet6 dgram,
+  network unix,
+  network netlink,
+  unix,
+
+  # Allow only capabilities needed by startup privilege drop (setpriv) and
+  # unprivileged Apptainer user-namespace setup. High-risk capabilities
+  # (sys_module, sys_rawio, sys_boot, sys_time, sys_pacct, sys_tty_config,
+  # mknod, net_raw, net_broadcast, linux_immutable, mac_admin, mac_override,
+  # syslog, audit_*, bpf, perfmon, checkpoint_restore, wake_alarm,
+  # block_suspend) remain denied.
+  capability chown,
+  capability dac_override,
+  capability dac_read_search,
+  capability fowner,
+  capability fsetid,
+  capability ipc_lock,
+  capability ipc_owner,
+  capability kill,
+  capability lease,
+  capability net_admin,
+  capability net_bind_service,
+  capability setfcap,
+  capability setgid,
+  capability setpcap,
+  capability setuid,
+  capability sys_admin,
+  capability sys_chroot,
+  capability sys_nice,
+  capability sys_ptrace,
+  capability sys_resource,
+
   file,
-  umount,
   userns,
-  mount,
   pivot_root,
+  umount,
+
+  # Narrow mount rules to the filesystem types and mount operations required by
+  # unprivileged Apptainer, FUSE (squashfuse, fuse-overlayfs, gocryptfs, cvmfs2),
+  # and overlay/underlay containers. Blocks mounting disallowed kernel pseudo or
+  # block filesystems (ramfs, debugfs, tracefs, securityfs, cgroup*, bpf,
+  # configfs, binfmt_misc, ext*, xfs, nfs, etc.) and bare remounts of /proc or /sys.
+  mount fstype=tmpfs,
+  mount fstype=overlay,
+  mount fstype={fuse,fuse.*},
+  mount fstype=proc,
+  mount fstype=sysfs,
+  mount fstype=devpts,
+  mount fstype=mqueue,
+  mount options=(bind) options in (ro, rw, nosuid, nodev, noexec, sync, dirsync, noatime, nodiratime, relatime, strictatime, lazytime, iversion, silent, acl, mand, nosymfollow),
+  mount options=(rbind) options in (ro, rw, nosuid, nodev, noexec, sync, dirsync, noatime, nodiratime, relatime, strictatime, lazytime, iversion, silent, acl, mand, nosymfollow),
+  mount options=(remount, bind) options in (ro, rw, nosuid, nodev, noexec, sync, dirsync, noatime, nodiratime, relatime, strictatime, lazytime, iversion, silent, acl, mand, nosymfollow),
+  mount options=(remount, rbind) options in (ro, rw, nosuid, nodev, noexec, sync, dirsync, noatime, nodiratime, relatime, strictatime, lazytime, iversion, silent, acl, mand, nosymfollow),
+  mount options=(move) options in (silent),
+  mount options=(slave) options in (silent),
+  mount options=(rslave) options in (silent),
+  mount options=(private) options in (silent),
+  mount options=(rprivate) options in (silent),
+  mount options=(shared) options in (silent),
+  mount options=(rshared) options in (silent),
+  mount options=(unbindable) options in (silent),
+  mount options=(runbindable) options in (silent),
 
   # Allow container processes to signal and inspect only peers in this profile.
   signal (receive) peer=unconfined,
   signal (send,receive) peer=scidesktop-apptainer,
   ptrace (read,trace) peer=scidesktop-apptainer,
 
-  # Keep Docker's standard /proc and /sys write restrictions intact (plus
-  # full /proc/sys/kernel write deny and debug/tracing/kmsg/kallsyms denies).
+  # Keep Docker's standard /proc and /sys write restrictions intact, disallow
+  # all /proc/sys/** and /sys/** writes (including /sys/fs/cgroup/**), and deny
+  # sensitive host kernel/debug/tracing/device interfaces.
   deny @{PROC}/* w,
-  deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9]*}/** w,
-  deny @{PROC}/sys/[^k]** w,
-  deny @{PROC}/sys/kernel/** w,
+  deny @{PROC}/[^1-9/]*/** w,
+  deny @{PROC}/sys/** w,
   deny @{PROC}/sysrq-trigger rwklx,
   deny @{PROC}/kcore rwklx,
-  deny @{PROC}/{kmsg,kallsyms,keys} r,
+  deny @{PROC}/{kmsg,kallsyms,keys,key-users} rwklx,
+  deny @{PROC}/{sched_debug,timer_list,timer_stats,latency_stats} rwklx,
+  deny @{PROC}/{vmallocinfo,slabinfo,pagetypeinfo,iomem,ioports,config.gz} rwklx,
+  deny @{PROC}/acpi/{,**} rwklx,
+  deny @{PROC}/scsi/{,**} rwklx,
 
-  deny /sys/[^f]*/** wklx,
-  deny /sys/f[^s]*/** wklx,
-  deny /sys/fs/[^c]*/** wklx,
-  deny /sys/fs/c[^g]*/** wklx,
-  deny /sys/fs/cg[^r]*/** wklx,
-  deny /sys/firmware/** rwklx,
-  deny /sys/kernel/security/** rwklx,
-  deny /sys/kernel/debug/** rwklx,
-  deny /sys/kernel/tracing/** rwklx,
+  deny /sys/** wklx,
+  deny /sys/firmware/{,**} rwklx,
+  deny /sys/kernel/security/{,**} rwklx,
+  deny /sys/kernel/debug/{,**} rwklx,
+  deny /sys/kernel/tracing/{,**} rwklx,
+  deny /sys/fs/bpf/{,**} rwklx,
+  deny /sys/fs/pstore/{,**} rwklx,
+  deny /sys/devices/virtual/powercap/{,**} rwklx,
+
+  deny /dev/{mem,kmem,port,kmsg} rwklx,
 }

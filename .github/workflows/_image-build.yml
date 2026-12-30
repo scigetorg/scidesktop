@@ -1068,8 +1068,14 @@ jobs:
               # temporary bind mounts must live there, not in the pod's /tmp.
               export TMPDIR="${RUNNER_TEMP}"
               export SMOKE_SPAWNER_LIMITS=1
-          elif [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          else
+              if [ -d /sys/kernel/security/apparmor ] && PATH="/usr/sbin:/sbin:${PATH}" command -v apparmor_parser >/dev/null 2>&1; then
+                  sudo "$(PATH="/usr/sbin:/sbin:${PATH}" command -v apparmor_parser)" -r -W deploy/apparmor-scidesktop
+                  export SMOKE_REQUIRE_APPARMOR=1
+              fi
+              if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+                  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+              fi
           fi
           ./test/image-smoke.sh "${IMAGE}" "${IMAGE}:ci"
 

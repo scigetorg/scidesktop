@@ -133,7 +133,7 @@ fi
 
 pytest_paths=("${here}/core/test_common.py")
 if [ "${SMOKE_FULL_BASE:-0}" = 1 ] || [ "${surface}" = full ]; then
-    pytest_paths+=("${here}/core/test_smoke.py")
+    pytest_paths+=("${here}/core/test_smoke.py" "${here}/core/test_security_profiles.py")
 else
     pytest_paths+=("${here}/core/test_flavour.py")
 fi

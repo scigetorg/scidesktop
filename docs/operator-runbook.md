@@ -80,9 +80,13 @@ user create a namespace but refused Apptainer's user mapping, while a kernel
 block user namespaces. Prefer the narrow profiles shipped under `deploy/`
 ([seccomp-apptainer.json](../deploy/seccomp-apptainer.json) and
 [apparmor-scidesktop](../deploy/apparmor-scidesktop)), which permit Apptainer's
-unprivileged user namespaces while keeping high-risk syscalls (`io_uring_*`,
-`bpf`, `userfaultfd`, `kexec_*`, `open_by_handle_at`, `perf_event_open`) and
-`/proc`/`/sys` write restrictions enforced:
+unprivileged user namespaces and FUSE/overlay mounts while keeping high-risk
+syscalls (`io_uring_*`, `bpf`, `userfaultfd`, `kexec_*`, `open_by_handle_at`,
+`name_to_handle_at`, `perf_event_open`, `modify_ldt`, `ptrace`, `keyctl`,
+`adjtimex`, `clock_adjtime*`, `fanotify_*`, `memfd_secret`, `pidfd_getfd`),
+raw/exotic sockets (`AF_PACKET`, `SOCK_RAW`, `NETLINK_NETFILTER`, `AF_ALG`,
+`AF_VSOCK`), `TIOCSTI` ioctls, disallowed mount filesystem types, dangerous
+capabilities, and `/proc`/`/sys` write restrictions enforced:
 
 ```sh
 # Install the AppArmor profile once (Ubuntu 24.04+):

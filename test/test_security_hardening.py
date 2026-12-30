@@ -298,5 +298,150 @@ class AstraAndBakeHardeningTests(unittest.TestCase):
                 self.assertFalse(any(".cache-from=" in line for line in lines), mode)
 
 
+class SecurityProfileHardeningTests(unittest.TestCase):
+    def test_seccomp_profile_is_pure_oci_and_blocks_high_risk_interfaces(self):
+        import json
+
+        doc = json.loads((ROOT / "deploy/seccomp-apptainer.json").read_text(encoding="utf-8"))
+        self.assertEqual(doc["defaultAction"], "SCMP_ACT_ERRNO")
+        self.assertEqual(doc["defaultErrnoRet"], 1)
+
+        arch_map = {e["architecture"]: set(e.get("subArchitectures") or []) for e in doc["archMap"]}
+        self.assertEqual(arch_map, {
+            "SCMP_ARCH_X86_64": {"SCMP_ARCH_X86"},
+            "SCMP_ARCH_AARCH64": {"SCMP_ARCH_ARM"},
+        })
+
+        allow_rules = [r for r in doc["syscalls"] if r.get("action") == "SCMP_ACT_ALLOW"]
+        for rule in doc["syscalls"]:
+            self.assertNotIn("includes", rule, "pure OCI seccomp JSON must not rely on Moby-only includes")
+            self.assertNotIn("excludes", rule, "pure OCI seccomp JSON must not rely on Moby-only excludes")
+
+        allowed_names = {n for r in allow_rules for n in r["names"]}
+        for req in (
+            "unshare", "clone", "clone3", "setns", "mount", "umount2",
+            "pivot_root", "chroot", "sethostname", "pidfd_open",
+            "pidfd_send_signal", "memfd_create",
+        ):
+            self.assertIn(req, allowed_names)
+
+        for blocked in (
+            "io_uring_setup", "io_uring_enter", "io_uring_register",
+            "bpf", "userfaultfd", "kexec_load", "kexec_file_load",
+            "open_by_handle_at", "name_to_handle_at", "perf_event_open",
+            "ptrace", "keyctl", "add_key", "request_key",
+            "init_module", "finit_module", "delete_module",
+            "reboot", "swapon", "swapoff",
+            "modify_ldt", "adjtimex", "clock_adjtime", "clock_adjtime64",
+            "fanotify_init", "fanotify_mark", "remap_file_pages",
+            "memfd_secret", "pidfd_getfd", "setdomainname", "socketcall",
+        ):
+            self.assertNotIn(blocked, allowed_names)
+
+        socket_rules = [r for r in allow_rules if "socket" in r["names"]]
+        self.assertTrue(socket_rules)
+        for rule in socket_rules:
+            self.assertEqual(rule["names"], ["socket"])
+            args = {a["index"]: a for a in rule.get("args") or []}
+            self.assertIn(0, args)
+            fam = args[0]["value"]
+            if fam in (2, 10):
+                self.assertEqual(args[1]["op"], "SCMP_CMP_MASKED_EQ")
+                self.assertEqual(args[1]["value"], 15)
+                self.assertIn(args[1]["valueTwo"], (1, 2))
+            elif fam == 16:
+                self.assertEqual(args[2]["op"], "SCMP_CMP_EQ")
+                self.assertIn(args[2]["value"], (0, 4, 15))
+            else:
+                self.assertEqual(fam, 1)
+
+        socketpair_rules = [r for r in allow_rules if "socketpair" in r["names"]]
+        self.assertEqual(len(socketpair_rules), 1)
+        self.assertEqual(socketpair_rules[0]["args"], [{"index": 0, "value": 1, "op": "SCMP_CMP_EQ"}])
+
+        ioctl_rules = [r for r in allow_rules if "ioctl" in r["names"]]
+        self.assertEqual(len(ioctl_rules), 1)
+        self.assertEqual(ioctl_rules[0]["args"], [{"index": 1, "value": 21522, "op": "SCMP_CMP_NE"}])
+
+    def test_apparmor_profile_narrowed_and_parses_cleanly(self):
+        import shutil
+
+        path = ROOT / "deploy/apparmor-scidesktop"
+        lines = [
+            line.split("#", 1)[0].strip()
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.split("#", 1)[0].strip()
+        ]
+        self.assertIn("abi <abi/4.0>,", lines)
+        for forbidden in ("network,", "capability,", "mount,"):
+            self.assertNotIn(forbidden, lines)
+        for dangerous_cap in (
+            "sys_module", "sys_rawio", "sys_boot", "sys_time", "sys_pacct",
+            "sys_tty_config", "mknod", "net_raw", "mac_admin", "mac_override",
+            "syslog", "audit_write", "audit_control", "audit_read", "bpf",
+            "perfmon", "checkpoint_restore", "wake_alarm", "block_suspend",
+        ):
+            self.assertNotIn(f"capability {dangerous_cap},", lines)
+        for required in (
+            "network inet stream,",
+            "network inet dgram,",
+            "network inet6 stream,",
+            "network inet6 dgram,",
+            "network unix,",
+            "network netlink,",
+            "unix,",
+            "userns,",
+            "pivot_root,",
+            "mount fstype=tmpfs,",
+            "mount fstype=overlay,",
+            "mount fstype={fuse,fuse.*},",
+            "deny @{PROC}/sys/** w,",
+            "deny /sys/** wklx,",
+            "deny /dev/{mem,kmem,port,kmsg} rwklx,",
+        ):
+            self.assertIn(required, lines)
+
+        parser = shutil.which("apparmor_parser", path=f"/usr/sbin:/sbin:{os.environ.get('PATH', '')}")
+        if parser:
+            res = subprocess.run([parser, "-Q", "-T", str(path)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_blocked_syscall_table_matches_headers_and_seccomp_profile(self):
+        import json
+        import re
+
+        seccomp = json.loads((ROOT / "deploy/seccomp-apptainer.json").read_text(encoding="utf-8"))
+        allowed = {
+            n
+            for r in seccomp["syscalls"]
+            if r.get("action") == "SCMP_ACT_ALLOW"
+            for n in r["names"]
+        }
+        mod_path = ROOT / "test/core/test_security_profiles.py"
+        tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+        ns = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id == "BLOCKED_SYSCALLS":
+                        ns["BLOCKED_SYSCALLS"] = ast.literal_eval(node.value)
+        blocked_by_arch = ns["BLOCKED_SYSCALLS"]
+        self.assertEqual(set(blocked_by_arch), {"x86_64", "aarch64"})
+        for arch, mapping in blocked_by_arch.items():
+            for name in mapping:
+                self.assertNotIn(name, allowed, f"{arch}: {name} is in BLOCKED_SYSCALLS but allowed in seccomp")
+
+        header_checks = [
+            ("x86_64", Path("/usr/include/x86_64-linux-gnu/asm/unistd_64.h"), r"#define __NR_(\w+)\s+(\d+)"),
+            ("aarch64", Path("/usr/include/asm-generic/unistd.h"), r"#define __NR(?:3264)?_(\w+)\s+(\d+)"),
+        ]
+        for arch, hdr_path, pattern in header_checks:
+            if not hdr_path.is_file():
+                continue
+            hdr_map = {m.group(1): int(m.group(2)) for m in re.finditer(pattern, hdr_path.read_text())}
+            for name, nr in blocked_by_arch[arch].items():
+                self.assertEqual(nr, hdr_map.get(name), f"{arch} __NR_{name} mismatch")
+
+
 if __name__ == "__main__":
     unittest.main()

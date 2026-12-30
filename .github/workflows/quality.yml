@@ -29,6 +29,12 @@ jobs:
       - name: Contract (static)
         run: python3 test/contract.py static
 
+      - name: AppArmor profile syntax check
+        run: |
+          set -euo pipefail
+          parser="$(PATH="/usr/sbin:/sbin:${PATH}" command -v apparmor_parser)"
+          "${parser}" -Q -T deploy/apparmor-scidesktop
+
       - name: ShellCheck
         run: |
           set -euo pipefail
