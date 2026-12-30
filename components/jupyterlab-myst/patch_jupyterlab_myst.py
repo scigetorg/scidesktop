@@ -112,6 +112,8 @@ import {{ createHtmlId }} from 'myst-common';
 
 const HEADING_SCROLL_OFFSET_PX = 6;
 const MOUNT_POLL_MAX_FRAMES = 60;
+const DETACHED_POLL_MAX_FRAMES = 15;
+const MAX_SCROLL_ATTEMPTS = 3;
 const REALIGN_MAX_FRAMES = 8;
 const SETTLE_QUIET_MS = 1000;
 const SETTLE_MAX_MS = 5000;
@@ -548,15 +550,23 @@ async function waitForCellFragmentTarget(
   cell: any,
   panel: NotebookPanel,
   fragment: string,
-  isCancelled: () => boolean
+  isCancelled: () => boolean,
+  stopIfDetached = false
 ): Promise<HTMLElement | null> {{
   for (let frame = 0; frame <= MOUNT_POLL_MAX_FRAMES; frame++) {{
     if (isCancelled() || !panel.content.widgets.includes(cell)) {{
       return null;
     }}
     const target = findFragmentTarget(cell.node, fragment);
-    if (target) {{
+    if (target?.isConnected) {{
       return target;
+    }}
+    if (
+      stopIfDetached &&
+      frame >= DETACHED_POLL_MAX_FRAMES &&
+      !cell.node.isConnected
+    ) {{
+      return null;
     }}
     if (frame < MOUNT_POLL_MAX_FRAMES) {{
       await nextAnimationFrame();
@@ -1011,30 +1021,37 @@ export async function navigateToFragment(
         if (currentIndex < 0) {{
           continue;
         }}
-        pendingScrollIndex = currentIndex;
-        try {{
-          await panel.content.scrollToItem(currentIndex, 'start', 0);
-        }} catch {{
-          // WindowedList rejects when JupyterLab's own focus/active-cell scroll
-          // collides with our click; abort only if this navigation was actually
-          // cancelled by a newer click, user scroll, or panel disposal.
+        // JupyterLab's own focus/active-cell scroll can replace ours, which
+        // leaves the cell out of the windowed list. Scroll again while it is.
+        let target: HTMLElement | null = null;
+        for (let attempt = 0; attempt < MAX_SCROLL_ATTEMPTS; attempt++) {{
+          pendingScrollIndex = currentIndex;
+          try {{
+            await panel.content.scrollToItem(currentIndex, 'start', 0);
+          }} catch {{
+            // Rejected when replaced by another scroll; abort only if this
+            // navigation was actually cancelled by a newer click, user scroll,
+            // or panel disposal.
+          }} finally {{
+            pendingScrollIndex = null;
+          }}
           if (isCancelled()) {{
             return false;
           }}
-        }} finally {{
-          pendingScrollIndex = null;
-        }}
-        if (isCancelled()) {{
-          return false;
-        }}
-        const target =
-          (await waitForCellFragmentTarget(
+          target = await waitForCellFragmentTarget(
             candidateCell,
             panel,
             fragment,
-            isCancelled
-          )) ??
-          (!isCancelled() ? findFragmentTarget(panel.node, fragment) : null);
+            isCancelled,
+            attempt < MAX_SCROLL_ATTEMPTS - 1
+          );
+          if (target || isCancelled() || candidateCell.node.isConnected) {{
+            break;
+          }}
+        }}
+        if (!target && !isCancelled()) {{
+          target = findFragmentTarget(panel.node, fragment);
+        }}
         if (!target || isCancelled() || !target.isConnected) {{
           if (isCancelled()) {{
             return false;

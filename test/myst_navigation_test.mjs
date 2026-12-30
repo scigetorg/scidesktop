@@ -182,6 +182,7 @@ const fakeDocument = {
   defaultView: fakeWindow,
   addEventListener: docBus.addEventListener,
   removeEventListener: docBus.removeEventListener,
+  querySelector: () => null,
 };
 
 function dispatchKeyDown(key) {
@@ -400,6 +401,41 @@ await (async () => {
   assert.equal(fakePanel.content.viewModel.scrollOffset, 250);
   applyDeferred();
   assert.equal(outer.scrollTop, 250);
+  fakePanel.content.scrollToItem = origScroll;
+  viewport.appendChild(targetCellNode);
+  heading.isConnected = true;
+
+  // JupyterLab's own scroll replaces ours, so the cell is not in the list yet:
+  // rejected when it starts after ours, resolved without effect otherwise.
+  for (const replaced of [() => Promise.reject(new Error("Scrolling to a new item is requested.")), async () => {}]) {
+    viewport.removeChild(targetCellNode);
+    heading.isConnected = false;
+    let calls = 0;
+    fakePanel.content.scrollToItem = async (idx, align, margin) => {
+      if (++calls === 1) return replaced();
+      await origScroll(idx, align, margin);
+      heading.isConnected = true;
+    };
+    const scrollsBefore = headingScrolls;
+    assert.equal(await runNav("#Far-Target"), true, "a replaced scroll must not lose the navigation");
+    assert.equal(calls, 2);
+    assert.equal(headingScrolls, scrollsBefore + 1);
+    disposed.emit(null);
+  }
+  // It gives up when the cell never mounts, and stops when the user scrolls.
+  viewport.removeChild(targetCellNode);
+  heading.isConnected = false;
+  let futile = 0;
+  fakePanel.content.scrollToItem = async () => { futile += 1; };
+  assert.equal(await runNav("#Far-Target"), false);
+  assert.equal(futile, 3);
+  futile = 0;
+  const cancelled = nav.navigateToFragment(anchor, "#Far-Target");
+  await stepRaf();
+  outer._bus.fire("wheel", {}, false);
+  await drainRaf(100);
+  assert.equal(await cancelled, false);
+  assert.equal(futile, 1, "no further scroll after the user takes over");
   fakePanel.content.scrollToItem = origScroll;
   viewport.appendChild(targetCellNode);
   heading.isConnected = true;
