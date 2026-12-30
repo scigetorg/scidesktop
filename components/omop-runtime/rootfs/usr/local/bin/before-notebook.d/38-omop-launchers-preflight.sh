@@ -1,12 +1,14 @@
 # shellcheck shell=bash
 # Sourced by start.sh BEFORE 39-omop-runtime.sh:
-# Inspects raw OMOP_ETL_DATA_DIR and OMOP_WORKSHOP_SOURCE_DIR before
-# 39-omop-runtime.sh canonicalizes OMOP_ETL_DATA_DIR, rejecting any path with
-# a symlinked ancestor or leaf (such as /proc/self/root/...).
+# Inspects raw OMOP_ETL_DATA_DIR (or the default /omop/etl-data mount when
+# unset) and OMOP_WORKSHOP_SOURCE_DIR before 39-omop-runtime.sh canonicalizes
+# OMOP_ETL_DATA_DIR, rejecting any path with a symlinked ancestor or leaf
+# (such as /proc/self/root/...).
 #
 # Never uses `set -e`/`-u` or `exit` (sourced by start.sh). Unsets all private
 # `_omop_pf_*` helpers and variables before returning (leaving only the
-# internal handoff flag(s) cleared by 40-omop-launchers.sh).
+# internal handoff vars cleared by 40-omop-launchers.sh, and the persistent
+# OMOP_WORKSHOP_SOURCE_REJECTED=1 flag when OMOP_WORKSHOP_SOURCE_DIR failed).
 
 _omop_pf_as_user() {
     if [ "$(/usr/bin/id -u)" -eq 0 ] && [ -x /opt/scidesktop/run-as-user ]; then
@@ -16,41 +18,74 @@ _omop_pf_as_user() {
     fi
 }
 
-_omop_pf_check_var() {
-    local var="$1" flag="$2"
-    local raw="${!var:-}"
-    [ -n "${raw}" ] || return 0
-
+_omop_pf_path_is_bad() {
+    local raw="$1"
     local cleaned="${raw%/}"
     [ -n "${cleaned}" ] || cleaned="/"
 
-    local bad=0
     if [ "${cleaned}" = "/" ] || [[ "${cleaned}" != /* ]] || [[ "${cleaned}" =~ [[:cntrl:]] ]]; then
-        bad=1
-    else
-        case "/${cleaned}/" in
-            */../*|*/./*) bad=1 ;;
-        esac
+        return 0
     fi
+    case "/${cleaned}/" in
+        */../*|*/./*) return 0 ;;
+    esac
 
-    if [ "${bad}" -eq 0 ]; then
-        local resolved=""
-        resolved="$(_omop_pf_as_user realpath -m -- "${cleaned}" 2>/dev/null || true)"
-        if [ -z "${resolved}" ] || [ "${resolved}" != "${cleaned}" ] \
-            || _omop_pf_as_user test -L "${cleaned}" 2>/dev/null; then
-            bad=1
-        fi
+    local resolved=""
+    resolved="$(_omop_pf_as_user realpath -m -- "${cleaned}" 2>/dev/null || true)"
+    if [ -z "${resolved}" ] || [ "${resolved}" != "${cleaned}" ] \
+        || _omop_pf_as_user test -L "${cleaned}" 2>/dev/null; then
+        return 0
     fi
-
-    if [ "${bad}" -eq 1 ]; then
-        echo "[omop-launchers] WARNING: refusing symlinked or unsafe ${var}; unsetting" >&2
-        unset "${var}" "APPTAINERENV_${var}" "SINGULARITYENV_${var}"
-        export "${flag}=1"
-    fi
+    return 1
 }
 
-unset _OMOP_ETL_REJECTED _OMOP_WORKSHOP_REJECTED
-_omop_pf_check_var OMOP_ETL_DATA_DIR _OMOP_ETL_REJECTED
-_omop_pf_check_var OMOP_WORKSHOP_SOURCE_DIR _OMOP_WORKSHOP_REJECTED
+unset _OMOP_ETL_REJECTED _OMOP_ETL_REJECTED_CANON _OMOP_PF_PRE_BINDPATH _OMOP_PF_PRE_BINDPATH_SET
 
-unset -f _omop_pf_as_user _omop_pf_check_var
+# Snapshot APPTAINER_BINDPATH before 39-omop-runtime.sh so 40-omop-launchers.sh
+# can scrub any ETL bind re-added by hook 39 without disturbing prior binds.
+if [ -n "${APPTAINER_BINDPATH+x}" ]; then
+    export _OMOP_PF_PRE_BINDPATH_SET=1
+    export _OMOP_PF_PRE_BINDPATH="${APPTAINER_BINDPATH}"
+else
+    export _OMOP_PF_PRE_BINDPATH_SET=0
+    export _OMOP_PF_PRE_BINDPATH=""
+fi
+
+# 1. Validate explicit OMOP_ETL_DATA_DIR, or the default ETL mount if unset.
+if [ -n "${OMOP_ETL_DATA_DIR:-}" ]; then
+    if _omop_pf_path_is_bad "${OMOP_ETL_DATA_DIR}"; then
+        echo "[omop-launchers] WARNING: refusing symlinked or unsafe OMOP_ETL_DATA_DIR; unsetting" >&2
+        _omop_pf_canon="$(_omop_pf_as_user realpath -e -- "${OMOP_ETL_DATA_DIR%/}" 2>/dev/null || true)"
+        unset OMOP_ETL_DATA_DIR APPTAINERENV_OMOP_ETL_DATA_DIR SINGULARITYENV_OMOP_ETL_DATA_DIR
+        export _OMOP_ETL_REJECTED=1
+        export _OMOP_ETL_REJECTED_CANON="${_omop_pf_canon}"
+        unset _omop_pf_canon
+    fi
+else
+    _omop_pf_def_etl="${OMOP_DEFAULT_ETL_MOUNT:-/omop/etl-data}"
+    if _omop_pf_as_user test -e "${_omop_pf_def_etl}" -o -L "${_omop_pf_def_etl}" 2>/dev/null; then
+        if _omop_pf_path_is_bad "${_omop_pf_def_etl}"; then
+            echo "[omop-launchers] WARNING: refusing symlinked default ETL mount (${_omop_pf_def_etl})" >&2
+            _omop_pf_canon="$(_omop_pf_as_user realpath -e -- "${_omop_pf_def_etl%/}" 2>/dev/null || true)"
+            export _OMOP_ETL_REJECTED=1
+            export _OMOP_ETL_REJECTED_CANON="${_omop_pf_canon}"
+            unset _omop_pf_canon
+        fi
+    fi
+    unset _omop_pf_def_etl
+fi
+
+# 2. Validate explicit OMOP_WORKSHOP_SOURCE_DIR; export persistent rejection
+#    flag so omop-workshop-open and omop-start-here never silently fall back to
+#    OMOP_ETL_DATA_DIR/workshop-cdm55.
+if [ -n "${OMOP_WORKSHOP_SOURCE_DIR:-}" ]; then
+    if _omop_pf_path_is_bad "${OMOP_WORKSHOP_SOURCE_DIR}"; then
+        echo "[omop-launchers] WARNING: refusing symlinked or unsafe OMOP_WORKSHOP_SOURCE_DIR; unsetting" >&2
+        unset OMOP_WORKSHOP_SOURCE_DIR APPTAINERENV_OMOP_WORKSHOP_SOURCE_DIR SINGULARITYENV_OMOP_WORKSHOP_SOURCE_DIR
+        export OMOP_WORKSHOP_SOURCE_REJECTED=1
+    else
+        unset OMOP_WORKSHOP_SOURCE_REJECTED
+    fi
+fi
+
+unset -f _omop_pf_as_user _omop_pf_path_is_bad

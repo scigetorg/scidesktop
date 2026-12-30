@@ -64,16 +64,19 @@ def is_safe_abs_path(raw: str | None) -> bool:
     return ".." not in parts and "." not in parts
 
 
-def resolve_source_dir(env: dict[str, str] | os._Environ[str] = os.environ) -> tuple[str, bool]:
+def resolve_source_dir(env: dict[str, str] | os._Environ[str] = os.environ) -> tuple[str | None, bool, bool]:
+    """Return (source_path_or_None, is_safe, rejected_at_startup)."""
     explicit = env.get("OMOP_WORKSHOP_SOURCE_DIR", "").strip()
     if explicit:
         cleaned = explicit.rstrip("/") or "/"
-        return cleaned, is_safe_abs_path(cleaned)
+        return cleaned, is_safe_abs_path(cleaned), False
+    if env.get("OMOP_WORKSHOP_SOURCE_REJECTED", "").strip().lower() in TRUTHY:
+        return None, False, True
     etl = env.get("OMOP_ETL_DATA_DIR", "").strip() or DEFAULT_ETL_DIR
     cleaned_etl = etl.rstrip("/") or "/"
     if not is_safe_abs_path(cleaned_etl):
-        return os.path.join(cleaned_etl, WORKSHOP_SUBDIR), False
-    return os.path.join(cleaned_etl, WORKSHOP_SUBDIR), True
+        return os.path.join(cleaned_etl, WORKSHOP_SUBDIR), False, False
+    return os.path.join(cleaned_etl, WORKSHOP_SUBDIR), True, False
 
 
 def resolve_home(env: dict[str, str] | os._Environ[str] = os.environ) -> Path:
@@ -386,8 +389,8 @@ def _try_desktop_open(dest: Path, full_url: str | None, env: dict[str, str] | os
 def stage_and_inspect(env: dict[str, str] | os._Environ[str] = os.environ) -> tuple[int, dict]:
     home = resolve_home(env)
     dest = home / DEST_NAME
-    source_str, source_safe = resolve_source_dir(env)
-    source = Path(source_str)
+    source_str, source_safe, rejected_at_startup = resolve_source_dir(env)
+    source = Path(source_str) if source_str else None
 
     result: dict[str, object] = {
         "status": "error",
@@ -423,7 +426,12 @@ def stage_and_inspect(env: dict[str, str] | os._Environ[str] = os.environ) -> tu
 
     src_fd: int | None = None
     source_error: str | None = None
-    if not source_safe:
+    if rejected_at_startup:
+        source_error = (
+            "OMOP_WORKSHOP_SOURCE_DIR was rejected at startup (symlinked or unsafe path); "
+            "refusing to fall back to OMOP_ETL_DATA_DIR. Set OMOP_WORKSHOP_SOURCE_DIR to a valid path."
+        )
+    elif not source_safe or source_str is None:
         source_error = f"Refusing unsafe workshop source path: {source_str!r}"
     else:
         try:
@@ -454,8 +462,11 @@ def stage_and_inspect(env: dict[str, str] | os._Environ[str] = os.environ) -> tu
 
     try:
         if not dest_exists:
-            if src_fd is None:
-                result["status"] = "missing_source" if source_safe else "invalid_source"
+            if src_fd is None or source is None:
+                if rejected_at_startup:
+                    result["status"] = "rejected"
+                else:
+                    result["status"] = "missing_source" if source_safe else "invalid_source"
                 result["message"] = source_error or f"Staged workshop unavailable at {source_str}."
                 return 1, result
 
