@@ -178,8 +178,8 @@ else:
     assert run.returncode == 0, f"webknossos flavour gating ({flavour}): {run.stdout}{run.stderr}"
 
 
-def test_openmetadata_launcher_link_only_in_datadesktop(session):
-    """SCIDESKTOP_OPENMETADATA_URL registers an OpenMetadata tile only in datadesktop."""
+def test_openmetadata_launcher_link_only_in_enabled_flavours(session):
+    """SCIDESKTOP_OPENMETADATA_URL registers an OpenMetadata tile only in datadesktop and microdesktop."""
     flavour = session.exec("printenv", "SCIDESKTOP_FLAVOUR").stdout.strip()
     run = session.exec("/opt/conda/bin/python", "-c", """
 import sys
@@ -189,7 +189,7 @@ from scidesktop_launcher_links.handlers import collect_links
 flavour = sys.argv[1]
 links = collect_links(environ={"SCIDESKTOP_OPENMETADATA_URL": "https://openmetadata.example.org"})
 om_links = [l for l in links if l["id"] == "openmetadata"]
-if flavour == "datadesktop":
+if flavour in {"datadesktop", "microdesktop"}:
     assert len(om_links) == 1, links
     assert om_links[0]["title"] == "OpenMetadata", links
     assert om_links[0]["icon"] == "openmetadata", links

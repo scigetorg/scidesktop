@@ -1059,16 +1059,16 @@ async function main() {
       }
       if (HAS_OPENMETADATA) {
         if (linksResp?.ok && apiLinkIds.includes("openmetadata")) {
-          pass("launcher-links API serves OpenMetadata in datadesktop");
+          pass("launcher-links API serves OpenMetadata when enabled");
         } else {
-          fail("launcher-links API serves OpenMetadata in datadesktop", JSON.stringify(linksResp));
+          fail("launcher-links API serves OpenMetadata when enabled", JSON.stringify(linksResp));
         }
       } else {
         const hasOmCard = launcher.cards.some((c) => c.toLowerCase().includes("openmetadata"));
         if (linksResp?.ok && !apiLinkIds.includes("openmetadata") && !hasOmCard) {
-          pass('launcher omits "OpenMetadata" tile outside datadesktop');
+          pass('launcher omits "OpenMetadata" tile when not enabled');
         } else {
-          fail('launcher omits "OpenMetadata" tile outside datadesktop', JSON.stringify({ apiLinkIds, cards: launcher.cards }));
+          fail('launcher omits "OpenMetadata" tile when not enabled', JSON.stringify({ apiLinkIds, cards: launcher.cards }));
         }
       }
       const omopIds = ["atlas", "ares", "data2evidence", "hecate", "ohdsi-shiny"];

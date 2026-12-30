@@ -405,6 +405,7 @@ group "test" {
     "jupyterlab-myst-test",
     "jupyterlab-slurm-test",
     "launcher-links-test",
+    "openmetadata-link-test",
     "workflow-engines-test",
     "viash-hub-test",
     "microscopy-env-test",
@@ -1974,6 +1975,24 @@ target "mrseq-env-test" {
   output   = ["type=cacheonly"]
 }
 
+# Optional: shared OpenMetadata JupyterLab launcher tile drop-in
+# (SCIDESKTOP_OPENMETADATA_URL). Copied by datadesktop and microdesktop.
+target "openmetadata-link" {
+  inherits = ["_component"]
+  context  = "components/openmetadata-link"
+  target   = "component"
+  contexts = {
+    jupyter-env    = "target:jupyter-env"
+    launcher-links = "target:launcher-links"
+  }
+}
+
+target "openmetadata-link-test" {
+  inherits = ["openmetadata-link"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 # --- Images -----------------------------------------------------------------
 
 # The base: the components assembled on the OS layer.
@@ -2038,6 +2057,7 @@ target "microdesktop" {
     jupyterlab-neuroglancer = "target:jupyterlab-neuroglancer"
     jupyterlab-niivue       = "target:jupyterlab-niivue"
     jupyterlab-h5web        = "target:jupyterlab-h5web"
+    openmetadata-link       = "target:openmetadata-link"
     microscopy-env          = "target:microscopy-env"
     clowder                 = "target:clowder"
     jupyterlab-clowder      = "target:jupyterlab-clowder"
@@ -2052,6 +2072,7 @@ target "datadesktop" {
   contexts = {
     scidesktop-base           = "target:scidesktop"
     sciget-datascience        = "target:sciget-datascience"
+    openmetadata-link         = "target:openmetadata-link"
     datascience-env           = "target:datascience-env"
     jupyterlab-tabular-viewer = "target:jupyterlab-tabular-viewer"
     ai-ready                  = "target:ai-ready"

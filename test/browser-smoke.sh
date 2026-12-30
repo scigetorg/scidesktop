@@ -209,7 +209,7 @@ ds.save_as("/home/jovyan/smoke_tiles.dcm", enforce_file_format=True)
 PY
     args+=("--has-dicom-photo")
 fi
-if [ "${flavour}" = "datadesktop" ]; then
+if [ "${flavour}" = "datadesktop" ] || [ "${flavour}" = "microdesktop" ]; then
     args+=("--has-openmetadata")
 fi
 if [ "${flavour}" = "omopdesktop" ]; then
