@@ -1,0 +1,7 @@
+# Components this one needs in the same image at runtime
+# (test/contract.py S9).
+coding-agents     # the agents it configures
+jupyter-env
+microscopy-env    # microscopy Python kernel referenced in instructions
+startup           # seeds home defaults
+workflow-engines  # nextflow, snakemake and scidesktop.config

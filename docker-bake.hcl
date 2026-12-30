@@ -409,6 +409,7 @@ group "test" {
     "workflow-engines-test",
     "viash-hub-test",
     "microscopy-env-test",
+    "microscopy-agents-test",
     "clowder-test",
     "jupyterlab-clowder-test",
     "datascience-env-test",
@@ -1794,6 +1795,25 @@ target "genomics-env-test" {
   output   = ["type=cacheonly"]
 }
 
+# Optional: coding-agent instructions for microdesktop (microscopy Python
+# kernel, viewers, sciget/EESSI tools, Linux alternatives, AI governance
+# guidance, and workflow provenance). Copied by microdesktop.
+target "microscopy-agents" {
+  inherits = ["_component"]
+  context  = "components/microscopy-agents"
+  target   = "component"
+  contexts = {
+    coding-agents = "target:coding-agents"
+    startup       = "target:startup"
+  }
+}
+
+target "microscopy-agents-test" {
+  inherits = ["microscopy-agents"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 # Optional: coding-agent instructions for genomicsdesktop (Viash Hub,
 # OpenPipelines, rootless Apptainer Nextflow profiles, EESSI genomics modules).
 # Copied by genomicsdesktop.
@@ -2059,6 +2079,7 @@ target "microdesktop" {
     jupyterlab-h5web        = "target:jupyterlab-h5web"
     openmetadata-link       = "target:openmetadata-link"
     microscopy-env          = "target:microscopy-env"
+    microscopy-agents       = "target:microscopy-agents"
     clowder                 = "target:clowder"
     jupyterlab-clowder      = "target:jupyterlab-clowder"
   }

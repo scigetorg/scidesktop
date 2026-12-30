@@ -15,7 +15,8 @@
 #   jupyterlab-niivue        NiiVue for TIFF images and stacks under Open With
 #   jupyterlab-h5web         H5Web viewer for HDF5 microscopy files (.h5, .hdf5, .ims, .nxs)
 #   openmetadata-link        optional SCIDESKTOP_OPENMETADATA_URL launcher tile
-#   microscopy-env           locked Python 3.13 microscopy kernel (scikit-image, tifffile, zarr, ome-zarr, bioio, dask, xarray)
+#   microscopy-env           locked Python 3.13 microscopy kernel (scikit-image, tifffile, h5py, mrcfile, zarr, ome-zarr, bioio, dask, xarray)
+#   microscopy-agents        coding-agent instructions for microdesktop (kernel, viewers, sciget/EESSI, AI governance guidance, provenance)
 #   clowder                  Clowder v1/v2 data pull/push CLI and optional SCIDESKTOP_CLOWDER_URL launcher tile
 #   jupyterlab-clowder       JupyterLab Clowder Data Sync panel (browse, pull, push, job cancel) wrapping clowder
 #
@@ -32,6 +33,7 @@ COPY --link --from=jupyterlab-niivue / /
 COPY --link --from=jupyterlab-h5web / /
 COPY --link --from=openmetadata-link / /
 COPY --link --from=microscopy-env / /
+COPY --link --from=microscopy-agents / /
 COPY --link --from=clowder / /
 COPY --link --from=jupyterlab-clowder / /
 

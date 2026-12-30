@@ -836,6 +836,16 @@
       ]
     },
     {
+      "description": "Component microscopy-agents: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/microscopy-agents/**"
+      ],
+      "groupName": "component microscopy-agents",
+      "addLabels": [
+        "component:microscopy-agents"
+      ]
+    },
+    {
       "description": "Component datascience-env: its updates arrive together and run its own test.",
       "matchFileNames": [
         "components/datascience-env/**"

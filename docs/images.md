@@ -16,8 +16,8 @@ images/
                    ACP adapters, Notebook Intelligence, T3 Code and T3 Connect
   microdesktop/    FROM scidesktop, plus sciget-microscopy,
                    jupyterlab-neuroglancer, jupyterlab-niivue, jupyterlab-h5web,
-                   openmetadata-link, microscopy-env, clowder and
-                   jupyterlab-clowder: microscopy
+                   openmetadata-link, microscopy-env, microscopy-agents,
+                   clowder and jupyterlab-clowder: microscopy
   datadesktop/     FROM scidesktop, plus sciget-datascience, openmetadata-link,
                    datascience-env, jupyterlab-tabular-viewer and ai-ready:
                    general data science and the AI Ready workshop
@@ -69,7 +69,7 @@ images/
 | `coding-agents`, `t3-code`, `antigravity-acp` ([coding-agents.md](coding-agents.md)), `t3-connect` ([t3-connect.md](t3-connect.md)), `notebook-intelligence` | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `acp-adapters` ([jupyter-ai.md](jupyter-ai.md#the-adapters-for-codex-and-claude-code)) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | `sciget-neuroimaging` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | no | no | yes | no | no | no | no |
-| `sciget-microscopy`, `microscopy-env`, `clowder`, `jupyterlab-clowder` ([tool catalogs](#tool-catalogs)) | no | yes | no | no | no | no | no | no | no | no | no | no | no | no |
+| `sciget-microscopy`, `microscopy-env`, `microscopy-agents`, `clowder`, `jupyterlab-clowder` ([tool catalogs](#tool-catalogs)) | no | yes | no | no | no | no | no | no | no | no | no | no | no | no |
 | `jupyterlab-neuroglancer` ([viewers.md](viewers.md)) | no | yes | no | yes | no | no | no | no | no | no | no | no | no | no |
 | `sciget-datascience` ([tool catalogs](#tool-catalogs)) | no | no | yes | no | no | no | no | no | no | no | no | no | no | no |
 | `datascience-env` | no | no | yes | no | no | no | no | no | no | no | no | no | no | no |
