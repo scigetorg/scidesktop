@@ -27,6 +27,7 @@ RUN chmod -R a+rX,go-w /rootfs \
         /rootfs/etc/scidesktop/omop-apps.d/omop-workshop.desktop \
         /rootfs/etc/scidesktop/omop-apps.d/omop-hades-shell.desktop \
         /rootfs/etc/scidesktop/omop-apps.d/omop-start-here.desktop \
+        /rootfs/usr/local/bin/before-notebook.d/38-omop-launchers-preflight.sh \
         /rootfs/usr/local/bin/before-notebook.d/39-omop-runtime.sh \
         /rootfs/usr/local/bin/before-notebook.d/40-omop-launchers.sh \
         /rootfs/etc/profile.d/omop-runtime.sh \

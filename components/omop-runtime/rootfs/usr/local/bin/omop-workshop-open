@@ -45,6 +45,7 @@ _NUM_VER_RE = re.compile(r"^[vV]?(\d+(?:[._-]\d+)*)$")
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_O_PATH = getattr(os, "O_PATH", os.O_RDONLY)
 
 
 def is_downloads_disabled(env: dict[str, str] | os._Environ[str] = os.environ) -> bool:
@@ -83,6 +84,8 @@ def resolve_home(env: dict[str, str] | os._Environ[str] = os.environ) -> Path:
 def _open_dir_nofollow(path_str: str) -> int:
     """Open an absolute directory walking every component with O_NOFOLLOW.
 
+    Uses O_PATH for intermediate ancestor directories so execute-only (0111)
+    parents traverse cleanly, and O_RDONLY only on the final target directory.
     Raises ValueError on symlinked ancestors/leaf or unsafe path; OSError on
     missing/unreadable/non-directory components.
     """
@@ -90,16 +93,17 @@ def _open_dir_nofollow(path_str: str) -> int:
     if not is_safe_abs_path(cleaned):
         raise ValueError(f"Refusing unsafe path: {path_str!r}")
     parts = [p for p in cleaned.split("/") if p]
-    fd = os.open("/", os.O_RDONLY | _O_DIRECTORY)
+    fd = os.open("/", _O_PATH | _O_DIRECTORY)
     try:
-        for part in parts:
+        last_idx = len(parts) - 1
+        for idx, part in enumerate(parts):
+            base_flag = os.O_RDONLY if idx == last_idx else _O_PATH
             try:
-                nxt = os.open(part, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW, dir_fd=fd)
+                nxt = os.open(part, base_flag | _O_DIRECTORY | _O_NOFOLLOW, dir_fd=fd)
             except OSError as exc:
                 if exc.errno == errno.ELOOP:
                     raise ValueError(f"Refusing symlink in path: {cleaned}") from exc
                 if exc.errno == errno.ENOTDIR:
-                    # O_DIRECTORY | O_NOFOLLOW can return ENOTDIR on symlinks on some kernels.
                     try:
                         st = os.lstat(part, dir_fd=fd)
                         if stat.S_ISLNK(st.st_mode):
@@ -506,7 +510,18 @@ def stage_and_inspect(env: dict[str, str] | os._Environ[str] = os.environ) -> tu
         if src_fd is not None:
             os.close(src_fd)
 
-    dest_fd = os.open(str(dest), os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW)
+    try:
+        dest_fd = os.open(str(dest), os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            result["message"] = f"Refusing symlink at {dest}; remove or replace it with a real directory."
+        elif exc.errno == errno.ENOTDIR:
+            result["message"] = f"Refusing non-directory path at {dest}."
+        elif exc.errno == errno.EACCES:
+            result["message"] = f"Existing workshop directory {dest} is not readable: {exc}"
+        else:
+            result["message"] = f"Cannot open workshop directory {dest}: {exc}"
+        return 1, result
     try:
         local_ver = read_version_fd(dest_fd)
     finally:

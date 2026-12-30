@@ -34,6 +34,8 @@ from unittest.mock import patch
 INSTALLED = os.environ.get("OMOP_LAUNCHERS_INSTALLED") == "1"
 if INSTALLED:
     BIN_DIR = Path("/usr/local/bin")
+    PREFLIGHT_HOOK = Path("/usr/local/bin/before-notebook.d/38-omop-launchers-preflight.sh")
+    RUNTIME_HOOK = Path("/usr/local/bin/before-notebook.d/39-omop-runtime.sh")
     HOOK_PATH = Path("/usr/local/bin/before-notebook.d/40-omop-launchers.sh")
     APPS_DIR = Path("/etc/scidesktop/omop-apps.d")
     REPO_ROOT: Path | None = None
@@ -41,6 +43,8 @@ else:
     REPO_ROOT = Path(__file__).resolve().parents[3]
     ROOTFS = REPO_ROOT / "components/omop-runtime/rootfs"
     BIN_DIR = ROOTFS / "usr/local/bin"
+    PREFLIGHT_HOOK = BIN_DIR / "before-notebook.d/38-omop-launchers-preflight.sh"
+    RUNTIME_HOOK = BIN_DIR / "before-notebook.d/39-omop-runtime.sh"
     HOOK_PATH = BIN_DIR / "before-notebook.d/40-omop-launchers.sh"
     APPS_DIR = ROOTFS / "etc/scidesktop/omop-apps.d"
 
@@ -163,6 +167,55 @@ class WorkshopOpenTests(unittest.TestCase):
             self.assertEqual(leftovers, [])
         finally:
             nested.chmod(0o755)
+
+    def test_unreadable_existing_workshop_returns_structured_error(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses DAC 0000 permissions")
+        dest = self.home / "omop-workshop"
+        dest.mkdir(mode=0o700)
+        (dest / "Start here.ipynb").write_text("{}\n", encoding="utf-8")
+        dest.chmod(0o000)
+        try:
+            env = _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(self.src)})
+            r_json = _run_py_cli(WORKSHOP_OPEN, ["--json"], env)
+            self.assertEqual(r_json.returncode, 1)
+            self.assertNotIn("Traceback", r_json.stderr)
+            payload = json.loads(r_json.stdout)
+            self.assertEqual(payload["status"], "error")
+            self.assertIn("not readable", payload["message"].lower())
+
+            r_txt = _run_py_cli(WORKSHOP_OPEN, ["--no-open"], env)
+            self.assertEqual(r_txt.returncode, 1)
+            self.assertNotIn("Traceback", r_txt.stderr)
+            self.assertIn("not readable", r_txt.stderr.lower())
+        finally:
+            dest.chmod(0o700)
+
+    def test_execute_only_ancestor_directory_succeeds(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses DAC 0111 permissions")
+        parent = self.tmp / "exec-only"
+        ws = parent / "workshop-cdm55"
+        ws.mkdir(parents=True)
+        (ws / "Start here.ipynb").write_text('{"cells": []}\n', encoding="utf-8")
+        (ws / "START_HERE.md").write_text("# Exec-only Parent Guide\n", encoding="utf-8")
+        (ws / "WORKSHOP_VERSION").write_text("1.5.0\n", encoding="utf-8")
+        parent.chmod(0o111)
+        try:
+            env = _base_env(self.home, {"OMOP_WORKSHOP_SOURCE_DIR": str(ws)})
+            r_ws = _run_py_cli(WORKSHOP_OPEN, ["--json"], env)
+            self.assertEqual(r_ws.returncode, 0, r_ws.stderr)
+            ws_data = json.loads(r_ws.stdout)
+            self.assertTrue(ws_data["copied"])
+            self.assertEqual(ws_data["local_version"], "1.5.0")
+
+            r_sh = _run_py_cli(START_HERE, ["--json"], env)
+            self.assertEqual(r_sh.returncode, 0, r_sh.stderr)
+            sh_data = json.loads(r_sh.stdout)
+            self.assertTrue(sh_data["workshop_source_available"])
+            self.assertEqual(sh_data["start_here_doc"], str(ws / "START_HERE.md"))
+        finally:
+            parent.chmod(0o755)
 
     def test_first_copy_from_etl_dir_enforces_umask_077_and_ro_mount_compat(self) -> None:
         _chmod_tree_ro(self.etl)
@@ -633,7 +686,7 @@ class StartHereAndLaunchersTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_dynamic_url_filtering_and_zero_hardcoded_hostnames(self) -> None:
-        for path in (WORKSHOP_OPEN, HADES_SHELL, START_HERE, HOOK_PATH):
+        for path in (WORKSHOP_OPEN, HADES_SHELL, START_HERE, PREFLIGHT_HOOK, HOOK_PATH):
             text = path.read_text(encoding="utf-8")
             self.assertNotRegex(text, r"https?://[A-Za-z0-9.-]+\.[A-Za-z]{2,}", f"hardcoded URL in {path}")
 
@@ -765,6 +818,81 @@ class StartHereAndLaunchersTests(unittest.TestCase):
         res_sym = subprocess.run(["bash", "-c", cmd_sym], capture_output=True, text=True, timeout=15)
         self.assertEqual(res_sym.returncode, 0, res_sym.stderr)
         self.assertEqual(res_sym.stdout, "")
+
+    def test_preflight_runtime_and_launchers_hooks_reject_symlink_before_canonicalization(self) -> None:
+        (self.ws / "START_HERE.md").write_text("# Staged Guide\n", encoding="utf-8")
+        etl_link = self.tmp / "etl-symlink"
+        etl_link.symlink_to(self.etl)
+
+        # Verify lexicographic startup ordering: 38-omop-launchers-preflight.sh < 39-omop-runtime.sh < 40-omop-launchers.sh
+        self.assertLess(PREFLIGHT_HOOK.name, RUNTIME_HOOK.name)
+        self.assertLess(RUNTIME_HOOK.name, HOOK_PATH.name)
+
+        # 1. Symlinked OMOP_ETL_DATA_DIR is rejected by preflight BEFORE 39-omop-runtime.sh canonicalizes it.
+        run_chain = (
+            f'. "{PREFLIGHT_HOOK}"; . "{RUNTIME_HOOK}"; . "{HOOK_PATH}"; '
+            'printf "%s|%s|%s|%s" "${OMOP_ETL_DATA_DIR:-}" "${OMOP_START_HERE_FILE:-}" '
+            '"${_OMOP_ETL_REJECTED:-}" "${_OMOP_WORKSHOP_REJECTED:-}"'
+        )
+        res_link = subprocess.run(
+            ["bash", "-c", run_chain],
+            env=_base_env(
+                self.home,
+                {
+                    "OMOP_APPS_DIR": str(APPS_DIR),
+                    "OMOP_REQUIRE_RO_MOUNTS": "0",
+                    "OMOP_ETL_DATA_DIR": str(etl_link),
+                },
+            ),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(res_link.returncode, 0, res_link.stderr)
+        etl_out, start_out, f1, f2 = res_link.stdout.split("|")
+        self.assertEqual(etl_out, "", "symlinked OMOP_ETL_DATA_DIR must not be canonicalized to real path")
+        self.assertEqual(start_out, "", "OMOP_START_HERE_FILE must remain unset when ETL dir was symlinked")
+        self.assertEqual((f1, f2), ("", ""), "internal preflight handoff flags must be unset")
+
+        # 2. /proc/self/root/sys magic symlink is also rejected before 39-omop-runtime.sh canonicalizes it to /sys.
+        if Path("/proc/self/root/sys").exists():
+            res_proc = subprocess.run(
+                ["bash", "-c", run_chain],
+                env=_base_env(
+                    self.home,
+                    {
+                        "OMOP_APPS_DIR": str(APPS_DIR),
+                        "OMOP_REQUIRE_RO_MOUNTS": "0",
+                        "OMOP_ETL_DATA_DIR": "/proc/self/root/sys",
+                    },
+                ),
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(res_proc.returncode, 0, res_proc.stderr)
+            self.assertEqual(res_proc.stdout.split("|")[0], "")
+
+        # 3. Real non-symlink OMOP_ETL_DATA_DIR passes all 3 hooks cleanly.
+        res_ok = subprocess.run(
+            ["bash", "-c", run_chain],
+            env=_base_env(
+                self.home,
+                {
+                    "OMOP_APPS_DIR": str(APPS_DIR),
+                    "OMOP_REQUIRE_RO_MOUNTS": "0",
+                    "OMOP_ETL_DATA_DIR": str(self.etl),
+                },
+            ),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+        etl_ok, start_ok, f1_ok, f2_ok = res_ok.stdout.split("|")
+        self.assertEqual(etl_ok, str(self.etl))
+        self.assertEqual(start_ok, str(self.ws / "START_HERE.md"))
+        self.assertEqual((f1_ok, f2_ok), ("", ""))
 
     def test_desktop_entries_valid_and_discoverable_by_applications_browser(self) -> None:
         expected = {

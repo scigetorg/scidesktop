@@ -29,7 +29,9 @@ _omop_l_as_user() {
     fi
 }
 
-if [ -z "${OMOP_START_HERE_FILE:-}" ]; then
+if [ -z "${OMOP_START_HERE_FILE:-}" ] \
+    && [ "${_OMOP_ETL_REJECTED:-0}" != "1" ] \
+    && [ "${_OMOP_WORKSHOP_REJECTED:-0}" != "1" ]; then
     _omop_l_etl="${OMOP_ETL_DATA_DIR:-/data/omop/etl-source}"
     _omop_l_ws="${OMOP_WORKSHOP_SOURCE_DIR:-${_omop_l_etl%/}/workshop-cdm55}"
     for _omop_l_cand in \
@@ -53,5 +55,5 @@ if [ -z "${OMOP_START_HERE_FILE:-}" ]; then
     unset _omop_l_etl _omop_l_ws _omop_l_cand _omop_l_real
 fi
 
-unset _omop_l_apps_dir _omop_l_dirs
+unset _omop_l_apps_dir _omop_l_dirs _OMOP_ETL_REJECTED _OMOP_WORKSHOP_REJECTED
 unset -f _omop_l_as_user
