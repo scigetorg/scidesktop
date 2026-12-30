@@ -901,7 +901,15 @@ class StartHereAndLaunchersTests(unittest.TestCase):
         default_etl_link = self.tmp / "default-etl-link"
         default_etl_link.symlink_to(self.etl)
 
-        # Simulate hook 39's hardcoded default `/omop/etl-data` pointing at a symlinked path.
+        # Verify hook 38 hardcodes /omop/etl-data (no runtime env override).
+        self.assertNotIn("OMOP_DEFAULT_ETL_MOUNT", PREFLIGHT_HOOK.read_text(encoding="utf-8"))
+
+        # Substitute /omop/etl-data in temporary copies of BOTH hooks 38 and 39.
+        patched_hook38 = self.tmp / "38-omop-launchers-preflight-test.sh"
+        patched_hook38.write_text(
+            PREFLIGHT_HOOK.read_text(encoding="utf-8").replace("/omop/etl-data", str(default_etl_link)),
+            encoding="utf-8",
+        )
         patched_hook39 = self.tmp / "39-omop-runtime-test.sh"
         patched_hook39.write_text(
             RUNTIME_HOOK.read_text(encoding="utf-8").replace("/omop/etl-data", str(default_etl_link)),
@@ -909,7 +917,7 @@ class StartHereAndLaunchersTests(unittest.TestCase):
         )
 
         run_chain = (
-            f'. "{PREFLIGHT_HOOK}"; . "{patched_hook39}"; . "{HOOK_PATH}"; '
+            f'. "{patched_hook38}"; . "{patched_hook39}"; . "{HOOK_PATH}"; '
             'printf "%s|%s|%s|%s" "${OMOP_ETL_DATA_DIR:-}" "${APPTAINERENV_OMOP_ETL_DATA_DIR:-}" '
             '"${OMOP_START_HERE_FILE:-}" "${APPTAINER_BINDPATH:-}"'
         )
@@ -924,7 +932,6 @@ class StartHereAndLaunchersTests(unittest.TestCase):
                     "OMOP_APPS_DIR": str(APPS_DIR),
                     "OMOP_REQUIRE_RO_MOUNTS": "0",
                     "OMOP_VOCAB_DIR": str(vocab),
-                    "OMOP_DEFAULT_ETL_MOUNT": str(default_etl_link),
                 },
             ),
             capture_output=True,
@@ -943,13 +950,18 @@ class StartHereAndLaunchersTests(unittest.TestCase):
         # Case B: Explicit symlinked OMOP_ETL_DATA_DIR rejected while a REAL default ETL mount exists.
         real_default_etl = self.tmp / "real-default-etl"
         real_default_etl.mkdir()
+        patched_hook38_real = self.tmp / "38-omop-launchers-preflight-real.sh"
+        patched_hook38_real.write_text(
+            PREFLIGHT_HOOK.read_text(encoding="utf-8").replace("/omop/etl-data", str(real_default_etl)),
+            encoding="utf-8",
+        )
         patched_hook39_real = self.tmp / "39-omop-runtime-real.sh"
         patched_hook39_real.write_text(
             RUNTIME_HOOK.read_text(encoding="utf-8").replace("/omop/etl-data", str(real_default_etl)),
             encoding="utf-8",
         )
         run_chain_b = (
-            f'. "{PREFLIGHT_HOOK}"; . "{patched_hook39_real}"; . "{HOOK_PATH}"; '
+            f'. "{patched_hook38_real}"; . "{patched_hook39_real}"; . "{HOOK_PATH}"; '
             'printf "%s|%s|%s|%s" "${OMOP_ETL_DATA_DIR:-}" "${APPTAINERENV_OMOP_ETL_DATA_DIR:-}" '
             '"${OMOP_START_HERE_FILE:-}" "${APPTAINER_BINDPATH:-}"'
         )
@@ -963,7 +975,6 @@ class StartHereAndLaunchersTests(unittest.TestCase):
                     "OMOP_REQUIRE_RO_MOUNTS": "0",
                     "OMOP_VOCAB_DIR": str(vocab),
                     "OMOP_ETL_DATA_DIR": str(default_etl_link),
-                    "OMOP_DEFAULT_ETL_MOUNT": str(real_default_etl),
                 },
             ),
             capture_output=True,
@@ -978,6 +989,55 @@ class StartHereAndLaunchersTests(unittest.TestCase):
         self.assertNotIn(str(real_default_etl), bind_b)
         self.assertNotIn(str(self.etl), bind_b)
         self.assertIn(f"{vocab}:{vocab}:ro", bind_b)
+
+        # Case C: Rejected ETL symlink resolves to OMOP_VOCAB_DIR -> vocab bind MUST be preserved.
+        etl_to_vocab = self.tmp / "etl-to-vocab-link"
+        etl_to_vocab.symlink_to(vocab)
+        res_vocab = subprocess.run(
+            ["bash", "-c", run_chain_b],
+            env=_base_env(
+                self.home,
+                {
+                    "_SCIDESKTOP_BINDPATH_AUTO": "1",
+                    "OMOP_APPS_DIR": str(APPS_DIR),
+                    "OMOP_REQUIRE_RO_MOUNTS": "0",
+                    "OMOP_VOCAB_DIR": str(vocab),
+                    "OMOP_ETL_DATA_DIR": str(etl_to_vocab),
+                },
+            ),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(res_vocab.returncode, 0, res_vocab.stderr)
+        etl_c, aenv_c, _, bind_c = res_vocab.stdout.split("|")
+        self.assertEqual(etl_c, "")
+        self.assertEqual(aenv_c, "")
+        self.assertIn(f"{vocab}:{vocab}:ro", bind_c)
+
+        # Case D: Pre-existing shorthand bind upgraded by hook 39 to `:ro` MUST be preserved.
+        res_pre = subprocess.run(
+            ["bash", "-c", run_chain_b],
+            env=_base_env(
+                self.home,
+                {
+                    "_SCIDESKTOP_BINDPATH_AUTO": "1",
+                    "APPTAINER_BINDPATH": f"{real_default_etl},{vocab}",
+                    "OMOP_APPS_DIR": str(APPS_DIR),
+                    "OMOP_REQUIRE_RO_MOUNTS": "0",
+                    "OMOP_VOCAB_DIR": str(vocab),
+                    "OMOP_ETL_DATA_DIR": str(default_etl_link),
+                },
+            ),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(res_pre.returncode, 0, res_pre.stderr)
+        etl_d, _, _, bind_d = res_pre.stdout.split("|")
+        self.assertEqual(etl_d, "")
+        self.assertIn(f"{real_default_etl}:{real_default_etl}:ro", bind_d)
+        self.assertIn(f"{vocab}:{vocab}:ro", bind_d)
 
     def test_rejected_workshop_source_does_not_fall_back_to_etl_workshop(self) -> None:
         # Valid distinct ETL workshop exists, while OMOP_WORKSHOP_SOURCE_DIR is a symlink.
@@ -1038,6 +1098,19 @@ class StartHereAndLaunchersTests(unittest.TestCase):
         self.assertFalse(sh_payload["workshop_source_available"])
         self.assertIsNone(sh_payload["start_here_doc"])
         self.assertIsNotNone(sh_payload["error"])
+
+        # Symlinked OMOP_WORKSHOP_SOURCE_DIR override MUST NOT clear rejection or fall back to ETL guide.
+        for bad_override_env in (
+            {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": str(ws_symlink)},
+            _base_env(self.home, {"OMOP_ETL_DATA_DIR": etl_val, "OMOP_WORKSHOP_SOURCE_DIR": str(ws_symlink)}),
+        ):
+            r_sh_bad = _run_py_cli(START_HERE, ["--json"], bad_override_env)
+            self.assertEqual(r_sh_bad.returncode, 1)
+            bad_payload = json.loads(r_sh_bad.stdout)
+            self.assertTrue(bad_payload["workshop_source_rejected"])
+            self.assertFalse(bad_payload["workshop_source_available"])
+            self.assertIsNone(bad_payload["start_here_doc"])
+            self.assertIsNotNone(bad_payload["error"])
 
         # Explicit valid CLI override of OMOP_WORKSHOP_SOURCE_DIR clears the block and succeeds.
         override_env = {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": str(other_ws)}

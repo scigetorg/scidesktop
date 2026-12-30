@@ -249,19 +249,63 @@ def find_start_here_doc(
     return None, None
 
 
+def _has_symlink_or_unsafe_path(raw: str) -> bool:
+    """Return True if raw is unsafe or contains any symlinked ancestor/leaf."""
+    cleaned = raw.rstrip("/") or "/"
+    if not is_safe_abs_path(cleaned):
+        return True
+    parts = [p for p in cleaned.split("/") if p]
+    try:
+        fd = os.open("/", _O_PATH | _O_DIRECTORY)
+    except OSError:
+        return True
+    try:
+        for part in parts:
+            try:
+                nxt = os.open(part, _O_PATH | _O_NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                return False
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    return True
+                return True
+            try:
+                st = os.fstat(nxt)
+                if stat.S_ISLNK(st.st_mode):
+                    return True
+            finally:
+                os.close(fd)
+                fd = nxt
+        norm = posixpath.normpath(cleaned)
+        return os.path.realpath(norm) != norm
+    finally:
+        os.close(fd)
+
+
 def collect_summary(env: dict[str, str] | os._Environ[str] = os.environ) -> tuple[int, dict, str | None]:
     home_raw = env.get("HOME", "").strip()
     home = Path(home_raw) if home_raw else Path.home()
     etl_dir = (env.get("OMOP_ETL_DATA_DIR", "").strip() or DEFAULT_ETL_DIR).rstrip("/") or "/"
     explicit_ws = env.get("OMOP_WORKSHOP_SOURCE_DIR", "").strip()
-    ws_rejected = (not explicit_ws) and (
-        env.get("OMOP_WORKSHOP_SOURCE_REJECTED", "").strip().lower() in TRUTHY
-    )
-    workshop_src: str | None = (
-        None
-        if ws_rejected
-        else ((explicit_ws.rstrip("/") or "/") if explicit_ws else os.path.join(etl_dir, WORKSHOP_SUBDIR))
-    )
+    startup_rejected = env.get("OMOP_WORKSHOP_SOURCE_REJECTED", "").strip().lower() in TRUTHY
+    explicit_invalid = bool(explicit_ws) and _has_symlink_or_unsafe_path(explicit_ws)
+    explicit_valid_dir = bool(explicit_ws) and (not explicit_invalid) and _is_real_readable_dir(explicit_ws)
+
+    ws_rejected = explicit_invalid or (startup_rejected and not explicit_valid_dir)
+    if explicit_invalid:
+        workshop_src: str | None = explicit_ws.rstrip("/") or "/"
+        err_msg: str | None = (
+            f"Refusing symlinked or unsafe OMOP_WORKSHOP_SOURCE_DIR: {explicit_ws!r}."
+        )
+    elif ws_rejected:
+        workshop_src = None
+        err_msg = (
+            "OMOP_WORKSHOP_SOURCE_DIR was rejected at startup (symlinked or unsafe path); "
+            "refusing to fall back to OMOP_ETL_DATA_DIR."
+        )
+    else:
+        workshop_src = (explicit_ws.rstrip("/") or "/") if explicit_ws else os.path.join(etl_dir, WORKSHOP_SUBDIR)
+        err_msg = None
     workshop_dest = home / DEST_NAME
 
     dest_exists = _is_real_readable_dir(str(workshop_dest))
@@ -282,16 +326,11 @@ def collect_summary(env: dict[str, str] | os._Environ[str] = os.environ) -> tupl
     if ws_rejected:
         doc_path, doc_content = None, None
         ws_available = False
-        err_msg: str | None = (
-            "OMOP_WORKSHOP_SOURCE_DIR was rejected at startup (symlinked or unsafe path); "
-            "refusing to fall back to OMOP_ETL_DATA_DIR."
-        )
         rc = 1
     else:
         assert workshop_src is not None
         doc_path, doc_content = find_start_here_doc(etl_dir, workshop_src, workshop_dest, env)
         ws_available = _is_real_readable_dir(workshop_src)
-        err_msg = None
         rc = 0
     doc_jpath, doc_jurl = build_jupyter_links(Path(doc_path), home, env) if doc_path else (None, None)
 

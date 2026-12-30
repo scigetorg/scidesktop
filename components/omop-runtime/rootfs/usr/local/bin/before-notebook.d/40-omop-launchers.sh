@@ -37,7 +37,39 @@ _omop_l_scrub_bindpath() {
     local target="$1"
     [ -n "${target}" ] || return 0
     [ -n "${APPTAINER_BINDPATH:-}" ] || return 0
-    local pre=",${_OMOP_PF_PRE_BINDPATH:-},"
+
+    # Never remove a path currently required by another valid OMOP mount.
+    local _other_var=""
+    for _other_var in \
+        OMOP_VOCAB_DIR \
+        USAGI_INDEX_DIR \
+        WHITERABBIT_EXTRA_JDBC_DIR \
+        OMOP_AGENT_ASSETS_DIR \
+        USAGI_WORK_DIR \
+        DBT_PROFILES_DIR; do
+        if [ -n "${!_other_var:-}" ] && [ "${!_other_var}" = "${target}" ]; then
+            return 0
+        fi
+    done
+
+    # Never remove a path that was already present in APPTAINER_BINDPATH before
+    # hook 39 (including shorthand `src` or `src:src` upgraded by hook 39 to `:ro`).
+    local _pre_has_target=0 _pre_item=""
+    local -a _pre_parts=()
+    if [ -n "${_OMOP_PF_PRE_BINDPATH:-}" ]; then
+        IFS=',' read -r -a _pre_parts <<<"${_OMOP_PF_PRE_BINDPATH}"
+        for _pre_item in "${_pre_parts[@]}"; do
+            if [ "${_pre_item}" = "${target}" ] \
+                || [ "${_pre_item}" = "${target}:${target}" ] \
+                || [ "${_pre_item}" = "${target}:${target}:ro" ] \
+                || [ "${_pre_item}" = "${target}:${target}:rw" ]; then
+                _pre_has_target=1
+                break
+            fi
+        done
+    fi
+    [ "${_pre_has_target}" -eq 0 ] || return 0
+
     local -a _parts=() _kept=()
     local _item=""
     IFS=',' read -r -a _parts <<<"${APPTAINER_BINDPATH}"
@@ -47,13 +79,9 @@ _omop_l_scrub_bindpath() {
             || [ "${_item}" = "${target}:${target}" ] \
             || [ "${_item}" = "${target}:${target}:ro" ] \
             || [ "${_item}" = "${target}:${target}:rw" ]; then
-            case "${pre}" in
-                *",${_item},"*) _kept+=("${_item}") ;;
-                *) continue ;;
-            esac
-        else
-            _kept+=("${_item}")
+            continue
         fi
+        _kept+=("${_item}")
     done
     if [ "${#_kept[@]}" -eq 0 ]; then
         if [ "${_OMOP_PF_PRE_BINDPATH_SET:-0}" -eq 1 ]; then

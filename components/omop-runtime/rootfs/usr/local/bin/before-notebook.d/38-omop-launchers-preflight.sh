@@ -62,7 +62,7 @@ if [ -n "${OMOP_ETL_DATA_DIR:-}" ]; then
         unset _omop_pf_canon
     fi
 else
-    _omop_pf_def_etl="${OMOP_DEFAULT_ETL_MOUNT:-/omop/etl-data}"
+    _omop_pf_def_etl="/omop/etl-data"
     if _omop_pf_as_user test -e "${_omop_pf_def_etl}" -o -L "${_omop_pf_def_etl}" 2>/dev/null; then
         if _omop_pf_path_is_bad "${_omop_pf_def_etl}"; then
             echo "[omop-launchers] WARNING: refusing symlinked default ETL mount (${_omop_pf_def_etl})" >&2
