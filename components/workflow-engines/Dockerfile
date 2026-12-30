@@ -178,10 +178,11 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
         -work-dir "${HOME}/prov-work-2" \
     && [ "$(find "${HOME}/prov-out" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 2 ] \
     && for d in "${HOME}/prov-out"/*; do \
-        test -s "${d}/execution_report.html" \
-        && test -s "${d}/execution_trace.tsv" \
-        && test -s "${d}/execution_timeline.html" \
-        && test -s "${d}/pipeline_dag.mmd"; \
+        test -d "${d}" || exit 1; \
+        test -s "${d}/execution_report.html" || exit 1; \
+        test -s "${d}/execution_trace.tsv" || exit 1; \
+        test -s "${d}/execution_timeline.html" || exit 1; \
+        test -s "${d}/pipeline_dag.mmd" || exit 1; \
     done \
     && snakemake --version \
     && snakemake --executor slurm --help >/dev/null \

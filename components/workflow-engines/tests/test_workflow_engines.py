@@ -47,11 +47,11 @@ NF
     prov_runs=0
     for d in "${work}/prov"/*; do
         [ -d "${d}" ] || continue
-        [ -s "${d}/execution_report.html" ] \
-            && [ -s "${d}/execution_trace.tsv" ] \
-            && [ -s "${d}/execution_timeline.html" ] \
-            && [ -s "${d}/pipeline_dag.mmd" ] \
-            && grep -q "HELLO" "${d}/execution_trace.tsv"
+        test -s "${d}/execution_report.html" || exit 1
+        test -s "${d}/execution_trace.tsv" || exit 1
+        test -s "${d}/execution_timeline.html" || exit 1
+        test -s "${d}/pipeline_dag.mmd" || exit 1
+        grep -q "HELLO" "${d}/execution_trace.tsv" || exit 1
         prov_runs=$((prov_runs + 1))
     done
     [ "${prov_runs}" -eq 2 ] && echo "nextflow_provenance=ok"
