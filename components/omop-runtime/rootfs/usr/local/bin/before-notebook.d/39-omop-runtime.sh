@@ -7,18 +7,20 @@
 # Never uses `set -e`/`-u` or `exit` (sourced by start.sh). Unsets all private
 # `_omop_*` helpers and variables before returning.
 
+_omop_uid="$(/usr/bin/id -u)"
 _omop_home="${HOME:-}"
-if [ "$(id -u)" -eq 0 ]; then
-    _omop_pw_home="$(getent passwd "${NB_USER:-jovyan}" 2>/dev/null | cut -d: -f6 || true)"
+if [ "${_omop_uid}" -eq 0 ]; then
+    _omop_pw="$(getent passwd "${NB_USER:-jovyan}" 2>/dev/null || true)"
+    IFS=: read -r _ _ _ _ _ _omop_pw_home _ <<<"${_omop_pw}"
     [ -n "${_omop_pw_home}" ] && _omop_home="${_omop_pw_home}"
-    unset _omop_pw_home
+    unset _omop_pw _omop_pw_home
 fi
 
 _omop_py="/opt/conda/bin/python3"
 [ -x "${_omop_py}" ] || _omop_py="$(command -v python3 2>/dev/null || true)"
 
 _omop_as_user() {
-    if [ "$(id -u)" -eq 0 ] && [ -x /opt/scidesktop/run-as-user ]; then
+    if [ "${_omop_uid}" -eq 0 ] && [ -x /opt/scidesktop/run-as-user ]; then
         /opt/scidesktop/run-as-user "$@"
     else
         "$@"
@@ -98,18 +100,6 @@ _omop_bind_append() {
     export APPTAINER_BINDPATH="${_joined}"
 }
 
-_omop_under_dir() {
-    local child="$1" parent="$2"
-    [ -n "${parent}" ] || return 1
-    parent="${parent%/}"
-    [ -n "${parent}" ] || return 1
-    [ "${child}" = "${parent}" ] && return 0
-    case "${child}" in
-        "${parent}/"*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
 _omop_clear_var() {
     local var="$1"
     unset "${var}" "APPTAINERENV_${var}" "SINGULARITYENV_${var}"
@@ -121,307 +111,6 @@ _omop_export_var() {
     export "APPTAINERENV_${var}=${val}"
     unset "SINGULARITYENV_${var}"
 }
-
-# Inspect a canonical directory as the session user for true mount read-only
-# status (ST_RDONLY), ownership, and tree-wide writability.
-# Prints: "<st_rdonly:0|1> <owned_by_user:0|1> <tree_writable_or_go_write:0|1>"
-_omop_inspect_ro_dir() {
-    local canon="$1" check_tree="$2" allow_in_dir_symlinks="${3:-0}"
-    [ -n "${_omop_py}" ] || { printf '0 1 1\n'; return 0; }
-    _omop_as_user "${_omop_py}" -I -c '
-import os, stat, sys
-p = sys.argv[1]
-check_tree = sys.argv[2] == "1"
-allow_in_dir_symlinks = sys.argv[3] == "1"
-uid = os.getuid()
-try:
-    vfs = os.statvfs(p)
-    st_rdonly = 1 if (vfs.f_flag & getattr(os, "ST_RDONLY", 1)) else 0
-    st = os.stat(p)
-except OSError:
-    print("0 1 1")
-    sys.exit(0)
-owned = 1 if st.st_uid == uid else 0
-bad_write = 1 if (os.access(p, os.W_OK) or (st.st_mode & 0o022)) else 0
-# Skip walking large asset trees (e.g. embedding caches) when already on a
-# kernel-enforced read-only mount (ST_RDONLY); JDBC trees still walk.
-if check_tree and not bad_write and not (st_rdonly and allow_in_dir_symlinks):
-    prefix = p.rstrip("/") + "/"
-    for root, dirs, files in os.walk(p, followlinks=False):
-        for name in dirs + files:
-            ep = os.path.join(root, name)
-            try:
-                est = os.lstat(ep)
-            except OSError:
-                bad_write = 1
-                break
-            if stat.S_ISLNK(est.st_mode):
-                if not allow_in_dir_symlinks:
-                    bad_write = 1
-                    break
-                try:
-                    real = os.path.realpath(ep)
-                    rst = os.stat(real)
-                except OSError:
-                    bad_write = 1
-                    break
-                if real != p and not real.startswith(prefix):
-                    bad_write = 1
-                    break
-                if rst.st_uid == uid or (rst.st_mode & 0o022) or os.access(real, os.W_OK):
-                    bad_write = 1
-                    break
-                continue
-            if est.st_uid == uid or (est.st_mode & 0o022) or os.access(ep, os.W_OK):
-                bad_write = 1
-                break
-        if bad_write:
-            break
-print(f"{st_rdonly} {owned} {bad_write}")
-' "${canon}" "${check_tree}" "${allow_in_dir_symlinks}" 2>/dev/null || printf '0 1 1\n'
-}
-
-_omop_canon_home=""
-if [ -n "${_omop_home}" ] && _omop_as_user test -d "${_omop_home}" 2>/dev/null; then
-    _omop_canon_home="$(_omop_as_user realpath -e -- "${_omop_home}" 2>/dev/null || true)"
-fi
-
-_omop_canon_xdg_rt=""
-if [ -n "${XDG_RUNTIME_DIR:-}" ] && _omop_as_user test -d "${XDG_RUNTIME_DIR}" 2>/dev/null; then
-    _omop_canon_xdg_rt="$(_omop_as_user realpath -e -- "${XDG_RUNTIME_DIR}" 2>/dev/null || true)"
-fi
-
-# Validate a shared read-only OMOP directory (auto-detecting default_path when
-# unset).
-# - strict_ro=always (WHITERABBIT_EXTRA_JDBC_DIR, trusted executable JARs):
-#   refuses paths under user-writable locations (/tmp, /var/tmp, /dev/shm,
-#   /opt/conda, $XDG_RUNTIME_DIR, $HOME), refuses directories owned by the
-#   session user, and requires either a true read-only mount (ST_RDONLY) or
-#   a non-user-owned, non-writable tree with no group/other write bits or
-#   symlinks.
-# - strict_ro=always_assets (OMOP_AGENT_ASSETS_DIR): same fail-closed location,
-#   ownership, and read-only guarantees as `always`, allows in-directory
-#   Kubernetes ConfigMap symlinks (rejecting escaping symlinks on writable
-#   mounts), and skips recursive tree walking when ST_RDONLY is already set
-#   (OA_CONFIG_PATH itself is always individually checked for containment).
-# - strict_ro=policy (OMOP_VOCAB_DIR, USAGI_INDEX_DIR, OMOP_ETL_DATA_DIR):
-#   when OMOP_REQUIRE_RO_MOUNTS != 0 (default 1), requires a true read-only
-#   mount (ST_RDONLY) so user-owned 0555 directories (chmod u+w bypass) are
-#   rejected fail-closed. Set OMOP_REQUIRE_RO_MOUNTS=0 only for local dev.
-_omop_wire_ro_dir() {
-    local var="$1" default_path="$2" strict_ro="$3"
-    local raw="${!var:-}"
-    local explicit=1
-    if [ -z "${raw}" ]; then
-        explicit=0
-        if [ -n "${default_path}" ] && _omop_as_user test -d "${default_path}" 2>/dev/null; then
-            raw="${default_path}"
-        else
-            _omop_clear_var "${var}"
-            return 0
-        fi
-    fi
-
-    if ! _omop_is_safe_path "${raw}"; then
-        echo "[omop-runtime] WARNING: ignoring invalid ${var} path" >&2
-        _omop_clear_var "${var}"
-        return 0
-    fi
-
-    local canon=""
-    canon="$(_omop_as_user realpath -e -- "${raw}" 2>/dev/null || true)"
-    if [ -z "${canon}" ] || ! _omop_is_safe_path "${canon}" \
-        || ! _omop_as_user test -d "${canon}" -a -r "${canon}" -a -x "${canon}" 2>/dev/null; then
-        [ "${explicit}" -eq 1 ] && echo "[omop-runtime] WARNING: ${var} is not a readable directory; unsetting" >&2
-        _omop_clear_var "${var}"
-        return 0
-    fi
-
-    local check_tree=0 allow_in_dir_symlinks=0
-    if [ "${strict_ro}" = "always" ] || [ "${strict_ro}" = "always_assets" ]; then
-        check_tree=1
-        [ "${strict_ro}" = "always_assets" ] && allow_in_dir_symlinks=1
-        if _omop_under_dir "${canon}" /tmp \
-            || _omop_under_dir "${canon}" /var/tmp \
-            || _omop_under_dir "${canon}" /dev/shm \
-            || _omop_under_dir "${canon}" /opt/conda \
-            || { [ -n "${_omop_canon_xdg_rt}" ] && _omop_under_dir "${canon}" "${_omop_canon_xdg_rt}"; } \
-            || { [ -n "${_omop_canon_home}" ] && _omop_under_dir "${canon}" "${_omop_canon_home}"; }; then
-            echo "[omop-runtime] WARNING: refusing ${var} inside user-writable location; unsetting" >&2
-            _omop_clear_var "${var}"
-            return 0
-        fi
-    fi
-
-    local st_rdonly=0 owned=1 bad_write=1
-    read -r st_rdonly owned bad_write <<<"$(_omop_inspect_ro_dir "${canon}" "${check_tree}" "${allow_in_dir_symlinks}")"
-
-    if [ "${strict_ro}" = "always" ] || [ "${strict_ro}" = "always_assets" ]; then
-        if [ "${owned}" -eq 1 ]; then
-            echo "[omop-runtime] WARNING: refusing ${var} (${canon}) owned by the session user; unsetting" >&2
-            _omop_clear_var "${var}"
-            return 0
-        fi
-        if [ "${st_rdonly}" -ne 1 ] && [ "${bad_write}" -eq 1 ]; then
-            echo "[omop-runtime] WARNING: refusing writable or untrusted ${var} (${canon}); mount read-only (unsetting)" >&2
-            _omop_clear_var "${var}"
-            return 0
-        fi
-    elif [ "${OMOP_REQUIRE_RO_MOUNTS:-1}" != "0" ]; then
-        if [ "${st_rdonly}" -ne 1 ]; then
-            echo "[omop-runtime] WARNING: ${var} (${canon}) is not on a read-only mount (ST_RDONLY unset); mount it :ro or set OMOP_REQUIRE_RO_MOUNTS=0 for local dev (unsetting)" >&2
-            _omop_clear_var "${var}"
-            return 0
-        fi
-    fi
-
-    _omop_export_var "${var}" "${canon}"
-    if [ "${_omop_auto_bind}" -eq 1 ]; then
-        _omop_bind_append "${canon}:${canon}:ro"
-    elif [ "${var}" = "OMOP_AGENT_ASSETS_DIR" ]; then
-        echo "[omop-runtime] WARNING: ${var} (${canon}) was not auto-bound because APPTAINER_BIND/APPTAINER_BINDPATH is explicitly overridden" >&2
-    fi
-}
-
-_omop_wire_ro_dir OMOP_VOCAB_DIR /omop/vocabularies policy
-_omop_wire_ro_dir USAGI_INDEX_DIR /omop/usagi-index policy
-_omop_wire_ro_dir OMOP_ETL_DATA_DIR /omop/etl-data policy
-_omop_wire_ro_dir WHITERABBIT_EXTRA_JDBC_DIR /omop/jdbc-drivers always
-_omop_wire_ro_dir OMOP_AGENT_ASSETS_DIR /omop/agent-assets always_assets
-
-# Groundworkers read-only OA_CONFIG_PATH (.toml): must live inside validated
-# OMOP_AGENT_ASSETS_DIR (auto-discovered at ${OMOP_AGENT_ASSETS_DIR}/omop-config.toml
-# when unset). Allows Kubernetes ConfigMap symlinks whose resolved target stays
-# inside OMOP_AGENT_ASSETS_DIR, and exports the logical path so ConfigMap
-# rotation does not leave a stale timestamped path.
-_omop_oa_raw="${OA_CONFIG_PATH:-}"
-_omop_oa_explicit=1
-if [ -z "${_omop_oa_raw}" ]; then
-    _omop_oa_explicit=0
-    if [ -n "${OMOP_AGENT_ASSETS_DIR:-}" ] \
-        && _omop_as_user test -f "${OMOP_AGENT_ASSETS_DIR}/omop-config.toml" -a -r "${OMOP_AGENT_ASSETS_DIR}/omop-config.toml" 2>/dev/null; then
-        _omop_oa_raw="${OMOP_AGENT_ASSETS_DIR}/omop-config.toml"
-    fi
-fi
-if [ -n "${_omop_oa_raw}" ]; then
-    if [ -z "${OMOP_AGENT_ASSETS_DIR:-}" ]; then
-        echo "[omop-runtime] WARNING: refusing OA_CONFIG_PATH without a validated read-only OMOP_AGENT_ASSETS_DIR; unsetting" >&2
-        _omop_clear_var OA_CONFIG_PATH
-    elif ! _omop_is_safe_path "${_omop_oa_raw}"; then
-        echo "[omop-runtime] WARNING: ignoring invalid OA_CONFIG_PATH; unsetting" >&2
-        _omop_clear_var OA_CONFIG_PATH
-    elif [ -n "${_omop_py}" ]; then
-        _omop_oa_checked="$(_omop_as_user "${_omop_py}" -I -c '
-import os, posixpath, stat, sys
-raw = sys.argv[1]
-assets = os.path.realpath(sys.argv[2])
-uid = os.getuid()
-norm = posixpath.normpath(raw)
-prefix = assets.rstrip("/") + "/"
-if not norm.endswith(".toml") or not norm.startswith(prefix):
-    sys.exit(1)
-try:
-    real = os.path.realpath(norm)
-    st = os.stat(real)
-except OSError:
-    sys.exit(1)
-if not real.startswith(prefix):
-    sys.exit(1)
-if not stat.S_ISREG(st.st_mode) or not os.access(real, os.R_OK):
-    sys.exit(1)
-if st.st_uid == uid or (st.st_mode & 0o022) or os.access(real, os.W_OK):
-    sys.exit(1)
-print(norm)
-' "${_omop_oa_raw}" "${OMOP_AGENT_ASSETS_DIR}" 2>/dev/null || true)"
-        if [ -n "${_omop_oa_checked}" ] && _omop_is_safe_path "${_omop_oa_checked}"; then
-            _omop_export_var OA_CONFIG_PATH "${_omop_oa_checked}"
-        else
-            [ "${_omop_oa_explicit}" -eq 1 ] && echo "[omop-runtime] WARNING: OA_CONFIG_PATH must be a non-user-owned read-only .toml file inside OMOP_AGENT_ASSETS_DIR; unsetting" >&2
-            _omop_clear_var OA_CONFIG_PATH
-        fi
-        unset _omop_oa_checked
-    else
-        _omop_clear_var OA_CONFIG_PATH
-    fi
-else
-    _omop_clear_var OA_CONFIG_PATH
-fi
-unset _omop_oa_raw _omop_oa_explicit
-
-# Session-scoped writable USAGI_WORK_DIR so read-only USAGI_INDEX_DIR can be
-# symlinked into a private writable directory per session without colliding
-# across concurrent sessions. Prefer under XDG_CACHE_HOME (inside bound $HOME)
-# so Apptainer sees it automatically; fall back to XDG_RUNTIME_DIR and bind it.
-# Prune old session directories (>7 days or beyond 20 most recent) so restarts
-# do not accumulate stale directories indefinitely.
-if [ -n "${USAGI_WORK_DIR:-}" ]; then
-    if ! _omop_is_safe_path "${USAGI_WORK_DIR}"; then
-        echo "[omop-runtime] WARNING: ignoring invalid USAGI_WORK_DIR" >&2
-        _omop_clear_var USAGI_WORK_DIR
-    else
-        _omop_as_user mkdir -p "${USAGI_WORK_DIR}" 2>/dev/null || true
-        _omop_usagi_canon="$(_omop_as_user realpath -e -- "${USAGI_WORK_DIR}" 2>/dev/null || true)"
-        if [ -n "${_omop_usagi_canon}" ] && _omop_is_safe_path "${_omop_usagi_canon}" \
-            && _omop_as_user test -d "${_omop_usagi_canon}" -a -w "${_omop_usagi_canon}" 2>/dev/null; then
-            _omop_export_var USAGI_WORK_DIR "${_omop_usagi_canon}"
-            if [ -z "${_omop_canon_home}" ] || ! _omop_under_dir "${_omop_usagi_canon}" "${_omop_canon_home}"; then
-                _omop_bind_append "${_omop_usagi_canon}:${_omop_usagi_canon}:rw"
-            fi
-        else
-            echo "[omop-runtime] WARNING: USAGI_WORK_DIR is not writable; unsetting" >&2
-            _omop_clear_var USAGI_WORK_DIR
-        fi
-        unset _omop_usagi_canon
-    fi
-else
-    _omop_usagi_work=""
-    _omop_cache_base="${XDG_CACHE_HOME:-${_omop_home:+${_omop_home}/.cache}}"
-    if [ -n "${_omop_cache_base}" ] && _omop_as_user mkdir -p "${_omop_cache_base}/usagi-sessions" 2>/dev/null; then
-        _omop_as_user bash -c '
-            d="$1"
-            find "$d" -mindepth 1 -maxdepth 1 -type d -name "session-*" -mtime +7 -exec rm -rf {} + 2>/dev/null || true
-            mapfile -t olds < <(ls -1dt "$d"/session-* 2>/dev/null | tail -n +21 || true)
-            for p in "${olds[@]}"; do [ -n "$p" ] && rm -rf "$p" 2>/dev/null || true; done
-        ' _ "${_omop_cache_base}/usagi-sessions" 2>/dev/null || true
-        _omop_usagi_work="$(_omop_as_user bash -c 'umask 077 && mktemp -d "$1/session-XXXXXX"' _ "${_omop_cache_base}/usagi-sessions" 2>/dev/null || true)"
-    fi
-    if [ -z "${_omop_usagi_work}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] \
-        && _omop_as_user test -d "${XDG_RUNTIME_DIR}" -a -w "${XDG_RUNTIME_DIR}" 2>/dev/null; then
-        _omop_usagi_work="$(_omop_as_user bash -c 'umask 077 && mktemp -d "$1/usagi-work-XXXXXX"' _ "${XDG_RUNTIME_DIR}" 2>/dev/null || true)"
-    fi
-    if [ -n "${_omop_usagi_work}" ]; then
-        _omop_usagi_canon="$(_omop_as_user realpath -e -- "${_omop_usagi_work}" 2>/dev/null || true)"
-        if [ -n "${_omop_usagi_canon}" ] && _omop_is_safe_path "${_omop_usagi_canon}"; then
-            _omop_export_var USAGI_WORK_DIR "${_omop_usagi_canon}"
-            if [ -z "${_omop_canon_home}" ] || ! _omop_under_dir "${_omop_usagi_canon}" "${_omop_canon_home}"; then
-                _omop_bind_append "${_omop_usagi_canon}:${_omop_usagi_canon}:rw"
-            fi
-        fi
-        unset _omop_usagi_canon
-    fi
-    unset _omop_usagi_work _omop_cache_base
-fi
-
-# Optional DBT_PROFILES_DIR: validate when set and bind if outside $HOME.
-if [ -n "${DBT_PROFILES_DIR:-}" ]; then
-    if _omop_is_safe_path "${DBT_PROFILES_DIR}"; then
-        _omop_dbt_canon="$(_omop_as_user realpath -e -- "${DBT_PROFILES_DIR}" 2>/dev/null || true)"
-        if [ -n "${_omop_dbt_canon}" ] && _omop_is_safe_path "${_omop_dbt_canon}" \
-            && _omop_as_user test -d "${_omop_dbt_canon}" -a -r "${_omop_dbt_canon}" 2>/dev/null; then
-            _omop_export_var DBT_PROFILES_DIR "${_omop_dbt_canon}"
-            if [ -z "${_omop_canon_home}" ] || ! _omop_under_dir "${_omop_dbt_canon}" "${_omop_canon_home}"; then
-                _omop_bind_append "${_omop_dbt_canon}:${_omop_dbt_canon}:ro"
-            fi
-        else
-            echo "[omop-runtime] WARNING: DBT_PROFILES_DIR is not a readable directory; unsetting" >&2
-            _omop_clear_var DBT_PROFILES_DIR
-        fi
-        unset _omop_dbt_canon
-    else
-        echo "[omop-runtime] WARNING: ignoring invalid DBT_PROFILES_DIR" >&2
-        _omop_clear_var DBT_PROFILES_DIR
-    fi
-fi
 
 # Validate optional JVM heap overrides for WhiteRabbit, Usagi, and Synthea.
 for _omop_heap_var in WHITERABBIT_HEAP USAGI_HEAP SYNTHEA_HEAP; do
@@ -453,10 +142,8 @@ fi
 export PLOOMBER_STATS_ENABLED="${PLOOMBER_STATS_ENABLED:-false}"
 export APPTAINERENV_PLOOMBER_STATS_ENABLED="${APPTAINERENV_PLOOMBER_STATS_ENABLED:-${PLOOMBER_STATS_ENABLED}}"
 
-# PostgreSQL client settings: validated as a unit so a malformed variable never
-# silently falls back to partial libpq defaults. Supports full libpq syntax
-# (comma-separated hosts/ports, Unix socket directories). Never propagates
-# PGPASSWORD via APPTAINERENV_*; prefer ~/.pgpass (0600) or PGPASSFILE.
+# Pre-validate pure-string PostgreSQL client settings so malformed scalars
+# fail closed before staging PGPASSFILE.
 unset APPTAINERENV_PGPASSWORD SINGULARITYENV_PGPASSWORD
 if [ -n "${PGPASSWORD:-}" ]; then
     echo "[omop-runtime] WARNING: PGPASSWORD is set in the session environment; prefer ~/.pgpass (0600) or PGPASSFILE (PGPASSWORD is not propagated to APPTAINERENV_*)" >&2
@@ -493,179 +180,616 @@ if [ -z "${_omop_pg_err}" ] && [ -n "${PGSSLMODE:-}" ]; then
     esac
 fi
 
-_omop_pg_file_canons=()
-if [ -z "${_omop_pg_err}" ] && [ -n "${PGPASSFILE:-}" ]; then
-    if ! _omop_is_safe_path "${PGPASSFILE}"; then
-        _omop_pg_err="PGPASSFILE is not a valid path"
-    elif [ -z "${_omop_py}" ]; then
-        _omop_pg_err="PGPASSFILE validation requires python3"
-    else
-        # Validate libpq's 0600/0400 requirement and handle Kubernetes Secret
-        # mounts (root-owned / fsGroup 0440) by staging a private 0600
-        # content-hashed copy under XDG_RUNTIME_DIR (or /tmp/runtime-<uid> when
-        # XDG_RUNTIME_DIR is unset). World-accessible or user-owned
-        # group-accessible PGPASSFILEs are rejected fail-closed.
-        _omop_pgpass_res="$(_omop_as_user "${_omop_py}" -I -c '
-import hashlib, os, posixpath, stat, sys, tempfile
-from pathlib import Path
-
-MAX_PGPASS_BYTES = 1024 * 1024
-raw = sys.argv[1]
-xdg_rt = sys.argv[2]
-uid = os.getuid()
-norm = posixpath.normpath(raw)
-try:
-    real = os.path.realpath(norm)
-    open_flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
-    src_fd = os.open(real, open_flags)
-except OSError:
-    print("ERR:PGPASSFILE is not a readable file")
-    sys.exit(0)
-try:
-    st = os.fstat(src_fd)
-    if not stat.S_ISREG(st.st_mode):
-        print("ERR:PGPASSFILE is not a readable file")
-        sys.exit(0)
-    mode = stat.S_IMODE(st.st_mode)
-    if mode & 0o007:
-        print("ERR:PGPASSFILE must not be world-accessible (use mode 0600 or 0400)")
-        sys.exit(0)
-    if st.st_uid == uid and (mode & 0o070):
-        print("ERR:PGPASSFILE must have mode 0600 or 0400 (libpq ignores group-accessible files)")
-        sys.exit(0)
-
-    # Stage only when ownership or mode would cause libpq to ignore the file
-    # (e.g. root-owned Kubernetes Secret under fsGroup). User-owned 0600/0400
-    # files — including those reached through a symlinked HOME/data dir — keep
-    # their resolved path directly.
-    needs_stage = (st.st_uid != uid) or bool(mode & 0o077)
-    if not needs_stage:
-        print(f"OK:{real}")
-        sys.exit(0)
-
-    if st.st_size > MAX_PGPASS_BYTES:
-        print("ERR:PGPASSFILE exceeds maximum supported size")
-        sys.exit(0)
-
-    with os.fdopen(src_fd, "rb") as src:
-        src_fd = -1
-        data = src.read(MAX_PGPASS_BYTES + 1)
-finally:
-    if src_fd >= 0:
-        os.close(src_fd)
-
-if len(data) > MAX_PGPASS_BYTES:
-    print("ERR:PGPASSFILE exceeds maximum supported size")
-    sys.exit(0)
-
-if xdg_rt:
-    if not xdg_rt.startswith("/"):
-        print("ERR:XDG_RUNTIME_DIR is not an absolute path for PGPASSFILE staging")
-        sys.exit(0)
-    base = Path(xdg_rt)
-    base_create = False
-else:
-    base = Path(f"/tmp/runtime-{uid}")
-    base_create = True
-
-flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-if base_create:
-    try:
-        base.mkdir(mode=0o700, exist_ok=True)
-    except OSError:
-        print("ERR:failed to create private runtime directory for PGPASSFILE staging")
-        sys.exit(0)
-try:
-    bfd = os.open(str(base), flags)
-except OSError:
-    print("ERR:runtime directory is not accessible for PGPASSFILE staging")
-    sys.exit(0)
-try:
-    bst = os.fstat(bfd)
-    if not stat.S_ISDIR(bst.st_mode) or bst.st_uid != uid:
-        print("ERR:runtime directory is not owned by the session user for PGPASSFILE staging")
-        sys.exit(0)
-    if base_create:
-        os.fchmod(bfd, 0o700)
-        bst = os.fstat(bfd)
-    if stat.S_IMODE(bst.st_mode) & 0o077:
-        print("ERR:runtime directory must have mode 0700 for PGPASSFILE staging")
-        sys.exit(0)
-finally:
-    os.close(bfd)
-
-stage_dir = base / "omop-pg"
-try:
-    stage_dir.mkdir(mode=0o700, exist_ok=True)
-    dfd = os.open(str(stage_dir), flags)
-    try:
-        dst = os.fstat(dfd)
-        if not stat.S_ISDIR(dst.st_mode) or dst.st_uid != uid:
-            print("ERR:omop-pg staging directory is not owned by the session user")
-            sys.exit(0)
-        os.fchmod(dfd, 0o700)
-    finally:
-        os.close(dfd)
-    digest = hashlib.sha256(data).hexdigest()[:16]
-    target = stage_dir / f"pgpass-{digest}"
-    fd, tmp_name = tempfile.mkstemp(prefix=".pgpass.", dir=str(stage_dir))
-    tmp_path = Path(tmp_name)
-    try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "wb") as out:
-            out.write(data)
-        os.replace(tmp_path, target)
-    except Exception:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
-    staged_real = os.path.realpath(target)
-except OSError:
-    print("ERR:failed to stage private 0600 PGPASSFILE copy")
-    sys.exit(0)
-print(f"OK:{staged_real}")
-' "${PGPASSFILE}" "${XDG_RUNTIME_DIR:-}" 2>/dev/null || printf 'ERR:failed to validate PGPASSFILE\n')"
-        case "${_omop_pgpass_res}" in
-            OK:*)
-                _omop_pgpass_path="${_omop_pgpass_res#OK:}"
-                if _omop_is_safe_path "${_omop_pgpass_path}"; then
-                    _omop_pg_file_canons+=("PGPASSFILE=${_omop_pgpass_path}")
-                else
-                    _omop_pg_err="staged PGPASSFILE path is invalid"
-                fi
-                unset _omop_pgpass_path
-                ;;
-            ERR:*)
-                _omop_pg_err="${_omop_pgpass_res#ERR:}"
-                ;;
-            *)
-                _omop_pg_err="failed to validate PGPASSFILE"
-                ;;
-        esac
-        unset _omop_pgpass_res
-    fi
+_omop_do_pg_files=0
+if [ -z "${_omop_pg_err}" ]; then
+    _omop_do_pg_files=1
 fi
 
-for _omop_pg_fvar in PGSERVICEFILE PGSSLROOTCERT; do
-    [ -z "${_omop_pg_err}" ] || break
-    _omop_pg_fval="${!_omop_pg_fvar:-}"
-    [ -n "${_omop_pg_fval}" ] || continue
-    if ! _omop_is_safe_path "${_omop_pg_fval}"; then
-        _omop_pg_err="${_omop_pg_fvar} is not a valid path"
-    else
-        _omop_pg_fc="$(_omop_as_user realpath -e -- "${_omop_pg_fval}" 2>/dev/null || true)"
-        if [ -z "${_omop_pg_fc}" ] || ! _omop_is_safe_path "${_omop_pg_fc}" \
-            || ! _omop_as_user test -f "${_omop_pg_fc}" -a -r "${_omop_pg_fc}" 2>/dev/null; then
-            _omop_pg_err="${_omop_pg_fvar} is not a readable file"
-        else
-            _omop_pg_file_canons+=("${_omop_pg_fvar}=${_omop_pg_fc}")
-        fi
-        unset _omop_pg_fc
+# Run all filesystem, read-only mount, OA_CONFIG_PATH, USAGI_WORK_DIR,
+# DBT_PROFILES_DIR, PGPASSFILE/PGSERVICEFILE/PGSSLROOTCERT, and WEBAPI_URL
+# checks in a single isolated python3 invocation as the notebook user.
+#
+# Trust boundaries enforced inside the validator (all fail-closed):
+# - strict_ro=always (WHITERABBIT_EXTRA_JDBC_DIR, executable JARs): refuses
+#   user-writable locations (/tmp, /var/tmp, /dev/shm, /opt/conda,
+#   XDG_RUNTIME_DIR, HOME), refuses user-owned dirs, and requires ST_RDONLY or
+#   a non-user-owned, non-writable tree with no group/other write bits or symlinks.
+# - strict_ro=always_assets (OMOP_AGENT_ASSETS_DIR): same fail-closed guarantees,
+#   allows in-directory Kubernetes ConfigMap symlinks, and skips recursive tree
+#   walks when ST_RDONLY is set (OA_CONFIG_PATH is still individually checked).
+# - strict_ro=policy (OMOP_VOCAB_DIR, USAGI_INDEX_DIR, OMOP_ETL_DATA_DIR): when
+#   OMOP_REQUIRE_RO_MOUNTS != 0 (default 1), requires ST_RDONLY (blocks user
+#   0555 chmod u+w bypass).
+# - PGPASSFILE: validates libpq's 0600/0400 requirement and stages a private
+#   0600 copy under XDG_RUNTIME_DIR (or /tmp/runtime-<uid>) for root-owned
+#   Kubernetes Secret / fsGroup 0440 mounts; rejects world-accessible or
+#   user-owned group-accessible files fail-closed.
+#
+# Output is buffered completely before any env/bind mutation; non-zero exit or
+# missing OK completion marker fails closed across all validated settings.
+_omop_pg_file_canons=()
+if [ -n "${_omop_py}" ]; then
+    _omop_batch_rc=0
+    _omop_batch_out="$(_omop_as_user "${_omop_py}" -I - \
+        "${_omop_home}" \
+        "${XDG_RUNTIME_DIR:-}" \
+        "${XDG_CACHE_HOME:-}" \
+        "${OMOP_REQUIRE_RO_MOUNTS:-1}" \
+        "${_omop_auto_bind}" \
+        "${OMOP_VOCAB_DIR:-}" \
+        "${USAGI_INDEX_DIR:-}" \
+        "${OMOP_ETL_DATA_DIR:-}" \
+        "${WHITERABBIT_EXTRA_JDBC_DIR:-}" \
+        "${OMOP_AGENT_ASSETS_DIR:-}" \
+        "${OA_CONFIG_PATH:-}" \
+        "${USAGI_WORK_DIR:-}" \
+        "${DBT_PROFILES_DIR:-}" \
+        "${_omop_do_pg_files}" \
+        "${PGPASSFILE:-}" \
+        "${PGSERVICEFILE:-}" \
+        "${PGSSLROOTCERT:-}" \
+        "${WEBAPI_URL:-}" <<'PY' 2>/dev/null
+import hashlib
+import os
+import posixpath
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+(
+    omop_home,
+    xdg_rt,
+    xdg_cache,
+    require_ro_mounts,
+    auto_bind_s,
+    vocab_raw,
+    usagi_idx_raw,
+    etl_raw,
+    jdbc_raw,
+    assets_raw,
+    oa_raw,
+    usagi_work_raw,
+    dbt_raw,
+    do_pg_files_s,
+    pgpass_raw,
+    pgservicefile_raw,
+    pgsslrootcert_raw,
+    webapi_raw,
+) = sys.argv[1:19]
+
+auto_bind = auto_bind_s == "1"
+do_pg_files = do_pg_files_s == "1"
+uid = os.getuid()
+SAFE_PATH_RE = re.compile(r"/[A-Za-z0-9._/@+-]+")
+
+
+def emit(tag, k="", v=""):
+    k_s = str(k).replace("\t", " ").replace("\n", " ").replace("\r", " ")
+    v_s = str(v).replace("\t", " ").replace("\n", " ").replace("\r", " ")
+    sys.stdout.write(f"{tag}\t{k_s}\t{v_s}\n")
+
+
+def is_safe_path(p):
+    if not p or p == "/" or not p.startswith("/"):
+        return False
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in p):
+        return False
+    if not SAFE_PATH_RE.fullmatch(p):
+        return False
+    padded = f"/{p}/"
+    if "/../" in padded or "/./" in padded:
+        return False
+    return True
+
+
+def under_dir(child, parent):
+    if not parent:
+        return False
+    parent = parent.rstrip("/")
+    if not parent:
+        return False
+    return child == parent or child.startswith(parent + "/")
+
+
+def realpath_existing(p):
+    try:
+        if not os.path.exists(p):
+            return ""
+        return os.path.realpath(p)
+    except OSError:
+        return ""
+
+
+canon_home = realpath_existing(omop_home) if (omop_home and os.path.isdir(omop_home)) else ""
+canon_xdg_rt = realpath_existing(xdg_rt) if (xdg_rt and os.path.isdir(xdg_rt)) else ""
+
+
+def inspect_ro_dir(canon, check_tree, allow_in_dir_symlinks):
+    try:
+        vfs = os.statvfs(canon)
+        st_rdonly = 1 if (vfs.f_flag & getattr(os, "ST_RDONLY", 1)) else 0
+        st = os.stat(canon)
+    except OSError:
+        return 0, 1, 1
+    owned = 1 if st.st_uid == uid else 0
+    bad_write = 1 if (os.access(canon, os.W_OK) or (st.st_mode & 0o022)) else 0
+    if check_tree and not bad_write and not (st_rdonly and allow_in_dir_symlinks):
+        prefix = canon.rstrip("/") + "/"
+        for root, dirs, files in os.walk(canon, followlinks=False):
+            for name in dirs + files:
+                ep = os.path.join(root, name)
+                try:
+                    est = os.lstat(ep)
+                except OSError:
+                    bad_write = 1
+                    break
+                if stat.S_ISLNK(est.st_mode):
+                    if not allow_in_dir_symlinks:
+                        bad_write = 1
+                        break
+                    try:
+                        real = os.path.realpath(ep)
+                        rst = os.stat(real)
+                    except OSError:
+                        bad_write = 1
+                        break
+                    if real != canon and not real.startswith(prefix):
+                        bad_write = 1
+                        break
+                    if rst.st_uid == uid or (rst.st_mode & 0o022) or os.access(real, os.W_OK):
+                        bad_write = 1
+                        break
+                    continue
+                if est.st_uid == uid or (est.st_mode & 0o022) or os.access(ep, os.W_OK):
+                    bad_write = 1
+                    break
+            if bad_write:
+                break
+    return st_rdonly, owned, bad_write
+
+
+def wire_ro_dir(var, raw, default_path, strict_ro):
+    explicit = 1
+    if not raw:
+        explicit = 0
+        if default_path and os.path.isdir(default_path):
+            raw = default_path
+        else:
+            emit("CLEAR", var)
+            return ""
+    if not is_safe_path(raw):
+        emit("WARN", f"ignoring invalid {var} path")
+        emit("CLEAR", var)
+        return ""
+    canon = realpath_existing(raw)
+    if (
+        not canon
+        or not is_safe_path(canon)
+        or not os.path.isdir(canon)
+        or not os.access(canon, os.R_OK | os.X_OK)
+    ):
+        if explicit:
+            emit("WARN", f"{var} is not a readable directory; unsetting")
+        emit("CLEAR", var)
+        return ""
+    check_tree = strict_ro in ("always", "always_assets")
+    allow_symlinks = strict_ro == "always_assets"
+    if check_tree:
+        forbidden = ["/tmp", "/var/tmp", "/dev/shm", "/opt/conda"]
+        if canon_xdg_rt:
+            forbidden.append(canon_xdg_rt)
+        if canon_home:
+            forbidden.append(canon_home)
+        if any(under_dir(canon, base) for base in forbidden):
+            emit("WARN", f"refusing {var} inside user-writable location; unsetting")
+            emit("CLEAR", var)
+            return ""
+    st_rdonly, owned, bad_write = inspect_ro_dir(canon, check_tree, allow_symlinks)
+    if check_tree:
+        if owned == 1:
+            emit("WARN", f"refusing {var} ({canon}) owned by the session user; unsetting")
+            emit("CLEAR", var)
+            return ""
+        if st_rdonly != 1 and bad_write == 1:
+            emit("WARN", f"refusing writable or untrusted {var} ({canon}); mount read-only (unsetting)")
+            emit("CLEAR", var)
+            return ""
+    elif require_ro_mounts != "0":
+        if st_rdonly != 1:
+            emit("WARN", f"{var} ({canon}) is not on a read-only mount (ST_RDONLY unset); mount it :ro or set OMOP_REQUIRE_RO_MOUNTS=0 for local dev (unsetting)")
+            emit("CLEAR", var)
+            return ""
+    emit("EXPORT", var, canon)
+    if auto_bind:
+        emit("BIND_RO", canon)
+    elif var == "OMOP_AGENT_ASSETS_DIR":
+        emit("WARN", f"{var} ({canon}) was not auto-bound because APPTAINER_BIND/APPTAINER_BINDPATH is explicitly overridden")
+    return canon
+
+
+wire_ro_dir("OMOP_VOCAB_DIR", vocab_raw, "/omop/vocabularies", "policy")
+wire_ro_dir("USAGI_INDEX_DIR", usagi_idx_raw, "/omop/usagi-index", "policy")
+wire_ro_dir("OMOP_ETL_DATA_DIR", etl_raw, "/omop/etl-data", "policy")
+wire_ro_dir("WHITERABBIT_EXTRA_JDBC_DIR", jdbc_raw, "/omop/jdbc-drivers", "always")
+validated_assets = wire_ro_dir("OMOP_AGENT_ASSETS_DIR", assets_raw, "/omop/agent-assets", "always_assets")
+
+# OA_CONFIG_PATH (.toml) inside validated OMOP_AGENT_ASSETS_DIR.
+oa_explicit = 1
+if not oa_raw:
+    oa_explicit = 0
+    candidate = f"{validated_assets}/omop-config.toml" if validated_assets else ""
+    if candidate and os.path.isfile(candidate) and os.access(candidate, os.R_OK):
+        oa_raw = candidate
+
+if oa_raw:
+    if not validated_assets:
+        emit("WARN", "refusing OA_CONFIG_PATH without a validated read-only OMOP_AGENT_ASSETS_DIR; unsetting")
+        emit("CLEAR", "OA_CONFIG_PATH")
+    elif not is_safe_path(oa_raw):
+        emit("WARN", "ignoring invalid OA_CONFIG_PATH; unsetting")
+        emit("CLEAR", "OA_CONFIG_PATH")
+    else:
+        assets_real = os.path.realpath(validated_assets)
+        norm = posixpath.normpath(oa_raw)
+        prefix = assets_real.rstrip("/") + "/"
+        ok_oa = False
+        if norm.endswith(".toml") and norm.startswith(prefix) and is_safe_path(norm):
+            try:
+                real = os.path.realpath(norm)
+                st = os.stat(real)
+                if (
+                    real.startswith(prefix)
+                    and stat.S_ISREG(st.st_mode)
+                    and os.access(real, os.R_OK)
+                    and st.st_uid != uid
+                    and not (st.st_mode & 0o022)
+                    and not os.access(real, os.W_OK)
+                ):
+                    ok_oa = True
+            except OSError:
+                pass
+        if ok_oa:
+            emit("EXPORT", "OA_CONFIG_PATH", norm)
+        else:
+            if oa_explicit:
+                emit("WARN", "OA_CONFIG_PATH must be a non-user-owned read-only .toml file inside OMOP_AGENT_ASSETS_DIR; unsetting")
+            emit("CLEAR", "OA_CONFIG_PATH")
+else:
+    emit("CLEAR", "OA_CONFIG_PATH")
+
+# Session-scoped writable USAGI_WORK_DIR.
+if usagi_work_raw:
+    if not is_safe_path(usagi_work_raw):
+        emit("WARN", "ignoring invalid USAGI_WORK_DIR")
+        emit("CLEAR", "USAGI_WORK_DIR")
+    else:
+        try:
+            os.makedirs(usagi_work_raw, exist_ok=True)
+        except OSError:
+            pass
+        uc = realpath_existing(usagi_work_raw)
+        if uc and is_safe_path(uc) and os.path.isdir(uc) and os.access(uc, os.W_OK):
+            emit("EXPORT", "USAGI_WORK_DIR", uc)
+            if not canon_home or not under_dir(uc, canon_home):
+                emit("BIND_RW", uc)
+        else:
+            emit("WARN", "USAGI_WORK_DIR is not writable; unsetting")
+            emit("CLEAR", "USAGI_WORK_DIR")
+else:
+    usagi_work = ""
+    cache_base = xdg_cache or (f"{omop_home}/.cache" if omop_home else "")
+    if cache_base:
+        sessions_dir = os.path.join(cache_base, "usagi-sessions")
+        try:
+            os.makedirs(sessions_dir, exist_ok=True)
+            now = time.time()
+            cutoff = now - 7 * 86400
+            entries = []
+            for ent in os.scandir(sessions_dir):
+                if ent.name.startswith("session-") and ent.is_dir(follow_symlinks=False):
+                    try:
+                        mtime = ent.stat(follow_symlinks=False).st_mtime
+                    except OSError:
+                        continue
+                    if mtime < cutoff:
+                        shutil.rmtree(ent.path, ignore_errors=True)
+                    else:
+                        entries.append((mtime, ent.path))
+            entries.sort(key=lambda item: item[0], reverse=True)
+            for _, old_path in entries[20:]:
+                shutil.rmtree(old_path, ignore_errors=True)
+            usagi_work = tempfile.mkdtemp(prefix="session-", dir=sessions_dir)
+            os.chmod(usagi_work, 0o700)
+        except OSError:
+            usagi_work = ""
+    if not usagi_work and xdg_rt and os.path.isdir(xdg_rt) and os.access(xdg_rt, os.W_OK):
+        try:
+            usagi_work = tempfile.mkdtemp(prefix="usagi-work-", dir=xdg_rt)
+            os.chmod(usagi_work, 0o700)
+        except OSError:
+            usagi_work = ""
+    if usagi_work:
+        uc = realpath_existing(usagi_work)
+        if uc and is_safe_path(uc):
+            emit("EXPORT", "USAGI_WORK_DIR", uc)
+            if not canon_home or not under_dir(uc, canon_home):
+                emit("BIND_RW", uc)
+
+# Optional DBT_PROFILES_DIR.
+if dbt_raw:
+    if is_safe_path(dbt_raw):
+        dc = realpath_existing(dbt_raw)
+        if dc and is_safe_path(dc) and os.path.isdir(dc) and os.access(dc, os.R_OK):
+            emit("EXPORT", "DBT_PROFILES_DIR", dc)
+            if not canon_home or not under_dir(dc, canon_home):
+                emit("BIND_RO", dc)
+        else:
+            emit("WARN", "DBT_PROFILES_DIR is not a readable directory; unsetting")
+            emit("CLEAR", "DBT_PROFILES_DIR")
+    else:
+        emit("WARN", "ignoring invalid DBT_PROFILES_DIR")
+        emit("CLEAR", "DBT_PROFILES_DIR")
+
+# PostgreSQL file-backed settings (PGPASSFILE, PGSERVICEFILE, PGSSLROOTCERT).
+pg_err = ""
+pg_files = []
+if do_pg_files and pgpass_raw:
+    MAX_PGPASS_BYTES = 1024 * 1024
+    if not is_safe_path(pgpass_raw):
+        pg_err = "PGPASSFILE is not a valid path"
+    else:
+        norm = posixpath.normpath(pgpass_raw)
+        data = None
+        src_fd = -1
+        try:
+            real = os.path.realpath(norm)
+            open_flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+            src_fd = os.open(real, open_flags)
+        except OSError:
+            pg_err = "PGPASSFILE is not a readable file"
+        if not pg_err:
+            try:
+                st = os.fstat(src_fd)
+                if not stat.S_ISREG(st.st_mode):
+                    pg_err = "PGPASSFILE is not a readable file"
+                else:
+                    mode = stat.S_IMODE(st.st_mode)
+                    if mode & 0o007:
+                        pg_err = "PGPASSFILE must not be world-accessible (use mode 0600 or 0400)"
+                    elif st.st_uid == uid and (mode & 0o070):
+                        pg_err = "PGPASSFILE must have mode 0600 or 0400 (libpq ignores group-accessible files)"
+                    else:
+                        needs_stage = (st.st_uid != uid) or bool(mode & 0o077)
+                        if not needs_stage:
+                            if is_safe_path(real):
+                                pg_files.append(("PGPASSFILE", real))
+                            else:
+                                pg_err = "staged PGPASSFILE path is invalid"
+                        elif st.st_size > MAX_PGPASS_BYTES:
+                            pg_err = "PGPASSFILE exceeds maximum supported size"
+                        else:
+                            with os.fdopen(src_fd, "rb") as src:
+                                src_fd = -1
+                                data = src.read(MAX_PGPASS_BYTES + 1)
+                            if len(data) > MAX_PGPASS_BYTES:
+                                pg_err = "PGPASSFILE exceeds maximum supported size"
+                                data = None
+            except OSError:
+                pg_err = "PGPASSFILE is not a readable file"
+            finally:
+                if src_fd >= 0:
+                    os.close(src_fd)
+        if not pg_err and data is not None:
+            if xdg_rt:
+                if not xdg_rt.startswith("/"):
+                    pg_err = "XDG_RUNTIME_DIR is not an absolute path for PGPASSFILE staging"
+                base = Path(xdg_rt)
+                base_create = False
+            else:
+                base = Path(f"/tmp/runtime-{uid}")
+                base_create = True
+            if not pg_err:
+                flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+                if base_create:
+                    try:
+                        base.mkdir(mode=0o700, exist_ok=True)
+                    except OSError:
+                        pg_err = "failed to create private runtime directory for PGPASSFILE staging"
+            if not pg_err:
+                try:
+                    bfd = os.open(str(base), flags)
+                except OSError:
+                    pg_err = "runtime directory is not accessible for PGPASSFILE staging"
+                else:
+                    try:
+                        bst = os.fstat(bfd)
+                        if not stat.S_ISDIR(bst.st_mode) or bst.st_uid != uid:
+                            pg_err = "runtime directory is not owned by the session user for PGPASSFILE staging"
+                        else:
+                            if base_create:
+                                os.fchmod(bfd, 0o700)
+                                bst = os.fstat(bfd)
+                            if stat.S_IMODE(bst.st_mode) & 0o077:
+                                pg_err = "runtime directory must have mode 0700 for PGPASSFILE staging"
+                    finally:
+                        os.close(bfd)
+            if not pg_err:
+                stage_dir = base / "omop-pg"
+                try:
+                    stage_dir.mkdir(mode=0o700, exist_ok=True)
+                    dfd = os.open(str(stage_dir), flags)
+                    try:
+                        dst = os.fstat(dfd)
+                        if not stat.S_ISDIR(dst.st_mode) or dst.st_uid != uid:
+                            pg_err = "omop-pg staging directory is not owned by the session user"
+                        else:
+                            os.fchmod(dfd, 0o700)
+                    finally:
+                        os.close(dfd)
+                    if not pg_err:
+                        digest = hashlib.sha256(data).hexdigest()[:16]
+                        target = stage_dir / f"pgpass-{digest}"
+                        fd, tmp_name = tempfile.mkstemp(prefix=".pgpass.", dir=str(stage_dir))
+                        tmp_path = Path(tmp_name)
+                        try:
+                            os.fchmod(fd, 0o600)
+                            with os.fdopen(fd, "wb") as out:
+                                out.write(data)
+                            os.replace(tmp_path, target)
+                        except Exception:
+                            try:
+                                tmp_path.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                            raise
+                        staged_real = os.path.realpath(target)
+                        if is_safe_path(staged_real):
+                            pg_files.append(("PGPASSFILE", staged_real))
+                        else:
+                            pg_err = "staged PGPASSFILE path is invalid"
+                except OSError:
+                    pg_err = "failed to stage private 0600 PGPASSFILE copy"
+
+if do_pg_files and not pg_err:
+    for fvar, fval in (("PGSERVICEFILE", pgservicefile_raw), ("PGSSLROOTCERT", pgsslrootcert_raw)):
+        if not fval:
+            continue
+        if not is_safe_path(fval):
+            pg_err = f"{fvar} is not a valid path"
+            break
+        fc = realpath_existing(fval)
+        if not fc or not is_safe_path(fc) or not os.path.isfile(fc) or not os.access(fc, os.R_OK):
+            pg_err = f"{fvar} is not a readable file"
+            break
+        pg_files.append((fvar, fc))
+
+if pg_err:
+    emit("PG_ERR", pg_err)
+elif do_pg_files:
+    for fvar, fc in pg_files:
+        emit("PG_FILE", fvar, fc)
+        if not canon_home or not under_dir(fc, canon_home):
+            if auto_bind:
+                emit("BIND_RO", fc)
+            elif fvar == "PGPASSFILE":
+                emit("WARN", f"PGPASSFILE ({fc}) is outside HOME and was not auto-bound because APPTAINER_BIND/APPTAINER_BINDPATH is explicitly overridden")
+
+# OHDSI WebAPI 3 base URL (validated as the session user).
+if webapi_raw:
+    ok_webapi = False
+    if (
+        webapi_raw == webapi_raw.strip()
+        and len(webapi_raw) <= 2048
+        and not any(ord(c) <= 0x20 or ord(c) == 0x7F for c in webapi_raw)
+    ):
+        try:
+            p = urlparse(webapi_raw)
+            _ = p.port
+            if (
+                p.scheme in {"http", "https"}
+                and p.hostname
+                and p.username is None
+                and p.password is None
+                and not p.fragment
+                and not p.query
+            ):
+                ok_webapi = True
+        except ValueError:
+            pass
+    if ok_webapi:
+        emit("EXPORT", "WEBAPI_URL", webapi_raw)
+    else:
+        emit("WARN", "ignoring invalid WEBAPI_URL")
+        emit("CLEAR", "WEBAPI_URL")
+
+emit("OK")
+PY
+    )" || _omop_batch_rc=$?
+    _omop_batch_ok=0
+    _omop_records=()
+    if [ "${_omop_batch_rc}" -eq 0 ]; then
+        while IFS= read -r _omop_line; do
+            [ -n "${_omop_line}" ] || continue
+            if [ "${_omop_line}" = $'OK\t\t' ] || [ "${_omop_line}" = "OK" ]; then
+                _omop_batch_ok=1
+            else
+                _omop_records+=("${_omop_line}")
+            fi
+        done <<<"${_omop_batch_out}"
     fi
-done
-unset _omop_pg_fvar _omop_pg_fval
+    if [ "${_omop_batch_ok}" -eq 1 ]; then
+        for _omop_line in "${_omop_records[@]}"; do
+            IFS=$'\t' read -r _omop_tag _omop_k _omop_v <<<"${_omop_line}"
+            case "${_omop_tag}" in
+                WARN)
+                    echo "[omop-runtime] WARNING: ${_omop_k}" >&2
+                    ;;
+                EXPORT)
+                    case "${_omop_k}" in
+                        OMOP_VOCAB_DIR|USAGI_INDEX_DIR|OMOP_ETL_DATA_DIR|WHITERABBIT_EXTRA_JDBC_DIR|OMOP_AGENT_ASSETS_DIR|OA_CONFIG_PATH|USAGI_WORK_DIR|DBT_PROFILES_DIR|WEBAPI_URL)
+                            _omop_export_var "${_omop_k}" "${_omop_v}"
+                            ;;
+                    esac
+                    ;;
+                CLEAR)
+                    case "${_omop_k}" in
+                        OMOP_VOCAB_DIR|USAGI_INDEX_DIR|OMOP_ETL_DATA_DIR|WHITERABBIT_EXTRA_JDBC_DIR|OMOP_AGENT_ASSETS_DIR|OA_CONFIG_PATH|USAGI_WORK_DIR|DBT_PROFILES_DIR|WEBAPI_URL)
+                            _omop_clear_var "${_omop_k}"
+                            ;;
+                    esac
+                    ;;
+                BIND_RO)
+                    _omop_is_safe_path "${_omop_k}" && _omop_bind_append "${_omop_k}:${_omop_k}:ro"
+                    ;;
+                BIND_RW)
+                    _omop_is_safe_path "${_omop_k}" && _omop_bind_append "${_omop_k}:${_omop_k}:rw"
+                    ;;
+                PG_FILE)
+                    case "${_omop_k}" in
+                        PGPASSFILE|PGSERVICEFILE|PGSSLROOTCERT)
+                            _omop_pg_file_canons+=("${_omop_k}=${_omop_v}")
+                            ;;
+                    esac
+                    ;;
+                PG_ERR)
+                    [ -z "${_omop_pg_err}" ] && _omop_pg_err="${_omop_k}"
+                    ;;
+            esac
+        done
+    else
+        for _omop_fail_var in OMOP_VOCAB_DIR USAGI_INDEX_DIR OMOP_ETL_DATA_DIR WHITERABBIT_EXTRA_JDBC_DIR OMOP_AGENT_ASSETS_DIR OA_CONFIG_PATH USAGI_WORK_DIR DBT_PROFILES_DIR WEBAPI_URL; do
+            _omop_clear_var "${_omop_fail_var}"
+        done
+        if [ -z "${_omop_pg_err}" ]; then
+            for _omop_pg_fcheck in PGPASSFILE PGSERVICEFILE PGSSLROOTCERT; do
+                if [ -n "${!_omop_pg_fcheck:-}" ]; then
+                    _omop_pg_err="failed to validate ${_omop_pg_fcheck}"
+                    break
+                fi
+            done
+        fi
+        unset _omop_fail_var _omop_pg_fcheck
+    fi
+    unset _omop_batch_rc _omop_batch_out _omop_batch_ok _omop_records _omop_line _omop_tag _omop_k _omop_v
+else
+    for _omop_fail_var in OMOP_VOCAB_DIR USAGI_INDEX_DIR OMOP_ETL_DATA_DIR WHITERABBIT_EXTRA_JDBC_DIR OMOP_AGENT_ASSETS_DIR OA_CONFIG_PATH USAGI_WORK_DIR DBT_PROFILES_DIR WEBAPI_URL; do
+        _omop_clear_var "${_omop_fail_var}"
+    done
+    if [ -z "${_omop_pg_err}" ]; then
+        for _omop_pg_fcheck in PGPASSFILE PGSERVICEFILE PGSSLROOTCERT; do
+            if [ -n "${!_omop_pg_fcheck:-}" ]; then
+                _omop_pg_err="${_omop_pg_fcheck} validation requires python3"
+                break
+            fi
+        done
+    fi
+    unset _omop_fail_var _omop_pg_fcheck
+fi
 
 if [ -n "${_omop_pg_err}" ]; then
     echo "[omop-runtime] WARNING: disabling managed PostgreSQL config (${_omop_pg_err})" >&2
@@ -679,13 +803,6 @@ else
         _omop_pg_fvar="${_omop_pg_entry%%=*}"
         _omop_pg_fc="${_omop_pg_entry#*=}"
         _omop_export_var "${_omop_pg_fvar}" "${_omop_pg_fc}"
-        if [ -z "${_omop_canon_home}" ] || ! _omop_under_dir "${_omop_pg_fc}" "${_omop_canon_home}"; then
-            if [ "${_omop_auto_bind}" -eq 1 ]; then
-                _omop_bind_append "${_omop_pg_fc}:${_omop_pg_fc}:ro"
-            elif [ "${_omop_pg_fvar}" = "PGPASSFILE" ]; then
-                echo "[omop-runtime] WARNING: PGPASSFILE (${_omop_pg_fc}) is outside HOME and was not auto-bound because APPTAINER_BIND/APPTAINER_BINDPATH is explicitly overridden" >&2
-            fi
-        fi
     done
     unset _omop_pg_entry _omop_pg_fvar _omop_pg_fc
     for _omop_pg_var in PGHOST PGPORT PGDATABASE PGUSER PGSSLMODE PGSERVICE PGOPTIONS; do
@@ -695,39 +812,8 @@ else
         fi
     done
 fi
-unset _omop_pg_vars _omop_pg_err _omop_pg_var _omop_pg_val _omop_pg_file_canons
 
-# OHDSI WebAPI 3 base URL: strict http(s) without leading/trailing whitespace,
-# control chars, embedded credentials, query strings, or fragments.
-if [ -n "${WEBAPI_URL:-}" ]; then
-    _omop_webapi_ok=0
-    if [ -n "${_omop_py}" ]; then
-        _omop_as_user "${_omop_py}" -I -c '
-import sys
-from urllib.parse import urlparse
-u = sys.argv[1]
-if not u or u != u.strip() or len(u) > 2048 or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in u):
-    sys.exit(1)
-try:
-    p = urlparse(u)
-    _ = p.port
-except ValueError:
-    sys.exit(1)
-if p.scheme not in {"http", "https"} or not p.hostname:
-    sys.exit(1)
-if p.username is not None or p.password is not None or p.fragment or p.query:
-    sys.exit(1)
-' "${WEBAPI_URL}" 2>/dev/null && _omop_webapi_ok=1
-    fi
-    if [ "${_omop_webapi_ok}" -eq 1 ]; then
-        _omop_export_var WEBAPI_URL "${WEBAPI_URL}"
-    else
-        echo "[omop-runtime] WARNING: ignoring invalid WEBAPI_URL" >&2
-        _omop_clear_var WEBAPI_URL
-    fi
-    unset _omop_webapi_ok
-fi
-
-unset _omop_home _omop_py _omop_canon_home _omop_canon_xdg_rt _omop_auto_bind
-unset -f _omop_as_user _omop_is_safe_path _omop_has_ctrl _omop_bind_append _omop_under_dir \
-    _omop_clear_var _omop_export_var _omop_inspect_ro_dir _omop_wire_ro_dir
+unset _omop_uid _omop_home _omop_py _omop_auto_bind _omop_do_pg_files \
+    _omop_pg_vars _omop_pg_err _omop_pg_var _omop_pg_val _omop_pg_file_canons
+unset -f _omop_as_user _omop_is_safe_path _omop_has_ctrl _omop_bind_append \
+    _omop_clear_var _omop_export_var
