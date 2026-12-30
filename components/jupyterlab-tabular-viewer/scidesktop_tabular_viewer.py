@@ -17,6 +17,7 @@ from importlib.machinery import PathFinder
 from pathlib import Path
 
 import tornado
+from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import APIHandler
 from jupyter_server.utils import url_path_join
 
@@ -52,17 +53,18 @@ def upstream_routes():
 
 def handler(method, upstream):
     @tornado.web.authenticated
+    @authorized(action="read", resource="contents")
     async def respond(self):
         try:
             answer = getattr(getattr(await asyncio.to_thread(upstream_routes), upstream), method)
-        except Exception as e:
+        except Exception:
             self.log.error("The tabular viewer cannot load its file readers", exc_info=True)
             self.set_status(503)
-            self.finish(json.dumps({"error": f"The table viewer is not available in this session: {e}"}))
+            self.finish(json.dumps({"error": "The table viewer is not available in this session"}))
             return
         await answer(self)
 
-    return type(upstream, (APIHandler,), {method: respond})
+    return type(upstream, (APIHandler,), {"auth_resource": "contents", method: respond})
 
 
 def _jupyter_server_extension_points():

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.metadata
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -55,13 +56,34 @@ def _clean_git_env(*, isolate_config: bool = False) -> dict[str, str]:
     return env
 
 
+_MAX_YAML_BYTES = 5 * 1024 * 1024
+_ANNEX_REL_TARGET_RE = re.compile(r"^(?:\.\./)*\.git/annex/objects/[A-Za-z0-9._/-]+$")
+
+
+def _is_safe_annex_standin(link_target: str) -> bool:
+    """Return True only for canonical relative git-annex object symlinks."""
+    if not link_target or link_target.startswith("/") or "\\" in link_target:
+        return False
+    if not _ANNEX_REL_TARGET_RE.fullmatch(link_target):
+        return False
+    after_objects = link_target.split(".git/annex/objects/", 1)[1]
+    return ".." not in after_objects.split("/")
+
+
 def _git_toplevel(directory: Path) -> Path | None:
     try:
         result = subprocess.run(
-            ["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
+            [
+                "git",
+                "-c", "core.fsmonitor=false",
+                "-c", "core.hooksPath=/dev/null",
+                "-c", "core.sshCommand=/bin/false",
+                "-C", str(directory),
+                "rev-parse", "--show-toplevel",
+            ],
             capture_output=True,
             text=True,
-            env=_clean_git_env(),
+            env=_clean_git_env(isolate_config=True),
             timeout=15,
             check=False,
         )
@@ -82,10 +104,17 @@ def _is_git_tracked(repo_top: Path, target: Path) -> bool:
         return False
     try:
         result = subprocess.run(
-            ["git", "-C", str(repo_top), "ls-files", "--error-unmatch", "--", rel],
+            [
+                "git",
+                "-c", "core.fsmonitor=false",
+                "-c", "core.hooksPath=/dev/null",
+                "-c", "core.sshCommand=/bin/false",
+                "-C", str(repo_top),
+                "ls-files", "--error-unmatch", "--", rel,
+            ],
             capture_output=True,
             text=True,
-            env=_clean_git_env(),
+            env=_clean_git_env(isolate_config=True),
             timeout=15,
             check=False,
         )
@@ -96,6 +125,8 @@ def _is_git_tracked(repo_top: Path, target: Path) -> bool:
 
 def _load_raw_yaml(path: Path, label: str) -> dict[str, Any]:
     try:
+        if path.stat().st_size > _MAX_YAML_BYTES:
+            raise AdapterError(f"{label} exceeds {_MAX_YAML_BYTES} byte limit: {path}")
         loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, yaml.YAMLError) as error:
         raise AdapterError(f"cannot read {label} at {path}: {error}") from error
@@ -223,7 +254,7 @@ def _stage_shadow_repo(
                 if src_input.is_symlink():
                     # Recreate confined symlink without following it (preserves stand-in shape).
                     link_target = os.readlink(src_input)
-                    is_annex_standin = ".git/annex/objects/" in link_target
+                    is_annex_standin = _is_safe_annex_standin(link_target)
                     resolved_target = (src_input.parent / link_target).resolve()
                     if not is_annex_standin and not resolved_target.is_relative_to(
                         source_root
@@ -637,12 +668,20 @@ def _collect_from_resolved(
 
 
 def adapt_project(
-    spec_path: str | Path, universe_id: str | Path | None = None
+    spec_path: str | Path,
+    universe_id: str | Path | None = None,
+    *,
+    server_root_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Validate, confine, resolve, and normalize an ASTRA 0.1.0 project."""
     warnings: list[str] = []
     try:
-        return _adapt_project(spec_path, universe_id, warnings)
+        return _adapt_project(
+            spec_path,
+            universe_id,
+            warnings,
+            server_root_dir=server_root_dir,
+        )
     except AdapterError as error:
         error.version_warnings = list(warnings)
         raise
@@ -652,6 +691,8 @@ def _adapt_project(
     spec_path: str | Path,
     universe_id: str | Path | None,
     warnings: list[str],
+    *,
+    server_root_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     api = _astra_api()
     _installed_schema_version()
@@ -667,6 +708,13 @@ def _adapt_project(
     _check_declared_version(raw, spec.name, warnings)
 
     enclosing_repo = _git_toplevel(spec.parent)
+    if enclosing_repo is not None and server_root_dir is not None:
+        try:
+            confined_root = Path(server_root_dir).expanduser().resolve(strict=True)
+        except OSError:
+            confined_root = None
+        if confined_root is None or not enclosing_repo.is_relative_to(confined_root):
+            enclosing_repo = None
     shadowed = False
     analysis_key = ""
     project_root = spec.parent

@@ -56,8 +56,28 @@ RUN printf '#!/bin/bash\necho hook-ran\n' > /usr/local/bin/before-notebook.d/10-
     && env BASH_ENV=/tmp/probe-bashenv.sh /opt/scidesktop/run-as-user true >/dev/null 2>&1 \
     && test ! -e /tmp/bashenv-ran-as-root \
     && rm -f /tmp/probe-bashenv.sh \
+    # Dynamic linker overrides (LD_DEBUG_OUTPUT/LD_PRELOAD) must never apply to
+    # setpriv while UID 0 (setpriv links libcap-ng; bash/env/true do not), yet
+    # must be restored for the unprivileged payload after setpriv drops privileges.
+    && rm -f /tmp/ld-root-probe* \
+    && env LD_DEBUG=libs LD_DEBUG_OUTPUT=/tmp/ld-root-probe start.sh bash -c '/bin/true; :' >/dev/null 2>&1 \
+    && ! grep -q 'libcap-ng' /tmp/ld-root-probe* \
+    && find /tmp -maxdepth 1 -name 'ld-root-probe*' -user "${NB_USER}" | grep -q . \
+    && rm -f /tmp/ld-root-probe* \
+    && env LD_DEBUG=libs LD_DEBUG_OUTPUT=/tmp/ld-root-probe /opt/scidesktop/run-as-user bash -c '/bin/true; :' >/dev/null 2>&1 \
+    && ! grep -q 'libcap-ng' /tmp/ld-root-probe* \
+    && find /tmp -maxdepth 1 -name 'ld-root-probe*' -user "${NB_USER}" | grep -q . \
+    && rm -f /tmp/ld-root-probe* \
+    && env 'BASH_FUNC_id%%=() { echo HIJACKED; }' start.sh true 2>&1 | { ! grep -q HIJACKED; } \
+    # JUPYTER_ENV_VARS_TO_UNSET must never evaluate Bash subscripts, unset protected vars,
+    # or restore an explicitly unset loader var after setpriv.
+    && out=$(env LD_LIBRARY_PATH=/tmp/probe-lib JUPYTER_ENV_VARS_TO_UNSET='cmd[$(touch /tmp/arith-exec)],NB_USER,LD_LIBRARY_PATH' \
+        start.sh bash -c 'printf "%s|%s\n" "${NB_USER}" "${LD_LIBRARY_PATH:-unset}"' 2>/dev/null | tail -1) \
+    && [ "${out}" = "${NB_USER}|unset" ] \
+    && test ! -e /tmp/arith-exec \
     # Invalid NB_USER, NB_UID, or unsafe CHOWN_HOME_OPTS are rejected cleanly as root.
     && ! env NB_USER='../bad' start.sh true >/dev/null 2>&1 \
+    && ! env NB_USER='../bad' /opt/scidesktop/run-as-user true >/dev/null 2>&1 \
     && ! env NB_UID='abc' start.sh true >/dev/null 2>&1 \
     && ! env CHOWN_HOME=yes CHOWN_HOME_OPTS='-L' start.sh true >/dev/null 2>&1 \
     && bash -n /usr/local/bin/run-hooks.sh \

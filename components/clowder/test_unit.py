@@ -984,6 +984,35 @@ class ClowderSyncTests(unittest.TestCase):
             other_srv.shutdown()
             other_srv.server_close()
 
+        # 3b. Remote profile must refuse cross-origin redirects to loopback / link-local hosts
+        remote_prof = Profile(
+            name="remote",
+            url="https://clowder.example.org",
+            api_key="k",
+            api_version="2",
+            allow_http=True,
+        )
+        remote_client = create_client(remote_prof)
+        try:
+            for bad_target in (
+                "http://127.0.0.1:8888/api",
+                "http://169.254.169.254/latest/meta-data/",
+                "https://localhost:9000/internal",
+            ):
+                with self.assertRaises(ApiError):
+                    remote_client.transport._safe_redirect_target(
+                        "https://clowder.example.org/api/v2/files/1/blob",
+                        bad_target,
+                    )
+            # Legitimate signed object-store redirect remains allowed.
+            ok_url = remote_client.transport._safe_redirect_target(
+                "https://clowder.example.org/api/v2/files/1/blob",
+                "https://93.184.216.34/signed-blob",
+            )
+            self.assertEqual(ok_url, "https://93.184.216.34/signed-blob")
+        finally:
+            remote_client.transport.close()
+
         # 4. Path traversal, zip-slip, symlink zip member, and archive-inside-source rejection
         for bad_path in ("../secret", "a/../../b", "a\\b", "/etc/passwd\x00x"):
             with self.assertRaises(PathSafetyError):

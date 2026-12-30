@@ -14,7 +14,8 @@ from stop_supervisor import register_supervisor_shutdown  # noqa: E402
 
 # The start hook exports the directory containing both service sockets.
 # Mutating cookie-authenticated requests require a same-origin Origin header;
-# Airflow keeps its own session cookies while MLflow strips Jupyter cookies.
+# Airflow receives and sets only its own `_token` cookie (never Jupyter's
+# session cookies), while MLflow strips cookies completely.
 # update() adds to the entries of other components.
 c.ServerProxy.servers.update({  # noqa: F821
     name: {
@@ -27,10 +28,14 @@ c.ServerProxy.servers.update({  # noqa: F821
         # the proxy would show HTTP 500 instead of the answer.
         "request_headers_override": make_request_headers(
             {"Connection": "keep-alive"},
-            strip_cookies=strip_cookies,
+            strip_cookies=allow_cookies is None,
+            allow_cookies=allow_cookies,
             label=title,
         ),
-        "rewrite_response": make_rewrite_response(strip_set_cookie=strip_cookies),
+        "rewrite_response": make_rewrite_response(
+            strip_set_cookie=allow_cookies is None,
+            allow_cookies=allow_cookies,
+        ),
         "launcher_entry": {
             "enabled": True,
             "title": title,
@@ -38,9 +43,9 @@ c.ServerProxy.servers.update({  # noqa: F821
             "category": "AI Ready",
         },
     }
-    for name, title, strip_cookies in (
-        ("airflow", "Airflow", False),
-        ("mlflow", "MLflow", True),
+    for name, title, allow_cookies in (
+        ("airflow", "Airflow", ("_token",)),
+        ("mlflow", "MLflow", None),
     )
 })
 # Register the dashboard as a server extension (idempotent dict update) rather

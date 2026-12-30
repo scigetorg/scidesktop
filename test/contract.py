@@ -815,7 +815,13 @@ def static():
 
     # Every external base/toolchain container image in docker-bake.hcl must carry an immutable @sha256: digest.
     bake_raw = BAKE.read_text()
-    for var_name in ("UBUNTU", "APPTAINER_GO_VERSION", "SCIGET_GO_VERSION", "NODE_VERSION"):
+    for var_name in (
+        "UBUNTU",
+        "BUILDKIT_DOCKERFILE_VERSION",
+        "APPTAINER_GO_VERSION",
+        "SCIGET_GO_VERSION",
+        "NODE_VERSION",
+    ):
         m = re.search(rf'^variable\s+"{var_name}"\s*\{{\s*default\s*=\s*"([^"]+)"\s*\}}', bake_raw, re.M)
         if not m or not re.search(r"@sha256:[0-9a-f]{64}$", m.group(1)):
             fail("S5", f"docker-bake.hcl: variable {var_name} must pin an immutable @sha256:<64-hex> digest")

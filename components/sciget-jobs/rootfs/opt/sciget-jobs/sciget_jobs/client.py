@@ -279,12 +279,27 @@ class Client:
         return receipt
 
 
-def restore(archive_path, destination):
+def _copy_bounded(source, stream, remaining):
+    """Copy bytes from *source* to *stream* without exceeding *remaining*."""
+    while True:
+        chunk = source.read(1024 * 1024)
+        if not chunk:
+            return remaining
+        remaining -= len(chunk)
+        if remaining < 0:
+            raise JobError("Archive exceeds maximum restore size limit")
+        stream.write(chunk)
+
+
+def restore(archive_path, destination, max_bytes=None):
     """Restore without a cluster or external repositories; reject tar links."""
     destination = Path(destination)
     if destination.exists():
         raise JobError("Restore destination must not exist")
     destination.parent.mkdir(parents=True, exist_ok=True)
+    if max_bytes is None:
+        max_bytes = int(os.environ.get("SCIGET_JOBS_MAX_RESTORE_BYTES", str(10 * 1024 * 1024 * 1024)))
+    remaining = max_bytes
     with tempfile.TemporaryDirectory(prefix="restore-", dir=destination.parent) as temp:
         root = Path(temp)
         exported = root / "export"
@@ -302,7 +317,7 @@ def restore(archive_path, destination):
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     with target.open("xb") as stream, archive.extractfile(member) as source:
-                        shutil.copyfileobj(source, stream)
+                        remaining = _copy_bounded(source, stream, remaining)
         metadata = read(exported / "archive.json")
         restored = root / "datasets"
         restored.mkdir()

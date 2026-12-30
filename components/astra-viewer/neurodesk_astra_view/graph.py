@@ -455,12 +455,16 @@ def build_graph(
     spec_path: str | Path,
     universe_path: str | Path | None = None,
     run_path: str | Path | None = None,
+    *,
+    server_root_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build the viewer's complete JSON model without any widget state."""
 
     project = None
     try:
-        project = adapt_project(spec_path, universe_path)
+        project = adapt_project(
+            spec_path, universe_path, server_root_dir=server_root_dir
+        )
         return _build_valid_graph(project, run_path)
     except (AdapterError, RunManifestError, PreviewError, OSError, ValueError) as error:
         invalid = _invalid(str(error))

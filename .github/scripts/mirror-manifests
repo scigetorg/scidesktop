@@ -222,6 +222,19 @@ for image in "$@"; do
         src_ref="${src_repo}@${MIRROR_DIGEST}"
     fi
     run_crane_retry "${copy_timeout}" "" "" copy "${src_ref}" "${dst_repo}:${short_sha}"
+    if [ -n "${MIRROR_DIGEST:-}" ]; then
+        digest_file="$(mktemp)"
+        if ! run_crane_retry "${metadata_timeout}" "${digest_file}" "" digest "${dst_repo}:${short_sha}"; then
+            rm -f "${digest_file}"
+            exit 1
+        fi
+        actual_digest="$(tr -d '[:space:]' < "${digest_file}")"
+        rm -f "${digest_file}"
+        if [ "${actual_digest}" != "${MIRROR_DIGEST}" ]; then
+            echo "mirror-manifests: ${dst_repo}:${short_sha} resolved to ${actual_digest}, expected ${MIRROR_DIGEST}" >&2
+            exit 1
+        fi
+    fi
     verify_multiarch "${dst_repo}:${short_sha}"
     echo "mirrored ${dst_repo}:${short_sha} for ${arches}"
 done
@@ -230,9 +243,13 @@ done
 # still the head of PUBLISH_BRANCH, rechecking before every tag attempt.
 for image in "$@"; do
     dst_repo="${dst_prefix}/${image}"
+    tag_src="${dst_repo}:${short_sha}"
+    if [ -n "${MIRROR_DIGEST:-}" ]; then
+        tag_src="${dst_repo}@${MIRROR_DIGEST}"
+    fi
     for tag in "${date}" latest; do
         rc=0
-        run_crane_retry "${metadata_timeout}" "" "${image}" tag "${dst_repo}:${short_sha}" "${tag}" || rc=$?
+        run_crane_retry "${metadata_timeout}" "" "${image}" tag "${tag_src}" "${tag}" || rc=$?
         if [ "${rc}" -eq 75 ]; then
             exit 0
         elif [ "${rc}" -ne 0 ]; then

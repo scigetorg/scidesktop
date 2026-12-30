@@ -146,7 +146,7 @@ class AstraGraphHandler(APIHandler):
             raise web.HTTPError(404, reason="invalid path") from error
         loop = asyncio.get_running_loop()
         graph = await loop.run_in_executor(
-            None, build_graph, spec_path, universe, run_path
+            None, lambda: build_graph(spec_path, universe, run_path, server_root_dir=root)
         )
         self.set_header("Cache-Control", "no-store")
         self.finish(json.dumps(_json_safe(graph), allow_nan=False))

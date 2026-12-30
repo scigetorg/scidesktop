@@ -69,6 +69,10 @@ advance_main() {
         git -C "\${CASE_DIR}/repo" push --quiet origin "\${next}:refs/heads/main"
     fi
 }
+if [ -n "\${FAKE_DIGEST:-}" ] && [ "\$1" = "digest" ]; then
+    echo "\${FAKE_DIGEST}"
+    exit 0
+fi
 if [ -n "\${FAIL_MSG:-}" ] && [ "\$1" = "\${FAIL_SUBCMD:-copy}" ]; then
     count=0
     [ -f "\${FAIL_COUNT_FILE}" ] && count="\$(cat "\${FAIL_COUNT_FILE}")"
@@ -252,6 +256,22 @@ PATH="$(dirname "${real_crane}"):${work}/bin:${PATH}" CASE_DIR="${case_dir}" GIT
     "${case_dir}/repo/.github/scripts/mirror-manifests" "${src_registry}/${name}" "${dst_registry}/${name}" "by_digest/a"
 expect "MIRROR_DIGEST mirrored exact manifest" "by_digest/a:${short_sha}" "by_digest/a:${short_sha}"
 expect "MIRROR_DIGEST updated latest" "by_digest/a:latest" "by_digest/a:${short_sha}"
+
+# A destination digest mismatch under MIRROR_DIGEST stops before Pass 2 rolling tags move.
+setup_case digest_mismatch
+digest_m="$("${real_crane}" digest "${src_registry}/${name}/digest_mismatch/a:${short_sha}")"
+if PATH="${work}/shim:${PATH}" CASE_DIR="${case_dir}" GITHUB_SHA="${sha}" \
+    MIRROR_DIGEST="${digest_m}" \
+    FAKE_DIGEST="sha256:0000000000000000000000000000000000000000000000000000000000000000" \
+    CRANE_RETRY_DELAYS="1" \
+    "${case_dir}/repo/.github/scripts/mirror-manifests" "${src_registry}/${name}" "${dst_registry}/${name}" "digest_mismatch/a" \
+    >"${case_dir}/mismatch.log" 2>&1; then
+    echo "FAIL: mismatched destination digest should have failed" >&2
+    failed=1
+else
+    echo "ok: mismatched destination digest was rejected"
+fi
+expect "mismatched destination digest leaves latest untouched" "digest_mismatch/a:latest" none
 
 setup_case quay_readonly
 fail_file="${case_dir}/fail_count"

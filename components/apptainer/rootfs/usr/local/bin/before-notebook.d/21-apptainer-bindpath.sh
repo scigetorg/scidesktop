@@ -24,8 +24,8 @@ if [ -z "${APPTAINER_BIND+x}" ] && [ -z "${APPTAINER_BINDPATH+x}" ] \
     if _apptainer_can_access /mnt && { mountpoint -q /mnt 2>/dev/null || [ -n "$(ls -A /mnt 2>/dev/null)" ]; }; then
         _apptainer_binds="${_apptainer_binds:+${_apptainer_binds},}/mnt"
     fi
-    if _apptainer_can_access /cvmfs && { mountpoint -q /cvmfs 2>/dev/null || [ -n "$(ls -A /cvmfs 2>/dev/null)" ]; }; then
-        _apptainer_binds="${_apptainer_binds:+${_apptainer_binds},}/cvmfs"
+    if _apptainer_can_access /cvmfs && { mountpoint -q /cvmfs 2>/dev/null || [ -n "$(timeout -k 1 3 ls -A /cvmfs 2>/dev/null)" ]; }; then
+        _apptainer_binds="${_apptainer_binds:+${_apptainer_binds},}/cvmfs:/cvmfs:ro"
     fi
     [ -n "${_apptainer_binds}" ] && export APPTAINER_BINDPATH="${_apptainer_binds}"
     unset -f _apptainer_can_access

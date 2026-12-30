@@ -81,6 +81,12 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
     && cp /tmp/xorg-server-xtest-scroll.patch debian/patches/ \
     && echo xorg-server-xtest-scroll.patch >> debian/patches/series \
     && dh_quilt_patch \
+    # Create Xvfb -shmem framebuffer segments with mode 0600 atomically instead
+    # of 0777 so there is no shared-IPC TOCTOU window before scidesktop-shm-private.
+    && grep -q 'IPC_CREAT | 0777' hw/vfb/InitOutput.c \
+    && sed -i 's/IPC_CREAT | 0777/IPC_CREAT | 0600/g' hw/vfb/InitOutput.c \
+    && ! grep -q 'IPC_CREAT | 0777' hw/vfb/InitOutput.c \
+    && grep -q 'IPC_CREAT | 0600' hw/vfb/InitOutput.c \
     && dh_autoreconf \
     && DEB_BUILD_PROFILES=noudeb debian/rules override_dh_auto_configure \
         vars="--disable-xorg --disable-xnest --disable-xephyr --disable-xwayland" \

@@ -24,6 +24,9 @@
 
 # renovate: datasource=docker depName=ubuntu
 variable "UBUNTU" { default = "26.04@sha256:065aa8626841f16057b78b027b464cd59c4fac36c204c72dcbf48d66f5fa8a96" }
+# BuildKit Dockerfile frontend, pinned to an immutable multi-arch digest.
+# renovate: datasource=docker depName=docker/dockerfile
+variable "BUILDKIT_DOCKERFILE_VERSION" { default = "1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183" }
 # Ubuntu archive snapshot; moved weekly by .github/workflows/apt-snapshot.yml.
 variable "APT_SNAPSHOT" { default = "20261221T000000Z" }
 # renovate: datasource=github-releases depName=cvmfs/cvmfs extractVersion=^cvmfs-(?<version>.*)$
@@ -438,7 +441,7 @@ group "test" {
 target "_common" {
   platforms = PLATFORM == "" ? [] : [PLATFORM]
   args = {
-    BUILDKIT_SYNTAX = "mirror.gcr.io/docker/dockerfile:1"
+    BUILDKIT_SYNTAX = "mirror.gcr.io/docker/dockerfile:${BUILDKIT_DOCKERFILE_VERSION}"
   }
 }
 

@@ -669,10 +669,18 @@ class SocketPublicationTests(unittest.TestCase):
             "#!/opt/conda/bin/python3 -I",
         )
 
-        c = SimpleNamespace(ServerProxy=SimpleNamespace(servers={}))
-        exec(compile(PROXY_CONFIG.read_text(encoding="utf-8"), str(PROXY_CONFIG), "exec"), {"c": c})
+        startup_opt = str(ROOT / "components/startup/rootfs/opt/scidesktop")
+        sys.path.insert(0, startup_opt)
+        try:
+            c = SimpleNamespace(ServerProxy=SimpleNamespace(servers={}))
+            exec(compile(PROXY_CONFIG.read_text(encoding="utf-8"), str(PROXY_CONFIG), "exec"), {"c": c})
+        finally:
+            if startup_opt in sys.path:
+                sys.path.remove(startup_opt)
         vscode = c.ServerProxy.servers["vscode"]
         self.assertTrue(vscode["unix_socket"])
+        self.assertTrue(callable(vscode.get("request_headers_override")))
+        self.assertTrue(callable(vscode.get("rewrite_response")))
         self.assertEqual(
             vscode["command"][:2],
             ["/opt/scidesktop/code_server_ready.py", "/opt/code-server/bin/code-server"],
@@ -685,12 +693,18 @@ class SocketPublicationTests(unittest.TestCase):
 class CodeServerDefaultsAndTrustTests(unittest.TestCase):
     @staticmethod
     def _load_proxy_server():
-        c = SimpleNamespace(ServerProxy=SimpleNamespace(servers={}))
-        exec(
-            compile(PROXY_CONFIG.read_text(encoding="utf-8"), str(PROXY_CONFIG), "exec"),
-            {"c": c},
-        )
-        return c.ServerProxy.servers["vscode"]
+        startup_opt = str(ROOT / "components/startup/rootfs/opt/scidesktop")
+        sys.path.insert(0, startup_opt)
+        try:
+            c = SimpleNamespace(ServerProxy=SimpleNamespace(servers={}))
+            exec(
+                compile(PROXY_CONFIG.read_text(encoding="utf-8"), str(PROXY_CONFIG), "exec"),
+                {"c": c},
+            )
+            return c.ServerProxy.servers["vscode"]
+        finally:
+            if startup_opt in sys.path:
+                sys.path.remove(startup_opt)
 
     @staticmethod
     def _matches_exclude(pattern: str, rel_path: str) -> bool:
@@ -712,9 +726,22 @@ class CodeServerDefaultsAndTrustTests(unittest.TestCase):
         self.assertIn("--disable-update-check", cmd)
         self.assertIn("--disable-getting-started-override", cmd)
         self.assertIn("--builtin-extensions-dir", cmd)
+        self.assertNotIn("--disable-file-downloads", cmd)
         self.assertNotIn("--disable-workspace-trust", cmd)
         for arg in cmd:
             self.assertNotIn("disable-workspace-trust", arg)
+
+    def test_disable_downloads_env_adds_code_server_flag(self):
+        prev = os.environ.get("SCIDESKTOP_DISABLE_DOWNLOADS")
+        os.environ["SCIDESKTOP_DISABLE_DOWNLOADS"] = "true"
+        try:
+            vscode = self._load_proxy_server()
+            self.assertIn("--disable-file-downloads", vscode["command"])
+        finally:
+            if prev is None:
+                os.environ.pop("SCIDESKTOP_DISABLE_DOWNLOADS", None)
+            else:
+                os.environ["SCIDESKTOP_DISABLE_DOWNLOADS"] = prev
 
     def test_default_settings_polish_workbench_and_prevent_copilot_sdk_errors(self):
         settings = json.loads(DEFAULT_SETTINGS.read_text(encoding="utf-8"))

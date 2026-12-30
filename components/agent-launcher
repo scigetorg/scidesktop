@@ -80,8 +80,24 @@ if [[ ${1:-} == update ]]; then
         exit 1
     fi
     # Holding the lock, so what an update killed with its container left here
-    # is nobody's.
-    [[ $status != 0 ]] || rm -rf "$directory/.update-$agent."????????
+    # is nobody's. Also prune orphaned codex-<ver>.<rand> dirs left by a crash
+    # between moving the release in and updating the symlink.
+    if [[ $status == 0 ]]; then
+        rm -rf "$directory/.update-$agent."????????
+        if [[ $agent == codex ]]; then
+            active_codex=$(readlink "$candidate" 2>/dev/null || true)
+            active_codex="${active_codex%%/*}"
+            for orphan in "$directory"/codex-*/; do
+                [[ -d $orphan ]] || continue
+                orphan=$(basename "$orphan")
+                [[ $orphan =~ ^codex-[0-9]+\.[0-9]+\.[0-9]+\.[A-Za-z0-9]{8}$ ]] || continue
+                [[ $orphan == "$active_codex" ]] && continue
+                if [[ -n $(find "$directory/$orphan" -maxdepth 0 -mmin +5 2>/dev/null) ]]; then
+                    rm -rf "${directory:?}/$orphan" || true
+                fi
+            done
+        fi
+    fi
     if [[ ${2:-} == --remove ]]; then
         remove_copies
         exit
@@ -120,7 +136,7 @@ trap 'echo "Could not verify or install the $agent update. The previous version 
 stage=$(mktemp -d "$directory/.update-$agent.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 download() {
-    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "$2" "$1" "${@:3}" 9>&-
+    curl --proto '=https' --proto-redir '=https' --path-as-is -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o "$2" "$1" "${@:3}" 9>&-
 }
 arch=@TARGETARCH@
 case "$arch" in
@@ -169,7 +185,7 @@ case "$agent" in
     agy)
         download "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_$arch.json" "$metadata"
         release=$(jq -er '.version' "$metadata")
-        url=$(jq -er '.url | select(startswith("https://storage.googleapis.com/antigravity-public/antigravity-cli/"))' "$metadata")
+        url=$(jq -er '.url | select(test("^https://storage\\.googleapis\\.com/antigravity-public/antigravity-cli/[A-Za-z0-9._/-]+$")) | select(test("(^|/)\\.\\.(/|$)") | not)' "$metadata")
         digest=$(jq -er '.sha512 | select(test("^[a-f0-9]{128}$"))' "$metadata")
         checksum=sha512sum
         member=antigravity

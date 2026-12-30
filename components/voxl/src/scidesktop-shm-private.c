@@ -14,6 +14,7 @@
  * made private or was already attached by another process.
  */
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +59,11 @@ int main(int argc, char **argv) {
         if (cpid != pid || (uid_t)owner != uid) {
             continue;
         }
+        if (shmid < 0 || shmid > INT_MAX) {
+            fprintf(stderr, "invalid shmid %ld\n", shmid);
+            status = 2;
+            continue;
+        }
         found = 1;
         struct shmid_ds ds;
         if (shmctl((int)shmid, IPC_STAT, &ds) != 0) {
@@ -71,9 +77,10 @@ int main(int argc, char **argv) {
             status = 2;
             continue;
         }
-        if ((ds.shm_perm.mode & 0777) != 0600 || ds.shm_nattch != 1) {
-            fprintf(stderr, "segment %ld has mode %o and %lu attachments; refusing it\n", shmid,
-                    (unsigned)(ds.shm_perm.mode & 0777), (unsigned long)ds.shm_nattch);
+        if ((ds.shm_perm.mode & 0777) != 0600 || ds.shm_nattch != 1 || ds.shm_lpid != (pid_t)pid) {
+            fprintf(stderr, "segment %ld has mode %o, %lu attachments, and lpid %ld (expected %ld); refusing it\n",
+                    shmid, (unsigned)(ds.shm_perm.mode & 0777), (unsigned long)ds.shm_nattch,
+                    (long)ds.shm_lpid, pid);
             status = 2;
         }
     }

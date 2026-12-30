@@ -9,6 +9,8 @@ Airflow logs, MLflow artifacts, generated credentials) lives in ~/.ai-ready.
 
 import base64
 from contextlib import suppress
+import errno
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -120,7 +122,8 @@ def write_pgpass(state, credentials, runtime):
     return pgpass
 
 
-def service_env(session, credentials):
+def base_service_env(session):
+    """Common environment shared by PostgreSQL, MLflow, and Airflow (no Airflow secrets)."""
     return {
         **os.environ,
         **notebook_env(session),
@@ -130,6 +133,13 @@ def service_env(session, credentials):
         # MLflow's job workers (for GenAI evaluation, which the workshop does
         # not use) hold about 2 GB between them while idle.
         "MLFLOW_SERVER_ENABLE_JOB_EXECUTION": "false",
+    }
+
+
+def service_env(session, credentials):
+    """Environment for Airflow services (includes Airflow cryptographic secrets)."""
+    return {
+        **base_service_env(session),
         "AIRFLOW_HOME": str(session.state / "airflow"),
         "AIRFLOW__CORE__EXECUTOR": "LocalExecutor",
         "AIRFLOW__CORE__LOAD_EXAMPLES": "false",
@@ -150,6 +160,13 @@ def service_env(session, credentials):
         "AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES": "1",
         "AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK": "false",
     }
+
+
+def env_for_service(service, session, credentials):
+    """Scope Airflow secrets exclusively to Airflow services."""
+    if service.name.startswith("Airflow"):
+        return service_env(session, credentials)
+    return base_service_env(session)
 
 
 def services(session):
@@ -312,28 +329,58 @@ def prepare_airflow(session, env):
         imported.touch()
 
 
+def acquire_cluster_lock(state):
+    """Hold an exclusive lock on ~/.ai-ready/.postgres.lock while PostgreSQL runs.
+
+    Prevents a second concurrent session sharing an NFS home from deleting the
+    active postmaster.pid and corrupting the cluster, while still releasing
+    immediately when a container is SIGKILLed so restart recovery succeeds.
+    """
+    lock_path = state / ".postgres.lock"
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as err:
+        os.close(fd)
+        raise RuntimeError(
+            "another AI Ready session already owns this ~/.ai-ready PostgreSQL cluster"
+        ) from err
+    except OSError as err:
+        if err.errno in (errno.ENOSYS, errno.EOPNOTSUPP):
+            log("filesystem does not support flock; continuing without cross-session PostgreSQL lock")
+            return fd
+        os.close(fd)
+        raise
+    return fd
+
+
 def serve(session, running):
     session.state.mkdir(mode=0o700, exist_ok=True)
     os.chmod(session.state, 0o700)
-    credentials = load_credentials(session.state)
-    write_pgpass(session.state, credentials, session.runtime)
-    pgdata = session.state / "postgres"
-    create_cluster(pgdata, credentials)
-    remove_stale_lock(pgdata)
-    env = service_env(session, credentials)
-    database, *dependents = services(session)
+    lock_fd = acquire_cluster_lock(session.state)
     try:
-        start(database, env, running)
-        create_databases(session.runtime, credentials, running)
-        prepare_airflow(session, env)
-        for service in dependents:
-            start(service, env, running)
-        log("services started")
-        while True:
-            check(running)
-            time.sleep(1)
+        credentials = load_credentials(session.state)
+        write_pgpass(session.state, credentials, session.runtime)
+        pgdata = session.state / "postgres"
+        create_cluster(pgdata, credentials)
+        remove_stale_lock(pgdata)
+        airflow_env = service_env(session, credentials)
+        database, *dependents = services(session)
+        try:
+            start(database, env_for_service(database, session, credentials), running)
+            create_databases(session.runtime, credentials, running)
+            prepare_airflow(session, airflow_env)
+            for service in dependents:
+                start(service, env_for_service(service, session, credentials), running)
+            log("services started")
+            while True:
+                check(running)
+                time.sleep(1)
+        finally:
+            stop(running)
     finally:
-        stop(running)
+        with suppress(OSError):
+            os.close(lock_fd)
 
 
 def stop(running):
@@ -402,6 +449,10 @@ def main(argv):
     if argv == ["env"]:
         for name, value in notebook_env(Session.from_environ()).items():
             print(f"export {name}={shlex.quote(value)}")
+        return 0
+    if argv == ["env-null"]:
+        for name, value in notebook_env(Session.from_environ()).items():
+            sys.stdout.write(f"{name}={value}\0")
         return 0
     sys.exit(__doc__)
 
