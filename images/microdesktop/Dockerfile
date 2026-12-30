@@ -13,6 +13,7 @@
 #   sciget-microscopy        narrows sciget to the microscopy catalog only
 #   jupyterlab-neuroglancer  Neuroglancer WebGL2 viewer for OME-Zarr, N5, Precomputed and microscopy volumes
 #   jupyterlab-niivue        NiiVue for TIFF images and stacks under Open With
+#   jupyterlab-h5web         H5Web viewer for HDF5 microscopy files (.h5, .hdf5, .ims, .nxs)
 #   microscopy-env           locked Python 3.13 microscopy kernel (scikit-image, tifffile, zarr, ome-zarr, bioio, dask, xarray)
 #   clowder                  Clowder v1/v2 data pull/push CLI and optional SCIDESKTOP_CLOWDER_URL launcher tile
 #   jupyterlab-clowder       JupyterLab Clowder Data Sync panel (browse, pull, push, job cancel) wrapping clowder
@@ -27,6 +28,7 @@ FROM scidesktop-base
 COPY --link --from=sciget-microscopy / /
 COPY --link --from=jupyterlab-neuroglancer / /
 COPY --link --from=jupyterlab-niivue / /
+COPY --link --from=jupyterlab-h5web / /
 COPY --link --from=microscopy-env / /
 COPY --link --from=clowder / /
 COPY --link --from=jupyterlab-clowder / /
@@ -34,4 +36,4 @@ COPY --link --from=jupyterlab-clowder / /
 ENV SCIDESKTOP_FLAVOUR=microdesktop
 
 LABEL org.opencontainers.image.title="microdesktop" \
-      org.opencontainers.image.description="scidesktop for microscopy: microscopy sciget catalog, Neuroglancer and NiiVue viewers, and locked Python 3.13 bioimaging kernel"
+      org.opencontainers.image.description="scidesktop for microscopy: microscopy sciget catalog, Neuroglancer, NiiVue and H5Web viewers, and locked Python 3.13 bioimaging kernel"

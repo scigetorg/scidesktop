@@ -15,8 +15,8 @@ images/
                    astra-viewer, VirtualGL, scigethelpers-cli, coding agents,
                    ACP adapters, Notebook Intelligence, T3 Code and T3 Connect
   microdesktop/    FROM scidesktop, plus sciget-microscopy,
-                   jupyterlab-neuroglancer, jupyterlab-niivue, microscopy-env,
-                   clowder and jupyterlab-clowder: microscopy
+                   jupyterlab-neuroglancer, jupyterlab-niivue, jupyterlab-h5web,
+                   microscopy-env, clowder and jupyterlab-clowder: microscopy
   datadesktop/     FROM scidesktop, plus sciget-datascience,
                    datascience-env, jupyterlab-tabular-viewer and ai-ready:
                    general data science and the AI Ready workshop
@@ -75,7 +75,7 @@ images/
 | `sciget-dermatology`, `dermatology-env` ([tool catalogs](#tool-catalogs)) | no | no | no | yes | no | no | no | no | no | no | no | no | no | no |
 | `sciget-ecology`, `ecology-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | yes | no | no | no | no | no | no | no | no | no |
 | `jupyterlab-geojson` ([viewers.md](viewers.md)) | no | no | no | no | yes | no | no | no | no | no | no | no | no | no |
-| `jupyterlab-h5web` ([viewers.md](viewers.md)) | no | no | no | no | yes | no | no | yes | no | no | yes | no | no | no |
+| `jupyterlab-h5web` ([viewers.md](viewers.md)) | no | yes | no | no | yes | no | no | yes | no | no | yes | no | no | no |
 | `sciget-preclinical`, `preclinical-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | yes | no | no | no | no | no | no | no | no |
 | `sciget-molecular-imaging`, `molecular-imaging-env` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | yes | no | no | no | no | no | no | no |
 | `sciget-genomics`, `viash-hub`, `genomics-env`, `genomics-agents` ([tool catalogs](#tool-catalogs)) | no | no | no | no | no | no | no | yes | no | no | no | no | no | no |

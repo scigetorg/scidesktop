@@ -2037,6 +2037,7 @@ target "microdesktop" {
     sciget-microscopy       = "target:sciget-microscopy"
     jupyterlab-neuroglancer = "target:jupyterlab-neuroglancer"
     jupyterlab-niivue       = "target:jupyterlab-niivue"
+    jupyterlab-h5web        = "target:jupyterlab-h5web"
     microscopy-env          = "target:microscopy-env"
     clowder                 = "target:clowder"
     jupyterlab-clowder      = "target:jupyterlab-clowder"
