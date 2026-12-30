@@ -115,7 +115,7 @@ start_xvfb() {
         +extension COMPOSITE +extension DAMAGE +extension GLX \
         +extension RANDR +extension RENDER +extension MIT-SHM \
         +extension XFIXES +extension XTEST \
-        +iglx +render -nolisten tcp -s 0 -dpms \
+        +iglx +render -nolisten tcp -noreset -s 0 -dpms \
         -auth "${xauthority}" 3>"${ready_file}" >"${state_dir}/xvfb.log" 2>&1 &
     xvfb_pid=$!
     display_num="${candidate}"
@@ -184,10 +184,17 @@ _voxl_icewm_setting() {
             if [[ "${line}" =~ ^${key}[[:space:]]*=[[:space:]]*(.*)$ ]]; then
                 val="${BASH_REMATCH[1]}"
                 val="${val%"${val##*[![:space:]]}"}"
-                case "${val}" in
-                    \"*\") val="${val#\"}"; val="${val%\"}" ;;
-                    \'*\') val="${val#\'}"; val="${val%\'}" ;;
-                esac
+                if [[ "${val}" =~ ^\"([^\"]*)\"([[:space:]]*(#.*)?)?$ ]]; then
+                    val="${BASH_REMATCH[1]}"
+                elif [[ "${val}" =~ ^\'([^\']*)\'([[:space:]]*(#.*)?)?$ ]]; then
+                    val="${BASH_REMATCH[1]}"
+                else
+                    val="${val%%[[:space:]]#*}"
+                    val="${val%"${val##*[![:space:]]}"}"
+                    if [[ "${val}" =~ ^#([[:space:]]|$) ]]; then
+                        val=""
+                    fi
+                fi
                 found=0
             fi
         done <"${file}"
@@ -195,16 +202,23 @@ _voxl_icewm_setting() {
     [ "${found}" -eq 0 ] || return 1
     printf '%s\n' "${val}"
 }
+apply_desktop_background() {
+    local default_color="#182230" color=""
+    if [ -n "${voxl_user_bg_image}" ] || ! command -v xsetroot >/dev/null 2>&1; then
+        return 0
+    fi
+    if ! color="$(_voxl_icewm_setting DesktopBackgroundColor 2>/dev/null)"; then
+        color="${SCIDESKTOP_DESKTOP_BG_COLOR:-${default_color}}"
+    fi
+    if [ -z "${color}" ] || [[ "${color}" == -* ]] || [[ "${color}" =~ [[:space:]] ]]; then
+        color="${default_color}"
+    fi
+    if ! xsetroot -solid "${color}" >/dev/null 2>&1; then
+        [ "${color}" = "${default_color}" ] || xsetroot -solid "${default_color}" >/dev/null 2>&1 || true
+    fi
+}
 voxl_user_bg_image="$(_voxl_icewm_setting DesktopBackgroundImage 2>/dev/null || true)"
-if [ -z "${voxl_user_bg_image}" ] && command -v xsetroot >/dev/null 2>&1; then
-    if ! voxl_bg_color="$(_voxl_icewm_setting DesktopBackgroundColor 2>/dev/null)"; then
-        voxl_bg_color="${SCIDESKTOP_DESKTOP_BG_COLOR:-#182230}"
-    fi
-    if [ -z "${voxl_bg_color}" ] || [[ "${voxl_bg_color}" == -* ]] || [[ "${voxl_bg_color}" =~ [[:space:]] ]]; then
-        voxl_bg_color="#182230"
-    fi
-    xsetroot -solid "${voxl_bg_color}" >/dev/null 2>&1 || true
-fi
+apply_desktop_background
 
 # Dedicated xsettingsd config so voxl stays at 96 DPI instead of reading a
 # missing or stale HiDPI ~/.xsettingsd left by Selkies.

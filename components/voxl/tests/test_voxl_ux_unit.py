@@ -68,7 +68,12 @@ class VoxlSessionBackgroundAndTitleTests(unittest.TestCase):
         end = text.index("# Dedicated xsettingsd config")
         return text[start:end]
 
-    def _run_voxl_bg(self, home: Path, extra_env: dict[str, str] | None = None) -> tuple[list[str], str]:
+    def _run_voxl_bg(
+        self,
+        home: Path,
+        extra_env: dict[str, str] | None = None,
+        fail_colors: set[str] | None = None,
+    ) -> tuple[list[str], str]:
         snippet = self._extract_bg_snippet()
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
@@ -76,8 +81,12 @@ class VoxlSessionBackgroundAndTitleTests(unittest.TestCase):
             bin_dir.mkdir()
             log_file = tmp / "xsetroot.log"
             stub = bin_dir / "xsetroot"
+            fail_checks = "".join(
+                f'if [ "${{2:-}}" = {c!r} ]; then exit 1; fi\n'
+                for c in sorted(fail_colors or ())
+            )
             stub.write_text(
-                f'#!/bin/bash\nprintf "%s\\n" "$@" >> "{log_file}"\n',
+                f'#!/bin/bash\nprintf "%s\\n" "$@" >> "{log_file}"\n{fail_checks}',
                 encoding="utf-8",
             )
             stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
@@ -107,6 +116,13 @@ class VoxlSessionBackgroundAndTitleTests(unittest.TestCase):
         text = VOXL_SH.read_text(encoding="utf-8")
         self.assertIn('--title "SciDesktop (voxl)"', text)
 
+    def test_voxl_launches_xvfb_with_noreset(self) -> None:
+        text = VOXL_SH.read_text(encoding="utf-8")
+        start = text.index("start_xvfb()")
+        end = text.index("xvfb_pid=$!", start)
+        xvfb_cmd = text[start:end]
+        self.assertIn("-noreset", xvfb_cmd)
+
     def test_voxl_default_and_user_background_handling(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -120,6 +136,14 @@ class VoxlSessionBackgroundAndTitleTests(unittest.TestCase):
             calls, _ = self._run_voxl_bg(home, {"SCIDESKTOP_DESKTOP_BG_COLOR": "-badflag"})
             self.assertEqual(calls, ["-solid", "#182230"])
 
+            # Unusable env color that makes xsetroot fail falls back to #182230.
+            calls, _ = self._run_voxl_bg(
+                home,
+                {"SCIDESKTOP_DESKTOP_BG_COLOR": "not-a-color"},
+                fail_colors={"not-a-color"},
+            )
+            self.assertEqual(calls, ["-solid", "not-a-color", "-solid", "#182230"])
+
             icewm = home / ".icewm"
             icewm.mkdir()
             (icewm / "preferences").write_text('DesktopBackgroundColor="#203040"\n', encoding="utf-8")
@@ -127,8 +151,37 @@ class VoxlSessionBackgroundAndTitleTests(unittest.TestCase):
             self.assertEqual(calls, ["-solid", "#203040"])
             self.assertEqual(img, "")
 
+            # Inline comments after quoted or unquoted values are stripped cleanly.
+            (icewm / "preferences").write_text(
+                'DesktopBackgroundImage="" # default comment\n'
+                'DesktopBackgroundColor="#203040" # user slate\n',
+                encoding="utf-8",
+            )
+            calls, img = self._run_voxl_bg(home)
+            self.assertEqual(calls, ["-solid", "#203040"])
+            self.assertEqual(img, "")
+
+            (icewm / "preferences").write_text(
+                'DesktopBackgroundImage="" # ""\n'
+                'DesktopBackgroundColor=#2a3b4c # unquoted hex with comment\n',
+                encoding="utf-8",
+            )
+            calls, img = self._run_voxl_bg(home)
+            self.assertEqual(calls, ["-solid", "#2a3b4c"])
+            self.assertEqual(img, "")
+
+            # Unusable user color from ~/.icewm/preferences falls back to #182230.
+            (icewm / "preferences").write_text(
+                'DesktopBackgroundImage="" # comment\n'
+                'DesktopBackgroundColor="not-a-color" # bogus\n',
+                encoding="utf-8",
+            )
+            calls, img = self._run_voxl_bg(home, fail_colors={"not-a-color"})
+            self.assertEqual(calls, ["-solid", "not-a-color", "-solid", "#182230"])
+            self.assertEqual(img, "")
+
             (icewm / "prefoverride").write_text(
-                'DesktopBackgroundImage="/home/jovyan/custom.png"\n',
+                'DesktopBackgroundImage="/home/jovyan/custom.png" # user wallpaper\n',
                 encoding="utf-8",
             )
             calls, img = self._run_voxl_bg(home)
