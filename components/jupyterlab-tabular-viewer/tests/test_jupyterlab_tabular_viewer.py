@@ -277,7 +277,7 @@ print(*[len(readers._read_sqlite("/home/jovyan/tabular/live.sqlite")) for _ in r
         assert "ModuleNotFoundError" in run.stderr, run.stdout + run.stderr
 
     @pytest.mark.parametrize("options, status, says", [
-        (["--tmpfs", "/opt/datascience-env", "--tmpfs", "/opt/omop-env"], 503, "No module named 'polars'"),
+        (["--tmpfs", "/opt/datascience-env", "--tmpfs", "/opt/omop-env"], 503, "not available in this session"),
         (["-v", f"/dev/null:{LIB}/jupyterlab_tabular_data_viewer_extension/readers.py:ro"], 503, "not available in this session"),
         (["-v", f"/dev/null:{LIB}/scidesktop_tabular_viewer.py:ro"], 404, ""),
     ], ids=["no-kernel", "broken-package", "broken-extension"])
