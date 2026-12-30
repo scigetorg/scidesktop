@@ -210,6 +210,43 @@ for name, nr in sorted(blocked_by_arch[arch].items()):
     err = ctypes.get_errno()
     assert rc == -1 and err == errno.EPERM, f"{name} (nr={nr}): expected EPERM, got rc={rc} err={err}"
 
+# 5. On x86_64, verify the legacy 32-bit int 0x80 socketcall multiplexer
+#    cannot bypass the socket family/type/protocol filters.
+if arch == "x86_64":
+    import mmap as _mmap
+    import struct as _struct
+
+    MAP_PRIVATE = 0x02
+    MAP_ANONYMOUS = 0x20
+    MAP_32BIT = 0x40
+    PROT_RWX = _mmap.PROT_READ | _mmap.PROT_WRITE | _mmap.PROT_EXEC
+    libc.mmap.argtypes = [
+        ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, ctypes.c_long,
+    ]
+    libc.mmap.restype = ctypes.c_void_p
+    libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    libc.munmap.restype = ctypes.c_int
+
+    page = libc.mmap(None, 4096, PROT_RWX, MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0)
+    assert page and page != ctypes.c_void_p(-1).value, f"MAP_32BIT mmap failed: {ctypes.get_errno()}"
+    try:
+        # push rbx; mov eax, 102 (__NR_socketcall); mov ebx, 1 (SYS_SOCKET);
+        # mov ecx, edi; int 0x80; pop rbx; ret
+        code = bytes([0x53, 0xB8, 0x66, 0x00, 0x00, 0x00, 0xBB, 0x01, 0x00, 0x00, 0x00, 0x89, 0xF9, 0xCD, 0x80, 0x5B, 0xC3])
+        ctypes.memmove(page, code, len(code))
+        args_addr = page + 64
+        # AF_ALG (38), SOCK_SEQPACKET (5), 0
+        ctypes.memmove(args_addr, _struct.pack("<III", 38, 5, 0), 12)
+        fn = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_uint32)(page)
+        rc = fn(args_addr)
+        if rc >= 0:
+            os.close(rc)
+            raise AssertionError(f"int 0x80 socketcall(AF_ALG) unexpectedly returned fd {rc}")
+        assert rc in (-errno.ENOSYS, -errno.EPERM), f"int 0x80 socketcall(AF_ALG): expected -ENOSYS/-EPERM, got {rc}"
+    finally:
+        libc.munmap(page, 4096)
+
 print("SECCOMP_PROBE_OK")
 """
 

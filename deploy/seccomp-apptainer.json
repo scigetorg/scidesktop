@@ -986,6 +986,14 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ]
+    },
+    {
+      "names": [
+        "socketcall"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 38,
+      "comment": "Explicitly deny the legacy i386 socketcall multiplexer (ENOSYS, distinct from defaultErrnoRet so runc retains the rule) so libseccomp's x86 compat translation of socket/socketpair cannot bypass argument filters; modern i386 code uses socket(359)."
     }
   ]
 }

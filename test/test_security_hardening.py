@@ -367,6 +367,14 @@ class SecurityProfileHardeningTests(unittest.TestCase):
         ]
         self.assertEqual([r["args"] for r in ioctl_rules], expected_ioctl)
 
+        socketcall_denies = [
+            r for r in doc["syscalls"]
+            if "socketcall" in (r.get("names") or [])
+            and r.get("action") == "SCMP_ACT_ERRNO"
+            and r.get("errnoRet") == 38
+        ]
+        self.assertEqual(len(socketcall_denies), 1)
+
     def test_apparmor_profile_narrowed_and_parses_cleanly(self):
         import shutil
 

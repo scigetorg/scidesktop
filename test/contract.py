@@ -895,6 +895,15 @@ def static():
             else:
                 if actual_ioctl_args != expected_ioctl_args:
                     fail("S6", f"{rel(seccomp_path)}: ioctl rules must cover all 32 low bits to block TIOCSTI (0x5412)")
+            default_errno = seccomp_doc.get("defaultErrnoRet", 1)
+            socketcall_denies = [
+                r for r in seccomp_doc.get("syscalls") or []
+                if "socketcall" in (r.get("names") or [])
+                and r.get("action") == "SCMP_ACT_ERRNO"
+                and r.get("errnoRet") not in (None, default_errno)
+            ]
+            if not socketcall_denies:
+                fail("S6", f"{rel(seccomp_path)}: must explicitly deny socketcall with SCMP_ACT_ERRNO and errnoRet != defaultErrnoRet")
 
     apparmor_path = ROOT / "deploy" / "apparmor-scidesktop"
     if not apparmor_path.is_file():
