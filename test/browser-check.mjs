@@ -1661,9 +1661,12 @@ async function main() {
 
       if (chatInput) {
         pass("Jupyter AI Chat panel opened from Launcher");
-        // Wait briefly for PersonaManagerExtension to initialize the chat room's
-        // personas, then open the persona selector in the chat toolbar (labeled
-        // "No one" when no default persona is set) to verify all 3 personas appear.
+        // The persona selector in the chat toolbar names the selected agent, "No one"
+        // when there is none. Give the chat time to start its personas, then open
+        // the selector to verify all 3 appear.
+        const selected = `document.querySelector('[class*="-persona-btn"]')?.textContent.trim()`;
+        if (await lab.waitFor(`${selected} === 'OpenCode'`, 15000)) pass("A new chat has OpenCode selected");
+        else fail("A new chat has OpenCode selected", String(await lab.eval(selected)));
         await new Promise((r) => setTimeout(r, 1500));
         const personaBtn = await lab.eval(`(() => {
           const btn = [...document.querySelectorAll('.jp-chat-input-toolbar button, .jp-chat-widget button')]
