@@ -16,13 +16,14 @@ ARG APT_CACHE_ID
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
-    apt-get update && apt-get install --no-install-recommends -y ca-certificates
+    apt-get update && apt-get install --no-install-recommends -y binutils ca-certificates
 # A pin changed without ./lock fails here rather than installing the old lock.
 RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
     --mount=type=bind,source=.,target=/src \
     check-lock /src/requirements.in /src/requirements.lock
 COPY requirements.lock patch_nbi_claude.py patch_nbi_tokenizer.py patch_nbi_unconfigured.py /tmp/
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
+    --mount=type=bind,from=components,source=strip-debug,target=/usr/local/bin/strip-debug \
     /opt/conda/bin/python -m pip install \
         --no-cache-dir --no-deps --require-hashes --no-compile \
         --target /out/opt/notebook-intelligence/lib -r /tmp/requirements.lock \
@@ -57,13 +58,66 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && rm -rf /out/opt/notebook-intelligence/lib/share/jupyter/labextensions/@plmbr/notebook-intelligence \
     && rm -rf /out/opt/notebook-intelligence/lib/bin \
     && find /out/opt/notebook-intelligence -type d -name __pycache__ -prune -exec rm -rf {} + \
-    # Pre-compile startup-imported bytecode under root-owned /opt/notebook-intelligence/lib
-    # with UNCHECKED_HASH and final runtime dfile paths.
-    && PYTHONDONTWRITEBYTECODE=1 LITELLM_LOCAL_MODEL_COST_MAP=True PYTHONPATH=/out/opt/notebook-intelligence/lib /opt/conda/bin/python -c 'import pathlib, py_compile, sys, notebook_intelligence, notebook_intelligence.extension, litellm; build_root = pathlib.Path("/out/opt/notebook-intelligence/lib").resolve(); runtime_root = pathlib.Path("/opt/notebook-intelligence/lib"); mode = py_compile.PycInvalidationMode.UNCHECKED_HASH; seen = set(); exec("for mod in list(sys.modules.values()):\n  src = getattr(mod, \"__file__\", None)\n  if src and src.endswith(\".py\"):\n    p = pathlib.Path(src).resolve()\n    if p.is_relative_to(build_root) and p.is_file(): seen.add(p)\nfor p in sorted(seen):\n  py_compile.compile(str(p), dfile=str(runtime_root / p.relative_to(build_root)), doraise=True, invalidation_mode=mode)\nprint(f\"pre-compiled {len(seen)} startup .pyc files in /opt/notebook-intelligence/lib\")\nassert len(seen) >= 80, len(seen)")' \
+    # Strip DWARF debug info from native extensions before bytecode compilation.
+    && strip-debug /out/opt/notebook-intelligence/lib
+# Hardlink byte-identical WASM bundles (~5.3 MiB saved while preserving every
+# hashed asset filename) and pre-compile startup-imported bytecode under
+# immutable root-owned /opt/notebook-intelligence/lib with UNCHECKED_HASH.
+RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda <<'EOF'
+set -euo pipefail
+/opt/conda/bin/python - <<'PY'
+import filecmp, hashlib, os, pathlib
+
+root = pathlib.Path("/out/opt/notebook-intelligence/lib/notebook_intelligence/labextension/static")
+seen = {}
+linked = 0
+for p in sorted(root.glob("*.wasm")):
+    if not p.is_file() or p.is_symlink():
+        continue
+    h = hashlib.sha256(p.read_bytes()).hexdigest()
+    first = seen.get(h)
+    if first is None:
+        seen[h] = p
+    elif filecmp.cmp(first, p, shallow=False):
+        os.remove(p)
+        os.link(first, p)
+        assert p.stat().st_ino == first.stat().st_ino
+        linked += 1
+print(f"hardlinked {linked} identical WASM bundle(s)")
+assert linked >= 1, "expected at least one duplicate WASM bundle to hardlink"
+PY
+PYTHONDONTWRITEBYTECODE=1 LITELLM_LOCAL_MODEL_COST_MAP=True \
+    PYTHONPATH=/out/opt/notebook-intelligence/lib \
+    /opt/conda/bin/python - <<'PY'
+import pathlib, py_compile, sys
+import notebook_intelligence, notebook_intelligence.extension, litellm  # noqa: F401
+
+build_root = pathlib.Path("/out/opt/notebook-intelligence/lib").resolve()
+runtime_root = pathlib.Path("/opt/notebook-intelligence/lib")
+mode = py_compile.PycInvalidationMode.UNCHECKED_HASH
+seen = set()
+for mod in list(sys.modules.values()):
+    src = getattr(mod, "__file__", None)
+    if src and src.endswith(".py"):
+        p = pathlib.Path(src).resolve()
+        if p.is_relative_to(build_root) and p.is_file():
+            seen.add(p)
+for p in sorted(seen):
+    py_compile.compile(
+        str(p),
+        dfile=str(runtime_root / p.relative_to(build_root)),
+        doraise=True,
+        invalidation_mode=mode,
+    )
+print(f"pre-compiled {len(seen)} startup .pyc files in /opt/notebook-intelligence/lib")
+assert len(seen) >= 80, len(seen)
+PY
+EOF
+RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     # Notebook Intelligence is GPL-3.0; place its licence text, modification
     # notice (GPL-3.0 s.5(a)), patch scripts, and upstream corresponding-source
     # directions next to the installed package.
-    && nbi_ver="$(PYTHONPATH=/out/opt/notebook-intelligence/lib /opt/conda/bin/python -c 'import importlib.metadata as m; print(m.version("notebook-intelligence"))')" \
+    nbi_ver="$(PYTHONPATH=/out/opt/notebook-intelligence/lib /opt/conda/bin/python -c 'import importlib.metadata as m; print(m.version("notebook-intelligence"))')" \
     && install -d -m 0755 /out/opt/notebook-intelligence/licenses \
     && install -m 0644 "/out/opt/notebook-intelligence/lib/notebook_intelligence-${nbi_ver}.dist-info/licenses/LICENSE" \
         /out/opt/notebook-intelligence/licenses/LICENSE \

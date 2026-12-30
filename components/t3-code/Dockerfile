@@ -38,7 +38,7 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
         "/opt/t3-code/app/node_modules/@koromix/koffi-linux-${arch}/musl_${arch}" \
         "/opt/t3-code/app/node_modules/@yuuang/ffi-rs-linux-${arch}-musl" \
         /opt/t3-code/app/node_modules/node-pty/src/win \
-    && find /opt/t3-code/app -type f -name "*.map" -delete \
+    && find /opt/t3-code/app -type f \( -name "*.map" -o -name "*.d.ts" \) -delete \
     && curl -fsSL --retry 5 -o /opt/t3-code/app/LICENSE \
         "https://raw.githubusercontent.com/pingdotgg/t3code/v${T3_CODE_VERSION}/LICENSE" \
     && grep -q "MIT License" /opt/t3-code/app/LICENSE \
@@ -51,7 +51,9 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
 # write permission whatever the checkout's umask.
 FROM ${UBUNTU_IMAGE} AS rootfs
 COPY rootfs/ /rootfs/
-RUN chmod -R a+rX,go-w /rootfs
+RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
+    PYTHONDONTWRITEBYTECODE=1 /opt/conda/bin/python -c 'import pathlib, py_compile; root = pathlib.Path("/rootfs/opt/t3-code/lib"); [py_compile.compile(str(p), dfile=str(pathlib.Path("/opt/t3-code/lib") / p.relative_to(root)), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH) for p in sorted(root.rglob("*.py"))]' \
+    && chmod -R a+rX,go-w /rootfs
 
 FROM scratch AS component
 COPY --from=rootfs /rootfs/ /

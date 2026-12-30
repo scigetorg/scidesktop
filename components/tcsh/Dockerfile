@@ -9,7 +9,7 @@ ARG UBUNTU_IMAGE
 FROM ${UBUNTU_IMAGE} AS build
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates \
+RUN apt-get update && apt-get install --no-install-recommends -y binutils ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 # A pin changed without ./lock fails here rather than installing the old lock.
 RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
@@ -18,8 +18,10 @@ RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/ch
 COPY --from=micromamba /usr/local/bin/micromamba /usr/local/bin/micromamba
 COPY linux-*.lock /tmp/
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
+    --mount=type=bind,from=components,source=strip-debug,target=/usr/local/bin/strip-debug \
     micromamba create --yes --root-prefix /tmp/mamba-root --prefix /opt/tcsh \
         --file "/tmp/$(target-arch conda).lock" \
+    && strip-debug /opt/tcsh/lib \
     && rm -rf /tmp/mamba-root /opt/tcsh/conda-meta/history /opt/tcsh/share/man /opt/tcsh/share/doc \
     && install -d -m 0755 /out/usr/bin /out/opt/scidesktop/manifest.d \
         /out/etc/csh/cshrc.d /out/etc/csh/login.d \

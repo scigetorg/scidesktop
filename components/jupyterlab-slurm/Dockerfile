@@ -33,7 +33,45 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && /opt/conda/bin/python /tmp/patch_jupyterlab_slurm.py "${lib}/jupyterlab_slurm/handlers.py" \
     && labextension="${lib}/share/jupyter/labextensions/jupyterlab-slurm" \
     && test -f "${labextension}/package.json" \
-    && find /out/opt/jupyterlab-slurm -name "*.map" -delete \
+    && find /out/opt/jupyterlab-slurm -name "*.map" -delete
+# Hardlink byte-identical labextension assets shared between the package copy
+# and share/jupyter/labextensions (~1.7 MiB saved, both paths kept) and
+# pre-compile bytecode under immutable root-owned /opt/jupyterlab-slurm/lib.
+RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda <<'EOF'
+set -euo pipefail
+PYTHONDONTWRITEBYTECODE=1 /opt/conda/bin/python - <<'PY'
+import filecmp, os, pathlib, py_compile
+
+a = pathlib.Path("/out/opt/jupyterlab-slurm/lib/jupyterlab_slurm/labextension")
+b = pathlib.Path("/out/opt/jupyterlab-slurm/lib/share/jupyter/labextensions/jupyterlab-slurm")
+linked = 0
+for p in sorted(a.rglob("*")):
+    if not p.is_file() or p.is_symlink():
+        continue
+    q = b / p.relative_to(a)
+    if q.is_file() and not q.is_symlink() and filecmp.cmp(p, q, shallow=False):
+        os.remove(q)
+        os.link(p, q)
+        assert q.stat().st_ino == p.stat().st_ino
+        linked += 1
+print(f"hardlinked {linked} identical jupyterlab-slurm asset(s)")
+assert linked >= 1, "expected duplicate jupyterlab-slurm assets to hardlink"
+
+root = pathlib.Path("/out/opt/jupyterlab-slurm/lib")
+compiled = 0
+for p in sorted((root / "jupyterlab_slurm").rglob("*.py")):
+    py_compile.compile(
+        str(p),
+        dfile=str(pathlib.Path("/opt/jupyterlab-slurm/lib") / p.relative_to(root)),
+        doraise=True,
+        invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
+    )
+    compiled += 1
+assert compiled >= 1, "expected jupyterlab_slurm Python modules to compile"
+PY
+EOF
+RUN : "${JUPYTERLAB_SLURM_VERSION:?}" \
+    && lib=/out/opt/jupyterlab-slurm/lib \
     && install -m 0644 "${lib}/jupyterlab_slurm-${JUPYTERLAB_SLURM_VERSION}.dist-info/licenses/LICENSE" \
         /out/opt/jupyterlab-slurm/LICENSE \
     # JupyterLab looks for extensions here without being told.
