@@ -109,13 +109,15 @@ start_xvfb() {
     local candidate="$1"
     local ready_file="${state_dir}/xvfb.displayfd"
     : >"${ready_file}" || return 1
+    # Without -noreset the server resets when its last client exits, which drops
+    # the background and the xrdb settings made below before the desktop starts.
     # Feed the cookie on stdin under umask 077 so it never appears in /proc/<pid>/cmdline.
     (umask 077 && printf 'add :%s . %s\n' "${candidate}" "$(mcookie)" | "${xauth_bin}" -q source -) || return 1
     env -u VOXL_PASSWORD "${xvfb_bin}" ":${candidate}" -displayfd 3 -shmem -screen 0 "${screen_size}x24" \
         +extension COMPOSITE +extension DAMAGE +extension GLX \
         +extension RANDR +extension RENDER +extension MIT-SHM \
         +extension XFIXES +extension XTEST \
-        +iglx +render -nolisten tcp -s 0 -dpms \
+        +iglx +render -nolisten tcp -noreset -s 0 -dpms \
         -auth "${xauthority}" 3>"${ready_file}" >"${state_dir}/xvfb.log" 2>&1 &
     xvfb_pid=$!
     display_num="${candidate}"

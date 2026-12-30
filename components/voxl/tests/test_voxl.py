@@ -106,6 +106,48 @@ print(f"OK voxl={voxl_pids} xvfb={xvfb_pids} port={port}")
         f"voxl runtime probe failed: rc={probe.returncode} out={probe.stdout} err={probe.stderr}"
 
 
+def test_voxl_keeps_its_background_and_x_resources(voxl_session):
+    """What voxl.sh sets on the display before the desktop starts is still
+    there afterwards: the server does not reset when those clients exit."""
+    code, _ = http(voxl_session, "/desktop-voxl/", "-L", timeout=60, user=None)
+    assert code == "200"
+    probe = voxl_session.exec(
+        "/opt/selkies/bin/python", "-c",
+        r"""
+import glob, os, sys, time
+import selkies
+sys.path.insert(0, os.path.dirname(selkies.__file__))
+from Xlib import X, Xatom, display
+
+for p in glob.glob("/proc/[0-9]*"):
+    try:
+        if os.readlink(os.path.join(p, "exe")) == "/opt/voxl/bin/voxl":
+            environ = open(os.path.join(p, "environ"), "rb").read().decode("utf-8", "replace")
+            break
+    except OSError:
+        continue
+else:
+    raise SystemExit("no running /opt/voxl/bin/voxl")
+env = dict(item.split("=", 1) for item in environ.split("\x00") if "=" in item)
+os.environ["XAUTHORITY"] = env["XAUTHORITY"]
+screen = display.Display(env["DISPLAY"]).screen()
+root = screen.root
+deadline = time.time() + 10
+while True:
+    size = root.get_geometry()
+    data = root.get_image(size.width // 2, size.height // 2, 1, 1, X.ZPixmap, 0xFFFFFFFF).data
+    colour = data[2::-1].hex()
+    resources = root.get_full_text_property(Xatom.RESOURCE_MANAGER) or ""
+    if (colour == "182230" and "Xft.dpi:\t96" in resources) or time.time() > deadline:
+        break
+    time.sleep(0.5)
+print(f"background=#{colour} dpi={'Xft.dpi:' + chr(9) + '96' in resources}")
+""",
+        user=None,
+    )
+    assert probe.stdout.strip() == "background=#182230 dpi=True", f"{probe.stdout}{probe.stderr}"
+
+
 def test_voxl_websocket_clipboard_sets_primary_and_preserves_clipboard(voxl_session):
     """End-to-end: a WebSocket `c,<text>` command into voxl populates BOTH
     X11 CLIPBOARD and PRIMARY; stealing PRIMARY leaves CLIPBOARD intact; a
