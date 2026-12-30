@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OMOP Start Here
+Comment=View configured OMOP VRE services and the staged Start Here guide
+Exec=/usr/local/bin/omop-start-here --interactive
+Terminal=true
+X-Scidesktop-Category=omop;documentation
+Categories=Science;Education;

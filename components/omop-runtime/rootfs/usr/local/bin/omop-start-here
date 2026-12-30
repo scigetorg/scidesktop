@@ -1,0 +1,423 @@
+#!/opt/conda/bin/python3 -I
+"""Dynamic OMOP VRE Start Here summary and staged guide opener.
+
+Thin session wiring only (zero hardcoded site hostnames or course prose):
+- Lists only OHDSI web services whose SCIDESKTOP_*_URL env vars are set and valid.
+- Locates and reads the operator-staged START_HERE.md / workshop README read-only,
+  validating every path component with O_NOFOLLOW and O_NONBLOCK.
+- Stays compatible with SCIDESKTOP_DISABLE_DOWNLOADS=true and read-only mounts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import errno
+import json
+import os
+from pathlib import Path
+import posixpath
+import stat
+import sys
+from urllib.parse import quote, urlparse
+
+DEFAULT_ETL_DIR = "/data/omop/etl-source"
+WORKSHOP_SUBDIR = "workshop-cdm55"
+DEST_NAME = "omop-workshop"
+MAX_DOC_BYTES = 256 * 1024
+TRUTHY = frozenset({"1", "true", "yes", "on"})
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_O_PATH = getattr(os, "O_PATH", os.O_RDONLY)
+
+SERVICES = (
+    ("SCIDESKTOP_ATLAS_URL", "atlas", "ATLAS 3"),
+    ("SCIDESKTOP_ARES_URL", "ares", "Ares"),
+    ("SCIDESKTOP_DATA2EVIDENCE_URL", "data2evidence", "Data2Evidence"),
+    ("SCIDESKTOP_SHINY_URL", "ohdsi-shiny", "OHDSI Shiny"),
+    ("SCIDESKTOP_HECATE_URL", "hecate", "Hecate"),
+)
+ENTRY_CANDIDATES = ("Start here.ipynb", "START_HERE.ipynb", "START_HERE.md", "README.md")
+
+
+def is_downloads_disabled(env: dict[str, str] | os._Environ[str] = os.environ) -> bool:
+    return any(
+        env.get(k, "").strip().lower() in TRUTHY
+        for k in ("SCIDESKTOP_DISABLE_DOWNLOADS", "NEURODESKTOP_DISABLE_DOWNLOADS")
+    )
+
+
+def is_safe_abs_path(raw: str | None) -> bool:
+    if not raw or "\0" in raw or any(ord(c) <= 0x1F or ord(c) == 0x7F for c in raw):
+        return False
+    if not raw.startswith("/") or raw == "/":
+        return False
+    parts = raw.split("/")
+    return ".." not in parts and "." not in parts
+
+
+def _open_dir_nofollow(path_str: str, *, require_read: bool = True) -> int | None:
+    """Walk every path component with O_NOFOLLOW; return dir_fd or None.
+
+    Uses O_PATH for intermediate ancestor directories so execute-only (0111)
+    parents traverse cleanly, and O_RDONLY only on the final target directory
+    when require_read is True.
+    """
+    cleaned = path_str.rstrip("/") or "/"
+    if not is_safe_abs_path(cleaned):
+        return None
+    parts = [p for p in cleaned.split("/") if p]
+    try:
+        fd = os.open("/", _O_PATH | _O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        last_idx = len(parts) - 1
+        for idx, part in enumerate(parts):
+            base_flag = (os.O_RDONLY if require_read else _O_PATH) if idx == last_idx else _O_PATH
+            nxt = os.open(part, base_flag | _O_DIRECTORY | _O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        norm = posixpath.normpath(cleaned)
+        if os.path.realpath(norm) != norm:
+            os.close(fd)
+            return None
+        if require_read and not os.access(norm, os.R_OK | os.X_OK):
+            os.close(fd)
+            return None
+        return fd
+    except OSError:
+        os.close(fd)
+        return None
+
+
+def _is_real_readable_dir(raw: str) -> bool:
+    fd = _open_dir_nofollow(raw, require_read=True)
+    if fd is None:
+        return False
+    os.close(fd)
+    return True
+
+
+def _read_regular_file_ro(path: Path) -> str | None:
+    """Read a regular file strictly read-only, validating every ancestor with O_NOFOLLOW."""
+    raw = str(path)
+    if not is_safe_abs_path(raw):
+        return None
+    parent_fd = _open_dir_nofollow(str(path.parent), require_read=False)
+    if parent_fd is None:
+        return None
+    try:
+        name = path.name
+        if not name or name in (".", "..") or "/" in name:
+            return None
+        try:
+            fd = os.open(name, os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW, dir_fd=parent_fd)
+        except OSError:
+            return None
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            norm = posixpath.normpath(raw)
+            if os.path.realpath(norm) != norm:
+                return None
+            chunks = bytearray()
+            while len(chunks) <= MAX_DOC_BYTES:
+                data = os.read(fd, MAX_DOC_BYTES + 1 - len(chunks))
+                if not data:
+                    break
+                chunks.extend(data)
+        except OSError as exc:
+            if exc.errno == errno.EAGAIN:
+                return None
+            return None
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent_fd)
+    truncated = len(chunks) > MAX_DOC_BYTES
+    text = bytes(chunks[:MAX_DOC_BYTES]).decode("utf-8", errors="replace")
+    return text + "\n...[truncated]\n" if truncated else text
+
+
+def sanitize_service_url(raw: str | None) -> str | None:
+    """Validate an http(s) URL, rejecting credentials and stripping query/fragment."""
+    if not raw:
+        return None
+    text = raw.strip()
+    if not text or len(text) > 2048 or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in text):
+        return None
+    try:
+        parsed = urlparse(text)
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    origin = f"{parsed.scheme}://{host}:{port}" if port is not None else f"{parsed.scheme}://{host}"
+    path = parsed.path or ""
+    return f"{origin}{path}" if path and path != "/" else origin
+
+
+def _sanitize_origin(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    text = raw.strip()
+    if not text or len(text) > 2048 or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in text):
+        return None
+    try:
+        parsed = urlparse(text)
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    return f"{parsed.scheme}://{host}:{port}" if port is not None else f"{parsed.scheme}://{host}"
+
+
+def _normalize_prefix(raw: str | None) -> str:
+    text = (raw or "").strip()
+    if not text or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in text) or "://" in text or "\\" in text:
+        return "/"
+    segs = [seg for seg in text.split("/") if seg]
+    if any(seg in {".", ".."} for seg in segs):
+        return "/"
+    return "/" + "/".join(segs) + "/" if segs else "/"
+
+
+def build_jupyter_links(
+    target: Path,
+    home: Path,
+    env: dict[str, str] | os._Environ[str] = os.environ,
+) -> tuple[str | None, str | None]:
+    root_raw = env.get("JUPYTER_SERVER_ROOT", "").strip()
+    root = Path(root_raw) if root_raw else home
+    try:
+        rel = target.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return None, None
+    encoded = "/".join(quote(part, safe="") for part in rel.parts)
+    prefix = _normalize_prefix(env.get("JUPYTERHUB_SERVICE_PREFIX") or env.get("JUPYTER_SERVER_BASE_URL"))
+    path_url = f"{prefix}lab/tree/{encoded}" if encoded else f"{prefix}lab"
+    origin = _sanitize_origin(env.get("JUPYTERHUB_PUBLIC_URL") or env.get("SCIDESKTOP_PUBLIC_URL"))
+    return path_url, (f"{origin}{path_url}" if origin else None)
+
+
+def collect_services(env: dict[str, str] | os._Environ[str] = os.environ) -> list[dict[str, str]]:
+    found = []
+    for env_var, svc_id, title in SERVICES:
+        url = sanitize_service_url(env.get(env_var))
+        if url:
+            found.append({"env": env_var, "id": svc_id, "title": title, "url": url})
+    return found
+
+
+def find_start_here_doc(
+    etl_dir: str,
+    workshop_src: str,
+    workshop_dest: Path,
+    env: dict[str, str] | os._Environ[str],
+) -> tuple[str | None, str | None]:
+    candidates: list[Path] = []
+    explicit = env.get("OMOP_START_HERE_FILE", "").strip()
+    if explicit and is_safe_abs_path(explicit):
+        candidates.append(Path(explicit))
+    if _is_real_readable_dir(workshop_src):
+        wsrc = Path(workshop_src.rstrip("/"))
+        candidates.extend([wsrc / "START_HERE.md", wsrc / "README.md"])
+    if _is_real_readable_dir(etl_dir):
+        candidates.append(Path(etl_dir.rstrip("/")) / "START_HERE.md")
+    if _is_real_readable_dir(str(workshop_dest)):
+        candidates.extend([workshop_dest / "START_HERE.md", workshop_dest / "README.md"])
+
+    seen: set[str] = set()
+    for path in candidates:
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        content = _read_regular_file_ro(path)
+        if content is not None:
+            return key, content
+    return None, None
+
+
+def _has_symlink_or_unsafe_path(raw: str) -> bool:
+    """Return True if raw is unsafe or contains any symlinked ancestor/leaf."""
+    cleaned = raw.rstrip("/") or "/"
+    if not is_safe_abs_path(cleaned):
+        return True
+    parts = [p for p in cleaned.split("/") if p]
+    try:
+        fd = os.open("/", _O_PATH | _O_DIRECTORY)
+    except OSError:
+        return True
+    try:
+        for part in parts:
+            try:
+                nxt = os.open(part, _O_PATH | _O_NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                return False
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    return True
+                return True
+            try:
+                st = os.fstat(nxt)
+                if stat.S_ISLNK(st.st_mode):
+                    return True
+            finally:
+                os.close(fd)
+                fd = nxt
+        norm = posixpath.normpath(cleaned)
+        return os.path.realpath(norm) != norm
+    finally:
+        os.close(fd)
+
+
+def collect_summary(env: dict[str, str] | os._Environ[str] = os.environ) -> tuple[int, dict, str | None]:
+    home_raw = env.get("HOME", "").strip()
+    home = Path(home_raw) if home_raw else Path.home()
+    etl_dir = (env.get("OMOP_ETL_DATA_DIR", "").strip() or DEFAULT_ETL_DIR).rstrip("/") or "/"
+    raw_explicit_ws = env.get("OMOP_WORKSHOP_SOURCE_DIR") or ""
+    startup_rejected = env.get("OMOP_WORKSHOP_SOURCE_REJECTED", "").strip().lower() in TRUTHY
+    explicit_invalid = bool(raw_explicit_ws) and (
+        raw_explicit_ws != raw_explicit_ws.strip()
+        or _has_symlink_or_unsafe_path(raw_explicit_ws)
+    )
+    explicit_ws = raw_explicit_ws if (raw_explicit_ws and not explicit_invalid) else ""
+    explicit_valid_dir = bool(explicit_ws) and _is_real_readable_dir(explicit_ws)
+
+    ws_rejected = explicit_invalid or (startup_rejected and not explicit_valid_dir)
+    if explicit_invalid:
+        workshop_src: str | None = raw_explicit_ws
+        err_msg: str | None = (
+            f"Refusing symlinked or unsafe OMOP_WORKSHOP_SOURCE_DIR: {raw_explicit_ws!r}."
+        )
+    elif ws_rejected:
+        workshop_src = None
+        err_msg = (
+            "OMOP_WORKSHOP_SOURCE_DIR was rejected at startup (symlinked or unsafe path); "
+            "refusing to fall back to OMOP_ETL_DATA_DIR."
+        )
+    else:
+        workshop_src = (explicit_ws.rstrip("/") or "/") if explicit_ws else os.path.join(etl_dir, WORKSHOP_SUBDIR)
+        err_msg = None
+    workshop_dest = home / DEST_NAME
+
+    dest_exists = _is_real_readable_dir(str(workshop_dest))
+    entry_file = None
+    ws_path, ws_url = None, None
+    if dest_exists:
+        for name in ENTRY_CANDIDATES:
+            cand = workshop_dest / name
+            try:
+                st = os.lstat(cand)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                entry_file = str(cand)
+                break
+        ws_path, ws_url = build_jupyter_links(Path(entry_file) if entry_file else workshop_dest, home, env)
+
+    if ws_rejected:
+        doc_path, doc_content = None, None
+        ws_available = False
+        rc = 1
+    else:
+        assert workshop_src is not None
+        doc_path, doc_content = find_start_here_doc(etl_dir, workshop_src, workshop_dest, env)
+        ws_available = _is_real_readable_dir(workshop_src)
+        rc = 0
+    doc_jpath, doc_jurl = build_jupyter_links(Path(doc_path), home, env) if doc_path else (None, None)
+
+    summary = {
+        "services": collect_services(env),
+        "start_here_doc": doc_path,
+        "start_here_jupyter_path": doc_jpath,
+        "start_here_jupyter_url": doc_jurl,
+        "workshop_source_dir": workshop_src,
+        "workshop_source_available": ws_available,
+        "workshop_source_rejected": ws_rejected,
+        "workshop_dest_dir": str(workshop_dest),
+        "workshop_dest_exists": dest_exists,
+        "workshop_entry_file": entry_file,
+        "workshop_jupyter_path": ws_path,
+        "workshop_jupyter_url": ws_url,
+        "hades_module": env.get("OMOP_HADES_MODULE", "").strip() or "ohdsihades",
+        "downloads_disabled": is_downloads_disabled(env),
+        "error": err_msg,
+    }
+    return rc, summary, doc_content
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Display configured OMOP VRE services and the staged Start Here guide."
+    )
+    parser.add_argument("--json", action="store_true", help="Output machine-readable JSON.")
+    parser.add_argument("--no-doc", action="store_true", help="Omit inline START_HERE.md / README.md body.")
+    parser.add_argument("--interactive", action="store_true", help="Pause for Enter on a TTY.")
+    args = parser.parse_args(argv)
+
+    rc, summary, doc_content = collect_summary(os.environ)
+
+    if args.json:
+        json.dump(summary, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return rc
+
+    if summary["error"]:
+        sys.stderr.write(f"omop-start-here: {summary['error']}\n")
+
+    print("OMOP VRE Start Here")
+    print("===================")
+    print("Configured OHDSI services:")
+    if summary["services"]:
+        for svc in summary["services"]:
+            print(f"  - {svc['title']}: {svc['url']}")
+    else:
+        print("  (none configured in this session)")
+
+    print("\nSession launchers:")
+    if summary["workshop_source_rejected"]:
+        print("  - Workshop copy:    rejected at startup (set OMOP_WORKSHOP_SOURCE_DIR to a valid path)")
+    elif summary["workshop_dest_exists"]:
+        loc = summary["workshop_jupyter_url"] or summary["workshop_entry_file"] or summary["workshop_dest_dir"]
+        print(f"  - Workshop copy:    {summary['workshop_dest_dir']} ({loc})")
+    elif summary["workshop_source_available"]:
+        print("  - Workshop copy:    run 'omop-workshop-open' to copy the staged workshop into ~/omop-workshop")
+    else:
+        print(f"  - Workshop copy:    staged source not mounted ({summary['workshop_source_dir']})")
+    print(f"  - HADES R terminal: run 'omop-hades-shell' (module: {summary['hades_module']})")
+    print("  - Runtime check:    run 'omop-env-check'")
+
+    if summary["downloads_disabled"]:
+        print("\nDownload policy:      downloads are disabled by session policy (read-only viewing only)")
+
+    if summary["start_here_doc"]:
+        print(f"\nStart Here guide:     {summary['start_here_doc']}")
+        if summary["start_here_jupyter_url"]:
+            print(f"JupyterLab URL:       {summary['start_here_jupyter_url']}")
+        if not args.no_doc and doc_content:
+            print("\n---\n" + doc_content.rstrip("\n"))
+    else:
+        print("\nStart Here guide:     not present in staged share")
+
+    if args.interactive and sys.stdin.isatty():
+        try:
+            input("\nPress Enter to close...")
+        except EOFError:
+            pass
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

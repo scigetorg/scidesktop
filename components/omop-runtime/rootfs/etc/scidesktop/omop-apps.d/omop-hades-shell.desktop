@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=HADES R Terminal
+Comment=Open an interactive R terminal with the OHDSI HADES environment
+Exec=/usr/local/bin/omop-hades-shell --interactive
+Terminal=true
+X-Scidesktop-Category=omop;statistics
+Categories=Science;Math;

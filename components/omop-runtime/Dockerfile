@@ -7,6 +7,8 @@
 #     settings, and Apptainer bind/APPTAINERENV propagation
 #   - Thin shell defaults (/etc/profile.d, /etc/bash.bashrc.d)
 #   - Read-only diagnostic CLI (/usr/local/bin/omop-env-check)
+#   - Generic OMOP UX launchers (/etc/scidesktop/omop-apps.d/*.desktop,
+#     40-omop-launchers.sh, omop-workshop-open, omop-hades-shell, omop-start-here)
 
 ARG UBUNTU_IMAGE
 
@@ -14,14 +16,26 @@ FROM ${UBUNTU_IMAGE} AS rootfs
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY rootfs/ /rootfs/
 RUN chmod -R a+rX,go-w /rootfs \
-    && chmod 0755 /rootfs/usr/local/bin/omop-env-check \
+    && chmod 0755 \
+        /rootfs/usr/local/bin/omop-env-check \
+        /rootfs/usr/local/bin/omop-workshop-open \
+        /rootfs/usr/local/bin/omop-hades-shell \
+        /rootfs/usr/local/bin/omop-start-here \
     && install -d -m 0755 /rootfs/opt/scidesktop/manifest.d \
     && sha="$(cat \
         /rootfs/etc/scidesktop/launcher-links.d/omop-services.json \
+        /rootfs/etc/scidesktop/omop-apps.d/omop-workshop.desktop \
+        /rootfs/etc/scidesktop/omop-apps.d/omop-hades-shell.desktop \
+        /rootfs/etc/scidesktop/omop-apps.d/omop-start-here.desktop \
+        /rootfs/usr/local/bin/before-notebook.d/38-omop-launchers-preflight.sh \
         /rootfs/usr/local/bin/before-notebook.d/39-omop-runtime.sh \
+        /rootfs/usr/local/bin/before-notebook.d/40-omop-launchers.sh \
         /rootfs/etc/profile.d/omop-runtime.sh \
         /rootfs/etc/bash.bashrc.d/omop-runtime.sh \
         /rootfs/usr/local/bin/omop-env-check \
+        /rootfs/usr/local/bin/omop-workshop-open \
+        /rootfs/usr/local/bin/omop-hades-shell \
+        /rootfs/usr/local/bin/omop-start-here \
         | sha256sum | cut -d ' ' -f 1)" \
     && printf '{"omop-runtime": "0.1.0", "sha256": "%s"}\n' "${sha}" \
         > /rootfs/opt/scidesktop/manifest.d/omop-runtime.json
@@ -57,3 +71,5 @@ RUN install -d -m 0555 /omop/test-agent-assets /omop/test-agent-assets/..2026_12
     && ln -s ..data/pgpass /omop/test-pgpass-k8s/pgpass
 USER ${NB_UID}
 RUN --mount=type=bind,source=test.sh,target=/tmp/test.sh bash /tmp/test.sh
+RUN --mount=type=bind,source=tests/test_omop_launchers.py,target=/tmp/test_omop_launchers.py \
+    OMOP_LAUNCHERS_INSTALLED=1 /opt/conda/bin/python3 -m unittest -v /tmp/test_omop_launchers.py
