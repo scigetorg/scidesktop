@@ -22,23 +22,22 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
 # needs jupyter-server, which the Jupyter environment has.
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
-    --mount=type=bind,source=patch_jupyterlab_slurm.py,target=/tmp/patch_jupyterlab_slurm.py \
-    : "${JUPYTERLAB_SLURM_VERSION:?}" "${JUPYTERLAB_SLURM_SHA256:?}" \
-    && wheel="jupyterlab_slurm-${JUPYTERLAB_SLURM_VERSION}-py3-none-any.whl" \
-    && fetch "https://files.pythonhosted.org/packages/py3/j/jupyterlab_slurm/${wheel}" \
-        "${JUPYTERLAB_SLURM_SHA256}" "/tmp/${wheel}" \
-    && lib=/out/opt/jupyterlab-slurm/lib \
-    && /opt/conda/bin/python -m pip install --no-deps --no-index --no-compile --no-cache-dir \
-        --target "${lib}" "/tmp/${wheel}" \
-    && /opt/conda/bin/python /tmp/patch_jupyterlab_slurm.py "${lib}/jupyterlab_slurm/handlers.py" \
-    && labextension="${lib}/share/jupyter/labextensions/jupyterlab-slurm" \
-    && test -f "${labextension}/package.json" \
-    && find /out/opt/jupyterlab-slurm -name "*.map" -delete
-# Hardlink byte-identical labextension assets shared between the package copy
-# and share/jupyter/labextensions (~1.7 MiB saved, both paths kept) and
-# pre-compile bytecode under immutable root-owned /opt/jupyterlab-slurm/lib.
-RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda <<'EOF'
+    --mount=type=bind,source=patch_jupyterlab_slurm.py,target=/tmp/patch_jupyterlab_slurm.py <<'EOF'
 set -euo pipefail
+: "${JUPYTERLAB_SLURM_VERSION:?}" "${JUPYTERLAB_SLURM_SHA256:?}"
+wheel="jupyterlab_slurm-${JUPYTERLAB_SLURM_VERSION}-py3-none-any.whl"
+fetch "https://files.pythonhosted.org/packages/py3/j/jupyterlab_slurm/${wheel}" \
+    "${JUPYTERLAB_SLURM_SHA256}" "/tmp/${wheel}"
+lib=/out/opt/jupyterlab-slurm/lib
+/opt/conda/bin/python -m pip install --no-deps --no-index --no-compile --no-cache-dir \
+    --target "${lib}" "/tmp/${wheel}"
+/opt/conda/bin/python /tmp/patch_jupyterlab_slurm.py "${lib}/jupyterlab_slurm/handlers.py"
+labextension="${lib}/share/jupyter/labextensions/jupyterlab-slurm"
+test -f "${labextension}/package.json"
+find /out/opt/jupyterlab-slurm -name "*.map" -delete
+# Hardlink byte-identical labextension assets in the same layer as pip install
+# (avoiding overlayfs cross-layer copy-up inode divergence) and pre-compile
+# bytecode under immutable root-owned /opt/jupyterlab-slurm/lib.
 PYTHONDONTWRITEBYTECODE=1 /opt/conda/bin/python - <<'PY'
 import filecmp, os, pathlib, py_compile
 
@@ -69,18 +68,16 @@ for p in sorted((root / "jupyterlab_slurm").rglob("*.py")):
     compiled += 1
 assert compiled >= 1, "expected jupyterlab_slurm Python modules to compile"
 PY
+install -m 0644 "${lib}/jupyterlab_slurm-${JUPYTERLAB_SLURM_VERSION}.dist-info/licenses/LICENSE" \
+    /out/opt/jupyterlab-slurm/LICENSE
+# JupyterLab looks for extensions here without being told.
+install -d -m 0755 /out/usr/local/share/jupyter/labextensions /out/opt/scidesktop/manifest.d
+ln -s /opt/jupyterlab-slurm/lib/share/jupyter/labextensions/jupyterlab-slurm \
+    /out/usr/local/share/jupyter/labextensions/jupyterlab-slurm
+chmod -R a+rX,go-w /out
+printf '{"jupyterlab-slurm": "%s"}\n' "${JUPYTERLAB_SLURM_VERSION}" \
+    > /out/opt/scidesktop/manifest.d/jupyterlab-slurm.json
 EOF
-RUN : "${JUPYTERLAB_SLURM_VERSION:?}" \
-    && lib=/out/opt/jupyterlab-slurm/lib \
-    && install -m 0644 "${lib}/jupyterlab_slurm-${JUPYTERLAB_SLURM_VERSION}.dist-info/licenses/LICENSE" \
-        /out/opt/jupyterlab-slurm/LICENSE \
-    # JupyterLab looks for extensions here without being told.
-    && install -d -m 0755 /out/usr/local/share/jupyter/labextensions /out/opt/scidesktop/manifest.d \
-    && ln -s /opt/jupyterlab-slurm/lib/share/jupyter/labextensions/jupyterlab-slurm \
-        /out/usr/local/share/jupyter/labextensions/jupyterlab-slurm \
-    && chmod -R a+rX,go-w /out \
-    && printf '{"jupyterlab-slurm": "%s"}\n' "${JUPYTERLAB_SLURM_VERSION}" \
-        > /out/opt/scidesktop/manifest.d/jupyterlab-slurm.json
 
 FROM ${UBUNTU_IMAGE} AS rootfs
 COPY rootfs/ /rootfs/
