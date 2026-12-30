@@ -4,8 +4,9 @@
 #   OMOP Workshop, HADES R Terminal, and OMOP Start Here .desktop entries appear
 #   in JupyterLab's Applications browser.
 # - Dynamically discovers a read-only staged START_HERE.md / workshop README
-#   into OMOP_START_HERE_FILE when present (never touching $HOME as root and
-#   never modifying SCIDESKTOP_DISABLE_DOWNLOADS).
+#   into OMOP_START_HERE_FILE when present (rejecting any symlinked ancestor or
+#   file, never touching $HOME as root, and never modifying
+#   SCIDESKTOP_DISABLE_DOWNLOADS).
 #
 # Never uses `set -e`/`-u` or `exit` (sourced by start.sh). Unsets all private
 # `_omop_l_*` variables before returning.
@@ -42,13 +43,14 @@ if [ -z "${OMOP_START_HERE_FILE:-}" ]; then
         case "/${_omop_l_cand}/" in
             */../*|*/./*) continue ;;
         esac
-        _omop_l_dir="${_omop_l_cand%/*}"
-        if _omop_l_as_user test ! -L "${_omop_l_dir}" -a -d "${_omop_l_dir}" -a ! -L "${_omop_l_cand}" -a -f "${_omop_l_cand}" -a -r "${_omop_l_cand}" 2>/dev/null; then
+        _omop_l_real="$(_omop_l_as_user realpath -e -- "${_omop_l_cand}" 2>/dev/null || true)"
+        if [ -n "${_omop_l_real}" ] && [ "${_omop_l_real}" = "${_omop_l_cand}" ] \
+            && _omop_l_as_user test ! -L "${_omop_l_cand}" -a -f "${_omop_l_cand}" -a -r "${_omop_l_cand}" 2>/dev/null; then
             export OMOP_START_HERE_FILE="${_omop_l_cand}"
             break
         fi
     done
-    unset _omop_l_etl _omop_l_ws _omop_l_cand _omop_l_dir
+    unset _omop_l_etl _omop_l_ws _omop_l_cand _omop_l_real
 fi
 
 unset _omop_l_apps_dir _omop_l_dirs

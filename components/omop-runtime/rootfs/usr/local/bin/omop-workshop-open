@@ -4,11 +4,12 @@
 Thin session wiring only (no embedded course content or site hostnames):
 - Resolves staged source from OMOP_WORKSHOP_SOURCE_DIR, else
   ${OMOP_ETL_DATA_DIR:-/data/omop/etl-source}/workshop-cdm55.
-- Never modifies the read-only shared mount or an existing ~/omop-workshop.
-- Copies first-time workshops via a umask-077 temp dir inside $HOME and an
-  atomic no-replace rename, rejecting symlinks, special files, and traversal.
-- Warns if optional WORKSHOP_VERSION in ~/omop-workshop is older than staged.
-- Emits a Hub-prefixed JupyterLab URL when opening in JupyterLab / desktop.
+- Validates every path component with O_NOFOLLOW (rejecting symlinked ancestors
+  and nested symlinks/special files) and fails closed on walk errors.
+- Uses a home-scoped exclusive flock, umask 077 staging inside $HOME, and
+  atomic renameat2(RENAME_NOREPLACE) so existing trainee work is never clobbered.
+- Checks optional WORKSHOP_VERSION with O_NONBLOCK | O_NOFOLLOW + S_ISREG.
+- Opens cleanly in desktop/terminal modes without printing broken originless URLs.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import stat
@@ -31,6 +33,7 @@ from urllib.parse import quote, urlparse
 DEFAULT_ETL_DIR = "/data/omop/etl-source"
 WORKSHOP_SUBDIR = "workshop-cdm55"
 DEST_NAME = "omop-workshop"
+LOCK_NAME = ".omop-workshop.lock"
 TMP_PREFIX = ".omop-workshop.tmp."
 ENTRY_CANDIDATES = ("Start here.ipynb", "START_HERE.ipynb", "START_HERE.md", "README.md")
 VERSION_FILE = "WORKSHOP_VERSION"
@@ -39,13 +42,16 @@ AT_FDCWD = -100
 RENAME_NOREPLACE = 1
 TRUTHY = frozenset({"1", "true", "yes", "on"})
 _NUM_VER_RE = re.compile(r"^[vV]?(\d+(?:[._-]\d+)*)$")
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 
 def is_downloads_disabled(env: dict[str, str] | os._Environ[str] = os.environ) -> bool:
-    for key in ("SCIDESKTOP_DISABLE_DOWNLOADS", "NEURODESKTOP_DISABLE_DOWNLOADS"):
-        if env.get(key, "").strip().lower() in TRUTHY:
-            return True
-    return False
+    return any(
+        env.get(k, "").strip().lower() in TRUTHY
+        for k in ("SCIDESKTOP_DISABLE_DOWNLOADS", "NEURODESKTOP_DISABLE_DOWNLOADS")
+    )
 
 
 def is_safe_abs_path(raw: str | None) -> bool:
@@ -74,6 +80,44 @@ def resolve_home(env: dict[str, str] | os._Environ[str] = os.environ) -> Path:
     return Path(raw) if raw else Path.home()
 
 
+def _open_dir_nofollow(path_str: str) -> int:
+    """Open an absolute directory walking every component with O_NOFOLLOW.
+
+    Raises ValueError on symlinked ancestors/leaf or unsafe path; OSError on
+    missing/unreadable/non-directory components.
+    """
+    cleaned = path_str.rstrip("/") or "/"
+    if not is_safe_abs_path(cleaned):
+        raise ValueError(f"Refusing unsafe path: {path_str!r}")
+    parts = [p for p in cleaned.split("/") if p]
+    fd = os.open("/", os.O_RDONLY | _O_DIRECTORY)
+    try:
+        for part in parts:
+            try:
+                nxt = os.open(part, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise ValueError(f"Refusing symlink in path: {cleaned}") from exc
+                if exc.errno == errno.ENOTDIR:
+                    # O_DIRECTORY | O_NOFOLLOW can return ENOTDIR on symlinks on some kernels.
+                    try:
+                        st = os.lstat(part, dir_fd=fd)
+                        if stat.S_ISLNK(st.st_mode):
+                            raise ValueError(f"Refusing symlink in path: {cleaned}") from exc
+                    except OSError:
+                        pass
+                raise
+            os.close(fd)
+            fd = nxt
+        norm = posixpath.normpath(cleaned)
+        if os.path.realpath(norm) != norm:
+            raise ValueError(f"Refusing symlink in path: {cleaned}")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def _sanitize_origin(raw: str | None) -> str | None:
     if not raw:
         return None
@@ -95,13 +139,7 @@ def _sanitize_origin(raw: str | None) -> str | None:
 
 def _normalize_prefix(raw: str | None) -> str:
     text = (raw or "").strip()
-    if not text:
-        return "/"
-    if (
-        any(ord(c) <= 0x20 or ord(c) == 0x7F for c in text)
-        or "://" in text
-        or "\\" in text
-    ):
+    if not text or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in text) or "://" in text or "\\" in text:
         return "/"
     segs = [seg for seg in text.split("/") if seg]
     if any(seg in {".", ".."} for seg in segs):
@@ -109,38 +147,47 @@ def _normalize_prefix(raw: str | None) -> str:
     return "/" + "/".join(segs) + "/" if segs else "/"
 
 
-def build_jupyter_url(target: Path, home: Path, env: dict[str, str] | os._Environ[str] = os.environ) -> str | None:
+def build_jupyter_links(
+    target: Path,
+    home: Path,
+    env: dict[str, str] | os._Environ[str] = os.environ,
+) -> tuple[str | None, str | None]:
+    """Return (hub_prefixed_path, full_origin_url_or_None)."""
     root_raw = env.get("JUPYTER_SERVER_ROOT", "").strip()
     root = Path(root_raw) if root_raw else home
     try:
         rel = target.resolve().relative_to(root.resolve())
     except (OSError, ValueError):
-        return None
+        return None, None
     encoded = "/".join(quote(part, safe="") for part in rel.parts)
     prefix = _normalize_prefix(env.get("JUPYTERHUB_SERVICE_PREFIX") or env.get("JUPYTER_SERVER_BASE_URL"))
     path_url = f"{prefix}lab/tree/{encoded}" if encoded else f"{prefix}lab"
     origin = _sanitize_origin(env.get("JUPYTERHUB_PUBLIC_URL") or env.get("SCIDESKTOP_PUBLIC_URL"))
-    return f"{origin}{path_url}" if origin else path_url
+    full_url = f"{origin}{path_url}" if origin else None
+    return path_url, full_url
 
 
-def read_version(directory: Path) -> str | None:
-    candidate = directory / VERSION_FILE
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+def read_version_fd(dir_fd: int) -> str | None:
+    """Safely read WORKSHOP_VERSION from an open dir_fd without blocking on FIFOs."""
     try:
-        fd = os.open(str(candidate), flags)
+        fd = os.open(VERSION_FILE, os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW, dir_fd=dir_fd)
     except OSError:
         return None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             return None
-        with os.fdopen(fd, "rb") as fh:
-            fd = -1
-            raw = fh.read(MAX_VERSION_BYTES + 1)
+        chunks = bytearray()
+        while len(chunks) <= MAX_VERSION_BYTES:
+            data = os.read(fd, MAX_VERSION_BYTES + 1 - len(chunks))
+            if not data:
+                break
+            chunks.extend(data)
+    except OSError:
+        return None
     finally:
-        if fd >= 0:
-            os.close(fd)
-    for line in raw.decode("utf-8", errors="replace").splitlines():
+        os.close(fd)
+    for line in bytes(chunks[:MAX_VERSION_BYTES]).decode("utf-8", errors="replace").splitlines():
         val = line.strip()
         if val and not any(ord(c) < 0x20 or ord(c) == 0x7F for c in val):
             return val[:128]
@@ -149,9 +196,7 @@ def read_version(directory: Path) -> str | None:
 
 def _parse_numeric_version(ver: str) -> tuple[int, ...] | None:
     m = _NUM_VER_RE.fullmatch(ver.strip())
-    if not m:
-        return None
-    return tuple(int(part) for part in re.split(r"[._-]", m.group(1)))
+    return tuple(int(part) for part in re.split(r"[._-]", m.group(1))) if m else None
 
 
 def compare_versions(local_ver: str | None, staged_ver: str | None) -> tuple[bool, str | None]:
@@ -168,9 +213,7 @@ def compare_versions(local_ver: str | None, staged_ver: str | None) -> tuple[boo
     staged_num = _parse_numeric_version(staged_ver)
     if local_num is not None and staged_num is not None:
         width = max(len(local_num), len(staged_num))
-        l_pad = local_num + (0,) * (width - len(local_num))
-        s_pad = staged_num + (0,) * (width - len(staged_num))
-        if l_pad < s_pad:
+        if local_num + (0,) * (width - len(local_num)) < staged_num + (0,) * (width - len(staged_num)):
             return True, (
                 f"WARNING: ~/{DEST_NAME} is version {local_ver}, older than the staged workshop "
                 f"({staged_ver}). Existing trainee work was preserved untouched."
@@ -195,149 +238,137 @@ def find_entry_file(dest: Path) -> Path | None:
 
 
 def _rename_noreplace(src: Path, dst: Path) -> None:
-    """Atomically rename src -> dst, failing with FileExistsError if dst exists."""
+    """Atomically publish src -> dst using Linux renameat2(RENAME_NOREPLACE).
+
+    Fails closed if the kernel/filesystem cannot guarantee no-replace atomicity.
+    """
     try:
         libc = ctypes.CDLL(None, use_errno=True)
         fn = libc.renameat2
         fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
         fn.restype = ctypes.c_int
-    except (AttributeError, OSError):
-        fn = None
-    if fn is not None:
-        rc = fn(AT_FDCWD, os.fsencode(str(src)), AT_FDCWD, os.fsencode(str(dst)), RENAME_NOREPLACE)
-        if rc == 0:
-            return
-        err = ctypes.get_errno()
-        if err not in (errno.ENOSYS, errno.EINVAL):
-            raise OSError(err, os.strerror(err), str(src), None, str(dst))
+    except (AttributeError, OSError) as exc:
+        raise OSError(errno.ENOSYS, "atomic renameat2(RENAME_NOREPLACE) unavailable") from exc
+    rc = fn(AT_FDCWD, os.fsencode(str(src)), AT_FDCWD, os.fsencode(str(dst)), RENAME_NOREPLACE)
+    if rc == 0:
+        return
+    err = ctypes.get_errno()
+    raise OSError(err, os.strerror(err), str(src), None, str(dst))
+
+
+def _acquire_home_lock(home: Path) -> int:
+    """Acquire an exclusive flock on the shared home-scoped lock file."""
+    lock_path = home / LOCK_NAME
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | _O_NOFOLLOW, 0o600)
     try:
-        os.lstat(dst)
-    except FileNotFoundError:
-        pass
-    else:
-        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dst))
-    os.rename(src, dst)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            raise OSError(errno.EPERM, f"unsafe lock file at {lock_path}")
+        os.fchmod(fd, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
 
 
-def _open_lock_file(home: Path, env: dict[str, str] | os._Environ[str]) -> int | None:
-    xdg = env.get("XDG_CACHE_HOME", "").strip()
-    cache_root = Path(xdg) if (xdg and is_safe_abs_path(xdg)) else (home / ".cache")
-    candidates = [cache_root / "omop-runtime" / "workshop.lock", home / ".omop-workshop.lock"]
-    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-    for lock_path in candidates:
+def _cleanup_stale_tmps_locked(home: Path) -> None:
+    """Remove orphaned staging directories while holding the exclusive home lock."""
+    for entry in home.iterdir():
+        if not entry.name.startswith(TMP_PREFIX):
+            continue
         try:
-            if lock_path.parent != home:
-                lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                pst = os.lstat(lock_path.parent)
-                if not stat.S_ISDIR(pst.st_mode):
-                    continue
-            fd = os.open(str(lock_path), flags, 0o600)
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode):
-                os.close(fd)
-                continue
-            return fd
+            st = os.lstat(entry)
         except OSError:
             continue
-    return None
+        if stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode):
+            shutil.rmtree(entry, ignore_errors=True)
 
 
-def _cleanup_stale_tmps(home: Path) -> None:
-    """Remove orphaned temp staging directories left by crashed/killed prior runs."""
-    try:
-        for entry in home.iterdir():
-            if not entry.name.startswith(TMP_PREFIX):
-                continue
-            try:
-                st = os.lstat(entry)
-            except OSError:
-                continue
-            if stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode):
-                shutil.rmtree(entry, ignore_errors=True)
-    except OSError:
-        pass
+def _raise_walk_error(err: OSError) -> None:
+    raise err
 
 
 def _safe_copy_tree(src: Path, staging: Path) -> None:
-    """Copy regular files and directories from src into staging under umask 077.
-
-    Rejects any symlink, special file, or path traversal component fail-closed.
-    """
-    src_st = os.lstat(src)
-    if stat.S_ISLNK(src_st.st_mode):
-        raise ValueError(f"Refusing symlinked workshop source: {src}")
-    if not stat.S_ISDIR(src_st.st_mode):
-        raise ValueError(f"Workshop source is not a directory: {src}")
-
+    """Copy regular files and directories from validated src into staging under umask 077."""
+    src_real = os.path.realpath(src)
     staging_real = staging.resolve()
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
 
-    for root, dirs, files in os.walk(src, topdown=True, followlinks=False):
+    for root, dirs, files in os.walk(src, topdown=True, followlinks=False, onerror=_raise_walk_error):
         root_path = Path(root)
         rel_root = root_path.relative_to(src)
         if any(part in ("", ".", "..") or "/" in part or "\0" in part for part in rel_root.parts):
             raise ValueError(f"Refusing unsafe relative directory path: {rel_root}")
+        # Validate every ancestor component of root_path with O_NOFOLLOW.
+        cur_fd = _open_dir_nofollow(str(root_path))
+        try:
+            root_real = os.path.realpath(root_path)
+            if root_real != src_real and not root_real.startswith(src_real.rstrip("/") + "/"):
+                raise ValueError(f"Refusing directory escape outside staged source: {root_path}")
 
-        dst_dir = staging / rel_root
-        if dst_dir != staging:
-            if not dst_dir.resolve().is_relative_to(staging_real):
-                raise ValueError(f"Refusing directory escape outside staging: {rel_root}")
-            dst_dir.mkdir(mode=0o700, exist_ok=True)
-            os.chmod(dst_dir, 0o700)
+            dst_dir = staging / rel_root
+            if dst_dir != staging:
+                if not dst_dir.resolve().is_relative_to(staging_real):
+                    raise ValueError(f"Refusing directory escape outside staging: {rel_root}")
+                dst_dir.mkdir(mode=0o700, exist_ok=True)
+                os.chmod(dst_dir, 0o700)
 
-        for dname in dirs:
-            if dname in ("", ".", "..") or "/" in dname or "\0" in dname:
-                raise ValueError(f"Refusing unsafe directory name: {dname!r}")
-            dpath = root_path / dname
-            dst_entry = os.lstat(dpath)
-            if stat.S_ISLNK(dst_entry.st_mode):
-                raise ValueError(f"Refusing symlink inside workshop source: {dpath}")
-            if not stat.S_ISDIR(dst_entry.st_mode):
-                raise ValueError(f"Refusing non-directory entry: {dpath}")
+            for dname in dirs:
+                if dname in ("", ".", "..") or "/" in dname or "\0" in dname:
+                    raise ValueError(f"Refusing unsafe directory name: {dname!r}")
+                dst_entry = os.lstat(dname, dir_fd=cur_fd)
+                if stat.S_ISLNK(dst_entry.st_mode):
+                    raise ValueError(f"Refusing symlink inside workshop source: {root_path / dname}")
+                if not stat.S_ISDIR(dst_entry.st_mode):
+                    raise ValueError(f"Refusing non-directory entry: {root_path / dname}")
 
-        for fname in files:
-            if fname in ("", ".", "..") or "/" in fname or "\0" in fname:
-                raise ValueError(f"Refusing unsafe filename: {fname!r}")
-            spath = root_path / fname
-            fst = os.lstat(spath)
-            if stat.S_ISLNK(fst.st_mode):
-                raise ValueError(f"Refusing symlink inside workshop source: {spath}")
-            if not stat.S_ISREG(fst.st_mode):
-                raise ValueError(f"Refusing non-regular file inside workshop source: {spath}")
-            dpath = dst_dir / fname
-            if dpath.parent.resolve() != dst_dir.resolve() or not dpath.parent.resolve().is_relative_to(staging_real):
-                raise ValueError(f"Refusing path traversal for file: {fname!r}")
+            for fname in files:
+                if fname in ("", ".", "..") or "/" in fname or "\0" in fname:
+                    raise ValueError(f"Refusing unsafe filename: {fname!r}")
+                fst = os.lstat(fname, dir_fd=cur_fd)
+                if stat.S_ISLNK(fst.st_mode):
+                    raise ValueError(f"Refusing symlink inside workshop source: {root_path / fname}")
+                if not stat.S_ISREG(fst.st_mode):
+                    raise ValueError(f"Refusing non-regular file inside workshop source: {root_path / fname}")
+                dpath = dst_dir / fname
+                if dpath.parent.resolve() != dst_dir.resolve() or not dpath.parent.resolve().is_relative_to(staging_real):
+                    raise ValueError(f"Refusing path traversal for file: {fname!r}")
 
-            mode = 0o700 if (fst.st_mode & 0o100) else 0o600
-            sfd = os.open(str(spath), os.O_RDONLY | nofollow)
-            try:
-                sfst = os.fstat(sfd)
-                if not stat.S_ISREG(sfst.st_mode):
-                    raise ValueError(f"Refusing non-regular file inside workshop source: {spath}")
-                dfd = os.open(str(dpath), os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, mode)
+                mode = 0o700 if (fst.st_mode & 0o100) else 0o600
+                sfd = os.open(fname, os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW, dir_fd=cur_fd)
                 try:
-                    os.fchmod(dfd, mode)
-                    with os.fdopen(sfd, "rb") as src_fh, os.fdopen(dfd, "wb") as dst_fh:
-                        sfd = -1
-                        dfd = -1
-                        shutil.copyfileobj(src_fh, dst_fh, length=1024 * 1024)
+                    sfst = os.fstat(sfd)
+                    if not stat.S_ISREG(sfst.st_mode):
+                        raise ValueError(f"Refusing non-regular file inside workshop source: {root_path / fname}")
+                    dfd = os.open(str(dpath), os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW, mode)
+                    try:
+                        os.fchmod(dfd, mode)
+                        with os.fdopen(sfd, "rb") as src_fh, os.fdopen(dfd, "wb") as dst_fh:
+                            sfd = -1
+                            dfd = -1
+                            shutil.copyfileobj(src_fh, dst_fh, length=1024 * 1024)
+                    finally:
+                        if dfd >= 0:
+                            os.close(dfd)
                 finally:
-                    if dfd >= 0:
-                        os.close(dfd)
-            finally:
-                if sfd >= 0:
-                    os.close(sfd)
+                    if sfd >= 0:
+                        os.close(sfd)
+        finally:
+            os.close(cur_fd)
 
 
-def _try_desktop_open(target: Path, env: dict[str, str] | os._Environ[str]) -> bool:
+def _try_desktop_open(dest: Path, full_url: str | None, env: dict[str, str] | os._Environ[str]) -> bool:
     if not env.get("DISPLAY"):
         return False
+    # Open the local folder in the desktop file manager; only pass a URL to a
+    # browser when a complete origin URL is available.
     opener = shutil.which("thunar") or shutil.which("xdg-open")
     if not opener:
         return False
+    target = full_url if (full_url and Path(opener).name == "xdg-open" and env.get("BROWSER")) else str(dest)
     try:
         subprocess.Popen(
-            [opener, str(target)],
+            [opener, target],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -353,7 +384,6 @@ def stage_and_inspect(env: dict[str, str] | os._Environ[str] = os.environ) -> tu
     dest = home / DEST_NAME
     source_str, source_safe = resolve_source_dir(env)
     source = Path(source_str)
-    downloads_disabled = is_downloads_disabled(env)
 
     result: dict[str, object] = {
         "status": "error",
@@ -361,15 +391,15 @@ def stage_and_inspect(env: dict[str, str] | os._Environ[str] = os.environ) -> tu
         "dest_dir": str(dest),
         "copied": False,
         "entry_file": None,
+        "jupyter_path": None,
         "jupyter_url": None,
         "local_version": None,
         "staged_version": None,
         "version_warning": None,
-        "downloads_disabled": downloads_disabled,
+        "downloads_disabled": is_downloads_disabled(env),
         "message": "",
     }
 
-    # Check if destination already exists (via lstat so symlinks are caught).
     dest_exists = False
     try:
         dst_st = os.lstat(dest)
@@ -387,113 +417,117 @@ def stage_and_inspect(env: dict[str, str] | os._Environ[str] = os.environ) -> tu
             return 1, result
         dest_exists = True
 
-    source_available = False
+    src_fd: int | None = None
     source_error: str | None = None
     if not source_safe:
         source_error = f"Refusing unsafe workshop source path: {source_str!r}"
     else:
         try:
-            src_st = os.lstat(source)
+            src_fd = _open_dir_nofollow(source_str)
+            if not os.access(source_str, os.R_OK | os.X_OK):
+                os.close(src_fd)
+                src_fd = None
+                source_error = (
+                    f"Staged workshop directory is not readable ({source_str}). "
+                    "Check mount permissions or run omop-env-check."
+                )
+        except ValueError as exc:
+            source_error = str(exc)
         except FileNotFoundError:
             source_error = (
                 f"Staged workshop directory not found at {source_str}. "
                 "Check OMOP_WORKSHOP_SOURCE_DIR / OMOP_ETL_DATA_DIR or run omop-env-check."
             )
+        except NotADirectoryError:
+            source_error = f"Staged workshop path is not a directory: {source_str}"
+        except PermissionError:
+            source_error = (
+                f"Staged workshop directory is not readable ({source_str}). "
+                "Check mount permissions or run omop-env-check."
+            )
         except OSError as exc:
             source_error = f"Staged workshop directory is unreadable ({source_str}): {exc}"
-        else:
-            if stat.S_ISLNK(src_st.st_mode):
-                source_error = f"Refusing symlinked workshop source: {source_str}"
-            elif not stat.S_ISDIR(src_st.st_mode):
-                source_error = f"Staged workshop path is not a directory: {source_str}"
-            elif not os.access(source, os.R_OK | os.X_OK):
-                source_error = (
-                    f"Staged workshop directory is not readable ({source_str}). "
-                    "Check mount permissions or run omop-env-check."
-                )
-            else:
-                source_available = True
 
-    if not dest_exists:
-        if not source_available:
-            result["status"] = "missing_source" if source_safe else "invalid_source"
-            result["message"] = source_error or f"Staged workshop unavailable at {source_str}."
-            return 1, result
+    try:
+        if not dest_exists:
+            if src_fd is None:
+                result["status"] = "missing_source" if source_safe else "invalid_source"
+                result["message"] = source_error or f"Staged workshop unavailable at {source_str}."
+                return 1, result
 
-        prev_umask = os.umask(0o077)
-        lock_fd = None
-        staging: Path | None = None
-        try:
-            lock_fd = _open_lock_file(home, env)
-            if lock_fd is not None:
-                try:
-                    fcntl.flock(lock_fd, fcntl.LOCK_EX)
-                except OSError as exc:
-                    if exc.errno not in (errno.ENOSYS, errno.ENOLCK, errno.EOPNOTSUPP):
-                        raise
-            _cleanup_stale_tmps(home)
-
-            # Re-check after acquiring lock in case a concurrent launch finished first.
+            prev_umask = os.umask(0o077)
+            lock_fd: int | None = None
+            staging: Path | None = None
             try:
-                again = os.lstat(dest)
-            except FileNotFoundError:
-                again = None
-            if again is not None:
-                if stat.S_ISLNK(again.st_mode) or not stat.S_ISDIR(again.st_mode):
-                    result["message"] = f"Refusing non-directory or symlink at {dest}."
-                    return 1, result
-                dest_exists = True
-            else:
-                staging = Path(tempfile.mkdtemp(prefix=TMP_PREFIX, dir=str(home)))
-                os.chmod(staging, 0o700)
-                _safe_copy_tree(source, staging)
-                try:
-                    _rename_noreplace(staging, dest)
-                    staging = None
-                    result["copied"] = True
-                except OSError as exc:
-                    if exc.errno in (errno.EEXIST, errno.ENOTEMPTY):
-                        # Another concurrent session won the atomic publish.
-                        dest_exists = True
-                    else:
-                        raise
-        except ValueError as exc:
-            result["status"] = "rejected"
-            result["message"] = str(exc)
-            return 1, result
-        except OSError as exc:
-            result["message"] = f"Failed to copy workshop to {dest}: {exc}"
-            return 1, result
-        finally:
-            if staging is not None and staging.exists():
-                shutil.rmtree(staging, ignore_errors=True)
-            if lock_fd is not None:
-                try:
-                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
-                except OSError:
-                    pass
-                os.close(lock_fd)
-            os.umask(prev_umask)
+                lock_fd = _acquire_home_lock(home)
+                _cleanup_stale_tmps_locked(home)
 
-    # Destination exists now (either pre-existing, freshly copied, or concurrent winner).
-    local_ver = read_version(dest)
-    staged_ver = read_version(source) if source_available else None
+                try:
+                    again = os.lstat(dest)
+                except FileNotFoundError:
+                    again = None
+                if again is not None:
+                    if stat.S_ISLNK(again.st_mode) or not stat.S_ISDIR(again.st_mode):
+                        result["message"] = f"Refusing non-directory or symlink at {dest}."
+                        return 1, result
+                else:
+                    staging = Path(tempfile.mkdtemp(prefix=TMP_PREFIX, dir=str(home)))
+                    os.chmod(staging, 0o700)
+                    _safe_copy_tree(source, staging)
+                    try:
+                        _rename_noreplace(staging, dest)
+                        staging = None
+                        result["copied"] = True
+                    except OSError as exc:
+                        if exc.errno in (errno.EEXIST, errno.ENOTEMPTY):
+                            pass
+                        else:
+                            raise
+            except ValueError as exc:
+                result["status"] = "rejected"
+                result["message"] = str(exc)
+                return 1, result
+            except OSError as exc:
+                result["message"] = f"Failed to copy workshop to {dest}: {exc}"
+                return 1, result
+            finally:
+                if staging is not None and staging.exists():
+                    shutil.rmtree(staging, ignore_errors=True)
+                if lock_fd is not None:
+                    try:
+                        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                    os.close(lock_fd)
+                os.umask(prev_umask)
+
+        staged_ver = read_version_fd(src_fd) if src_fd is not None else None
+    finally:
+        if src_fd is not None:
+            os.close(src_fd)
+
+    dest_fd = os.open(str(dest), os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW)
+    try:
+        local_ver = read_version_fd(dest_fd)
+    finally:
+        os.close(dest_fd)
+
     _, warning = compare_versions(local_ver, staged_ver)
     entry = find_entry_file(dest)
     open_target = entry if entry is not None else dest
+    j_path, j_url = build_jupyter_links(open_target, home, env)
 
     result["status"] = "ok"
     result["local_version"] = local_ver
     result["staged_version"] = staged_ver
     result["version_warning"] = warning
     result["entry_file"] = str(entry) if entry is not None else None
-    result["jupyter_url"] = build_jupyter_url(open_target, home, env)
+    result["jupyter_path"] = j_path
+    result["jupyter_url"] = j_url
     if result["copied"]:
         result["message"] = f"Copied workshop into {dest}."
-    elif not source_available and source_error:
-        result["message"] = (
-            f"Preserving existing {dest} (staged share unavailable: {source_error})."
-        )
+    elif source_error:
+        result["message"] = f"Preserving existing {dest} (staged share unavailable: {source_error})."
     else:
         result["message"] = f"Using existing {dest} (trainee work preserved untouched)."
     return 0, result
@@ -512,13 +546,9 @@ def main(argv: list[str] | None = None) -> int:
         description="Copy the staged OMOP workshop into ~/omop-workshop without overwriting trainee work."
     )
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON.")
-    parser.add_argument("--print-url", action="store_true", help="Print only the JupyterLab URL/path.")
+    parser.add_argument("--print-url", action="store_true", help="Print the JupyterLab URL (or Hub path).")
     parser.add_argument("--no-open", action="store_true", help="Do not launch a desktop file manager.")
-    parser.add_argument(
-        "--interactive",
-        action="store_true",
-        help="Keep terminal open after output when attached to a TTY.",
-    )
+    parser.add_argument("--interactive", action="store_true", help="Pause for Enter on a TTY.")
     args = parser.parse_args(argv)
 
     rc, report = stage_and_inspect(os.environ)
@@ -534,10 +564,7 @@ def main(argv: list[str] | None = None) -> int:
         return rc
 
     if args.print_url:
-        if report["jupyter_url"]:
-            print(report["jupyter_url"])
-        else:
-            print(report["entry_file"] or report["dest_dir"])
+        print(report["jupyter_url"] or report["jupyter_path"] or report["entry_file"] or report["dest_dir"])
         return 0
 
     print(report["message"])
@@ -548,11 +575,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Entry notebook:  {report['entry_file']}")
     if report["jupyter_url"]:
         print(f"JupyterLab URL:  {report['jupyter_url']}")
+    elif report["jupyter_path"]:
+        print(f"JupyterLab path: {report['jupyter_path']} (open in JupyterLab file browser)")
     if report["downloads_disabled"]:
         print("Downloads:       disabled by session policy (read-only viewing only)")
 
     if not args.no_open:
-        _try_desktop_open(Path(str(report["dest_dir"])), os.environ)
+        _try_desktop_open(
+            Path(str(report["dest_dir"])),
+            str(report["jupyter_url"]) if report["jupyter_url"] else None,
+            os.environ,
+        )
 
     _pause_if_interactive(args.interactive)
     return 0

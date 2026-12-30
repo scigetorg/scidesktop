@@ -3,16 +3,19 @@
 
 Thin session wiring only (zero hardcoded site hostnames or course prose):
 - Lists only OHDSI web services whose SCIDESKTOP_*_URL env vars are set and valid.
-- Locates and displays the operator-staged START_HERE.md / workshop README read-only.
+- Locates and reads the operator-staged START_HERE.md / workshop README read-only,
+  validating every path component with O_NOFOLLOW and O_NONBLOCK.
 - Stays compatible with SCIDESKTOP_DISABLE_DOWNLOADS=true and read-only mounts.
 """
 
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
+import posixpath
 import stat
 import sys
 from urllib.parse import quote, urlparse
@@ -22,6 +25,9 @@ WORKSHOP_SUBDIR = "workshop-cdm55"
 DEST_NAME = "omop-workshop"
 MAX_DOC_BYTES = 256 * 1024
 TRUTHY = frozenset({"1", "true", "yes", "on"})
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 SERVICES = (
     ("SCIDESKTOP_ATLAS_URL", "atlas", "ATLAS 3"),
@@ -30,15 +36,14 @@ SERVICES = (
     ("SCIDESKTOP_SHINY_URL", "ohdsi-shiny", "OHDSI Shiny"),
     ("SCIDESKTOP_HECATE_URL", "hecate", "Hecate"),
 )
-
 ENTRY_CANDIDATES = ("Start here.ipynb", "START_HERE.ipynb", "START_HERE.md", "README.md")
 
 
 def is_downloads_disabled(env: dict[str, str] | os._Environ[str] = os.environ) -> bool:
-    for key in ("SCIDESKTOP_DISABLE_DOWNLOADS", "NEURODESKTOP_DISABLE_DOWNLOADS"):
-        if env.get(key, "").strip().lower() in TRUTHY:
-            return True
-    return False
+    return any(
+        env.get(k, "").strip().lower() in TRUTHY
+        for k in ("SCIDESKTOP_DISABLE_DOWNLOADS", "NEURODESKTOP_DISABLE_DOWNLOADS")
+    )
 
 
 def is_safe_abs_path(raw: str | None) -> bool:
@@ -48,6 +53,81 @@ def is_safe_abs_path(raw: str | None) -> bool:
         return False
     parts = raw.split("/")
     return ".." not in parts and "." not in parts
+
+
+def _open_dir_nofollow(path_str: str) -> int | None:
+    """Walk every path component with O_DIRECTORY | O_NOFOLLOW; return dir_fd or None."""
+    cleaned = path_str.rstrip("/") or "/"
+    if not is_safe_abs_path(cleaned):
+        return None
+    parts = [p for p in cleaned.split("/") if p]
+    try:
+        fd = os.open("/", os.O_RDONLY | _O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        for part in parts:
+            nxt = os.open(part, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        norm = posixpath.normpath(cleaned)
+        if os.path.realpath(norm) != norm or not os.access(norm, os.R_OK | os.X_OK):
+            os.close(fd)
+            return None
+        return fd
+    except OSError:
+        os.close(fd)
+        return None
+
+
+def _is_real_readable_dir(raw: str) -> bool:
+    fd = _open_dir_nofollow(raw)
+    if fd is None:
+        return False
+    os.close(fd)
+    return True
+
+
+def _read_regular_file_ro(path: Path) -> str | None:
+    """Read a regular file strictly read-only, validating every ancestor with O_NOFOLLOW."""
+    raw = str(path)
+    if not is_safe_abs_path(raw):
+        return None
+    parent_fd = _open_dir_nofollow(str(path.parent))
+    if parent_fd is None:
+        return None
+    try:
+        name = path.name
+        if not name or name in (".", "..") or "/" in name:
+            return None
+        try:
+            fd = os.open(name, os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW, dir_fd=parent_fd)
+        except OSError:
+            return None
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            norm = posixpath.normpath(raw)
+            if os.path.realpath(norm) != norm:
+                return None
+            chunks = bytearray()
+            while len(chunks) <= MAX_DOC_BYTES:
+                data = os.read(fd, MAX_DOC_BYTES + 1 - len(chunks))
+                if not data:
+                    break
+                chunks.extend(data)
+        except OSError as exc:
+            if exc.errno == errno.EAGAIN:
+                return None
+            return None
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent_fd)
+    truncated = len(chunks) > MAX_DOC_BYTES
+    text = bytes(chunks[:MAX_DOC_BYTES]).decode("utf-8", errors="replace")
+    return text + "\n...[truncated]\n" if truncated else text
 
 
 def sanitize_service_url(raw: str | None) -> str | None:
@@ -101,18 +181,22 @@ def _normalize_prefix(raw: str | None) -> str:
     return "/" + "/".join(segs) + "/" if segs else "/"
 
 
-def build_jupyter_url(target: Path, home: Path, env: dict[str, str] | os._Environ[str] = os.environ) -> str | None:
+def build_jupyter_links(
+    target: Path,
+    home: Path,
+    env: dict[str, str] | os._Environ[str] = os.environ,
+) -> tuple[str | None, str | None]:
     root_raw = env.get("JUPYTER_SERVER_ROOT", "").strip()
     root = Path(root_raw) if root_raw else home
     try:
         rel = target.resolve().relative_to(root.resolve())
     except (OSError, ValueError):
-        return None
+        return None, None
     encoded = "/".join(quote(part, safe="") for part in rel.parts)
     prefix = _normalize_prefix(env.get("JUPYTERHUB_SERVICE_PREFIX") or env.get("JUPYTER_SERVER_BASE_URL"))
     path_url = f"{prefix}lab/tree/{encoded}" if encoded else f"{prefix}lab"
     origin = _sanitize_origin(env.get("JUPYTERHUB_PUBLIC_URL") or env.get("SCIDESKTOP_PUBLIC_URL"))
-    return f"{origin}{path_url}" if origin else path_url
+    return path_url, (f"{origin}{path_url}" if origin else None)
 
 
 def collect_services(env: dict[str, str] | os._Environ[str] = os.environ) -> list[dict[str, str]]:
@@ -122,53 +206,6 @@ def collect_services(env: dict[str, str] | os._Environ[str] = os.environ) -> lis
         if url:
             found.append({"env": env_var, "id": svc_id, "title": title, "url": url})
     return found
-
-
-def _read_regular_file_ro(path: Path) -> str | None:
-    """Read a non-symlink regular file strictly read-only, capped at MAX_DOC_BYTES."""
-    if not is_safe_abs_path(str(path)):
-        return None
-    try:
-        st = os.lstat(path)
-    except OSError:
-        return None
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(str(path), flags)
-    except OSError:
-        return None
-    try:
-        fst = os.fstat(fd)
-        if not stat.S_ISREG(fst.st_mode):
-            return None
-        with os.fdopen(fd, "rb") as fh:
-            fd = -1
-            data = fh.read(MAX_DOC_BYTES + 1)
-    finally:
-        if fd >= 0:
-            os.close(fd)
-    truncated = len(data) > MAX_DOC_BYTES
-    text = data[:MAX_DOC_BYTES].decode("utf-8", errors="replace")
-    if truncated:
-        text += "\n...[truncated]\n"
-    return text
-
-
-def _is_real_readable_dir(raw: str) -> bool:
-    cleaned = raw.rstrip("/") or "/"
-    if not is_safe_abs_path(cleaned):
-        return False
-    try:
-        st = os.lstat(cleaned)
-    except OSError:
-        return False
-    return (
-        not stat.S_ISLNK(st.st_mode)
-        and stat.S_ISDIR(st.st_mode)
-        and os.access(cleaned, os.R_OK | os.X_OK)
-    )
 
 
 def find_start_here_doc(
@@ -182,10 +219,10 @@ def find_start_here_doc(
     if explicit and is_safe_abs_path(explicit):
         candidates.append(Path(explicit))
     if _is_real_readable_dir(workshop_src):
-        wsrc = Path(workshop_src)
+        wsrc = Path(workshop_src.rstrip("/"))
         candidates.extend([wsrc / "START_HERE.md", wsrc / "README.md"])
     if _is_real_readable_dir(etl_dir):
-        candidates.append(Path(etl_dir) / "START_HERE.md")
+        candidates.append(Path(etl_dir.rstrip("/")) / "START_HERE.md")
     if _is_real_readable_dir(str(workshop_dest)):
         candidates.extend([workshop_dest / "START_HERE.md", workshop_dest / "README.md"])
 
@@ -204,14 +241,14 @@ def find_start_here_doc(
 def collect_summary(env: dict[str, str] | os._Environ[str] = os.environ) -> tuple[dict, str | None]:
     home_raw = env.get("HOME", "").strip()
     home = Path(home_raw) if home_raw else Path.home()
-    etl_dir = env.get("OMOP_ETL_DATA_DIR", "").strip() or DEFAULT_ETL_DIR
+    etl_dir = (env.get("OMOP_ETL_DATA_DIR", "").strip() or DEFAULT_ETL_DIR).rstrip("/") or "/"
     explicit_ws = env.get("OMOP_WORKSHOP_SOURCE_DIR", "").strip()
-    workshop_src = explicit_ws if explicit_ws else os.path.join(etl_dir.rstrip("/"), WORKSHOP_SUBDIR)
+    workshop_src = (explicit_ws.rstrip("/") or "/") if explicit_ws else os.path.join(etl_dir, WORKSHOP_SUBDIR)
     workshop_dest = home / DEST_NAME
 
     dest_exists = _is_real_readable_dir(str(workshop_dest))
     entry_file = None
-    jupyter_url = None
+    ws_path, ws_url = None, None
     if dest_exists:
         for name in ENTRY_CANDIDATES:
             cand = workshop_dest / name
@@ -222,21 +259,23 @@ def collect_summary(env: dict[str, str] | os._Environ[str] = os.environ) -> tupl
             if stat.S_ISREG(st.st_mode):
                 entry_file = str(cand)
                 break
-        jupyter_url = build_jupyter_url(Path(entry_file) if entry_file else workshop_dest, home, env)
+        ws_path, ws_url = build_jupyter_links(Path(entry_file) if entry_file else workshop_dest, home, env)
 
     doc_path, doc_content = find_start_here_doc(etl_dir, workshop_src, workshop_dest, env)
-    doc_jupyter_url = build_jupyter_url(Path(doc_path), home, env) if doc_path else None
+    doc_jpath, doc_jurl = build_jupyter_links(Path(doc_path), home, env) if doc_path else (None, None)
 
     summary = {
         "services": collect_services(env),
         "start_here_doc": doc_path,
-        "start_here_jupyter_url": doc_jupyter_url,
+        "start_here_jupyter_path": doc_jpath,
+        "start_here_jupyter_url": doc_jurl,
         "workshop_source_dir": workshop_src,
         "workshop_source_available": _is_real_readable_dir(workshop_src),
         "workshop_dest_dir": str(workshop_dest),
         "workshop_dest_exists": dest_exists,
         "workshop_entry_file": entry_file,
-        "workshop_jupyter_url": jupyter_url,
+        "workshop_jupyter_path": ws_path,
+        "workshop_jupyter_url": ws_url,
         "hades_module": env.get("OMOP_HADES_MODULE", "").strip() or "ohdsihades",
         "downloads_disabled": is_downloads_disabled(env),
     }
@@ -248,16 +287,8 @@ def main(argv: list[str] | None = None) -> int:
         description="Display configured OMOP VRE services and the staged Start Here guide."
     )
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON.")
-    parser.add_argument(
-        "--no-doc",
-        action="store_true",
-        help="Omit inline START_HERE.md / README.md body from text output.",
-    )
-    parser.add_argument(
-        "--interactive",
-        action="store_true",
-        help="Keep terminal open after output when attached to a TTY.",
-    )
+    parser.add_argument("--no-doc", action="store_true", help="Omit inline START_HERE.md / README.md body.")
+    parser.add_argument("--interactive", action="store_true", help="Pause for Enter on a TTY.")
     args = parser.parse_args(argv)
 
     summary, doc_content = collect_summary(os.environ)

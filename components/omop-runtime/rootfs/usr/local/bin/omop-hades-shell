@@ -1,7 +1,8 @@
 #!/bin/bash
-# Drop straight into an interactive OHDSI HADES R terminal using
-# ${OMOP_HADES_MODULE:-ohdsihades} (never hardcodes a specific version pin;
-# falls back cleanly to the module default when a versioned override is absent).
+# Start an interactive OHDSI HADES R terminal using ${OMOP_HADES_MODULE:-ohdsihades}.
+# Never hardcodes a container version pin; resolves an exact non-shadowed
+# tool/version from the sciget catalog when using sciget exec, and falls back
+# cleanly to the available module default if a versioned override is absent.
 #
 # Usage:
 #   omop-hades-shell [--interactive] [--dry-run] [--] [command [args...]]
@@ -11,8 +12,8 @@ usage() {
     cat >&2 <<'EOF'
 usage: omop-hades-shell [--interactive] [--dry-run] [--] [command [args...]]
 
-Starts an interactive R session inside the HADES module (default: ohdsihades).
-Override the module name/version with OMOP_HADES_MODULE.
+Starts an interactive R session inside the HADES environment (default: ohdsihades).
+Override the module name or tool/version with OMOP_HADES_MODULE.
 EOF
 }
 
@@ -121,61 +122,96 @@ try_lmod() {
     exec "${cmd[@]}"
 }
 
+# Resolve an exact, non-shadowed tool/version (and optional catalog) from
+# `sciget find --json`. Prints "<name>|<catalog>|<fallback_flag>" or fails
+# closed (returns 1) when no versioned entry exists.
 resolve_sciget_target() {
     local sciget_bin="$1"
-    if [ "${requested_mod}" = "${base_mod}" ]; then
-        printf '%s' "${requested_mod}"
-        return 0
-    fi
     local py_bin="/opt/conda/bin/python3"
     [ -x "${py_bin}" ] || py_bin="$(command -v python3 2>/dev/null || true)"
-    [ -n "${py_bin}" ] || { printf '%s' "${requested_mod}"; return 0; }
+    [ -n "${py_bin}" ] || return 1
 
     local catalog_json=""
-    catalog_json="$("${sciget_bin}" find --json 2>/dev/null || true)"
-    if [ -z "${catalog_json}" ]; then
-        printf '%s' "${requested_mod}"
-        return 0
+    catalog_json="$("${sciget_bin}" find --json "${base_mod}" 2>/dev/null || true)"
+    if [ -z "${catalog_json}" ] || [ "${catalog_json}" = "[]" ]; then
+        catalog_json="$("${sciget_bin}" find --json 2>/dev/null || true)"
     fi
+    [ -n "${catalog_json}" ] || return 1
 
-    local resolved=""
-    resolved="$("${py_bin}" -I -c '
-import json, sys
+    "${py_bin}" -I -c '
+import json, re, sys
+
 req, base = sys.argv[1], sys.argv[2]
+safe_name = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._+-]+$")
+safe_cat = re.compile(r"^[A-Za-z0-9._-]+$")
 try:
     items = json.loads(sys.stdin.read())
 except ValueError:
-    print(req)
-    sys.exit(0)
-if not isinstance(items, list) or not items:
-    print(req)
-    sys.exit(0)
-names = {str(x.get("name", "")).casefold() for x in items if isinstance(x, dict)}
-tools = {str(x.get("tool", "")).casefold() for x in items if isinstance(x, dict)}
-if req.casefold() in names:
-    print(req)
-elif base.casefold() in tools or base.casefold() in names:
-    print(base)
-else:
-    print(req)
-' "${requested_mod}" "${base_mod}" <<<"${catalog_json}" 2>/dev/null || printf '%s' "${requested_mod}")"
+    sys.exit(1)
+if not isinstance(items, list):
+    sys.exit(1)
 
-    if [ "${resolved}" != "${requested_mod}" ]; then
-        echo "omop-hades-shell: warning: '${requested_mod}' not in sciget catalog; falling back to '${resolved}'" >&2
-    fi
-    printf '%s' "${resolved}"
+matches = []
+for item in items:
+    if not isinstance(item, dict):
+        continue
+    if item.get("shadowed") or item.get("hidden"):
+        continue
+    name = item.get("name")
+    if not isinstance(name, str) or not safe_name.fullmatch(name) or ".." in name:
+        continue
+    tool = str(item.get("tool") or name.split("/", 1)[0])
+    cat = str(item.get("catalog") or "")
+    if cat and not safe_cat.fullmatch(cat):
+        cat = ""
+    if name.casefold() == req.casefold() or tool.casefold() == base.casefold():
+        matches.append((name, cat))
+
+if not matches:
+    sys.exit(1)
+
+if "/" in req:
+    for name, cat in reversed(matches):
+        if name.casefold() == req.casefold():
+            print(f"{name}|{cat}|0")
+            sys.exit(0)
+    # Requested tool/version not found; fall back to newest non-shadowed match.
+    name, cat = matches[-1]
+    print(f"{name}|{cat}|1")
+    sys.exit(0)
+
+# sciget find --json sorts oldest first; pick newest non-shadowed version.
+name, cat = matches[-1]
+print(f"{name}|{cat}|0")
+' "${requested_mod}" "${base_mod}" <<<"${catalog_json}"
 }
 
 try_sciget() {
     local sciget_bin="${OMOP_SCIGET_BIN:-sciget}"
     command -v "${sciget_bin}" >/dev/null 2>&1 || return 1
-    local target_mod=""
-    target_mod="$(resolve_sciget_target "${sciget_bin}")"
+
+    local resolved="" target_mod="" target_cat="" used_fallback="0"
+    if ! resolved="$(resolve_sciget_target "${sciget_bin}")"; then
+        return 1
+    fi
+    IFS='|' read -r target_mod target_cat used_fallback <<<"${resolved}"
+    if [[ "${target_mod}" != */* ]]; then
+        return 1
+    fi
+    if [ "${used_fallback}" = "1" ]; then
+        echo "omop-hades-shell: warning: '${requested_mod}' not available in sciget catalog; falling back to '${target_mod}'" >&2
+    fi
+
+    local -a cat_args=()
+    if [ -n "${target_cat}" ]; then
+        cat_args=(--catalog "${target_cat}")
+    fi
+
     if [ "${dry_run}" -eq 1 ]; then
         printf 'sciget %s %s\n' "${target_mod}" "${cmd[*]}"
         return 0
     fi
-    exec "${sciget_bin}" exec -- "${target_mod}" "${cmd[@]}"
+    exec "${sciget_bin}" exec "${cat_args[@]}" -- "${target_mod}" "${cmd[@]}"
 }
 
 if [ "${backend}" = "lmod" ] || [ "${backend}" = "auto" ]; then
