@@ -20,32 +20,37 @@ fi
 # kernel.apparmor_restrict_unprivileged_userns=1 allow it but can refuse the
 # mapping. `unshare -r` is no test either: it writes the maps from inside the
 # namespace, which those hosts refuse even where Apptainer works.
-PROBE='
-self=$(readlink /proc/self/ns/user)
-unshare -U sleep 5 2>/dev/null & pid=$!
-for _ in $(seq 1 50); do
-    ns=$(readlink /proc/${pid}/ns/user 2>/dev/null) || break
-    [ "${ns}" != "${self}" ] && break
-    sleep 0.02
-done
-ok=1
-[ -n "${ns:-}" ] && [ "${ns}" != "${self}" ] \
-    && { echo deny > /proc/${pid}/setgroups \
-         && echo "$(id -u) $(id -u) 1" > /proc/${pid}/uid_map \
-         && echo "$(id -g) $(id -g) 1" > /proc/${pid}/gid_map; } 2>/dev/null \
-    && ok=0
-kill ${pid} 2>/dev/null; wait ${pid} 2>/dev/null
-exit ${ok}'
+run_userns_probe() {
+    local self pid ns ok=1 u g i
+    self=$(readlink /proc/self/ns/user)
+    unshare -U sleep 5 2>/dev/null & pid=$!
+    for ((i = 0; i < 200; i++)); do
+        ns=$(readlink "/proc/${pid}/ns/user" 2>/dev/null) || break
+        [ "${ns}" != "${self}" ] && break
+        sleep 0.005
+    done
+    if [ -n "${ns:-}" ] && [ "${ns}" != "${self}" ]; then
+        u="$(/usr/bin/id -u)"
+        g="$(/usr/bin/id -g)"
+        { printf 'deny\n' > "/proc/${pid}/setgroups" \
+            && printf '%s %s 1\n' "${u}" "${u}" > "/proc/${pid}/uid_map" \
+            && printf '%s %s 1\n' "${g}" "${g}" > "/proc/${pid}/gid_map"; } 2>/dev/null \
+            && ok=0
+    fi
+    kill "${pid}" 2>/dev/null; wait "${pid}" 2>/dev/null
+    return "${ok}"
+}
 # Tested as the user who will run containers: root can always map users, so
 # testing as root would answer the wrong question.
-if [ "$(id -u)" -eq 0 ] && [ -n "${NB_USER:-}" ]; then
+if [ "$(/usr/bin/id -u)" -eq 0 ] && [ -n "${NB_USER:-}" ]; then
+    probe_cmd="$(declare -f run_userns_probe); run_userns_probe"
     if [ -x /opt/scidesktop/run-as-user ]; then
-        /opt/scidesktop/run-as-user bash -c "${PROBE}" && userns=yes || userns=no
+        /opt/scidesktop/run-as-user bash -c "${probe_cmd}" && userns=yes || userns=no
     else
-        runuser -u "${NB_USER}" -- bash -c "${PROBE}" && userns=yes || userns=no
+        runuser -u "${NB_USER}" -- bash -c "${probe_cmd}" && userns=yes || userns=no
     fi
 else
-    bash -c "${PROBE}" && userns=yes || userns=no
+    run_userns_probe && userns=yes || userns=no
 fi
 
 if [ -w "${CONF}" ]; then

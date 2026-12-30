@@ -45,10 +45,17 @@ RUN printf '#!/bin/bash\necho hook-ran\n' > /usr/local/bin/before-notebook.d/10-
     && echo "${out}" | tail -1 | grep -qx "${NB_USER}" \
     && runuser -u "${NB_USER}" -- start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
     && runuser -u "${NB_USER}" -- env _START_SH_EXECUTED=1 start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
-    # Root + _START_SH_EXECUTED=1 must never bypass privilege drop, NoNewPrivs, or cap clearing.
+    # Root + _START_SH_EXECUTED=1 or spoofed EUID=1000 must never bypass privilege drop, NoNewPrivs, or cap clearing.
     && [ "$(env _START_SH_EXECUTED=1 start.sh id -un 2>/dev/null | tail -1)" = "${NB_USER}" ] \
     && env _START_SH_EXECUTED=1 start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
     && env _START_SH_EXECUTED=1 start.sh grep -qx 'CapBnd:[[:space:]]*0000000000000000' /proc/self/status \
+    && [ "$(env EUID=1000 start.sh id -un 2>/dev/null | tail -1)" = "${NB_USER}" ] \
+    && env EUID=1000 start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
+    && env EUID=1000 start.sh grep -qx 'CapBnd:[[:space:]]*0000000000000000' /proc/self/status \
+    && [ "$(env EUID=1000 /opt/scidesktop/run-as-user id -un)" = "${NB_USER}" ] \
+    # Built-in timestamp formatting in _docker_stacks_log.sh matches YYYY-MM-DD HH:MM:SS.
+    && log_out=$(bash -c '. /usr/local/bin/_docker_stacks_log.sh; _log_info "probe-ts"' 2>&1) \
+    && grep -qE '^INFO\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] probe-ts$' <<<"${log_out}" \
     # BASH_ENV must never execute as root before privilege drop in start.sh or run-as-user.
     && printf 'if [ "$(id -u)" -eq 0 ]; then touch /tmp/bashenv-ran-as-root; fi\n' > /tmp/probe-bashenv.sh \
     && env BASH_ENV=/tmp/probe-bashenv.sh start.sh true >/dev/null 2>&1 \
@@ -88,6 +95,10 @@ RUN printf '#!/bin/bash\necho hook-ran\n' > /usr/local/bin/before-notebook.d/10-
     && out=$(env -u CPU_LIMIT -u MEM_LIMIT -u OMP_NUM_THREADS SCIDESKTOP_CGROUP_ROOT=/tmp/cg bash -ec \
         '. /usr/local/bin/before-notebook.d/05-resource-limits.sh >/dev/null; echo "$CPU_LIMIT $MEM_LIMIT $OMP_NUM_THREADS"') \
     && [ "${out}" = "2 2147483648 2" ] \
+    && echo "max 100000" > /tmp/cg/cpu.max && echo 1073741824 > /tmp/cg/memory.max \
+    && mem_log=$(env -u CPU_LIMIT -u MEM_LIMIT SCIDESKTOP_CGROUP_ROOT=/tmp/cg bash -ec \
+        '. /usr/local/bin/before-notebook.d/05-resource-limits.sh') \
+    && grep -qxF '[resources] CPU_LIMIT=unset MEM_LIMIT=1073741824 threads=unset' <<<"${mem_log}" \
     && echo "max 100000" > /tmp/cg/cpu.max && echo max > /tmp/cg/memory.max \
     && out=$(env -u CPU_LIMIT -u MEM_LIMIT SCIDESKTOP_CGROUP_ROOT=/tmp/cg bash -ec \
         '. /usr/local/bin/before-notebook.d/05-resource-limits.sh; echo "${CPU_LIMIT:-none} ${MEM_LIMIT:-none}"') \
@@ -168,7 +179,10 @@ RUN set -e \
     && rm -rf "${append_home}" \
     && echo "${out}" \
     && [ "$(grep -cx appended <<<"${out}")" = 3 ] \
-    && ! grep -qE 'command not found|syntax error' <<<"${out}"
+    && ! grep -qE 'command not found|syntax error' <<<"${out}" \
+    # Interactive nounset (`bash -iu`) handles unset, empty array, populated array, exported array, and genuine scalar PROMPT_COMMAND.
+    && runuser -u "${NB_USER}" -- env SCIDESKTOP_FLAVOUR=scidesktop TERM=dumb \
+        bash -iu -c 'set -e; unset PROMPT_COMMAND; . /etc/bash.bashrc.d/startup.sh; case "$(declare -p PROMPT_COMMAND)" in "declare -- "*) ;; *) exit 1 ;; esac; [[ "${PROMPT_COMMAND}" == *"_scidesktop_prompt_init"* ]]; unset PROMPT_COMMAND; PROMPT_COMMAND=(); . /etc/bash.bashrc.d/startup.sh; case "$(declare -p PROMPT_COMMAND)" in "declare -a "*) ;; *) exit 1 ;; esac; [ "${#PROMPT_COMMAND[@]}" -eq 1 ]; PROMPT_COMMAND=(true); . /etc/bash.bashrc.d/startup.sh; [ "${#PROMPT_COMMAND[@]}" -eq 2 ]; unset PROMPT_COMMAND; declare -ax PROMPT_COMMAND=(true); . /etc/bash.bashrc.d/startup.sh; case "$(declare -p PROMPT_COMMAND)" in "declare -ax "*) ;; *) exit 1 ;; esac; [ "${#PROMPT_COMMAND[@]}" -eq 2 ]; unset PROMPT_COMMAND; PROMPT_COMMAND="echo a b"; case "$(declare -p PROMPT_COMMAND)" in "declare -- "*) ;; *) exit 1 ;; esac; . /etc/bash.bashrc.d/startup.sh; case "$(declare -p PROMPT_COMMAND)" in "declare -- "*) ;; *) exit 1 ;; esac; [[ "${PROMPT_COMMAND}" == *"_scidesktop_prompt_init"* ]]; [[ "${PROMPT_COMMAND}" == *"echo a b"* ]]'
 # Started as root with another NB_UID, the notebook user can write the cache
 # and work folders the OS layer creates in its home, and safe CHOWN_HOME_OPTS /
 # CHOWN_EXTRA work without glob expansion.

@@ -128,14 +128,21 @@ CONF
 
 # stop <pid file>: SIGTERM, then SIGKILL after STOP_SECONDS.
 stop() {
-    local pid expected comm
-    pid="$(cat "$1" 2>/dev/null)" || return 0
-    expected="$(basename "$1" .pid)"
-    if [ -n "${pid}" ] && [ -r "/proc/${pid}/comm" ]; then
-        comm="$(cat "/proc/${pid}/comm" 2>/dev/null || true)"
+    local pid="" extra="" expected comm=""
+    {
+        IFS= read -r pid || [ -n "${pid}" ] || return 0
+        if IFS= read -r extra || [ -n "${extra}" ]; then
+            return 0
+        fi
+    } 2>/dev/null <"$1" || return 0
+    [[ "${pid}" =~ ^[1-9][0-9]*$ ]] || return 0
+    expected="${1##*/}"
+    expected="${expected%.pid}"
+    if [ -r "/proc/${pid}/comm" ]; then
+        { read -r comm || [ -n "${comm}" ]; } 2>/dev/null <"/proc/${pid}/comm" || true
         [ "${comm}" = "${expected}" ] || return 0
     fi
-    [ -n "${pid}" ] && kill -TERM "${pid}" 2>/dev/null || return 0
+    kill -TERM "${pid}" 2>/dev/null || return 0
     for _ in $(seq $(( STOP_SECONDS * 10 ))); do
         kill -0 "${pid}" 2>/dev/null || return 0
         sleep 0.1
@@ -145,8 +152,14 @@ stop() {
 }
 
 alive() {
-    local pid
-    pid="$(cat "$1" 2>/dev/null)" && [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null
+    local pid="" extra=""
+    {
+        IFS= read -r pid || [ -n "${pid}" ] || return 1
+        if IFS= read -r extra || [ -n "${extra}" ]; then
+            return 1
+        fi
+    } 2>/dev/null <"$1" || return 1
+    [[ "${pid}" =~ ^[1-9][0-9]*$ ]] && kill -0 "${pid}" 2>/dev/null
 }
 
 run() {

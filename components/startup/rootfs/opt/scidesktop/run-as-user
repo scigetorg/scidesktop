@@ -7,6 +7,16 @@
 #
 #   /opt/scidesktop/run-as-user <command> [args...]
 set -euo pipefail
+_capbnd_empty() {
+    local _line
+    while IFS= read -r _line; do
+        case "${_line}" in
+            CapBnd:*0000000000000000)
+                [[ "${_line}" =~ ^CapBnd:[[:space:]]*0000000000000000$ ]] && return 0 ;;
+        esac
+    done < /proc/self/status 2>/dev/null || return 1
+    return 1
+}
 if [ "$(/usr/bin/id -u)" -eq 0 ]; then
     orig_path="${PATH:-/usr/local/bin:/usr/bin:/bin}"
     env_restore=()
@@ -26,19 +36,23 @@ if [ "$(/usr/bin/id -u)" -eq 0 ]; then
         echo "[run-as-user] ERROR: invalid NB_USER '${user}'" >&2
         exit 1
     fi
-    home="$(/usr/bin/getent passwd -- "${user}" | /usr/bin/cut -d: -f6)"
+    pw_entry="$(/usr/bin/getent passwd -- "${user}")"
+    IFS=: read -r _ _ uid gid _ home _ <<<"${pw_entry}"
+    [ -n "${uid}" ] && [ -n "${gid}" ] && [ -n "${home}" ]
     setpriv_args=(
-        --reuid "$(/usr/bin/id -u -- "${user}")"
-        --regid "$(/usr/bin/id -g -- "${user}")"
+        --reuid "${uid}"
+        --regid "${gid}"
         --init-groups
         --no-new-privs
         --inh-caps -all
         --ambient-caps -all
     )
-    if /usr/bin/setpriv --bounding-set -all -- /bin/true 2>/dev/null; then
-        setpriv_args+=(--bounding-set -all)
-    elif ! /bin/grep -qx 'CapBnd:[[:space:]]*0000000000000000' /proc/self/status 2>/dev/null; then
-        echo "[run-as-user] WARNING: could not clear capability bounding set; continuing with NoNewPrivs=1" >&2
+    if ! _capbnd_empty; then
+        if /usr/bin/setpriv --bounding-set -all -- /bin/true 2>/dev/null; then
+            setpriv_args+=(--bounding-set -all)
+        else
+            echo "[run-as-user] WARNING: could not clear capability bounding set; continuing with NoNewPrivs=1" >&2
+        fi
     fi
     # Restore user PATH and scrubbed loader/shell overrides ONLY after setpriv
     # drops privileges and locks NoNewPrivs=1.

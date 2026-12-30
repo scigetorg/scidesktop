@@ -1,5 +1,7 @@
 """Authenticated application discovery and launch on the shared Selkies display."""
 
+from __future__ import annotations
+
 import asyncio
 from dataclasses import dataclass, field
 import os
@@ -16,27 +18,82 @@ from jupyter_server.base.handlers import APIHandler
 from jupyter_server.utils import url_path_join
 from tornado import web
 
-from launch_status import (
-    EVENT_GUI_OPEN,
-    EVENT_READY,
-    EVENT_TIMED_OUT,
-    PROGRESS_ENV,
-    ProcessTracker,
-    append_trusted_progress,
-    read_launch_event,
-    read_trusted_progress,
-    sanitize_text,
-)
-from scidesktop_apps import (
-    LAUNCH_STATUS,
-    LAUNCH_TERMINAL_ROLE,
-    action_titles,
-    applications,
-    launch_command,
-    resolve_icon_file,
-)
-from Xlib import X, display as xdisplay, error as xerror
-from Xlib.protocol import event as xevent
+_XLIB_NAMES = frozenset({"X", "xdisplay", "xerror", "xevent"})
+_APPS_NAMES = frozenset({
+    "LAUNCH_STATUS",
+    "LAUNCH_TERMINAL_ROLE",
+    "action_titles",
+    "applications",
+    "launch_command",
+    "resolve_icon_file",
+})
+_STATUS_NAMES = frozenset({
+    "EVENT_GUI_OPEN",
+    "EVENT_READY",
+    "EVENT_TIMED_OUT",
+    "PROGRESS_ENV",
+    "ProcessTracker",
+    "append_trusted_progress",
+    "read_launch_event",
+    "read_trusted_progress",
+    "sanitize_text",
+})
+_xlib_loaded = False
+_apps_loaded = False
+_status_loaded = False
+
+
+def _ensure_xlib():
+    global _xlib_loaded
+    if not _xlib_loaded:
+        from Xlib import X as _X, display as _xdisplay, error as _xerror
+        from Xlib.protocol import event as _xevent
+        for name, val in (("X", _X), ("xdisplay", _xdisplay), ("xerror", _xerror), ("xevent", _xevent)):
+            globals().setdefault(name, val)
+        _xlib_loaded = True
+
+
+def _ensure_apps():
+    global _apps_loaded
+    if not _apps_loaded:
+        import scidesktop_apps as _sa
+        for name in _APPS_NAMES:
+            globals().setdefault(name, getattr(_sa, name))
+        _apps_loaded = True
+
+
+def _ensure_status():
+    global _status_loaded
+    if not _status_loaded:
+        import launch_status as _ls
+        for name in _STATUS_NAMES:
+            globals().setdefault(name, getattr(_ls, name))
+        _status_loaded = True
+
+
+def __getattr__(name):
+    if name in _XLIB_NAMES:
+        _ensure_xlib()
+        return globals()[name]
+    if name in _APPS_NAMES:
+        _ensure_apps()
+        return globals()[name]
+    if name in _STATUS_NAMES:
+        _ensure_status()
+        return globals()[name]
+    if name == "INTERNAL_WINDOW_ROLES":
+        return _internal_window_roles()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _lazy(name):
+    if name in globals():
+        return globals()[name]
+    return __getattr__(name)
+
+
+def _internal_window_roles():
+    return {STATUS_WINDOW_ROLE, ERROR_WINDOW_ROLE, _lazy("LAUNCH_TERMINAL_ROLE")}
 
 RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", f"/tmp/runtime-{os.getuid()}")
 # Written by start_desktop.sh: the session's display and its Xvfb's PID, and
@@ -53,7 +110,6 @@ EXIT_GRACE_S = 0.5
 FINISHED_TTL_S = 120
 STATUS_WINDOW_ROLE = "scidesktop-launch-status"
 ERROR_WINDOW_ROLE = "scidesktop-launch-error"
-INTERNAL_WINDOW_ROLES = {STATUS_WINDOW_ROLE, ERROR_WINDOW_ROLE, LAUNCH_TERMINAL_ROLE}
 KEY_RE = re.compile(r"[cd][a-f0-9]{64}")
 LAUNCH_ID_RE = re.compile(r"[a-f0-9]{32}")
 VALID_STATES = {"starting", "running", "failed", "exited", "timed_out"}
@@ -79,7 +135,7 @@ class Launch:
     finished_at: float | None = None
     status_proc: subprocess.Popen | None = None
     status_spawned: bool = False
-    tracker: ProcessTracker | None = None
+    tracker: object | None = None
     reported_early: bool = False
     detached: bool = False
 
@@ -130,13 +186,14 @@ def session_display():
 def x_alive():
     """The session's X server runs and accepts us."""
     try:
-        xdisplay.Display(session_display()).close()
+        _lazy("xdisplay").Display(session_display()).close()
         return True
     except Exception:  # python-xlib raises several types for a refused or missing display
         return False
 
 
 def ensure_session():
+    x_mod = _lazy("X")
     with session_lock:
         check_runtime_dir()
         if not x_alive():
@@ -148,12 +205,12 @@ def ensure_session():
                                  stdout=out, stderr=out, env=child_env, start_new_session=True)
         if not wait_for(x_alive, 30):
             raise RuntimeError(f"the desktop did not start; see {DESKTOP_LOG}")
-        d = xdisplay.Display(session_display())
+        d = _lazy("xdisplay").Display(session_display())
         try:
             root = d.screen().root
             check = d.intern_atom("_NET_SUPPORTING_WM_CHECK")
             # A window started before the window manager is never maximised.
-            if not wait_for(lambda: root.get_full_property(check, X.AnyPropertyType), 30):
+            if not wait_for(lambda: root.get_full_property(check, x_mod.AnyPropertyType), 30):
                 raise RuntimeError("no window manager on the display")
         finally:
             d.close()
@@ -173,17 +230,18 @@ def session_env():
 
 def client_list(d):
     try:
-        prop = d.screen().root.get_full_property(d.intern_atom("_NET_CLIENT_LIST"), X.AnyPropertyType)
+        prop = d.screen().root.get_full_property(d.intern_atom("_NET_CLIENT_LIST"), _lazy("X").AnyPropertyType)
         return list(prop.value) if prop else []
-    except xerror.XError:
+    except _lazy("xerror").XError:
         return []
 
 
 def send_root_message(d, window, atom, data):
+    x_mod = _lazy("X")
     root = d.screen().root
-    ev = xevent.ClientMessage(window=window, client_type=d.intern_atom(atom),
-                              data=(32, (data + [0] * 5)[:5]))
-    root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+    ev = _lazy("xevent").ClientMessage(window=window, client_type=d.intern_atom(atom),
+                                       data=(32, (data + [0] * 5)[:5]))
+    root.send_event(ev, event_mask=x_mod.SubstructureRedirectMask | x_mod.SubstructureNotifyMask)
 
 
 # d.sync() after these, not d.flush(): if the connection closes before the X
@@ -192,7 +250,7 @@ def activate(d, wid):
     # Source 2: a pager or taskbar, which window managers obey without focus
     # stealing prevention.
     send_root_message(d, d.create_resource_object("window", wid), "_NET_ACTIVE_WINDOW",
-                      [2, X.CurrentTime, 0])
+                      [2, _lazy("X").CurrentTime, 0])
 
 
 def maximise(d, wid):
@@ -210,8 +268,8 @@ def iconify(d, wid):
 def window_role(d, wid):
     try:
         w = d.create_resource_object("window", wid)
-        role = w.get_full_property(d.intern_atom("WM_WINDOW_ROLE"), X.AnyPropertyType)
-    except xerror.XError:
+        role = w.get_full_property(d.intern_atom("WM_WINDOW_ROLE"), _lazy("X").AnyPropertyType)
+    except _lazy("xerror").XError:
         return ""
     if not role:
         return ""
@@ -232,9 +290,10 @@ def window_class(d, wid):
 
 
 def is_internal_window(d, wid):
-    if window_role(d, wid) in INTERNAL_WINDOW_ROLES:
+    roles = _internal_window_roles()
+    if window_role(d, wid) in roles:
         return True
-    return any(part in INTERNAL_WINDOW_ROLES for part in window_class(d, wid))
+    return any(part in roles for part in window_class(d, wid))
 
 
 def is_main_window(d, wid):
@@ -246,8 +305,8 @@ def is_main_window(d, wid):
         w = d.create_resource_object("window", wid)
         if w.get_wm_transient_for():
             return False
-        types = w.get_full_property(d.intern_atom("_NET_WM_WINDOW_TYPE"), X.AnyPropertyType)
-    except xerror.XError:
+        types = w.get_full_property(d.intern_atom("_NET_WM_WINDOW_TYPE"), _lazy("X").AnyPropertyType)
+    except _lazy("xerror").XError:
         return False
     return not types or d.intern_atom("_NET_WM_WINDOW_TYPE_NORMAL") in types.value
 
@@ -285,9 +344,9 @@ def is_descendant(pid, ancestor_pid, max_depth=32):
 def window_pid(d, wid):
     try:
         pid = d.create_resource_object("window", wid).get_full_property(
-            d.intern_atom("_NET_WM_PID"), X.AnyPropertyType)
+            d.intern_atom("_NET_WM_PID"), _lazy("X").AnyPropertyType)
         return pid.value[0] if pid and pid.value else None
-    except xerror.XError:
+    except _lazy("xerror").XError:
         return None
 
 
@@ -306,7 +365,7 @@ def _set_state(launch, state, detail=""):
     with lock:
         launch.state = state
         if detail:
-            launch.detail = sanitize_text(detail)
+            launch.detail = _lazy("sanitize_text")(detail)
         if state in {"failed", "exited", "timed_out"} and launch.finished_at is None:
             launch.finished_at = time.monotonic()
 
@@ -361,7 +420,7 @@ def _spawn_status_window(launch, mode="spinner", exit_code=None):
     the taskbar."""
     ui_mode = "gui-error" if mode == "error" else "gui-spinner"
     args = [
-        "/opt/selkies/bin/python", LAUNCH_STATUS,
+        "/opt/selkies/bin/python", _lazy("LAUNCH_STATUS"),
         ui_mode, launch.label,
     ]
     if mode == "error":
@@ -390,10 +449,11 @@ def _competing_starts(launch):
 
 def _find_wrapper_window(d, before, launch):
     """Locate the launch-wrapper terminal window for terminal-wrapped GUI launches."""
+    term_role = _lazy("LAUNCH_TERMINAL_ROLE")
     for w in client_list(d):
         if w in before:
             continue
-        if window_role(d, w) == LAUNCH_TERMINAL_ROLE and is_ours(d, w, launch.proc, allow_pidless=False):
+        if window_role(d, w) == term_role and is_ours(d, w, launch.proc, allow_pidless=False):
             return w
     return None
 
@@ -416,7 +476,7 @@ def _allow_ambiguous_fallback(launch):
     if launch.has_runner:
         if not launch.progress_path:
             return False
-        marker = read_trusted_progress(launch.progress_path, allow_eessi=False, allow_scidesktop=True)
+        marker = _lazy("read_trusted_progress")(launch.progress_path, allow_eessi=False, allow_scidesktop=True)
         if not marker or marker.startswith("Waiting for download") or marker.startswith("Downloading"):
             return False
         return (
@@ -448,11 +508,12 @@ def watch_for_window(before, launch):
     """Sole owner of launch lifecycle transitions: maximises the first main
     window, closes the spinner as soon as any owned window (including dialogs)
     appears, reports failures or timeouts, and reaps child processes."""
+    xerr = _lazy("xerror").XError
     d = None
     error_proc = None
     try:
         try:
-            d = xdisplay.Display(session_display())
+            d = _lazy("xdisplay").Display(session_display())
         except Exception as exc:
             log(f"display unavailable while watching {launch.launch_id}: {exc}")
             _set_state(launch, "failed", "Desktop display is unavailable.")
@@ -473,7 +534,7 @@ def watch_for_window(before, launch):
             # Do not count download prompt / container pull time against the
             # window-wait deadline.
             if launch.has_runner and launch.progress_path:
-                runner_marker = read_trusted_progress(
+                runner_marker = _lazy("read_trusted_progress")(
                     launch.progress_path, allow_eessi=False, allow_scidesktop=True,
                 )
                 if runner_marker.startswith("Waiting for download") or runner_marker.startswith("Downloading"):
@@ -490,19 +551,19 @@ def watch_for_window(before, launch):
                         maximise(d, wid)
                         activate(d, wid)
                         d.sync()
-                    except xerror.XError:
+                    except xerr:
                         pass
 
             # Surface runner-reported lifecycle events (terminal READY or early FAILED
             # while the terminal is still waiting on "Press Enter to close.").
             if launch.has_runner and launch.progress_path:
-                ev, ev_detail = read_launch_event(launch.progress_path)
+                ev, ev_detail = _lazy("read_launch_event")(launch.progress_path)
                 if ev == "FAILED":
                     _close_status_window(launch)
                     _set_state(launch, "failed", ev_detail or "Application failed to start")
                     log(f"runner reported failure: {ev_detail}")
                     return
-                if not launch.expects_gui and ev == EVENT_READY and terminal_maximised:
+                if not launch.expects_gui and ev == _lazy("EVENT_READY") and terminal_maximised:
                     _set_state(launch, "running")
                     log("terminal launch ready")
                     return
@@ -519,7 +580,7 @@ def watch_for_window(before, launch):
                         maximise(d, wid)
                         activate(d, wid)
                         d.sync()
-                    except xerror.XError:
+                    except xerr:
                         pass
                     with lock:
                         if wid not in launch.windows:
@@ -528,12 +589,12 @@ def watch_for_window(before, launch):
                             launch.detached = True
                 if launch.expects_gui:
                     if launch.has_runner and launch.progress_path:
-                        append_trusted_progress(launch.progress_path, EVENT_GUI_OPEN)
+                        _lazy("append_trusted_progress")(launch.progress_path, _lazy("EVENT_GUI_OPEN"))
                         if launch.wrapper_wid is not None:
                             try:
                                 iconify(d, launch.wrapper_wid)
                                 d.sync()
-                            except xerror.XError:
+                            except xerr:
                                 pass
                     _set_state(launch, "running")
                     _close_status_window(launch)
@@ -589,7 +650,7 @@ def watch_for_window(before, launch):
 
         _close_status_window(launch)
         if launch.has_runner and launch.progress_path:
-            append_trusted_progress(launch.progress_path, EVENT_TIMED_OUT)
+            _lazy("append_trusted_progress")(launch.progress_path, _lazy("EVENT_TIMED_OUT"))
         _set_state(launch, "timed_out", "Still starting; check your desktop.")
         log(f"no window within {WINDOW_WAIT_S} s")
     finally:
@@ -634,9 +695,10 @@ def get_launch_status(identifier):
         is_eessi = launch.is_eessi
         tracker = launch.tracker
     if state == "starting":
+        read_progress = _lazy("read_trusted_progress")
         if has_runner:
             marker = (
-                read_trusted_progress(progress_path, allow_eessi=False, allow_scidesktop=True)
+                read_progress(progress_path, allow_eessi=False, allow_scidesktop=True)
                 if progress_path
                 else ""
             )
@@ -646,7 +708,7 @@ def get_launch_status(identifier):
             # application binary has started (after eessi-launch exec's).
             eessi_still_loading = is_eessi and (tracker is None or not tracker.has_app_activity())
             marker = (
-                read_trusted_progress(log_path, allow_eessi=True, allow_scidesktop=False)
+                read_progress(log_path, allow_eessi=True, allow_scidesktop=False)
                 if eessi_still_loading
                 else ""
             )
@@ -659,7 +721,7 @@ def get_launch_status(identifier):
 
 
 def _has_launch_runner(cmd):
-    return LAUNCH_STATUS in cmd
+    return _lazy("LAUNCH_STATUS") in cmd
 
 
 def _reuse_existing_locked(key):
@@ -671,7 +733,7 @@ def _reuse_existing_locked(key):
         del running[key]
         return None, existing
     if existing.state == "running" and existing.windows:
-        d = xdisplay.Display(session_display())
+        d = _lazy("xdisplay").Display(session_display())
         try:
             current = set(client_list(d))
             for wid in existing.windows:
@@ -684,12 +746,12 @@ def _reuse_existing_locked(key):
     elif existing.state == "starting" or (existing.state == "timed_out" and existing.has_runner):
         focus_wid = existing.wrapper_wid or (existing.windows[0] if existing.windows else None)
         if focus_wid is not None:
-            d = xdisplay.Display(session_display())
+            d = _lazy("xdisplay").Display(session_display())
             try:
                 if focus_wid in set(client_list(d)):
                     activate(d, focus_wid)
                     d.sync()
-            except xerror.XError:
+            except _lazy("xerror").XError:
                 pass
             finally:
                 d.close()
@@ -710,11 +772,12 @@ def launch_or_raise(key, argv, label=""):
         return reused
 
     # Prepare command outside the lock (sciget --dry-run can take up to 5s).
-    safe_label = sanitize_text(label, max_len=80)
-    cmd = launch_command(argv, title=safe_label)
+    sanitize = _lazy("sanitize_text")
+    safe_label = sanitize(label, max_len=80)
+    cmd = _lazy("launch_command")(argv, title=safe_label)
     is_terminal = bool(cmd) and Path(cmd[0]).name == "xfce4-terminal"
     has_runner = _has_launch_runner(cmd)
-    expects_gui = (not is_terminal) or (f"--role={LAUNCH_TERMINAL_ROLE}" in cmd)
+    expects_gui = (not is_terminal) or (f"--role={_lazy('LAUNCH_TERMINAL_ROLE')}" in cmd)
     is_eessi = bool(argv) and Path(argv[0]).name == "eessi-launch"
     env = session_env()
     env["EESSI_LAUNCH_VERBOSE"] = "1"
@@ -727,7 +790,7 @@ def launch_or_raise(key, argv, label=""):
             result = reused
         else:
             result = None
-            d = xdisplay.Display(session_display())
+            d = _lazy("xdisplay").Display(session_display())
             try:
                 before = set(client_list(d))
             finally:
@@ -741,7 +804,7 @@ def launch_or_raise(key, argv, label=""):
                     progress_path = os.path.join(RUNTIME_DIR, f"desktop-app-{launch_id}.progress")
                     pfd = os.open(progress_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
                     os.close(pfd)
-                    env[PROGRESS_ENV] = progress_path
+                    env[_lazy("PROGRESS_ENV")] = progress_path
                 fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
                 with os.fdopen(fd, "wb") as out:
                     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
@@ -754,8 +817,8 @@ def launch_or_raise(key, argv, label=""):
                         except OSError:
                             pass
                 raise
-            display_label = safe_label or sanitize_text(argv[-1] if argv else "application", max_len=80)
-            tracker = None if has_runner else ProcessTracker(
+            display_label = safe_label or sanitize(argv[-1] if argv else "application", max_len=80)
+            tracker = None if has_runner else _lazy("ProcessTracker")(
                 proc.pid, label=display_label, mode="gui" if expects_gui else "terminal",
             )
             launch = Launch(
@@ -803,7 +866,7 @@ class ApplicationsHandler(APIHandler):
             self.set_header("Cache-Control", "no-store")
             self.finish(await asyncio.to_thread(get_launch_status, status_id))
             return
-        data, _ = await asyncio.to_thread(applications, include_catalog=self.get_argument("shortcuts", "") != "1")
+        data, _ = await asyncio.to_thread(_lazy("applications"), include_catalog=self.get_argument("shortcuts", "") != "1")
         self.set_header("Cache-Control", "no-store")
         self.finish(data)
 
@@ -816,10 +879,10 @@ class ApplicationsHandler(APIHandler):
             raise web.HTTPError(400, "Invalid application ID")
         # Resolve against the current catalog. Never accept paths, commands
         # or arguments from the browser, or run a different build after refresh.
-        data, commands = await asyncio.to_thread(applications, include_catalog=key.startswith("c"))
+        data, commands = await asyncio.to_thread(_lazy("applications"), include_catalog=key.startswith("c"))
         if key not in commands:
             raise web.HTTPError(409, "This application changed or is unavailable. Refresh the list and try again.")
-        label = action_titles(data).get(key, "")
+        label = _lazy("action_titles")(data).get(key, "")
         try:
             status, launch_id = await asyncio.to_thread(launch_or_raise, key, commands[key], label)
         except Exception as exc:
@@ -833,7 +896,7 @@ class ApplicationIconHandler(APIHandler):
     @web.authenticated
     @authorized(action="read", resource="terminals")
     def get(self, filename):
-        resolved = resolve_icon_file(filename)
+        resolved = _lazy("resolve_icon_file")(filename)
         if resolved is None:
             raise web.HTTPError(404, "Icon not found")
         path, content_type = resolved

@@ -93,6 +93,44 @@ CONF
 SLURM_CONF="${site_conf}" srun --mpi=list >/dev/null
 rm -f "${site_conf}"
 
+# PID-file parsing handles missing trailing newlines, produces no stderr on
+# missing files, and rejects empty, malformed, or multiline PID files without
+# signalling even a matching-basename process.
+pid_dir="$(mktemp -d)"
+sleep 30 &
+dummy_pid=$!
+trap 'kill "${dummy_pid}" 2>/dev/null || true; rm -rf "${pid_dir}"' EXIT
+printf '%s' "${dummy_pid}" > "${pid_dir}/no-nl.pid"
+: > "${pid_dir}/empty.pid"
+printf 'not-a-pid\n' > "${pid_dir}/bad.pid"
+printf '%s\n%s\n' "${dummy_pid}" "999999" > "${pid_dir}/multi.pid"
+printf '%s\n\n' "${dummy_pid}" > "${pid_dir}/blankline.pid"
+bash -ec '
+    # Source only the function definitions from slurm-session.
+    eval "$(sed "/^case \"\${1:-}\" in/,\$d" "$1")"
+    alive "$2/no-nl.pid"
+    for bad in empty bad multi blankline missing; do
+        err_out="$(alive "$2/${bad}.pid" 2>&1 && echo UNEXPECTED_ALIVE || true)"
+        [ -z "${err_out}" ]
+    done
+    # Missing PID file produces zero stderr from stop().
+    err_out="$(stop "$2/missing.pid" 2>&1)"
+    [ -z "${err_out}" ]
+    # Malformed/multiline PID files with matching basename (sleep.pid) must NOT signal sleep.
+    for bad in empty bad multi blankline; do
+        cp "$2/${bad}.pid" "$2/sleep.pid"
+        stop "$2/sleep.pid"
+        kill -0 "$3"
+    done
+    # Valid PID without trailing newline stops the matching process.
+    cp "$2/no-nl.pid" "$2/sleep.pid"
+    stop "$2/sleep.pid"
+    if kill -0 "$3" 2>/dev/null; then exit 1; fi
+' _ "${session}" "${pid_dir}" "${dummy_pid}"
+wait "${dummy_pid}" 2>/dev/null || true
+rm -rf "${pid_dir}"
+trap - EXIT
+
 # Nothing root-owned is writable by group or others.
 if find /opt/slurm /etc/slurm /usr/local/bin/before-notebook.d/50-slurm.sh /etc/scidesktop/jupyter_server_config.d/slurm.py ! -type l -perm /022 -print | grep .; then
     echo "bad permissions on the files above" >&2
