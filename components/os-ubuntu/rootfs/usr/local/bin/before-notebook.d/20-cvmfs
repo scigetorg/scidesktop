@@ -233,11 +233,19 @@ internal)
         mkdir -p "/cvmfs/${repo}"
         if mountpoint -q "/cvmfs/${repo}"; then
             echo "[cvmfs] ${repo} already mounted"
-        elif error="$(timeout -k 2 30 env -i "${_cvmfs_mount_env[@]}" mount -t cvmfs -o nosuid,nodev "${repo}" "/cvmfs/${repo}" 2>&1 >/dev/null)"; then
-            echo "[cvmfs] mounted ${repo}"
         else
-            echo "[cvmfs] failed to mount ${repo}; check its config and key under /etc/cvmfs"
-            [ -z "${error}" ] || echo "[cvmfs] the client said: ${error//$'\n'/ }"
+            rc=0
+            error="$(timeout -k 2 90 env -i "${_cvmfs_mount_env[@]}" mount -t cvmfs -o nosuid,nodev "${repo}" "/cvmfs/${repo}" 2>&1 >/dev/null)" || rc=$?
+            if [ "${rc}" -eq 0 ]; then
+                echo "[cvmfs] mounted ${repo}"
+            else
+                echo "[cvmfs] failed to mount ${repo}; check its config and key under /etc/cvmfs"
+                if [ "${rc}" -eq 124 ]; then
+                    echo "[cvmfs] mount of ${repo} timed out after 90s"
+                elif [ -n "${error}" ]; then
+                    echo "[cvmfs] the client said: ${error//$'\n'/ }"
+                fi
+            fi
         fi
     done
     ;;
