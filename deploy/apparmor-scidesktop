@@ -16,10 +16,10 @@ include <tunables/global>
 profile scidesktop-apptainer flags=(attach_disconnected,mediate_deleted) {
   include <abstractions/base>
 
-  # Restrict network mediation to TCP/UDP over IPv4/IPv6, UNIX domain sockets
-  # (X11, PipeWire, D-Bus, Slurm, Apptainer IPC), and netlink (interface
-  # discovery). Blocks AF_PACKET, raw IP sockets, AF_ALG, AF_VSOCK, AF_CAN,
-  # AF_TIPC, and other high-risk kernel protocol families even inside an
+  # Restrict network mediation to stream/datagram over IPv4/IPv6, UNIX domain
+  # sockets (X11, PipeWire, D-Bus, Slurm, Apptainer IPC), and netlink
+  # (interface discovery). Blocks AF_PACKET, raw IP sockets, AF_ALG, AF_VSOCK,
+  # AF_CAN, AF_TIPC, and other high-risk kernel protocol families even inside an
   # unprivileged user+network namespace.
   network inet stream,
   network inet dgram,
@@ -87,8 +87,11 @@ profile scidesktop-apptainer flags=(attach_disconnected,mediate_deleted) {
   mount options=(unbindable) options in (silent),
   mount options=(runbindable) options in (silent),
 
-  # Allow container processes to signal and inspect only peers in this profile.
+  # Allow container processes to receive signals from the runtime (unconfined,
+  # runc, or crun on Ubuntu 26.04+) and signal/inspect only peers in this profile.
   signal (receive) peer=unconfined,
+  signal (receive) peer=runc,
+  signal (receive) peer=crun,
   signal (send,receive) peer=scidesktop-apptainer,
   ptrace (read,trace) peer=scidesktop-apptainer,
 

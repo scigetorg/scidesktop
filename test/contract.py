@@ -871,8 +871,30 @@ def static():
                 fam = (args_by_idx.get(0) or {}).get("value")
                 if fam not in (1, 2, 10, 16):
                     fail("S6", f"{rel(seccomp_path)}: unexpected allowed socket family {fam!r}")
+                if fam in (2, 10):
+                    arg1 = args_by_idx.get(1) or {}
+                    if arg1.get("op") != "SCMP_CMP_MASKED_EQ" or arg1.get("value") != 15 or arg1.get("valueTwo") not in (1, 2):
+                        fail("S6", f"{rel(seccomp_path)}: AF_INET/AF_INET6 must restrict type to SOCK_STREAM (1) or SOCK_DGRAM (2) via SCMP_CMP_MASKED_EQ")
                 if fam == 16 and (args_by_idx.get(2) or {}).get("value") not in (0, 4, 15):
                     fail("S6", f"{rel(seccomp_path)}: AF_NETLINK must allow only NETLINK_ROUTE (0), SOCK_DIAG (4), or KOBJECT_UEVENT (15)")
+            socketpair_rules = [r for r in rules if "socketpair" in (r.get("names") or [])]
+            if not socketpair_rules or any(r.get("args") != [{"index": 0, "value": 1, "op": "SCMP_CMP_EQ"}] for r in socketpair_rules):
+                fail("S6", f"{rel(seccomp_path)}: socketpair must be restricted to AF_UNIX (1)")
+            ioctl_rules = [r for r in rules if "ioctl" in (r.get("names") or [])]
+            expected_ioctl_args = {
+                (1 << bit, (~0x5412) & (1 << bit))
+                for bit in range(32)
+            }
+            actual_ioctl_args = set()
+            for rule in ioctl_rules:
+                rargs = rule.get("args") or []
+                if len(rargs) != 1 or rargs[0].get("index") != 1 or rargs[0].get("op") != "SCMP_CMP_MASKED_EQ":
+                    fail("S6", f"{rel(seccomp_path)}: ioctl must use per-bit SCMP_CMP_MASKED_EQ rules blocking low-32-bit TIOCSTI (0x5412)")
+                    break
+                actual_ioctl_args.add((rargs[0].get("value"), rargs[0].get("valueTwo")))
+            else:
+                if actual_ioctl_args != expected_ioctl_args:
+                    fail("S6", f"{rel(seccomp_path)}: ioctl rules must cover all 32 low bits to block TIOCSTI (0x5412)")
 
     apparmor_path = ROOT / "deploy" / "apparmor-scidesktop"
     if not apparmor_path.is_file():
@@ -886,7 +908,14 @@ def static():
         for forbidden in ("network,", "capability,", "mount,"):
             if forbidden in aa_lines:
                 fail("S6", f"{rel(apparmor_path)}: overly broad rule {forbidden!r} must remain narrowed")
-        for required in ("userns,", "pivot_root,", "deny @{PROC}/sys/** w,", "deny /sys/** wklx,"):
+        for required in (
+            "userns,",
+            "pivot_root,",
+            "signal (receive) peer=runc,",
+            "signal (receive) peer=crun,",
+            "deny @{PROC}/sys/** w,",
+            "deny /sys/** wklx,",
+        ):
             if required not in aa_lines:
                 fail("S6", f"{rel(apparmor_path)}: missing required rule {required!r}")
 

@@ -15,6 +15,8 @@
 #      - test_smoke.py on the base image and any domain image whose added
 #        components touch startup hooks, shell profiles, home defaults,
 #        modulepath, CVMFS, or desktop menus (test/contract.py surfaces -> full).
+#      - test_security_profiles.py on scidesktop (or when SMOKE_SECURITY_PROFILES=1)
+#        to verify deploy/seccomp-apptainer.json and deploy/apparmor-scidesktop.
 #      - test_flavour.py on domain images whose added components only add
 #        kernels, catalogs, Jupyter config parts, or VS Code extensions
 #        (test/contract.py surfaces -> flavour). Set SMOKE_FULL_BASE=1 to force
@@ -133,9 +135,12 @@ fi
 
 pytest_paths=("${here}/core/test_common.py")
 if [ "${SMOKE_FULL_BASE:-0}" = 1 ] || [ "${surface}" = full ]; then
-    pytest_paths+=("${here}/core/test_smoke.py" "${here}/core/test_security_profiles.py")
+    pytest_paths+=("${here}/core/test_smoke.py")
 else
     pytest_paths+=("${here}/core/test_flavour.py")
+fi
+if [ "${image}" = scidesktop ] || [ "${SMOKE_SECURITY_PROFILES:-0}" = 1 ]; then
+    pytest_paths+=("${here}/core/test_security_profiles.py")
 fi
 pytest_paths+=("${here}/core/test_notebook_sciget.py" "${here}/core/test_hpc.py")
 

@@ -4,8 +4,9 @@ Verifies that real scidesktop containers launched with the shipped hardening
 profiles (`--cap-drop ALL --security-opt no-new-privileges:true`, seccomp, and
 AppArmor where supported by the host kernel) both:
 1. Run JupyterLab, the Selkies/Xvfb/IceWM/PipeWire desktop, Slurm, and
-   unprivileged Apptainer containers (sandbox, overlay, --contain/--pid/--net,
-   --underlay, and SIF via /dev/fuse when available), and
+   unprivileged Apptainer containers (sandbox, overlay, --contain/--net,
+   --pid --no-init --no-mount proc, --underlay, and SIF via /dev/fuse when
+   available), and
 2. Actively deny blocked syscalls, restricted socket families/protocols,
    TIOCSTI ioctl, disallowed mount filesystem types, and sensitive /proc and
    /sys interfaces (including inside unprivileged user/mount/network
@@ -177,11 +178,30 @@ for label, fam, typ, proto in [
     except OSError as exc:
         assert exc.errno == errno.EPERM, f"{label}: expected EPERM, got {exc}"
 
-# 3. TIOCSTI ioctl is denied with EPERM before reaching the TTY layer.
-ctypes.set_errno(0)
-rc = libc.ioctl(0, termios.TIOCSTI, b"x")
-err = ctypes.get_errno()
-assert rc == -1 and err == errno.EPERM, f"TIOCSTI: rc={rc} err={err}"
+# 3. TIOCSTI ioctl is denied with EPERM before reaching the TTY layer, both
+#    for plain 0x5412 and with non-zero upper 32 bits (0x100005412), while a
+#    sign-extended valid ioctl still reaches the kernel cleanly.
+ioctl_nr = 16 if arch == "x86_64" else 29
+for req in (termios.TIOCSTI, 0x100000000 | termios.TIOCSTI):
+    ctypes.set_errno(0)
+    rc = libc.syscall(ctypes.c_long(ioctl_nr), ctypes.c_int(0), ctypes.c_ulong(req), ctypes.c_char_p(b"x"))
+    err = ctypes.get_errno()
+    assert rc == -1 and err == errno.EPERM, f"TIOCSTI {hex(req)}: rc={rc} err={err}"
+
+r_fd2, w_fd2 = os.pipe()
+try:
+    buf2 = ctypes.c_int(0)
+    ctypes.set_errno(0)
+    rc = libc.syscall(
+        ctypes.c_long(ioctl_nr),
+        ctypes.c_int(r_fd2),
+        ctypes.c_ulong(0xFFFFFFFF00000000 | termios.FIONREAD),
+        ctypes.byref(buf2),
+    )
+    assert rc == 0, f"sign-extended FIONREAD failed: rc={rc} err={ctypes.get_errno()}"
+finally:
+    os.close(r_fd2)
+    os.close(w_fd2)
 
 # 4. Every blocked syscall fails with EPERM from seccomp before kernel validation.
 for name, nr in sorted(blocked_by_arch[arch].items()):
@@ -262,7 +282,8 @@ for path in (
         assert exc.errno in (errno.EACCES, errno.EPERM), f"{path}: expected EACCES/EPERM, got {exc}"
 assert sys_checked > 0, "none of the expected /sys paths existed to verify"
 
-# 3. /proc/sys/kernel/hostname write must be denied even inside UTS+userns.
+# 3. /proc/sys/kernel/hostname write must be denied even inside UTS+userns
+#    (EROFS when Docker mounts /proc/sys read-only, or EACCES/EPERM from AppArmor).
 try:
     with open("/proc/sys/kernel/hostname", "w") as fh:
         fh.write("denied-host\n")
@@ -337,7 +358,15 @@ def _apparmor_profile_usable(ref):
 
 def _ensure_apparmor_profile_loaded(ref):
     """Ensure deploy/apparmor-scidesktop is loaded in the host kernel, or skip
-    (or fail when SMOKE_REQUIRE_APPARMOR=1, as on Ubuntu CI runners)."""
+    (or fail when SMOKE_REQUIRE_APPARMOR=1, as on Ubuntu CI runners).
+
+    Does not invoke sudo implicitly on developer hosts; set SMOKE_LOAD_APPARMOR=1
+    to allow passwordless `sudo -n apparmor_parser -r -W`, or load the profile
+    explicitly beforehand (as CI does in _image-build.yml).
+    """
+    if os.environ.get("SMOKE_SKIP_APPARMOR_PROFILES") == "1":
+        pytest.skip("AppArmor profile suite already verified in the dedicated pre-sysctl step")
+
     require = os.environ.get("SMOKE_REQUIRE_APPARMOR") == "1"
 
     def unavailable(reason):
@@ -361,11 +390,11 @@ def _ensure_apparmor_profile_loaded(ref):
 
     if os.geteuid() == 0:
         cmd = [parser, "-r", "-W", str(APPARMOR_PROFILE)]
-    elif subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0:
+    elif os.environ.get("SMOKE_LOAD_APPARMOR") == "1" and subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0:
         cmd = ["sudo", "-n", parser, "-r", "-W", str(APPARMOR_PROFILE)]
     else:
         unavailable(
-            f"AppArmor profile {APPARMOR_PROFILE_NAME!r} is not loaded and passwordless sudo is unavailable "
+            f"AppArmor profile {APPARMOR_PROFILE_NAME!r} is not loaded "
             f"(load with: sudo apparmor_parser -r -W {APPARMOR_PROFILE})"
         )
 
@@ -415,8 +444,16 @@ echo "SANDBOX_OK:${rel}"
 apptainer exec --writable-tmpfs "${sb}" sh -c 'touch /overlay_ok && test -f /overlay_ok'
 echo "OVERLAY_OK"
 
-apptainer exec --contain --pid --net --network=none "${sb}" sh -c 'test "$$" -eq 1 && test -r /proc/self/status'
-echo "CONTAIN_PID_NET_OK"
+# Docker's default masked /proc submounts prevent mounting a fresh procfs in a
+# nested unprivileged PID namespace (kernel fs_fully_visible() returns EPERM),
+# so test isolated --contain/--net and --pid (--no-init --no-mount proc) separately.
+hostnet=$(readlink /proc/self/ns/net)
+apptainer exec --contain --net --network=none "${sb}" sh -c \
+    'test -r /proc/self/status && test "$(readlink /proc/self/ns/net)" != "$1"' sh "${hostnet}"
+echo "CONTAIN_NET_OK"
+
+apptainer exec --contain --pid --no-init --no-mount proc "${sb}" sh -c 'test "$$" -eq 1'
+echo "PID_OK"
 
 apptainer exec --underlay "${sb}" cat /etc/alpine-release >/dev/null
 echo "UNDERLAY_OK"
@@ -434,7 +471,7 @@ fi
     )
     out = run.stdout + run.stderr
     assert run.returncode == 0, f"Apptainer profile run failed:\n{out}\n{s.exec('tail', '-30', '/tmp/prof-apptainer.log').stdout}"
-    for marker in ("SANDBOX_OK:", "OVERLAY_OK", "CONTAIN_PID_NET_OK", "UNDERLAY_OK"):
+    for marker in ("SANDBOX_OK:", "OVERLAY_OK", "CONTAIN_NET_OK", "PID_OK", "UNDERLAY_OK"):
         assert marker in run.stdout, out
     if has_fuse:
         assert "FUSE_SIF_OK" in run.stdout, out

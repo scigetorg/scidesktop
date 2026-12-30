@@ -360,8 +360,12 @@ class SecurityProfileHardeningTests(unittest.TestCase):
         self.assertEqual(socketpair_rules[0]["args"], [{"index": 0, "value": 1, "op": "SCMP_CMP_EQ"}])
 
         ioctl_rules = [r for r in allow_rules if "ioctl" in r["names"]]
-        self.assertEqual(len(ioctl_rules), 1)
-        self.assertEqual(ioctl_rules[0]["args"], [{"index": 1, "value": 21522, "op": "SCMP_CMP_NE"}])
+        self.assertEqual(len(ioctl_rules), 32)
+        expected_ioctl = [
+            [{"index": 1, "value": 1 << bit, "valueTwo": (~0x5412) & (1 << bit), "op": "SCMP_CMP_MASKED_EQ"}]
+            for bit in range(32)
+        ]
+        self.assertEqual([r["args"] for r in ioctl_rules], expected_ioctl)
 
     def test_apparmor_profile_narrowed_and_parses_cleanly(self):
         import shutil
@@ -395,6 +399,8 @@ class SecurityProfileHardeningTests(unittest.TestCase):
             "mount fstype=tmpfs,",
             "mount fstype=overlay,",
             "mount fstype={fuse,fuse.*},",
+            "signal (receive) peer=runc,",
+            "signal (receive) peer=crun,",
             "deny @{PROC}/sys/** w,",
             "deny /sys/** wklx,",
             "deny /dev/{mem,kmem,port,kmsg} rwklx,",
