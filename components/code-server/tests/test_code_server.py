@@ -142,3 +142,53 @@ def test_new_home_gets_settings(code_server):
         assert excludes.get(hidden) is True, (hidden, excludes)
     for kept in (".gitignore", ".env", ".bashrc", ".profile", ".config", ".ssh"):
         assert not any(kept in pat for pat in excludes), (kept, excludes)
+    marker = code_server.sh(
+        'test -f "${HOME}/.local/share/code-server/User/.scidesktop-defaults-v1"',
+        user=None, login=False,
+    )
+    assert marker.returncode == 0, "migration marker missing in new home"
+
+
+def test_returning_user_settings_migration(code_server):
+    """A pre-S7 returning home gets missing S7 defaults merged once, and a
+    subsequent user edit deleting chat.disableAIFeatures is never reverted."""
+    script = r"""
+set -euo pipefail
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}"' EXIT
+mkdir -p "${tmp}/.local/share/code-server/User"
+cat > "${tmp}/.local/share/code-server/User/settings.json" <<'EOF'
+{
+    "update.mode": "none",
+    "extensions.autoUpdate": false,
+    "remote.autoForwardPorts": false,
+    "remote.restoreForwardedPorts": false,
+    "terminal.integrated.inheritEnv": true
+}
+EOF
+HOME="${tmp}" XDG_DATA_HOME="" /usr/local/bin/before-notebook.d/26-code-server
+test -f "${tmp}/.local/share/code-server/User/.scidesktop-defaults-v1"
+/opt/conda/bin/python3 -I - "${tmp}/.local/share/code-server/User/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+with open(p, encoding="utf-8") as f:
+    data = json.load(f)
+assert data["update.mode"] == "none"
+assert data["chat.disableAIFeatures"] is True
+assert data["workbench.startupEditor"] == "none"
+assert not any(k.startswith("security.workspace.trust") for k in data)
+# Simulate user re-enabling Copilot (VS Code deletes chat.disableAIFeatures).
+del data["chat.disableAIFeatures"]
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=4)
+PY
+HOME="${tmp}" XDG_DATA_HOME="" /usr/local/bin/before-notebook.d/26-code-server
+/opt/conda/bin/python3 -I - "${tmp}/.local/share/code-server/User/settings.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    data = json.load(f)
+assert "chat.disableAIFeatures" not in data, data
+PY
+"""
+    res = code_server.sh(script, user=None, login=False)
+    assert res.returncode == 0, f"returning-user migration failed:\n{res.stdout}\n{res.stderr}"

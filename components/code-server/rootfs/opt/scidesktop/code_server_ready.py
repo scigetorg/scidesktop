@@ -15,10 +15,14 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 import ctypes
+import errno
 import fcntl
+import json
 import os
+import secrets
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -27,6 +31,510 @@ from pathlib import Path
 
 PR_SET_PDEATHSIG = 1
 FORWARDED_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+DEFAULT_SETTINGS_PATH = Path(
+    "/etc/scidesktop/home-defaults/.local/share/code-server/User/settings.json"
+)
+SETTINGS_FILENAME = "settings.json"
+SETTINGS_MIGRATION_MARKER = ".scidesktop-defaults-v1"
+S7_SENTINEL_KEY = "chat.defaultToCopilotHarness"
+MAX_SETTINGS_BYTES = 10 * 1024 * 1024
+_FORBIDDEN_KEY_PREFIX = "security.workspace.trust"
+
+
+def _is_forbidden_setting_key(key: str) -> bool:
+    return key == _FORBIDDEN_KEY_PREFIX or key.startswith(f"{_FORBIDDEN_KEY_PREFIX}.")
+
+
+def _reject_json_constant(token: str) -> object:
+    raise ValueError(f"non-standard JSON constant: {token}")
+
+
+def _strip_jsonc_comments(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_string = False
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if ch == "\\":
+                if i + 1 < n:
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "/":
+                i += 2
+                while i < n and text[i] not in ("\r", "\n"):
+                    i += 1
+                continue
+            if nxt == "*":
+                end = text.find("*/", i + 2)
+                if end == -1:
+                    raise ValueError("unterminated block comment")
+                i = end + 2
+                out.append(" ")
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _strip_trailing_commas(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_string = False
+    last_sig = ""
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if ch == "\\":
+                if i + 1 < n:
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+            elif ch == '"':
+                in_string = False
+                last_sig = '"'
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "," and last_sig not in ("", "{", "[", ","):
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1
+                continue
+        out.append(ch)
+        if ch not in " \t\r\n":
+            last_sig = ch
+        i += 1
+    return "".join(out)
+
+
+def _loads_jsonc(text: str) -> object:
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    return json.loads(
+        _strip_trailing_commas(_strip_jsonc_comments(text)),
+        parse_constant=_reject_json_constant,
+    )
+
+
+def _scan_top_level_object(text: str) -> tuple[int, str, int, str] | None:
+    """Locate the closing '}' and last significant token of a JSONC object.
+
+    Returns (close_idx, last_tok_char, last_tok_end, indent), or None if the
+    text is not a single top-level JSONC object.
+    """
+    i = 1 if text.startswith("\ufeff") else 0
+    n = len(text)
+    in_string = False
+    depth = 0
+    open_seen = False
+    close_idx: int | None = None
+    last_tok_char = ""
+    last_tok_end = -1
+    detected_indent: str | None = None
+
+    while i < n:
+        ch = text[i]
+        if in_string:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+                if depth == 1:
+                    last_tok_char = '"'
+                    last_tok_end = i + 1
+            i += 1
+            continue
+
+        if ch == "/" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "/":
+                i += 2
+                while i < n and text[i] not in ("\r", "\n"):
+                    i += 1
+                continue
+            if nxt == "*":
+                end = text.find("*/", i + 2)
+                if end == -1:
+                    return None
+                i = end + 2
+                continue
+
+        if ch in " \t\r\n":
+            i += 1
+            continue
+
+        if ch == '"':
+            if depth == 1 and detected_indent is None:
+                line_start = text.rfind("\n", 0, i) + 1
+                prefix = text[line_start:i]
+                if prefix and all(c in " \t" for c in prefix):
+                    detected_indent = prefix
+            in_string = True
+            i += 1
+            continue
+
+        if ch == "{":
+            if close_idx is not None:
+                return None
+            depth += 1
+            if depth == 1:
+                open_seen = True
+                last_tok_char = "{"
+                last_tok_end = i + 1
+            i += 1
+            continue
+
+        if ch == "}":
+            if depth == 0:
+                return None
+            depth -= 1
+            if depth == 0:
+                close_idx = i
+            elif depth == 1:
+                last_tok_char = "}"
+                last_tok_end = i + 1
+            i += 1
+            continue
+
+        if ch == "[":
+            depth += 1
+            i += 1
+            continue
+
+        if ch == "]":
+            if depth == 0:
+                return None
+            depth -= 1
+            if depth == 1:
+                last_tok_char = "]"
+                last_tok_end = i + 1
+            i += 1
+            continue
+
+        if depth == 1:
+            last_tok_char = ch
+            last_tok_end = i + 1
+        i += 1
+
+    if not open_seen or depth != 0 or close_idx is None or last_tok_end < 0:
+        return None
+    return close_idx, last_tok_char, last_tok_end, (detected_indent or "    ")
+
+
+def _splice_missing_keys(
+    raw_text: str, missing_items: list[tuple[str, object]]
+) -> str | None:
+    scan = _scan_top_level_object(raw_text)
+    if scan is None:
+        return None
+    close_idx, last_tok_char, last_tok_end, indent = scan
+    nl = "\r\n" if "\r\n" in raw_text else "\n"
+
+    entries: list[str] = []
+    for key, value in missing_items:
+        key_json = json.dumps(key, ensure_ascii=False, allow_nan=False)
+        val_json = json.dumps(
+            value, indent=indent, ensure_ascii=False, allow_nan=False
+        )
+        if nl != "\n":
+            val_json = val_json.replace("\n", nl)
+        val_json = val_json.replace(nl, nl + indent)
+        entries.append(f"{indent}{key_json}: {val_json}")
+    block = ("," + nl).join(entries)
+
+    need_comma = last_tok_char not in ("{", ",")
+    prefix = raw_text[:last_tok_end] + ("," if need_comma else "")
+    between = raw_text[last_tok_end:close_idx]
+
+    trailing_ws = ""
+    split_pos = len(between)
+    while split_pos > 0 and between[split_pos - 1] in " \t":
+        split_pos -= 1
+    if split_pos > 0 and between[split_pos - 1] == "\n":
+        trailing_ws = between[split_pos:]
+        between = between[:split_pos]
+
+    inserted = f"{block}{nl}" if between.endswith("\n") else f"{nl}{block}{nl}"
+    return f"{prefix}{between}{inserted}{trailing_ws}{raw_text[close_idx:]}"
+
+
+def _format_new_settings(
+    merged: dict[str, object], raw_prefix: str = ""
+) -> str:
+    body = json.dumps(merged, indent=4, ensure_ascii=False, allow_nan=False) + "\n"
+    if not raw_prefix or not raw_prefix.strip():
+        bom = "\ufeff" if raw_prefix.startswith("\ufeff") else ""
+        return bom + body
+    sep = "" if raw_prefix.endswith(("\n", "\r")) else "\n"
+    return f"{raw_prefix}{sep}{body}"
+
+
+def _default_user_data_dir() -> Path | None:
+    xdg_data_home = os.environ.get("XDG_DATA_HOME", "")
+    if xdg_data_home and os.path.isabs(xdg_data_home):
+        return Path(xdg_data_home) / "code-server"
+    home = os.environ.get("HOME", "")
+    if not home or not os.path.isabs(home):
+        return None
+    return Path(home) / ".local" / "share" / "code-server"
+
+
+def _extract_user_data_dir(command: list[str]) -> Path | None:
+    for idx, arg in enumerate(command[1:], start=1):
+        if arg == "--user-data-dir" and idx + 1 < len(command) and command[idx + 1]:
+            return Path(command[idx + 1])
+        if arg.startswith("--user-data-dir=") and len(arg) > len("--user-data-dir="):
+            return Path(arg.split("=", 1)[1])
+    return None
+
+
+def _load_default_settings(defaults_path: Path) -> dict[str, object] | None:
+    try:
+        parsed = json.loads(
+            defaults_path.read_text(encoding="utf-8"),
+            parse_constant=_reject_json_constant,
+        )
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _open_user_dir(user_data_dir: Path) -> int | None:
+    user_dir = user_data_dir / "User"
+    try:
+        if user_data_dir.is_symlink() or user_dir.is_symlink():
+            print(
+                f"[code-server] skipping settings migration: symlinked directory {user_dir}",
+                file=sys.stderr,
+            )
+            return None
+        try:
+            return os.open(
+                user_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+            )
+        except FileNotFoundError:
+            user_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if user_data_dir.is_symlink() or user_dir.is_symlink():
+                print(
+                    f"[code-server] skipping settings migration: symlinked directory {user_dir}",
+                    file=sys.stderr,
+                )
+                return None
+            return os.open(
+                user_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+            )
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            print(
+                f"[code-server] skipping settings migration: symlinked directory {user_dir}",
+                file=sys.stderr,
+            )
+        return None
+
+
+def _read_jsonc_object(
+    filename: str, *, dir_fd: int
+) -> tuple[dict[str, object], str, bool] | None:
+    fd = os.open(
+        filename,
+        os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+        dir_fd=dir_fd,
+    )
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_SETTINGS_BYTES:
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_SETTINGS_BYTES:
+                return None
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    try:
+        raw_text = b"".join(chunks).decode("utf-8")
+        body = raw_text[1:] if raw_text.startswith("\ufeff") else raw_text
+        stripped = _strip_jsonc_comments(body)
+        if not stripped.strip():
+            return {}, raw_text, True
+        parsed = json.loads(
+            _strip_trailing_commas(stripped),
+            parse_constant=_reject_json_constant,
+        )
+        if not isinstance(parsed, dict):
+            return None
+        # Reject lone surrogates or non-finite floats (e.g. 1e999 -> inf).
+        json.dumps(parsed, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        return parsed, raw_text, False
+    except (UnicodeError, ValueError, RecursionError):
+        return None
+
+
+def _atomic_write_dirfd(
+    filename: str, payload: bytes, mode: int, *, dir_fd: int
+) -> None:
+    tmp_name = f".{filename}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+    fd = os.open(
+        tmp_name,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+        0o600,
+        dir_fd=dir_fd,
+    )
+    try:
+        try:
+            view = memoryview(payload)
+            while view:
+                written = os.write(fd, view)
+                view = view[written:]
+            os.fchmod(fd, mode)
+            try:
+                os.fsync(fd)
+            except OSError:
+                pass
+        finally:
+            os.close(fd)
+        os.replace(tmp_name, filename, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        try:
+            os.unlink(tmp_name, dir_fd=dir_fd)
+        except OSError:
+            pass
+        raise
+
+
+def _create_marker_dirfd(filename: str, *, dir_fd: int) -> None:
+    try:
+        fd = os.open(
+            filename,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o600,
+            dir_fd=dir_fd,
+        )
+    except FileExistsError:
+        return
+    try:
+        os.write(fd, b"v1\n")
+    finally:
+        os.close(fd)
+
+
+def migrate_user_settings(
+    user_data_dir: Path | None = None,
+    defaults_path: Path | None = None,
+) -> bool:
+    """Merge missing default keys into code-server's User/settings.json once.
+
+    Returns True if settings.json was updated, False otherwise. Never raises on
+    malformed JSON, symlinks, encoding errors, or read-only homes so startup
+    cannot break.
+    """
+    resolved_defaults = (
+        defaults_path if defaults_path is not None else DEFAULT_SETTINGS_PATH
+    )
+    default_settings = _load_default_settings(resolved_defaults)
+    if default_settings is None:
+        return False
+
+    target_data_dir = user_data_dir if user_data_dir is not None else _default_user_data_dir()
+    if target_data_dir is None:
+        return False
+
+    dir_fd = _open_user_dir(target_data_dir)
+    if dir_fd is None:
+        return False
+
+    try:
+        try:
+            os.lstat(SETTINGS_MIGRATION_MARKER, dir_fd=dir_fd)
+            return False
+        except FileNotFoundError:
+            pass
+
+        existing_mode: int | None = None
+        raw_text: str | None = None
+        empty_or_comments_only = False
+        try:
+            st = os.lstat(SETTINGS_FILENAME, dir_fd=dir_fd)
+        except FileNotFoundError:
+            st = None
+
+        if st is not None:
+            if not stat.S_ISREG(st.st_mode) or not (st.st_mode & stat.S_IWUSR):
+                return False
+            existing_mode = stat.S_IMODE(st.st_mode)
+            loaded = _read_jsonc_object(SETTINGS_FILENAME, dir_fd=dir_fd)
+            if loaded is None:
+                return False
+            user_settings, raw_text, empty_or_comments_only = loaded
+        else:
+            user_settings = {}
+
+        # Homes that already received S7 defaults before this marker existed
+        # carry S7_SENTINEL_KEY; do not re-inject chat.disableAIFeatures if the
+        # user intentionally opted back into Copilot.
+        if S7_SENTINEL_KEY in user_settings:
+            _create_marker_dirfd(SETTINGS_MIGRATION_MARKER, dir_fd=dir_fd)
+            return False
+
+        missing_items: list[tuple[str, object]] = []
+        merged = dict(user_settings)
+        for key, value in default_settings.items():
+            if _is_forbidden_setting_key(key):
+                continue
+            if key not in merged:
+                merged[key] = value
+                missing_items.append((key, value))
+
+        added = bool(missing_items)
+        if added:
+            if raw_text is None or empty_or_comments_only:
+                updated_text = _format_new_settings(merged, raw_text or "")
+            else:
+                updated_text = _splice_missing_keys(raw_text, missing_items)
+                if updated_text is None:
+                    return False
+            payload = updated_text.encode("utf-8")
+            verified = _loads_jsonc(updated_text)
+            if not isinstance(verified, dict) or not all(k in verified for k in merged):
+                return False
+            target_mode = existing_mode if existing_mode is not None else 0o600
+            _atomic_write_dirfd(SETTINGS_FILENAME, payload, target_mode, dir_fd=dir_fd)
+
+        _create_marker_dirfd(SETTINGS_MIGRATION_MARKER, dir_fd=dir_fd)
+        return added
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        return False
+    finally:
+        os.close(dir_fd)
 
 
 class SocketPublication:
@@ -179,6 +687,13 @@ def _die_with_parent(parent: int) -> None:
 
 def run(command: list[str], poll_interval: float = 0.05) -> int:
     publication = SocketPublication.from_command(command)
+    try:
+        migrate_user_settings(user_data_dir=_extract_user_data_dir(command))
+    except Exception as exc:
+        print(
+            f"[code-server] warning: settings migration skipped ({exc.__class__.__name__})",
+            file=sys.stderr,
+        )
     publication.prepare()
 
     parent = os.getpid()
@@ -214,6 +729,15 @@ def run(command: list[str], poll_interval: float = 0.05) -> int:
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["--migrate-settings"]:
+        try:
+            migrate_user_settings()
+        except Exception as exc:
+            print(
+                f"[code-server] warning: settings migration skipped ({exc.__class__.__name__})",
+                file=sys.stderr,
+            )
+        return 0
     if not argv:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
