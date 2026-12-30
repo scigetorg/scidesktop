@@ -1127,13 +1127,35 @@ class StartHereAndLaunchersTests(unittest.TestCase):
         self.assertIsNone(sh_payload["start_here_doc"])
         self.assertIsNotNone(sh_payload["error"])
 
+        # Hook 38 -> 39 -> 40 must also reject trailing/leading whitespace on a valid path.
+        res_ws_space = subprocess.run(
+            ["bash", "-c", run_chain],
+            env=_base_env(
+                self.home,
+                {
+                    "OMOP_APPS_DIR": str(APPS_DIR),
+                    "OMOP_REQUIRE_RO_MOUNTS": "0",
+                    "OMOP_ETL_DATA_DIR": str(self.etl),
+                    "OMOP_WORKSHOP_SOURCE_DIR": f"{other_ws} ",
+                },
+            ),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(res_ws_space.returncode, 0, res_ws_space.stderr)
+        _, ws_sp_val, ws_sp_rej, start_sp_val = res_ws_space.stdout.split("|")
+        self.assertEqual(ws_sp_val, "")
+        self.assertEqual(ws_sp_rej, "1")
+        self.assertEqual(start_sp_val, "")
+
         # Symlinked or whitespace/newline-tainted OMOP_WORKSHOP_SOURCE_DIR overrides
         # MUST NOT clear rejection or fall back to ETL guide.
         for bad_override_env in (
             {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": str(ws_symlink)},
             _base_env(self.home, {"OMOP_ETL_DATA_DIR": etl_val, "OMOP_WORKSHOP_SOURCE_DIR": str(ws_symlink)}),
-            {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": "/usr/share\n"},
-            _base_env(self.home, {"OMOP_ETL_DATA_DIR": etl_val, "OMOP_WORKSHOP_SOURCE_DIR": "/usr/share\n"}),
+            {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": f"{other_ws}\n"},
+            _base_env(self.home, {"OMOP_ETL_DATA_DIR": etl_val, "OMOP_WORKSHOP_SOURCE_DIR": f"{other_ws}\n"}),
             {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": f" {other_ws}"},
         ):
             r_sh_bad = _run_py_cli(START_HERE, ["--json"], bad_override_env)
@@ -1144,8 +1166,13 @@ class StartHereAndLaunchersTests(unittest.TestCase):
             self.assertIsNone(bad_payload["start_here_doc"])
             self.assertIsNotNone(bad_payload["error"])
 
-        r_ws_nl = _run_py_cli(WORKSHOP_OPEN, ["--json"], {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": "/usr/share\n"})
+        r_ws_nl = _run_py_cli(
+            WORKSHOP_OPEN,
+            ["--json"],
+            {**session_env, "OMOP_WORKSHOP_SOURCE_DIR": f"{other_ws}\n"},
+        )
         self.assertEqual(r_ws_nl.returncode, 1)
+        self.assertEqual(json.loads(r_ws_nl.stdout)["status"], "invalid_source")
         self.assertFalse((self.home / "omop-workshop").exists())
 
         # Explicit valid CLI override of OMOP_WORKSHOP_SOURCE_DIR clears the block and succeeds.

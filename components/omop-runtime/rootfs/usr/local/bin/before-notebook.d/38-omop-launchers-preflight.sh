@@ -20,10 +20,13 @@ _omop_pf_as_user() {
 
 _omop_pf_path_is_bad() {
     local raw="$1"
+    if [[ "${raw}" =~ ^[[:space:]] ]] || [[ "${raw}" =~ [[:space:]]$ ]] || [[ "${raw}" =~ [[:cntrl:]] ]]; then
+        return 0
+    fi
     local cleaned="${raw%/}"
     [ -n "${cleaned}" ] || cleaned="/"
 
-    if [ "${cleaned}" = "/" ] || [[ "${cleaned}" != /* ]] || [[ "${cleaned}" =~ [[:cntrl:]] ]]; then
+    if [ "${cleaned}" = "/" ] || [[ "${cleaned}" != /* ]]; then
         return 0
     fi
     case "/${cleaned}/" in
