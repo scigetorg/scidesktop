@@ -141,7 +141,9 @@ jobs:
 
   # Quay.io is a mirror of the multi-arch images published to GHCR, fanned out
   # one runner per image in parallel with attest. Gated on the QUAY_ORG
-  # repository variable (matching neurodesktop) so forks without it simply skip.
+  # repository variable (matching neurodesktop) so forks without it simply skip,
+  # and bound to the main-only quay-publish environment so Quay credentials stay
+  # scoped away from non-main workflows.
   # test/contract.py (S6) keeps this matrix equal to PUBLISH plus the old names
   # in PUBLISH_ALIASES.
   # Budget: 3 copy attempts * 10m + 1.5m backoff (31.5m) + 3 metadata ops *
@@ -152,6 +154,7 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.QUAY_ORG != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    environment: quay-publish
     strategy:
       fail-fast: false
       matrix:

@@ -559,6 +559,32 @@ def js_installs_with_scripts(dockerfile):
     return found
 
 
+def _job_environment_name(job):
+    """Return the GitHub Environment name configured on a workflow job, or None."""
+    env = (job or {}).get("environment")
+    if isinstance(env, str):
+        return env.strip() or None
+    if isinstance(env, dict):
+        name = env.get("name")
+        return name.strip() if isinstance(name, str) and name.strip() else None
+    return None
+
+
+def _job_references_quay_secrets(job):
+    """Return True when any string value in `job` references `secrets.QUAY_*`."""
+    stack = [job]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, str):
+            if re.search(r"\bsecrets\.QUAY_[A-Z0-9_]+\b", cur):
+                return True
+        elif isinstance(cur, dict):
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+    return False
+
+
 def _workflow_if_disabled(entry):
     """Return True when a workflow job or step disables execution via `if: false` or `${{ false }}`."""
     raw = entry.get("if") if isinstance(entry, dict) else None
@@ -781,6 +807,17 @@ def static():
         fail("S6", f"{rel(CI)}: jobs.build-pr must request `packages: read` (got {pr_perms.get('packages')!r})")
     if pr_with.get("write-cache") is not False or pr_with.get("push-candidates") is not False:
         fail("S6", f"{rel(CI)}: jobs.build-pr must pass `write-cache: false` and `push-candidates: false`")
+
+    # Quay.io mirroring credentials must be scoped to the main-only quay-publish environment.
+    mirror_job = jobs.get("mirror-quay") or {}
+    if _job_environment_name(mirror_job) != "quay-publish":
+        fail("S6", f"{rel(CI)}: jobs.mirror-quay must target `environment: quay-publish` "
+                   f"(got {mirror_job.get('environment')!r})")
+    for path in sorted(CI.parent.glob("*.y*ml")):
+        wf_jobs = (yaml.safe_load(path.read_text()) or {}).get("jobs") or {}
+        for jname, job in wf_jobs.items():
+            if _job_references_quay_secrets(job) and _job_environment_name(job) != "quay-publish":
+                fail("S6", f"{rel(path)}: jobs.{jname} references `secrets.QUAY_*` outside `environment: quay-publish`")
 
     # Reusable workflow jobs must follow least-privilege token scoping:
     # `build` and `components` omit permissions so they inherit the caller

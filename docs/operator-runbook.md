@@ -19,8 +19,14 @@ per-architecture (`amd64` / `arm64`) manifest digest. Both GHCR and Quay.io
 digests can be verified against GitHub's attestation store with
 `gh attestation verify` (verify SBOMs against the per-architecture digest with
 `--predicate-type https://spdx.dev/Document/v2.3`). Repository admins enabling
-Quay.io mirroring should store `QUAY_USERNAME` and `QUAY_ROBOT_TOKEN` in a
-`main`-only GitHub Environment rather than unscoped repository secrets.
+Quay.io mirroring keep `QUAY_ORG` as a repository variable (used by workflow
+conditions and publish summaries) and store `QUAY_USERNAME` and
+`QUAY_ROBOT_TOKEN` as secrets in the `quay-publish` GitHub Environment,
+restricted via a custom deployment branch policy to the `main` branch only.
+To migrate existing unscoped repository secrets without downtime, add
+`QUAY_USERNAME` and `QUAY_ROBOT_TOKEN` to the `quay-publish` environment first
+(environment secrets override repository secrets of the same name), confirm a
+`main` mirror run succeeds, and then remove the repository-level copies.
 
 Every tag is one image for amd64 and arm64; each node pulls its own
 architecture.

@@ -190,6 +190,35 @@ COPY --from=build /out/ /
         without_nonempty = code.replace('&& [ -s "${audit_dir}/freeze-target.txt" ]', "")
         self.assertFalse(contract._has_pip_audit_loop(without_nonempty, "PIP_AUDIT_TARGETS"))
 
+    def test_quay_publish_environment_helpers_and_image_workflow(self):
+        self.assertEqual(contract._job_environment_name({"environment": "quay-publish"}), "quay-publish")
+        self.assertEqual(
+            contract._job_environment_name({"environment": {"name": "quay-publish", "url": "https://quay.io"}}),
+            "quay-publish",
+        )
+        self.assertIsNone(contract._job_environment_name({}))
+        self.assertIsNone(contract._job_environment_name({"environment": "  "}))
+        self.assertIsNone(contract._job_environment_name({"environment": {"name": ""}}))
+
+        self.assertTrue(
+            contract._job_references_quay_secrets(
+                {"steps": [{"with": {"username": "${{ secrets.QUAY_USERNAME }}"}}]}
+            )
+        )
+        self.assertFalse(
+            contract._job_references_quay_secrets(
+                {"steps": [{"env": {"QUAY_ORG": "${{ vars.QUAY_ORG }}"}}]}
+            )
+        )
+
+        doc = yaml.safe_load((ROOT / ".github/workflows/image.yml").read_text(encoding="utf-8"))
+        mirror_job = doc["jobs"]["mirror-quay"]
+        self.assertEqual(contract._job_environment_name(mirror_job), "quay-publish")
+        self.assertTrue(contract._job_references_quay_secrets(mirror_job))
+        for jname, job in doc["jobs"].items():
+            if jname != "mirror-quay":
+                self.assertFalse(contract._job_references_quay_secrets(job), jname)
+
 
 if __name__ == "__main__":
     unittest.main()

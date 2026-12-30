@@ -433,9 +433,11 @@ the primary registry carrying GitHub build provenance attestations.
 
 Mirroring is enabled by the `QUAY_ORG` repository variable (matching
 `neurodesktop`), so forks or repositories without it configured simply skip the
-job:
+job. The `mirror-quay` job targets the `main`-only `quay-publish` GitHub
+Environment so Quay.io push credentials stay scoped away from non-`main`
+workflows:
 
-| Registry | Repository variable | Target image | Required repository secrets |
+| Registry | Repository variable | Target image | Required `quay-publish` environment secrets |
 | --- | --- | --- | --- |
 | Quay.io | `QUAY_ORG` | `quay.io/<QUAY_ORG>/<image>` | `QUAY_USERNAME`, `QUAY_ROBOT_TOKEN` |
 
