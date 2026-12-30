@@ -18,7 +18,7 @@ multi-architecture manifest list, while SPDX SBOMs are attached to each
 per-architecture (`amd64` / `arm64`) manifest digest. Both GHCR and Quay.io
 digests can be verified against GitHub's attestation store with
 `gh attestation verify` (verify SBOMs against the per-architecture digest with
-`--predicate-type https://spdx.dev/Document`). Repository admins enabling
+`--predicate-type https://spdx.dev/Document/v2.3`). Repository admins enabling
 Quay.io mirroring should store `QUAY_USERNAME` and `QUAY_ROBOT_TOKEN` in a
 `main`-only GitHub Environment rather than unscoped repository secrets.
 
