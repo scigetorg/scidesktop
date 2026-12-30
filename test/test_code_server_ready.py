@@ -2,6 +2,7 @@
 """Checkout unit tests for components/code-server's socket readiness launcher."""
 from __future__ import annotations
 
+import errno
 import fnmatch
 import importlib.util
 import json
@@ -56,6 +57,9 @@ DEFAULT_SETTINGS = (
 )
 CODE_SERVER_ROOTFS = ROOT / "components" / "code-server" / "rootfs"
 CODE_SERVER_DOCKERFILE = ROOT / "components" / "code-server" / "Dockerfile"
+MIGRATION_HOOK = (
+    CODE_SERVER_ROOTFS / "usr" / "local" / "bin" / "before-notebook.d" / "26-code-server"
+)
 
 FAKE_CODE_SERVER = """\
 import os, signal, socket, sys, time
@@ -851,6 +855,435 @@ class CodeServerDefaultsAndTrustTests(unittest.TestCase):
                 any(self._matches_exclude(p, preserved) for p in active_patterns),
                 f"must NOT hide important user file/directory {preserved!r}",
             )
+
+
+class CodeServerSettingsMigrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load_launcher_module()
+        cls.default_settings = json.loads(DEFAULT_SETTINGS.read_text(encoding="utf-8"))
+
+    def setUp(self):
+        self.tmp_path = Path(tempfile.mkdtemp(prefix="code-server-migrate-test-"))
+        self.data_dir = self.tmp_path / "home" / ".local" / "share" / "code-server"
+        self.user_dir = self.data_dir / "User"
+        self.settings_path = self.user_dir / "settings.json"
+        self.marker_path = self.user_dir / self.mod.SETTINGS_MIGRATION_MARKER
+
+    def tearDown(self):
+        for root, dirs, files in os.walk(self.tmp_path):
+            for name in dirs:
+                p = Path(root) / name
+                if not p.is_symlink():
+                    try:
+                        p.chmod(0o700)
+                    except OSError:
+                        pass
+            for name in files:
+                p = Path(root) / name
+                if not p.is_symlink():
+                    try:
+                        p.chmod(0o600)
+                    except OSError:
+                        pass
+        shutil.rmtree(self.tmp_path, ignore_errors=True)
+
+    def _write_user_settings(self, text: str, mode: int = 0o644) -> None:
+        self.user_dir.mkdir(parents=True, exist_ok=True)
+        self.settings_path.write_text(text, encoding="utf-8")
+        self.settings_path.chmod(mode)
+
+    def test_pre_s7_returning_user_receives_s7_defaults_and_marker(self):
+        pre_s7 = {
+            "update.mode": "none",
+            "extensions.autoUpdate": False,
+            "remote.autoForwardPorts": False,
+            "remote.restoreForwardedPorts": False,
+            "terminal.integrated.inheritEnv": True,
+        }
+        self._write_user_settings(json.dumps(pre_s7, indent=4) + "\n", mode=0o640)
+
+        changed = self.mod.migrate_user_settings(
+            user_data_dir=self.data_dir,
+            defaults_path=DEFAULT_SETTINGS,
+        )
+
+        self.assertTrue(changed)
+        self.assertTrue(self.marker_path.is_file())
+        self.assertEqual(stat.S_IMODE(self.settings_path.stat().st_mode), 0o640)
+        migrated = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        for key, value in self.default_settings.items():
+            self.assertEqual(migrated[key], value)
+        for key in migrated:
+            self.assertFalse(key.startswith("security.workspace.trust"))
+
+    def test_marker_prevents_reverting_user_who_reenables_copilot(self):
+        pre_s7 = {
+            "update.mode": "none",
+            "extensions.autoUpdate": False,
+            "remote.autoForwardPorts": False,
+            "remote.restoreForwardedPorts": False,
+            "terminal.integrated.inheritEnv": True,
+        }
+        self._write_user_settings(json.dumps(pre_s7, indent=4) + "\n")
+
+        self.assertTrue(
+            self.mod.migrate_user_settings(
+                user_data_dir=self.data_dir, defaults_path=DEFAULT_SETTINGS
+            )
+        )
+        self.assertTrue(self.marker_path.is_file())
+
+        # VS Code removes chat.disableAIFeatures when a user enables AI features
+        # because upstream's schema default is false.
+        current = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertIs(current["chat.disableAIFeatures"], True)
+        del current["chat.disableAIFeatures"]
+        after_user_edit = json.dumps(current, indent=4) + "\n"
+        self.settings_path.write_text(after_user_edit, encoding="utf-8")
+
+        self.assertFalse(
+            self.mod.migrate_user_settings(
+                user_data_dir=self.data_dir, defaults_path=DEFAULT_SETTINGS
+            )
+        )
+        self.assertEqual(self.settings_path.read_text(encoding="utf-8"), after_user_edit)
+        reloaded = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertNotIn("chat.disableAIFeatures", reloaded)
+
+    def test_existing_user_overrides_preserved_untouched(self):
+        custom = {
+            "chat.disableAIFeatures": False,
+            "files.exclude": {"**/.DS_Store": True},
+            "workbench.startupEditor": "welcomePage",
+            "editor.fontSize": 15,
+        }
+        self._write_user_settings(json.dumps(custom, indent=4) + "\n")
+
+        changed = self.mod.migrate_user_settings(
+            user_data_dir=self.data_dir, defaults_path=DEFAULT_SETTINGS
+        )
+
+        self.assertTrue(changed)
+        self.assertTrue(self.marker_path.is_file())
+        migrated = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertIs(migrated["chat.disableAIFeatures"], False)
+        self.assertEqual(migrated["files.exclude"], {"**/.DS_Store": True})
+        self.assertEqual(migrated["workbench.startupEditor"], "welcomePage")
+        self.assertEqual(migrated["editor.fontSize"], 15)
+        self.assertEqual(migrated["telemetry.telemetryLevel"], "off")
+        self.assertIs(migrated["chat.defaultToCopilotHarness"], False)
+        self.assertEqual(migrated["workbench.secondarySideBar.defaultVisibility"], "hidden")
+
+    def test_jsonc_comments_bom_and_trailing_commas_supported(self):
+        jsonc = (
+            "\ufeff{\n"
+            "    // User comment with URL https://example.com\n"
+            '    "update.mode": "none", /* inline block comment */\n'
+            '    "custom.url": "https://example.org/a/*not-a-comment*/,}",\n'
+            '    "custom.escaped": "quote \\" // still string \\\\",\n'
+            '    "custom.list": [\n'
+            '        "one",\n'
+            '        "two", // trailing comma in array\n'
+            "    ],\n"
+            '    "terminal.integrated.inheritEnv": true, /* trailing comma */\n'
+            "}\n"
+        )
+        self._write_user_settings(jsonc)
+
+        changed = self.mod.migrate_user_settings(
+            user_data_dir=self.data_dir, defaults_path=DEFAULT_SETTINGS
+        )
+
+        self.assertTrue(changed)
+        self.assertTrue(self.marker_path.is_file())
+        migrated = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(migrated["custom.url"], "https://example.org/a/*not-a-comment*/,}")
+        self.assertEqual(migrated["custom.escaped"], 'quote " // still string \\')
+        self.assertEqual(migrated["custom.list"], ["one", "two"])
+        self.assertIs(migrated["chat.disableAIFeatures"], True)
+
+    def test_brand_new_home_creates_marker_without_rewriting_settings(self):
+        raw = "// Keep this formatting\n" + DEFAULT_SETTINGS.read_text(encoding="utf-8")
+        self._write_user_settings(raw)
+
+        changed = self.mod.migrate_user_settings(
+            user_data_dir=self.data_dir, defaults_path=DEFAULT_SETTINGS
+        )
+
+        self.assertFalse(changed)
+        self.assertTrue(self.marker_path.is_file())
+        self.assertEqual(self.settings_path.read_text(encoding="utf-8"), raw)
+
+    def test_missing_settings_file_seeds_defaults_and_respects_later_deletion(self):
+        changed = self.mod.migrate_user_settings(
+            user_data_dir=self.data_dir, defaults_path=DEFAULT_SETTINGS
+        )
+
+        self.assertTrue(changed)
+        self.assertTrue(self.marker_path.is_file())
+        self.assertEqual(stat.S_IMODE(self.settings_path.stat().st_mode), 0o600)
+        seeded = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(seeded, self.default_settings)
+
+        self.settings_path.unlink()
+        self.assertFalse(
+            self.mod.migrate_user_settings(
+                user_data_dir=self.data_dir, defaults_path=DEFAULT_SETTINGS
+            )
+        )
+        self.assertFalse(self.settings_path.exists())
+
+    def test_malformed_and_non_object_json_left_untouched(self):
+        bad_payloads = [
+            b'{"update.mode": "none"',
+            b"{,}",
+            b'{"a": 1,, }',
+            b'{"a": 1} /* unterminated',
+            b"",
+            b"   \n",
+            b"[1, 2, 3]\n",
+            b'"just a string"\n',
+            b"42\n",
+            b"null\n",
+            b"true\n",
+            b"\xff\xfe{invalid-utf8}",
+        ]
+        for idx, payload in enumerate(bad_payloads):
+            data_dir = self.tmp_path / f"bad-{idx}"
+            user_dir = data_dir / "User"
+            user_dir.mkdir(parents=True)
+            settings_file = user_dir / "settings.json"
+            settings_file.write_bytes(payload)
+
+            changed = self.mod.migrate_user_settings(
+                user_data_dir=data_dir, defaults_path=DEFAULT_SETTINGS
+            )
+
+            self.assertFalse(changed, f"payload {idx}: {payload!r}")
+            self.assertEqual(settings_file.read_bytes(), payload)
+            self.assertFalse((user_dir / self.mod.SETTINGS_MIGRATION_MARKER).exists())
+
+    def test_symlink_settings_and_symlink_dirs_left_untouched(self):
+        # Case 1: settings.json is a symlink to another file.
+        outside = self.tmp_path / "outside.json"
+        outside.write_text('{"update.mode": "none"}\n', encoding="utf-8")
+        self.user_dir.mkdir(parents=True)
+        self.settings_path.symlink_to(outside)
+
+        self.assertFalse(
+            self.mod.migrate_user_settings(
+                user_data_dir=self.data_dir, defaults_path=DEFAULT_SETTINGS
+            )
+        )
+        self.assertTrue(self.settings_path.is_symlink())
+        self.assertEqual(outside.read_text(encoding="utf-8"), '{"update.mode": "none"}\n')
+        self.assertFalse(self.marker_path.exists())
+
+        # Case 2: dangling symlink settings.json.
+        dangling_dir = self.tmp_path / "dangling"
+        (dangling_dir / "User").mkdir(parents=True)
+        missing_target = self.tmp_path / "never-created.json"
+        dangling_link = dangling_dir / "User" / "settings.json"
+        dangling_link.symlink_to(missing_target)
+
+        self.assertFalse(
+            self.mod.migrate_user_settings(
+                user_data_dir=dangling_dir, defaults_path=DEFAULT_SETTINGS
+            )
+        )
+        self.assertTrue(dangling_link.is_symlink())
+        self.assertFalse(missing_target.exists())
+
+        # Case 3: symlinked User directory.
+        real_user_dir = self.tmp_path / "real-user-dir"
+        real_user_dir.mkdir()
+        (real_user_dir / "settings.json").write_text('{"update.mode": "none"}\n', encoding="utf-8")
+        linked_data_dir = self.tmp_path / "linked-data"
+        linked_data_dir.mkdir()
+        (linked_data_dir / "User").symlink_to(real_user_dir)
+
+        self.assertFalse(
+            self.mod.migrate_user_settings(
+                user_data_dir=linked_data_dir, defaults_path=DEFAULT_SETTINGS
+            )
+        )
+        self.assertEqual(
+            (real_user_dir / "settings.json").read_text(encoding="utf-8"),
+            '{"update.mode": "none"}\n',
+        )
+        self.assertFalse((real_user_dir / self.mod.SETTINGS_MIGRATION_MARKER).exists())
+
+        # Case 4: settings.json is a directory.
+        dir_settings = self.tmp_path / "dir-settings"
+        (dir_settings / "User" / "settings.json").mkdir(parents=True)
+        self.assertFalse(
+            self.mod.migrate_user_settings(
+                user_data_dir=dir_settings, defaults_path=DEFAULT_SETTINGS
+            )
+        )
+        self.assertTrue((dir_settings / "User" / "settings.json").is_dir())
+
+    def test_readonly_home_and_readonly_settings_handled_gracefully(self):
+        # Case 1: read-only settings.json (0400).
+        original = '{"update.mode": "none"}\n'
+        self._write_user_settings(original, mode=0o400)
+
+        self.assertFalse(
+            self.mod.migrate_user_settings(
+                user_data_dir=self.data_dir, defaults_path=DEFAULT_SETTINGS
+            )
+        )
+        self.assertEqual(self.settings_path.read_text(encoding="utf-8"), original)
+        self.assertFalse(self.marker_path.exists())
+
+        # Case 2: simulated EROFS (read-only filesystem) during write.
+        rofs_dir = self.tmp_path / "rofs"
+        (rofs_dir / "User").mkdir(parents=True)
+        (rofs_dir / "User" / "settings.json").write_text(original, encoding="utf-8")
+        with mock.patch.object(
+            self.mod,
+            "_atomic_write_dirfd",
+            side_effect=OSError(errno.EROFS, "Read-only file system"),
+        ):
+            self.assertFalse(
+                self.mod.migrate_user_settings(
+                    user_data_dir=rofs_dir, defaults_path=DEFAULT_SETTINGS
+                )
+            )
+        self.assertEqual((rofs_dir / "User" / "settings.json").read_text(encoding="utf-8"), original)
+        self.assertFalse((rofs_dir / "User" / self.mod.SETTINGS_MIGRATION_MARKER).exists())
+
+        # Case 3: real chmod 0500 directory when running non-root.
+        if os.geteuid() != 0:
+            ro_dir = self.tmp_path / "ro-dir"
+            (ro_dir / "User").mkdir(parents=True)
+            (ro_dir / "User" / "settings.json").write_text(original, encoding="utf-8")
+            (ro_dir / "User").chmod(0o500)
+            try:
+                self.assertFalse(
+                    self.mod.migrate_user_settings(
+                        user_data_dir=ro_dir, defaults_path=DEFAULT_SETTINGS
+                    )
+                )
+                self.assertEqual(
+                    (ro_dir / "User" / "settings.json").read_text(encoding="utf-8"),
+                    original,
+                )
+            finally:
+                (ro_dir / "User").chmod(0o700)
+
+    def test_migration_never_injects_workspace_trust_keys(self):
+        poisoned_defaults = self.tmp_path / "poisoned-defaults.json"
+        poisoned_defaults.write_text(
+            json.dumps(
+                {
+                    "chat.disableAIFeatures": True,
+                    "security.workspace.trust": False,
+                    "security.workspace.trust.enabled": False,
+                    "security.workspace.trust.untrustedFiles": "open",
+                }
+            ),
+            encoding="utf-8",
+        )
+        self._write_user_settings('{"update.mode": "none"}\n')
+
+        changed = self.mod.migrate_user_settings(
+            user_data_dir=self.data_dir, defaults_path=poisoned_defaults
+        )
+
+        self.assertTrue(changed)
+        migrated = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertIs(migrated["chat.disableAIFeatures"], True)
+        for key in migrated:
+            self.assertFalse(key.startswith("security.workspace.trust"))
+
+    def test_xdg_data_home_and_missing_defaults_behavior(self):
+        self._write_user_settings('{"update.mode": "none"}\n')
+        missing_defaults = self.tmp_path / "nonexistent-defaults.json"
+        self.assertFalse(
+            self.mod.migrate_user_settings(
+                user_data_dir=self.data_dir, defaults_path=missing_defaults
+            )
+        )
+        self.assertFalse(self.marker_path.exists())
+
+        xdg_base = self.tmp_path / "xdg-data"
+        xdg_user = xdg_base / "code-server" / "User"
+        xdg_user.mkdir(parents=True)
+        (xdg_user / "settings.json").write_text('{"update.mode": "none"}\n', encoding="utf-8")
+        with mock.patch.dict(
+            os.environ, {"HOME": str(self.tmp_path / "home"), "XDG_DATA_HOME": str(xdg_base)}, clear=False
+        ):
+            self.assertTrue(self.mod.migrate_user_settings(defaults_path=DEFAULT_SETTINGS))
+        migrated = json.loads((xdg_user / "settings.json").read_text(encoding="utf-8"))
+        self.assertIs(migrated["chat.disableAIFeatures"], True)
+        self.assertTrue((xdg_user / self.mod.SETTINGS_MIGRATION_MARKER).is_file())
+
+    def test_cli_migrate_settings_and_launcher_run_integration(self):
+        self._write_user_settings('{"update.mode": "none"}\n')
+        with (
+            mock.patch.object(self.mod, "DEFAULT_SETTINGS_PATH", DEFAULT_SETTINGS),
+            mock.patch.dict(
+                os.environ,
+                {"HOME": str(self.tmp_path / "home"), "XDG_DATA_HOME": ""},
+                clear=False,
+            ),
+        ):
+            self.assertEqual(self.mod.main(["--migrate-settings"]), 0)
+        migrated = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertIs(migrated["chat.disableAIFeatures"], True)
+        self.assertTrue(self.marker_path.is_file())
+
+        # Verify run() invokes migration before starting code-server using --user-data-dir.
+        launch_data = self.tmp_path / "launch-data"
+        (launch_data / "User").mkdir(parents=True)
+        (launch_data / "User" / "settings.json").write_text(
+            '{"update.mode": "none"}\n', encoding="utf-8"
+        )
+        observed = self.tmp_path / "observed.json"
+        fake_cs = self.tmp_path / "fake-code-server"
+        fake_cs.write_text(
+            f"#!{sys.executable}\n"
+            "import shutil, sys\n"
+            f"shutil.copyfile({str(launch_data / 'User' / 'settings.json')!r}, {str(observed)!r})\n"
+            "sys.exit(0)\n",
+            encoding="utf-8",
+        )
+        fake_cs.chmod(0o755)
+        socket_dir = Path(tempfile.mkdtemp(prefix="jupyter-server-proxy-", dir="/tmp"))
+        try:
+            with mock.patch.object(self.mod, "DEFAULT_SETTINGS_PATH", DEFAULT_SETTINGS):
+                rc = self.mod.run(
+                    [
+                        str(fake_cs),
+                        "--user-data-dir",
+                        str(launch_data),
+                        "--socket",
+                        str(socket_dir / "socket"),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            seen_at_start = json.loads(observed.read_text(encoding="utf-8"))
+            self.assertIs(seen_at_start["chat.disableAIFeatures"], True)
+            self.assertTrue((launch_data / "User" / self.mod.SETTINGS_MIGRATION_MARKER).is_file())
+        finally:
+            shutil.rmtree(socket_dir, ignore_errors=True)
+
+    def test_before_notebook_hook_packaging_and_exit_zero(self):
+        self.assertTrue(MIGRATION_HOOK.is_file())
+        mode = stat.S_IMODE(MIGRATION_HOOK.stat().st_mode)
+        self.assertEqual(mode & 0o100, 0o100)
+        text = MIGRATION_HOOK.read_text(encoding="utf-8")
+        self.assertIn("/opt/scidesktop/code_server_ready.py", text)
+        self.assertIn("--migrate-settings", text)
+        self.assertIn("/opt/scidesktop/run-as-user", text)
+
+        env = dict(os.environ)
+        env["HOME"] = str(self.tmp_path / "home")
+        env["XDG_DATA_HOME"] = ""
+        res = subprocess.run([str(MIGRATION_HOOK)], env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
 
 
 if __name__ == "__main__":

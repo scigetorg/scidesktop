@@ -1,0 +1,45 @@
+#!/bin/bash
+# One-time non-destructive migration of code-server user settings for returning
+# homes that predate new defaults in /etc/scidesktop/home-defaults.
+set -u
+DEFAULTS=/etc/scidesktop/home-defaults/.local/share/code-server/User/settings.json
+HELPER=/opt/scidesktop/code_server_ready.py
+[ -f "${DEFAULTS}" ] && [ -x "${HELPER}" ] || exit 0
+
+run_migration() {
+    local data_home="${XDG_DATA_HOME:-}"
+    case "${data_home}" in
+        /*) ;;
+        *)
+            [ -n "${HOME:-}" ] || return 0
+            data_home="${HOME}/.local/share"
+            ;;
+    esac
+    local marker="${data_home}/code-server/User/.scidesktop-defaults-v1"
+    if [ -e "${marker}" ] || [ -L "${marker}" ]; then
+        return 0
+    fi
+    "${HELPER}" --migrate-settings || true
+}
+
+if [ "$(id -u)" -eq 0 ]; then
+    [ -x /opt/scidesktop/run-as-user ] || exit 0
+    /opt/scidesktop/run-as-user bash -c '
+        data_home="${XDG_DATA_HOME:-}"
+        case "${data_home}" in
+            /*) ;;
+            *)
+                [ -n "${HOME:-}" ] || exit 0
+                data_home="${HOME}/.local/share"
+                ;;
+        esac
+        marker="${data_home}/code-server/User/.scidesktop-defaults-v1"
+        if [ -e "${marker}" ] || [ -L "${marker}" ]; then
+            exit 0
+        fi
+        exec "$1" --migrate-settings
+    ' _ "${HELPER}" || true
+else
+    run_migration
+fi
+exit 0

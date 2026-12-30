@@ -80,6 +80,7 @@ grep -q '"--disable-getting-started-override"' \
 ! grep -q -- '--disable-workspace-trust' \
     /etc/scidesktop/jupyter_server_config.d/code-server.py
 test -x /opt/scidesktop/code_server_ready.py
+test -x /usr/local/bin/before-notebook.d/26-code-server
 grep -q '"/opt/scidesktop/code_server_ready.py"' \
     /etc/scidesktop/jupyter_server_config.d/code-server.py
 
@@ -132,7 +133,7 @@ test -s /opt/code-server/ThirdPartyNotices.txt
 ! ls -d /opt/code-server/lib/vscode/node_modules/@*/copilot-sdk-linux-* >/dev/null 2>&1
 
 # Nothing root-owned is writable by group or others, and the user can read it all.
-if find /opt/code-server /usr/local/share/code-server /opt/scidesktop/code_server_ready.py /etc/scidesktop/home-defaults/.local/share/code-server/User/settings.json ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then
+if find /opt/code-server /usr/local/share/code-server /opt/scidesktop/code_server_ready.py /usr/local/bin/before-notebook.d/26-code-server /etc/scidesktop/home-defaults/.local/share/code-server/User/settings.json ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then
     echo "bad permissions on the files above" >&2
     exit 1
 fi
