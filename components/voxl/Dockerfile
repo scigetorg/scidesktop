@@ -220,6 +220,7 @@ grep -q 'xauth_bin.*-q source -' /opt/voxl/voxl.sh
 # VOXL_PASSWORD must be stripped from Xvfb and desktop session children.
 grep -q 'env -u VOXL_PASSWORD.*xvfb_bin' /opt/voxl/voxl.sh
 grep -q 'setsid env -u VOXL_PASSWORD' /opt/voxl/voxl.sh
+grep -q -- '-nolisten tcp -noreset' /opt/voxl/voxl.sh
 grep -q -- '--title "SciDesktop (voxl)"' /opt/voxl/voxl.sh
 # Start the patched Xvfb with -shmem and verify the framebuffer segment is
 # created with mode 0600 and accepted by scidesktop-shm-private.
@@ -252,4 +253,176 @@ done
 shm_perms="$(awk -v pid="${xvfb_pid}" -v uid="$(id -u)" 'NR > 1 && $5 == pid && $8 == uid { print $3 }' /proc/sysvipc/shm)"
 [ "${shm_perms}" = "600" ]
 /opt/voxl/bin/scidesktop-shm-private "${xvfb_pid}"
+EOF
+# Regression test: voxl.sh launches Xvfb with -noreset so xrdb resources and
+# the #182230 root window color survive after xsetroot exits and icewm-session
+# starts (both for default homes and with commented/unusable IceWM preferences).
+RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
+    bash -euo pipefail <<'EOF'
+active_launcher_pid=""
+active_rt_dir=""
+home_default="$(mktemp -d)"
+home_fallback="$(mktemp -d)"
+cleanup_all() {
+    if [ -n "${active_launcher_pid}" ]; then
+        kill -TERM "${active_launcher_pid}" 2>/dev/null || true
+        wait "${active_launcher_pid}" 2>/dev/null || true
+        active_launcher_pid=""
+    fi
+    [ -z "${active_rt_dir}" ] || rm -rf "${active_rt_dir}"
+    rm -rf "${home_default}" "${home_fallback}"
+}
+trap cleanup_all EXIT
+
+verify_voxl_session_state() {
+    local label="$1" home_dir="$2"
+    local rt_dir stub_bin env_file
+    rt_dir="$(mktemp -d)"
+    active_rt_dir="${rt_dir}"
+    chmod 0700 "${rt_dir}"
+    stub_bin="${rt_dir}/voxl-stub"
+    env_file="${rt_dir}/voxl.env"
+    cat >"${stub_bin}" <<'STUB'
+#!/bin/sh
+printf 'DISPLAY=%s\nXAUTHORITY=%s\n' "${DISPLAY}" "${XAUTHORITY}" >"${VOXL_TEST_ENV_FILE}.tmp"
+mv -f "${VOXL_TEST_ENV_FILE}.tmp" "${VOXL_TEST_ENV_FILE}"
+exec sleep 60
+STUB
+    chmod 0755 "${stub_bin}"
+
+    HOME="${home_dir}" \
+    XDG_CONFIG_HOME="${home_dir}/.config" \
+    XDG_RUNTIME_DIR="${rt_dir}" \
+    VOXL_PASSWORD="test-session-token" \
+    SCIDESKTOP_VOXL_SCREEN_SIZE="640x480" \
+    SCIDESKTOP_VOXL_BIN="${stub_bin}" \
+    VOXL_TEST_ENV_FILE="${env_file}" \
+        /opt/voxl/voxl.sh 45199 >"${rt_dir}/voxl.log" 2>&1 &
+    active_launcher_pid=$!
+
+    local _
+    for _ in $(seq 1 100); do
+        [ -s "${env_file}" ] && break
+        kill -0 "${active_launcher_pid}" 2>/dev/null || { cat "${rt_dir}/voxl.log" >&2; exit 1; }
+        sleep 0.1
+    done
+    [ -s "${env_file}" ] || { echo "[FAIL] ${label}: voxl.sh did not reach voxl launch" >&2; cat "${rt_dir}/voxl.log" >&2; exit 1; }
+
+    local disp="" xauth=""
+    disp="$(sed -n 's/^DISPLAY=//p' "${env_file}")"
+    xauth="$(sed -n 's/^XAUTHORITY=//p' "${env_file}")"
+    [ -n "${disp}" ] && [ -r "${xauth}" ]
+
+    DISPLAY="${disp}" XAUTHORITY="${xauth}" /opt/conda/bin/python - "${label}" "${disp}" <<'PY'
+import ctypes, glob, os, subprocess, sys, time
+
+label, disp = sys.argv[1], sys.argv[2]
+
+# 1. Confirm the running Xvfb for this display was started with -noreset.
+xvfb_argv = None
+for p in glob.glob("/proc/[0-9]*"):
+    try:
+        if os.readlink(os.path.join(p, "exe")) != "/opt/voxl/libexec/Xvfb":
+            continue
+        argv = open(os.path.join(p, "cmdline"), "rb").read().decode("utf-8", "replace").split("\x00")
+        if disp in argv:
+            xvfb_argv = argv
+            break
+    except OSError:
+        continue
+assert xvfb_argv is not None, f"{label}: no running Xvfb found for {disp}"
+assert "-noreset" in xvfb_argv, f"{label}: Xvfb missing -noreset: {xvfb_argv}"
+
+# 2. Wait for icewm-session to register _NET_SUPPORTING_WM_CHECK on the root window.
+x11 = ctypes.CDLL("libX11.so.6")
+x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+x11.XOpenDisplay.restype = ctypes.c_void_p
+x11.XDefaultScreen.argtypes = [ctypes.c_void_p]
+x11.XDefaultScreen.restype = ctypes.c_int
+x11.XRootWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+x11.XRootWindow.restype = ctypes.c_ulong
+x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+x11.XInternAtom.restype = ctypes.c_ulong
+x11.XGetWindowProperty.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long, ctypes.c_long,
+    ctypes.c_int, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_ulong),
+    ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_void_p),
+]
+x11.XGetWindowProperty.restype = ctypes.c_int
+x11.XFree.argtypes = [ctypes.c_void_p]
+x11.XGetImage.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+    ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int,
+]
+x11.XGetImage.restype = ctypes.c_void_p
+x11.XGetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+x11.XGetPixel.restype = ctypes.c_ulong
+x11.XDestroyImage.argtypes = [ctypes.c_void_p]
+x11.XDestroyImage.restype = ctypes.c_int
+x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+
+dpy = x11.XOpenDisplay(disp.encode("utf-8"))
+assert dpy, f"{label}: XOpenDisplay({disp}) failed"
+try:
+    root = x11.XRootWindow(dpy, x11.XDefaultScreen(dpy))
+    wm_atom = x11.XInternAtom(dpy, b"_NET_SUPPORTING_WM_CHECK", 0)
+    deadline = time.monotonic() + 10.0
+    wm_ready = False
+    while time.monotonic() < deadline:
+        actual_type = ctypes.c_ulong()
+        actual_fmt = ctypes.c_int()
+        nitems = ctypes.c_ulong()
+        bytes_after = ctypes.c_ulong()
+        prop = ctypes.c_void_p()
+        rc = x11.XGetWindowProperty(
+            dpy, root, wm_atom, 0, 1, 0, 0,
+            ctypes.byref(actual_type), ctypes.byref(actual_fmt),
+            ctypes.byref(nitems), ctypes.byref(bytes_after), ctypes.byref(prop),
+        )
+        if prop.value:
+            x11.XFree(prop)
+        if rc == 0 and actual_type.value != 0 and nitems.value >= 1:
+            wm_ready = True
+            break
+        time.sleep(0.1)
+    assert wm_ready, f"{label}: icewm-session did not set _NET_SUPPORTING_WM_CHECK on {disp}"
+
+    # 3. Verify xrdb resources survived after xsetroot exited and icewm-session started.
+    xrdb_out = subprocess.check_output(["xrdb", "-query"], text=True)
+    resources = {}
+    for line in xrdb_out.splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            resources[k.strip()] = v.strip()
+    assert resources.get("Xcursor.size") == "24", f"{label}: Xcursor.size lost: {xrdb_out!r}"
+    assert resources.get("Xft.dpi") == "96", f"{label}: Xft.dpi lost: {xrdb_out!r}"
+
+    # 4. Verify root window pixel at (10, 10) is #182230 (not wiped back to #000000).
+    img = x11.XGetImage(dpy, root, 10, 10, 1, 1, ctypes.c_ulong(-1), 2)
+    assert img, f"{label}: XGetImage failed"
+    try:
+        pixel = x11.XGetPixel(img, 0, 0) & 0xFFFFFF
+    finally:
+        x11.XDestroyImage(img)
+    assert pixel == 0x182230, f"{label}: expected root pixel #182230, got #{pixel:06x}"
+finally:
+    x11.XCloseDisplay(dpy)
+print(f"OK {label}: xrdb + #182230 root pixel preserved on {disp}")
+PY
+    kill -TERM "${active_launcher_pid}" 2>/dev/null || true
+    wait "${active_launcher_pid}" 2>/dev/null || true
+    active_launcher_pid=""
+    rm -rf "${rt_dir}"
+    active_rt_dir=""
+}
+
+verify_voxl_session_state "default-home" "${home_default}"
+
+mkdir -p "${home_fallback}/.icewm"
+cat >"${home_fallback}/.icewm/preferences" <<'PREFS'
+DesktopBackgroundImage="" # default empty image with trailing comment
+DesktopBackgroundColor="not-a-valid-x11-color" # should fall back to #182230
+PREFS
+verify_voxl_session_state "comment-and-invalid-color-fallback" "${home_fallback}"
 EOF

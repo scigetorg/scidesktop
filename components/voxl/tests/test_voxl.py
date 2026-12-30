@@ -52,7 +52,7 @@ def test_voxl_serves_web_client_with_private_shm_and_bearer_auth(voxl_session):
     probe = voxl_session.exec(
         "/opt/conda/bin/python", "-c",
         r"""
-import glob, os, urllib.request, urllib.error
+import ctypes, glob, os, subprocess, urllib.request, urllib.error
 
 voxl_pids, xvfb_pids = [], []
 for p in glob.glob("/proc/[0-9]*"):
@@ -95,10 +95,59 @@ with open("/proc/sysvipc/shm") as f:
             assert (perms & 0o777) == 0o600, f"expected shm mode 0600, got {oct(perms)}"
             assert 1 <= nattch <= 2, f"unexpected shm nattch={nattch}"
 assert found_shm, f"no SysV shm segment found for Xvfb PIDs {xvfb_pids}"
-# Verify VOXL_PASSWORD is stripped from Xvfb's environment.
+# Verify VOXL_PASSWORD is stripped from Xvfb's environment and -noreset is set.
 xvfb_env = open(f"/proc/{xvfb_pids[0]}/environ", "rb").read().decode("utf-8", "replace").split("\x00")
 assert not any(item.startswith("VOXL_PASSWORD=") for item in xvfb_env), "VOXL_PASSWORD leaked into Xvfb environ"
-print(f"OK voxl={voxl_pids} xvfb={xvfb_pids} port={port}")
+xvfb_argv = open(f"/proc/{xvfb_pids[0]}/cmdline", "rb").read().decode("utf-8", "replace").split("\x00")
+assert "-noreset" in xvfb_argv, f"Xvfb missing -noreset: {xvfb_argv}"
+
+# Verify xrdb resources and #182230 root window color survived Xvfb startup.
+voxl_env_raw = open(f"/proc/{voxl_pids[0]}/environ", "rb").read().decode("utf-8", "replace").split("\x00")
+voxl_env = dict(item.split("=", 1) for item in voxl_env_raw if "=" in item)
+disp = voxl_env["DISPLAY"]
+xenv = {**os.environ, "DISPLAY": disp, "XAUTHORITY": voxl_env["XAUTHORITY"]}
+xrdb_out = subprocess.check_output(["xrdb", "-query"], env=xenv, text=True)
+resources = {
+    k.strip(): v.strip()
+    for line in xrdb_out.splitlines() if ":" in line
+    for k, v in [line.split(":", 1)]
+}
+assert resources.get("Xcursor.size") == "24", f"Xcursor.size missing in xrdb: {xrdb_out!r}"
+assert resources.get("Xft.dpi") == "96", f"Xft.dpi missing in xrdb: {xrdb_out!r}"
+
+os.environ["DISPLAY"] = disp
+os.environ["XAUTHORITY"] = voxl_env["XAUTHORITY"]
+x11 = ctypes.CDLL("libX11.so.6")
+x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+x11.XOpenDisplay.restype = ctypes.c_void_p
+x11.XDefaultScreen.argtypes = [ctypes.c_void_p]
+x11.XDefaultScreen.restype = ctypes.c_int
+x11.XRootWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+x11.XRootWindow.restype = ctypes.c_ulong
+x11.XGetImage.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+    ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int,
+]
+x11.XGetImage.restype = ctypes.c_void_p
+x11.XGetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+x11.XGetPixel.restype = ctypes.c_ulong
+x11.XDestroyImage.argtypes = [ctypes.c_void_p]
+x11.XDestroyImage.restype = ctypes.c_int
+x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+dpy = x11.XOpenDisplay(disp.encode("utf-8"))
+assert dpy, f"XOpenDisplay({disp}) failed"
+try:
+    root = x11.XRootWindow(dpy, x11.XDefaultScreen(dpy))
+    img = x11.XGetImage(dpy, root, 10, 10, 1, 1, ctypes.c_ulong(-1), 2)
+    assert img, "XGetImage failed"
+    try:
+        pixel = x11.XGetPixel(img, 0, 0) & 0xFFFFFF
+    finally:
+        x11.XDestroyImage(img)
+    assert pixel == 0x182230, f"expected root pixel #182230, got #{pixel:06x}"
+finally:
+    x11.XCloseDisplay(dpy)
+print(f"OK voxl={voxl_pids} xvfb={xvfb_pids} port={port} disp={disp}")
 """,
         user=None,
     )
