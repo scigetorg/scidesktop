@@ -134,8 +134,10 @@ def restore_payload(source, destination, record):
     if checksum(source / "history.bundle") != record["bundle_sha256"]:
         raise JobError("Archive Git bundle checksum mismatch")
     verify(source / "files", record["files"])
-    run(["git", "clone", source / "history.bundle", destination])
-    git(destination, "checkout", "--detach", commit)
+    run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+         "clone", source / "history.bundle", destination])
+    git(destination, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+        "checkout", "--detach", commit)
     git(destination, "annex", "init", "--no-autoenable")
     git(destination, "annex", "untrust", "here")
     if identity(destination) != record["id"]:
@@ -144,7 +146,7 @@ def restore_payload(source, destination, record):
         target = destination / name
         if target.is_symlink():
             # reinject verifies the annex key before consuming the exported file.
-            git(destination, "annex", "reinject", source / "files" / name, name)
+            git(destination, "annex", "reinject", "--", source / "files" / name, name)
     verify(destination, record["files"])
     git(destination, "remote", "remove", "origin")
     return destination

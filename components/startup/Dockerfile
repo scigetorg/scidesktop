@@ -34,14 +34,14 @@ ENV CONDA_DIR=/opt/conda
 RUN printf '#!/bin/bash\necho hook-ran\n' > /usr/local/bin/before-notebook.d/10-probe \
     && chmod +x /usr/local/bin/before-notebook.d/10-probe \
     && out=$(start.sh id -un 2>&1) && echo "${out}" \
-    && echo "${out}" | grep -q hook-ran \
+    && grep -q hook-ran <<<"${out}" \
     && echo "${out}" | tail -1 | grep -qx "${NB_USER}" \
     && start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
     && start.sh grep -qx 'CapBnd:[[:space:]]*0000000000000000' /proc/self/status \
     && start.sh grep -qx 'CapAmb:[[:space:]]*0000000000000000' /proc/self/status \
     && start.sh grep -qx 'CapInh:[[:space:]]*0000000000000000' /proc/self/status \
     && out=$(runuser -u "${NB_USER}" -- start.sh id -un 2>&1) && echo "${out}" \
-    && echo "${out}" | grep -q hook-ran \
+    && grep -q hook-ran <<<"${out}" \
     && echo "${out}" | tail -1 | grep -qx "${NB_USER}" \
     && runuser -u "${NB_USER}" -- start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
     && runuser -u "${NB_USER}" -- env _START_SH_EXECUTED=1 start.sh grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
@@ -56,8 +56,30 @@ RUN printf '#!/bin/bash\necho hook-ran\n' > /usr/local/bin/before-notebook.d/10-
     && env BASH_ENV=/tmp/probe-bashenv.sh /opt/scidesktop/run-as-user true >/dev/null 2>&1 \
     && test ! -e /tmp/bashenv-ran-as-root \
     && rm -f /tmp/probe-bashenv.sh \
+    # Dynamic linker overrides (LD_DEBUG_OUTPUT/LD_PRELOAD) must never apply to
+    # setpriv while UID 0 (setpriv links libcap-ng; bash/env/true do not), yet
+    # must be restored for the unprivileged payload after setpriv drops privileges.
+    && rm -f /tmp/ld-root-probe* \
+    && env LD_DEBUG=libs LD_DEBUG_OUTPUT=/tmp/ld-root-probe start.sh bash -c '/bin/true; :' >/dev/null 2>&1 \
+    && ! grep -q 'libcap-ng' /tmp/ld-root-probe* \
+    && find /tmp -maxdepth 1 -name 'ld-root-probe*' -user "${NB_USER}" | grep -q . \
+    && rm -f /tmp/ld-root-probe* \
+    && env LD_DEBUG=libs LD_DEBUG_OUTPUT=/tmp/ld-root-probe /opt/scidesktop/run-as-user bash -c '/bin/true; :' >/dev/null 2>&1 \
+    && ! grep -q 'libcap-ng' /tmp/ld-root-probe* \
+    && find /tmp -maxdepth 1 -name 'ld-root-probe*' -user "${NB_USER}" | grep -q . \
+    && rm -f /tmp/ld-root-probe* \
+    && env 'BASH_FUNC_id%%=() { echo HIJACKED; }' start.sh true 2>&1 | { ! grep -q HIJACKED; } \
+    # JUPYTER_ENV_VARS_TO_UNSET must never evaluate Bash subscripts, unset protected vars,
+    # abort on readonly Bash vars, or restore an explicitly unset loader var after setpriv,
+    # while still honoring comma, space, and newline delimiters.
+    && out=$(env LD_LIBRARY_PATH=/tmp/probe-lib SECRET_A=1 SECRET_B=2 SECRET_C=3 \
+        JUPYTER_ENV_VARS_TO_UNSET=$'cmd[$(touch /tmp/arith-exec)],NB_USER,BASH_VERSINFO,LD_LIBRARY_PATH,SECRET_A SECRET_B\nSECRET_C' \
+        start.sh bash -c 'printf "%s|%s|%s|%s|%s\n" "${NB_USER}" "${LD_LIBRARY_PATH:-unset}" "${SECRET_A:-u}" "${SECRET_B:-u}" "${SECRET_C:-u}"' 2>/dev/null | tail -1) \
+    && [ "${out}" = "${NB_USER}|unset|u|u|u" ] \
+    && test ! -e /tmp/arith-exec \
     # Invalid NB_USER, NB_UID, or unsafe CHOWN_HOME_OPTS are rejected cleanly as root.
     && ! env NB_USER='../bad' start.sh true >/dev/null 2>&1 \
+    && ! env NB_USER='../bad' /opt/scidesktop/run-as-user true >/dev/null 2>&1 \
     && ! env NB_UID='abc' start.sh true >/dev/null 2>&1 \
     && ! env CHOWN_HOME=yes CHOWN_HOME_OPTS='-L' start.sh true >/dev/null 2>&1 \
     && bash -n /usr/local/bin/run-hooks.sh \

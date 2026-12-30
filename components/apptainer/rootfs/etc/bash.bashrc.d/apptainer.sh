@@ -10,7 +10,7 @@ if [ -f "${_scidesktop_cu}" ] && [ ! -L "${_scidesktop_cu}" ]; then
             "Containers are unavailable here: this platform blocks unprivileged user
 namespaces, so Apptainer cannot run tools. JupyterLab and the desktop still
 work. Operators: see the scidesktop operator runbook, Platform requirements.
-With docker run, add: --cap-drop ALL --security-opt no-new-privileges:true --security-opt seccomp=unconfined --security-opt apparmor=unconfined" >&2
+With docker run, prefer the shipped profiles: --cap-drop ALL --security-opt no-new-privileges:true --security-opt seccomp=deploy/seccomp-apptainer.json --security-opt apparmor=scidesktop-apptainer" >&2
     fi
 fi
 unset _scidesktop_cu _scidesktop_cu_uid

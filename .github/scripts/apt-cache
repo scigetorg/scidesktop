@@ -14,11 +14,11 @@ mode="${1:?${usage}}"
 arch="${2:?${usage}}"
 cd "$(dirname "$0")/../.."
 
-read -r image cache_id snapshot < <(docker buildx bake --progress=quiet --print os-ubuntu | python3 -c '
+read -r image cache_id snapshot buildkit_syntax < <(docker buildx bake --progress=quiet --print os-ubuntu | python3 -c '
 import json, sys
 args = json.load(sys.stdin)["target"]["os-ubuntu"]["args"]
-print(args["UBUNTU_IMAGE"], args["APT_CACHE_ID"], args["APT_SNAPSHOT"])')
-[ -n "${snapshot:-}" ] || { echo "apt-cache: cannot read the os-ubuntu build arguments" >&2; exit 1; }
+print(args["UBUNTU_IMAGE"], args["APT_CACHE_ID"], args["APT_SNAPSHOT"], args["BUILDKIT_SYNTAX"])')
+[ -n "${snapshot:-}" ] && [ -n "${buildkit_syntax:-}" ] || { echo "apt-cache: cannot read the os-ubuntu build arguments" >&2; exit 1; }
 id="apt-cache-${cache_id}-${arch}"
 # A value of its own for each call, so BuildKit runs the step rather than
 # reusing an earlier result. (--no-cache would also empty the cache mount.)
@@ -33,14 +33,14 @@ load)
     dir="${3:?${usage}}"
     mkdir -p "${dir}"
     docker buildx build --platform "linux/${arch}" --output type=cacheonly \
-        --build-arg IMAGE="${image}" --build-arg ID="${id}" --build-arg RUN="${run}" -f - "${dir}" <<'EOF'
-# syntax=mirror.gcr.io/docker/dockerfile:1
+        --build-arg IMAGE="${image}" --build-arg ID="${id}" --build-arg RUN="${run}" -f - "${dir}" <<EOF
+# syntax=${buildkit_syntax}
 ARG IMAGE
-FROM ${IMAGE}
+FROM \${IMAGE}
 ARG ID
 ARG RUN
-RUN --mount=type=cache,id=${ID},target=/var/cache/apt,sharing=locked \
-    --mount=type=bind,target=/src \
+RUN --mount=type=cache,id=\${ID},target=/var/cache/apt,sharing=locked \\
+    --mount=type=bind,target=/src \\
     mkdir -p /var/cache/apt/archives && cp -a /src/. /var/cache/apt/archives/
 EOF
     ;;
@@ -54,13 +54,13 @@ save)
     empty="$(mktemp -d)"
     trap 'rm -rf "${empty}"' EXIT
     docker buildx build --platform "linux/${arch}" --output "type=local,dest=${dir}" \
-        --build-arg IMAGE="${image}" --build-arg ID="${id}" --build-arg RUN="${run}" -f - "${empty}" <<'EOF'
-# syntax=mirror.gcr.io/docker/dockerfile:1
+        --build-arg IMAGE="${image}" --build-arg ID="${id}" --build-arg RUN="${run}" -f - "${empty}" <<EOF
+# syntax=${buildkit_syntax}
 ARG IMAGE
-FROM ${IMAGE} AS copy
+FROM \${IMAGE} AS copy
 ARG ID
 ARG RUN
-RUN --mount=type=cache,id=${ID},target=/var/cache/apt,sharing=locked \
+RUN --mount=type=cache,id=\${ID},target=/var/cache/apt,sharing=locked \\
     mkdir /out && if [ -d /var/cache/apt/archives ]; then find /var/cache/apt/archives -maxdepth 1 -type f -name '*.deb' -exec cp -a -t /out/ -- {} +; fi
 FROM scratch
 COPY --from=copy /out/ /

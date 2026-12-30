@@ -6,15 +6,32 @@ set -e
 
 # Preserve the container's runtime PATH and loader variables for the
 # unprivileged payload, but use a strictly root-owned PATH and scrub dynamic
-# linker overrides while running privileged setup as UID 0 so writable user
-# directories (e.g. /opt/conda/bin) can never hijack root commands.
+# linker / shell override variables while running privileged setup as UID 0 so
+# writable user directories (e.g. /opt/conda/bin) can never hijack root commands.
+if [ "$(/usr/bin/id -u)" -eq 0 ]; then
+    # Remove any exported shell functions (BASH_FUNC_*) from the root
+    # environment before invoking child bash hooks or utilities.
+    _sd_func_unsets=()
+    while IFS= read -r -d '' _sd_entry; do
+        _sd_name="${_sd_entry%%=*}"
+        case "${_sd_name}" in
+            BASH_FUNC_*) _sd_func_unsets+=(-u "${_sd_name}") ;;
+        esac
+    done < <(/usr/bin/env -0)
+    if [ "${#_sd_func_unsets[@]}" -gt 0 ]; then
+        exec /usr/bin/env "${_sd_func_unsets[@]}" /usr/local/bin/start.sh "$@"
+    fi
+    unset _sd_func_unsets _sd_entry _sd_name
+fi
 _SCIDESKTOP_USER_PATH="${PATH}"
 _SCIDESKTOP_RESTORE_ENV=()
 if [ "$(/usr/bin/id -u)" -eq 0 ]; then
-    for _var in BASH_ENV ENV CDPATH LD_PRELOAD LD_LIBRARY_PATH; do
+    for _var in BASH_ENV ENV CDPATH LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT \
+        LD_DEBUG LD_DEBUG_OUTPUT LD_PROFILE LD_PROFILE_OUTPUT \
+        GCONV_PATH HOSTALIASES LOCPATH NLSPATH PS4 GLOBIGNORE; do
         if [ "${!_var+set}" = set ]; then
             _SCIDESKTOP_RESTORE_ENV+=("${_var}=${!_var}")
-            unset "${_var}"
+            unset -v -- "${_var}"
         fi
     done
     unset _var
@@ -29,12 +46,39 @@ _log_info "Entered start.sh with args:" "$@"
 # A helper function to unset env vars listed in the value of the env var
 # JUPYTER_ENV_VARS_TO_UNSET.
 unset_explicit_env_vars() {
-    if [ -n "${JUPYTER_ENV_VARS_TO_UNSET}" ]; then
-        for env_var_to_unset in $(echo "${JUPYTER_ENV_VARS_TO_UNSET}" | tr ',' ' '); do
+    if [ -n "${JUPYTER_ENV_VARS_TO_UNSET:-}" ]; then
+        local _unset_vars=() _kept_restore=() env_var_to_unset _entry
+        IFS=$', \t\r\n' read -r -d '' -a _unset_vars < <(printf '%s\0' "${JUPYTER_ENV_VARS_TO_UNSET}") || true
+        for env_var_to_unset in "${_unset_vars[@]}"; do
+            [ -n "${env_var_to_unset}" ] || continue
+            if [[ ! "${env_var_to_unset}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+                _log_warn "Ignoring invalid variable name '${env_var_to_unset}' in JUPYTER_ENV_VARS_TO_UNSET"
+                continue
+            fi
+            case "${env_var_to_unset}" in
+                PATH|NB_USER|NB_UID|NB_GID|NB_GROUP|cmd|setpriv_args|nb_home|\
+                BASHOPTS|SHELLOPTS|BASH_VERSINFO|EUID|UID|PPID|BASHPID|SHLVL|\
+                _START_SH_EXECUTED|_SCIDESKTOP_*)
+                    _log_warn "Refusing to unset protected variable '${env_var_to_unset}'"
+                    continue
+                    ;;
+            esac
             _log_info "Unset ${env_var_to_unset} due to JUPYTER_ENV_VARS_TO_UNSET"
-            unset "${env_var_to_unset}"
+            if ! unset -v -- "${env_var_to_unset}" 2>/dev/null; then
+                _log_warn "Could not unset readonly variable '${env_var_to_unset}'"
+                continue
+            fi
+            # Also drop from deferred post-setpriv restoration so explicitly
+            # unset loader/shell vars are never put back.
+            _kept_restore=()
+            for _entry in "${_SCIDESKTOP_RESTORE_ENV[@]}"; do
+                if [ "${_entry%%=*}" != "${env_var_to_unset}" ]; then
+                    _kept_restore+=("${_entry}")
+                fi
+            done
+            _SCIDESKTOP_RESTORE_ENV=("${_kept_restore[@]}")
         done
-        unset JUPYTER_ENV_VARS_TO_UNSET
+        unset -v -- JUPYTER_ENV_VARS_TO_UNSET
     fi
 }
 
@@ -133,11 +177,16 @@ if [ "$(id -u)" == 0 ]; then
 
     # Refit the jovyan user to the desired user (NB_USER)
     if id jovyan &>/dev/null; then
-        if ! usermod --home "/home/${NB_USER}" --login "${NB_USER}" jovyan 2>&1 | grep "no changes" >/dev/null; then
+        _usermod_rc=0
+        _usermod_out="$(usermod --home "/home/${NB_USER}" --login "${NB_USER}" jovyan 2>&1)" || _usermod_rc=$?
+        if [ "${_usermod_rc}" -ne 0 ]; then
+            _log_fatal "Failed to update jovyan user to '${NB_USER}': ${_usermod_out}"
+        elif [[ "${_usermod_out}" != *"no changes"* ]]; then
             _log_info "Updated the jovyan user:"
             _log_info "- username: jovyan       -> ${NB_USER}"
             _log_info "- home dir: /home/jovyan -> /home/${NB_USER}"
         fi
+        unset _usermod_rc _usermod_out
     elif ! id -u "${NB_USER}" &>/dev/null; then
         _log_fatal "Neither the jovyan user nor '${NB_USER}' exists. This could be the result of stopping and starting, the container with a different NB_USER environment variable."
     fi
@@ -194,23 +243,53 @@ if [ "$(id -u)" == 0 ]; then
         fi
     fi
 
+    _append_safe_chown_defaults() {
+        local allow_symlink_root="$1"
+        shift
+        local has_r=0 has_h=0 has_p=0 opt
+        _SAFE_CHOWN_OPTS=("$@")
+        for opt in "$@"; do
+            case "${opt}" in
+                --recursive) has_r=1 ;;
+                --no-dereference) has_h=1 ;;
+                -*)
+                    [[ "${opt}" == *R* ]] && has_r=1
+                    [[ "${opt}" == *h* ]] && has_h=1
+                    [[ "${opt}" == *P* ]] && has_p=1
+                    ;;
+            esac
+        done
+        if [ "${has_r}" -eq 1 ] && [ "${has_p}" -eq 0 ]; then
+            _SAFE_CHOWN_OPTS=(-P "${_SAFE_CHOWN_OPTS[@]}")
+        fi
+        if [ "${has_h}" -eq 0 ] && { [ "${has_r}" -eq 1 ] || [ "${allow_symlink_root}" -eq 0 ]; }; then
+            _SAFE_CHOWN_OPTS=(-h "${_SAFE_CHOWN_OPTS[@]}")
+        fi
+    }
+
     # Optionally ensure the desired user gets filesystem ownership of its home
     # folder and/or additional folders
     if [[ "${CHOWN_HOME}" == "1" || "${CHOWN_HOME}" == "yes" ]]; then
         _parse_chown_opts "${CHOWN_HOME_OPTS:-}"
+        _is_home_link=0
+        [ -L "/home/${NB_USER}" ] && _is_home_link=1
+        _append_safe_chown_defaults "${_is_home_link}" "${_CHOWN_OPTS[@]}"
         _log_info "Ensuring /home/${NB_USER} is owned by ${NB_UID}:${NB_GID} ${CHOWN_HOME_OPTS:+(chown options: ${CHOWN_HOME_OPTS})}"
-        chown "${_CHOWN_OPTS[@]}" "${NB_UID}:${NB_GID}" -- "/home/${NB_USER}"
+        chown "${_SAFE_CHOWN_OPTS[@]}" "${NB_UID}:${NB_GID}" -- "/home/${NB_USER}"
+        unset _is_home_link _SAFE_CHOWN_OPTS
     fi
     if [ -n "${CHOWN_EXTRA}" ]; then
         _parse_chown_opts "${CHOWN_EXTRA_OPTS:-}"
+        _append_safe_chown_defaults 0 "${_CHOWN_OPTS[@]}"
         IFS=',' read -r -a _chown_extra_dirs <<<"${CHOWN_EXTRA}"
         for extra_dir in "${_chown_extra_dirs[@]}"; do
             extra_dir="${extra_dir#"${extra_dir%%[![:space:]]*}"}"
             extra_dir="${extra_dir%"${extra_dir##*[![:space:]]}"}"
             [ -n "${extra_dir}" ] || continue
             _log_info "Ensuring ${extra_dir} is owned by ${NB_UID}:${NB_GID} ${CHOWN_EXTRA_OPTS:+(chown options: ${CHOWN_EXTRA_OPTS})}"
-            chown "${_CHOWN_OPTS[@]}" "${NB_UID}:${NB_GID}" -- "${extra_dir}"
+            chown "${_SAFE_CHOWN_OPTS[@]}" "${NB_UID}:${NB_GID}" -- "${extra_dir}"
         done
+        unset _SAFE_CHOWN_OPTS
     fi
 
     # sudo is intentionally omitted in scidesktop for least-privilege hardening.
@@ -244,9 +323,11 @@ if [ "$(id -u)" == 0 ]; then
         elif ! grep -qx 'CapBnd:[[:space:]]*0000000000000000' /proc/self/status 2>/dev/null; then
             _log_warn "Could not clear capability bounding set (missing CAP_SETPCAP); continuing with NoNewPrivs=1"
         fi
-        exec /usr/bin/env "HOME=${nb_home}" "USER=${NB_USER}" "LOGNAME=${NB_USER}" \
-            "PATH=${_SCIDESKTOP_USER_PATH}" "${_SCIDESKTOP_RESTORE_ENV[@]}" \
-            /usr/bin/setpriv "${setpriv_args[@]}" -- "${cmd[@]}"
+        # Restore user PATH and scrubbed loader/shell overrides ONLY after
+        # setpriv drops UID/GID/capabilities and locks NoNewPrivs=1.
+        exec /usr/bin/setpriv "${setpriv_args[@]}" -- \
+            /usr/bin/env -- "HOME=${nb_home}" "USER=${NB_USER}" "LOGNAME=${NB_USER}" \
+            "PATH=${_SCIDESKTOP_USER_PATH}" "${_SCIDESKTOP_RESTORE_ENV[@]}" "${cmd[@]}"
     fi
 
 # The container didn't start as the root user, so we will have to act as the
@@ -269,17 +350,27 @@ else
     if ! whoami &>/dev/null; then
         _log_info "There is no entry in /etc/passwd for our UID=$(id -u). Attempting to fix..."
         if [[ -w /etc/passwd ]]; then
+            _passwd_user="${NB_USER:-jovyan}"
+            if [[ ! "${_passwd_user}" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]]; then
+                _log_warn "Invalid NB_USER='${_passwd_user}' for /etc/passwd entry; using 'jovyan'"
+                _passwd_user="jovyan"
+            fi
             _log_info "Renaming old jovyan user to nayvoj ($(id -u jovyan):$(id -g jovyan))"
 
             # We cannot use "sed --in-place" since sed tries to create a temp file in
             # /etc/ and we may not have write access. Apply sed on a private temp file:
             tmp_passwd="$(/usr/bin/mktemp)"
-            sed --expression="s/^jovyan:/nayvoj:/" /etc/passwd >"${tmp_passwd}"
-            echo "${NB_USER}:x:$(/usr/bin/id -u):$(/usr/bin/id -g):,,,:/home/jovyan:/bin/bash" >>"${tmp_passwd}"
-            cat "${tmp_passwd}" >/etc/passwd
+            if sed --expression="s/^jovyan:/nayvoj:/" /etc/passwd >"${tmp_passwd}" \
+                && printf '%s:x:%s:%s:,,,:/home/jovyan:/bin/bash\n' \
+                    "${_passwd_user}" "$(/usr/bin/id -u)" "$(/usr/bin/id -g)" >>"${tmp_passwd}" \
+                && [ -s "${tmp_passwd}" ]; then
+                cat "${tmp_passwd}" >/etc/passwd
+                _log_info "Added new ${_passwd_user} user ($(id -u):$(id -g)). Fixed UID!"
+            else
+                _log_warn "Failed to prepare updated /etc/passwd entry; leaving /etc/passwd unchanged"
+            fi
             rm -f "${tmp_passwd}"
-
-            _log_info "Added new ${NB_USER} user ($(id -u):$(id -g)). Fixed UID!"
+            unset _passwd_user
 
             if [[ "${NB_USER}" != "jovyan" ]]; then
                 _log_warn "user is ${NB_USER} but home is /home/jovyan. You must run as root to rename the home directory!"

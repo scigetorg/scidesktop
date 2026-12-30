@@ -2,11 +2,11 @@
 # Notebook Intelligence for JupyterLab (GPL-3.0) at /opt/notebook-intelligence:
 # AI coding assistant and inline completions inside JupyterLab. Installed outside
 # /opt/conda from the upstream PyPI release with only the delta packages not
-# already provided by jupyter-env and one anchored build-time patch
-# (patch_nbi_claude.py) gating ClaudeCodeClient's startup connect on
-# claude_settings.enabled; the server extension registers via
-# /etc/scidesktop/jupyter_server_config.d and the prebuilt labextension is
-# symlinked under /usr/local/share/jupyter/labextensions.
+# already provided by jupyter-env and anchored build-time patches
+# (patch_nbi_claude.py, patch_nbi_tokenizer.py, patch_nbi_unconfigured.py);
+# the server extension registers via /etc/scidesktop/jupyter_server_config.d
+# and the prebuilt labextension is symlinked under
+# /usr/local/share/jupyter/labextensions.
 # Included in scidesktop (docs/images.md).
 
 ARG UBUNTU_IMAGE
@@ -21,7 +21,7 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
 RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
     --mount=type=bind,source=.,target=/src \
     check-lock /src/requirements.in /src/requirements.lock
-COPY requirements.lock patch_nbi_claude.py patch_nbi_tokenizer.py /tmp/
+COPY requirements.lock patch_nbi_claude.py patch_nbi_tokenizer.py patch_nbi_unconfigured.py /tmp/
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     /opt/conda/bin/python -m pip install \
         --no-cache-dir --no-deps --require-hashes --no-compile \
@@ -34,6 +34,10 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     # spend ~69 MiB RAM or make an outbound Azure download on boot.
     && /opt/conda/bin/python /tmp/patch_nbi_tokenizer.py \
         /out/opt/notebook-intelligence/lib/notebook_intelligence/extension.py \
+    # Keep fresh workspaces quietly idle until a user opts into a provider,
+    # and silence local Ollama ConnectionError warnings when Ollama is not running.
+    && /opt/conda/bin/python /tmp/patch_nbi_unconfigured.py \
+        /out/opt/notebook-intelligence/lib/notebook_intelligence \
     # claude-agent-sdk (MIT) vendors a ~260 MB Claude Code CLI binary; remove it
     # so Notebook Intelligence uses /usr/local/bin/claude from coding-agents.
     # test -d fails loudly if the SDK relocates its bundle.
@@ -67,10 +71,12 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
         /out/opt/notebook-intelligence/licenses/patch_nbi_claude.py \
     && install -m 0644 /tmp/patch_nbi_tokenizer.py \
         /out/opt/notebook-intelligence/licenses/patch_nbi_tokenizer.py \
+    && install -m 0644 /tmp/patch_nbi_unconfigured.py \
+        /out/opt/notebook-intelligence/licenses/patch_nbi_unconfigured.py \
     && grep -q "GNU GENERAL PUBLIC LICENSE" /out/opt/notebook-intelligence/licenses/LICENSE \
     && grep -q "Version 3" /out/opt/notebook-intelligence/licenses/LICENSE \
     && printf '%s\n' \
-        "notebook-intelligence ${nbi_ver}, GPL-3.0, modified (2026-12-04, 2026-12-26):" \
+        "notebook-intelligence ${nbi_ver}, GPL-3.0, modified (2026-12-04, 2026-12-26, 2026-12-29):" \
         "1. notebook_intelligence/claude.py is patched by patch_nbi_claude.py" \
         "(included in this directory and at" \
         "https://github.com/scigetorg/scidesktop/tree/main/components/notebook-intelligence)" \
@@ -79,6 +85,12 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
         "2. notebook_intelligence/extension.py is patched by patch_nbi_tokenizer.py" \
         "(included in this directory and at the same repository path) to defer" \
         "warm_tokenizer_encoding() from startup until first chat request." \
+        "3. notebook_intelligence/config.py and" \
+        "notebook_intelligence/llm_providers/ollama_llm_provider.py are patched by" \
+        "patch_nbi_unconfigured.py (included in this directory and at the same" \
+        "repository path) to default chat_model and inline_completion_model to" \
+        "none until configured and demote unreachable local Ollama ConnectionError" \
+        "logs to DEBUG." \
         "Upstream corresponding source for this version:" \
         "https://github.com/plmbr/notebook-intelligence/tree/v${nbi_ver}" \
         > /out/opt/notebook-intelligence/licenses/SOURCE \

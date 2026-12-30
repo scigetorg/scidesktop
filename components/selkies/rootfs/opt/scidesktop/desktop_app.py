@@ -142,8 +142,10 @@ def ensure_session():
         if not x_alive():
             log("starting desktop session")
             with open(DESKTOP_LOG, "ab") as out:
+                child_env = dict(os.environ)
+                child_env.pop("SELKIES_BASIC_AUTH_PASSWORD", None)
                 subprocess.Popen(["/opt/scidesktop/start_desktop.sh"], stdin=subprocess.DEVNULL,
-                                 stdout=out, stderr=out, start_new_session=True)
+                                 stdout=out, stderr=out, env=child_env, start_new_session=True)
         if not wait_for(x_alive, 30):
             raise RuntimeError(f"the desktop did not start; see {DESKTOP_LOG}")
         d = xdisplay.Display(session_display())
@@ -160,6 +162,7 @@ def ensure_session():
 
 def session_env():
     env = dict(os.environ, DISPLAY=session_display(), XDG_RUNTIME_DIR=RUNTIME_DIR)
+    env.pop("SELKIES_BASIC_AUTH_PASSWORD", None)
     try:
         with open(SESSION_ENV) as f:
             env.update(line.rstrip("\n").split("=", 1) for line in f if "=" in line)

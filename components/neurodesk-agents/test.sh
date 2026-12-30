@@ -33,14 +33,15 @@ hook=/usr/local/bin/before-notebook.d/45-neurodesk-agents.sh
 # user's own configuration, and does not without it. No key is needed to list.
 . "${hook}"
 # OpenCode gives its own start-up a fixed time ("Location plugins did not
-# finish activating"), which a builder running every component's test at once
-# can exceed during a cold OS rebuild. Only that error is tried again, with
-# backoff so retries outlast the CPU saturation window.
+# finish activating" or "No plugins were active in ... after 5s"), which a
+# builder running every component's test at once can exceed during a cold OS
+# rebuild. Only those timeout errors are tried again, with backoff so retries
+# outlast the CPU saturation window.
 list_models() {
     local out="$1"; shift
     for attempt in 1 2 3 4 5 6; do
         "$@" opencode models --standalone > "${out}" 2>&1 && return 0
-        if [ "${attempt}" = 6 ] || ! grep -q 'did not finish activating' "${out}"; then
+        if [ "${attempt}" = 6 ] || ! grep -qE 'did not finish activating|No plugins were active in ' "${out}"; then
             cat "${out}" >&2
             return 1
         fi

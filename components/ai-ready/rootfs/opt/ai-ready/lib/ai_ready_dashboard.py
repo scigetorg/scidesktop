@@ -32,6 +32,14 @@ class AiReadyDashboard(JupyterHandler):
     @authorized(action="read", resource="status")
     def get(self):
         self.set_header("Content-Type", "text/html; charset=utf-8")
+        self.set_header(
+            "Content-Security-Policy",
+            "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+        )
+        self.set_header("X-Content-Type-Options", "nosniff")
+        self.set_header("X-Frame-Options", "SAMEORIGIN")
+        self.set_header("Cache-Control", "no-store")
         template = TEMPLATES.get_template("ai_ready_dashboard.html")
         self.finish(template.render(base_url=self.base_url))
 

@@ -516,31 +516,45 @@ uid = os.getuid()
 norm = posixpath.normpath(raw)
 try:
     real = os.path.realpath(norm)
-    st = os.stat(real)
+    open_flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+    src_fd = os.open(real, open_flags)
 except OSError:
     print("ERR:PGPASSFILE is not a readable file")
     sys.exit(0)
-if not stat.S_ISREG(st.st_mode) or not os.access(real, os.R_OK):
-    print("ERR:PGPASSFILE is not a readable file")
-    sys.exit(0)
-mode = stat.S_IMODE(st.st_mode)
-if mode & 0o007:
-    print("ERR:PGPASSFILE must not be world-accessible (use mode 0600 or 0400)")
-    sys.exit(0)
-if st.st_uid == uid and (mode & 0o070):
-    print("ERR:PGPASSFILE must have mode 0600 or 0400 (libpq ignores group-accessible files)")
-    sys.exit(0)
+try:
+    st = os.fstat(src_fd)
+    if not stat.S_ISREG(st.st_mode):
+        print("ERR:PGPASSFILE is not a readable file")
+        sys.exit(0)
+    mode = stat.S_IMODE(st.st_mode)
+    if mode & 0o007:
+        print("ERR:PGPASSFILE must not be world-accessible (use mode 0600 or 0400)")
+        sys.exit(0)
+    if st.st_uid == uid and (mode & 0o070):
+        print("ERR:PGPASSFILE must have mode 0600 or 0400 (libpq ignores group-accessible files)")
+        sys.exit(0)
 
-# Stage only when ownership or mode would cause libpq to ignore the file
-# (e.g. root-owned Kubernetes Secret under fsGroup). User-owned 0600/0400
-# files — including those reached through a symlinked HOME/data dir — keep
-# their resolved path directly.
-needs_stage = (st.st_uid != uid) or bool(mode & 0o077)
-if not needs_stage:
-    print(f"OK:{real}")
-    sys.exit(0)
+    # Stage only when ownership or mode would cause libpq to ignore the file
+    # (e.g. root-owned Kubernetes Secret under fsGroup). User-owned 0600/0400
+    # files — including those reached through a symlinked HOME/data dir — keep
+    # their resolved path directly.
+    needs_stage = (st.st_uid != uid) or bool(mode & 0o077)
+    if not needs_stage:
+        print(f"OK:{real}")
+        sys.exit(0)
 
-if st.st_size > MAX_PGPASS_BYTES:
+    if st.st_size > MAX_PGPASS_BYTES:
+        print("ERR:PGPASSFILE exceeds maximum supported size")
+        sys.exit(0)
+
+    with os.fdopen(src_fd, "rb") as src:
+        src_fd = -1
+        data = src.read(MAX_PGPASS_BYTES + 1)
+finally:
+    if src_fd >= 0:
+        os.close(src_fd)
+
+if len(data) > MAX_PGPASS_BYTES:
     print("ERR:PGPASSFILE exceeds maximum supported size")
     sys.exit(0)
 
@@ -592,11 +606,6 @@ try:
         os.fchmod(dfd, 0o700)
     finally:
         os.close(dfd)
-    with open(real, "rb") as src:
-        data = src.read(MAX_PGPASS_BYTES + 1)
-    if len(data) > MAX_PGPASS_BYTES:
-        print("ERR:PGPASSFILE exceeds maximum supported size")
-        sys.exit(0)
     digest = hashlib.sha256(data).hexdigest()[:16]
     target = stage_dir / f"pgpass-{digest}"
     fd, tmp_name = tempfile.mkstemp(prefix=".pgpass.", dir=str(stage_dir))
@@ -693,7 +702,7 @@ unset _omop_pg_vars _omop_pg_err _omop_pg_var _omop_pg_val _omop_pg_file_canons
 if [ -n "${WEBAPI_URL:-}" ]; then
     _omop_webapi_ok=0
     if [ -n "${_omop_py}" ]; then
-        "${_omop_py}" -I -c '
+        _omop_as_user "${_omop_py}" -I -c '
 import sys
 from urllib.parse import urlparse
 u = sys.argv[1]

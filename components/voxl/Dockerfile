@@ -81,6 +81,12 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
     && cp /tmp/xorg-server-xtest-scroll.patch debian/patches/ \
     && echo xorg-server-xtest-scroll.patch >> debian/patches/series \
     && dh_quilt_patch \
+    # Create Xvfb -shmem framebuffer segments with mode 0600 atomically instead
+    # of 0777 so there is no shared-IPC TOCTOU window before scidesktop-shm-private.
+    && grep -q 'IPC_CREAT | 0777' hw/vfb/InitOutput.c \
+    && sed -i 's/IPC_CREAT | 0777/IPC_CREAT | 0600/g' hw/vfb/InitOutput.c \
+    && ! grep -q 'IPC_CREAT | 0777' hw/vfb/InitOutput.c \
+    && grep -q 'IPC_CREAT | 0600' hw/vfb/InitOutput.c \
     && dh_autoreconf \
     && DEB_BUILD_PROFILES=noudeb debian/rules override_dh_auto_configure \
         vars="--disable-xorg --disable-xnest --disable-xephyr --disable-xwayland" \
@@ -215,4 +221,35 @@ grep -q 'xauth_bin.*-q source -' /opt/voxl/voxl.sh
 grep -q 'env -u VOXL_PASSWORD.*xvfb_bin' /opt/voxl/voxl.sh
 grep -q 'setsid env -u VOXL_PASSWORD' /opt/voxl/voxl.sh
 grep -q -- '--title "SciDesktop (voxl)"' /opt/voxl/voxl.sh
+# Start the patched Xvfb with -shmem and verify the framebuffer segment is
+# created with mode 0600 and accepted by scidesktop-shm-private.
+state_dir="$(mktemp -d)"
+xvfb_pid=""
+cleanup_xvfb() {
+    local ids id
+    if [ -n "${xvfb_pid}" ]; then
+        ids="$(awk -v pid="${xvfb_pid}" -v uid="$(id -u)" 'NR > 1 && $5 == pid && $8 == uid { print $2 }' /proc/sysvipc/shm 2>/dev/null || true)"
+        kill "${xvfb_pid}" 2>/dev/null || true
+        wait "${xvfb_pid}" 2>/dev/null || true
+        for id in ${ids}; do
+            ipcrm -m "${id}" 2>/dev/null || true
+        done
+    fi
+    rm -rf "${state_dir}"
+}
+trap cleanup_xvfb EXIT
+: >"${state_dir}/displayfd"
+/opt/voxl/libexec/Xvfb :97 -displayfd 3 -shmem -screen 0 640x480x24 -nolisten tcp 3>"${state_dir}/displayfd" >"${state_dir}/xvfb.log" 2>&1 &
+xvfb_pid=$!
+for _ in $(seq 1 100); do
+    if [ "$(tr -d '[:space:]' <"${state_dir}/displayfd")" = "97" ]; then
+        break
+    fi
+    kill -0 "${xvfb_pid}" 2>/dev/null || { cat "${state_dir}/xvfb.log" >&2; exit 1; }
+    sleep 0.1
+done
+[ "$(tr -d '[:space:]' <"${state_dir}/displayfd")" = "97" ]
+shm_perms="$(awk -v pid="${xvfb_pid}" -v uid="$(id -u)" 'NR > 1 && $5 == pid && $8 == uid { print $3 }' /proc/sysvipc/shm)"
+[ "${shm_perms}" = "600" ]
+/opt/voxl/bin/scidesktop-shm-private "${xvfb_pid}"
 EOF

@@ -6,8 +6,10 @@ The agents write their state to the home and /tmp when they start, so the
 session is a container of its own (`docker run --rm`), not the shared one.
 """
 import json
+import re
 
 import pytest
+from harness.probes import http
 from harness.session import run_once
 
 SESSION = """
@@ -82,3 +84,17 @@ def test_an_administrator_can_recall_the_releases_in_a_home(new_session):
 def test_updates_can_be_turned_off(new_session):
     s = new_session()    # SCIDESKTOP_AGENT_UPDATES=no, as every session of the tests
     s.out(f"[ ! -e {AGENTS} ]")
+
+
+def test_a_new_chat_has_opencode_selected(session):
+    """JupyterLab's page names the agent, and Jupyter AI offers one with that ID."""
+    _, page = http(session, "/lab")
+    default = re.search(r'"jupyter_ai_default_persona": "([^"]*)"', page)
+    assert default, "/lab names no default agent"
+    offered = session.out("""/opt/conda/bin/python - <<'EOF'
+from importlib.metadata import entry_points
+(entry,) = entry_points(group="jupyter_ai.personas", name="opencode-acp")
+persona = entry.load()
+print("::".join(("jupyter-ai-personas", persona.__module__.split(".")[0], persona.__name__)))
+EOF""")
+    assert default[1] == offered.splitlines()[-1]

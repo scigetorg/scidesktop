@@ -50,7 +50,7 @@ jobs:
           RETENTION_DAYS: ${{ inputs.retention_days || '14' }}
           DRY_RUN: ${{ inputs.dry_run || false }}
           MAX_DELETES: '350'
-          MAX_LIST_PAGES: '100'
+          MAX_LIST_PAGES: '400'
           MAX_API_CALLS: '850'
         run: |
           set -euo pipefail
@@ -66,7 +66,7 @@ jobs:
           package = os.environ["PACKAGE"]
           dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
           max_deletes = int(os.environ.get("MAX_DELETES", "350"))
-          max_list_pages = int(os.environ.get("MAX_LIST_PAGES", "100"))
+          max_list_pages = int(os.environ.get("MAX_LIST_PAGES", "400"))
           max_api_calls = int(os.environ.get("MAX_API_CALLS", "850"))
 
           try:
@@ -89,10 +89,19 @@ jobs:
           endpoint = f"/orgs/{owner}/packages/container/{package}/versions"
 
           api_calls = 0
-          versions = []
+          seen_ids = set()
+          scanned = 0
+          tagged = 0
+          kept_recent = 0
+          stale = []
           truncated_listing = False
-          for page in range(1, max_list_pages + 1):
-              if api_calls >= max_api_calls:
+          # Reserve at least 50 API calls (~25 deletions) if we walk deep into
+          # the listing, and stop listing early once we have a full deletion
+          # batch of stale candidates so deep backlogs past page 100 are still
+          # reached and drained every run.
+          list_call_cap = max(1, min(max_list_pages, max_api_calls - 50))
+          for page in range(1, list_call_cap + 1):
+              if api_calls >= list_call_cap:
                   truncated_listing = True
                   break
               api_calls += 1
@@ -113,33 +122,38 @@ jobs:
               items = json.loads(proc.stdout or "[]")
               if not items:
                   break
-              versions.extend(items)
+              for v in items:
+                  vid = v.get("id")
+                  if vid is None or vid in seen_ids:
+                      continue
+                  seen_ids.add(vid)
+                  scanned += 1
+                  container_meta = (v.get("metadata") or {}).get("container")
+                  tags = container_meta.get("tags") if isinstance(container_meta, dict) else None
+                  # Require an explicitly empty tag list; never delete if metadata is missing.
+                  if not isinstance(tags, list) or len(tags) > 0:
+                      tagged += 1
+                      continue
+                  # On GHCR updated_at == created_at, so retention is age since push.
+                  ts_raw = v.get("created_at") or ""
+                  if not ts_raw:
+                      continue
+                  ts = dt.datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+                  if ts < cutoff:
+                      stale.append((vid, v.get("name") or "", ts_raw))
+                  else:
+                      kept_recent += 1
               if len(items) < 100:
+                  break
+              remaining_deletes_possible = max(0, (max_api_calls - api_calls) // 2)
+              if len(stale) >= min(max_deletes, remaining_deletes_possible) and len(stale) > 0:
+                  truncated_listing = True
                   break
           else:
               truncated_listing = True
 
-          tagged = 0
-          kept_recent = 0
-          stale = []
-          for v in versions:
-              container_meta = (v.get("metadata") or {}).get("container")
-              tags = container_meta.get("tags") if isinstance(container_meta, dict) else None
-              # Require an explicitly empty tag list; never delete if metadata is missing.
-              if not isinstance(tags, list) or len(tags) > 0:
-                  tagged += 1
-                  continue
-              # On GHCR updated_at == created_at, so retention is age since push.
-              ts_raw = v.get("created_at") or ""
-              if not ts_raw:
-                  continue
-              ts = dt.datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
-              if ts < cutoff:
-                  stale.append((v["id"], v.get("name") or "", ts_raw))
-              else:
-                  kept_recent += 1
-
-          # Oldest first so each bounded batch clears the oldest backlog first.
+          # Delete oldest within the scanned window first so each bounded batch
+          # drains older untagged manifests before newer ones.
           stale.sort(key=lambda item: item[2])
           # Each deletion consumes 2 API calls (re-read GET + DELETE).
           remaining_budget_deletes = max(0, (max_api_calls - api_calls) // 2)
@@ -147,10 +161,10 @@ jobs:
           batch = stale[:batch_limit]
 
           print(
-              f"{package}: scanned {len(versions)} version(s) in {api_calls} page call(s)"
-              f"{' (listing capped)' if truncated_listing else ''} "
+              f"{package}: scanned {scanned} version(s) in {api_calls} page call(s)"
+              f"{' (stopped early at batch cap)' if truncated_listing else ''} "
               f"({tagged} tagged, {kept_recent} untagged created within {retention_days}d, "
-              f"{len(stale)} untagged created >{retention_days}d ago; processing {len(batch)} this run)"
+              f"{len(stale)} scanned untagged created >{retention_days}d ago; processing {len(batch)} this run)"
           )
           if dry_run:
               for vid, digest, ts_raw in batch:

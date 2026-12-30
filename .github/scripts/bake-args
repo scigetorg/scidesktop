@@ -38,25 +38,35 @@ local_registry="${local_registry%/}"
 cd "$(dirname "$0")/../.."
 
 if [ -n "${cache_repo}" ] && [ "${mode}" != no-cache ]; then
+    read_cache=1
+    case "${mode}" in
+        write-test-only|write-only|write-image-only) read_cache=0 ;;
+    esac
     for dockerfile in components/*/Dockerfile; do
         target="$(basename "$(dirname "${dockerfile}")")"
-        echo "--set=${target}.cache-from=type=registry,ref=${cache_repo}:${target}-${arch}"
-        echo "--set=${target}.cache-from=type=registry,ref=${cache_repo}:${target}-test-${arch}"
-        if [ "${mode}" = write-test-cache ]; then
+        if [ "${read_cache}" -eq 1 ]; then
+            echo "--set=${target}.cache-from=type=registry,ref=${cache_repo}:${target}-${arch}"
+            echo "--set=${target}.cache-from=type=registry,ref=${cache_repo}:${target}-test-${arch}"
+        fi
+        if [ "${mode}" = write-test-cache ] || [ "${mode}" = write-test-only ]; then
             echo "--set=${target}-test.cache-to=type=registry,ref=${cache_repo}:${target}-test-${arch},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true"
-        elif [ "${mode}" = write-cache ]; then
+        elif [ "${mode}" = write-cache ] || [ "${mode}" = write-only ]; then
             echo "--set=${target}.cache-to=type=registry,ref=${cache_repo}:${target}-${arch},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true"
         fi
     done
-    echo "--set=scidesktop.cache-from=type=registry,ref=${cache_repo}:scidesktop-${arch}"
-    if [ "${mode}" = write-cache ]; then
+    if [ "${read_cache}" -eq 1 ]; then
+        echo "--set=scidesktop.cache-from=type=registry,ref=${cache_repo}:scidesktop-${arch}"
+    fi
+    if [ "${mode}" = write-cache ] || [ "${mode}" = write-only ]; then
         echo "--set=scidesktop.cache-to=type=registry,ref=${cache_repo}:scidesktop-${arch},mode=min,image-manifest=true,oci-mediatypes=true,ignore-error=true"
     fi
     for dockerfile in images/*/Dockerfile; do
         image="$(basename "$(dirname "${dockerfile}")")"
         [ "${image}" != scidesktop ] || continue
-        echo "--set=${image}.cache-from=type=registry,ref=${cache_repo}:${image}-${arch}"
-        if [ "${mode}" = write-image-cache ]; then
+        if [ "${read_cache}" -eq 1 ]; then
+            echo "--set=${image}.cache-from=type=registry,ref=${cache_repo}:${image}-${arch}"
+        fi
+        if [ "${mode}" = write-image-cache ] || [ "${mode}" = write-image-only ]; then
             echo "--set=${image}.cache-to=type=registry,ref=${cache_repo}:${image}-${arch},mode=min,image-manifest=true,oci-mediatypes=true,ignore-error=true"
         fi
     done

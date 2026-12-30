@@ -19,7 +19,11 @@ else
         # start.sh has given the account the UID and GID asked for (NB_UID,
         # NB_GID) by now; the queue's directories still have the image's.
         _nb_user="${NB_USER:-jovyan}"
-        chown -R "$(id -u "${_nb_user}"):$(id -g "${_nb_user}")" /run/slurm /run/slurmctld
+        if [ ! -L /run/slurm ] && [ ! -L /run/slurmctld ]; then
+            chown -R -h -P -- "$(id -u -- "${_nb_user}"):$(id -g -- "${_nb_user}")" /run/slurm /run/slurmctld
+        else
+            echo "[slurm] WARNING: refusing to chown symlinked /run/slurm or /run/slurmctld" >&2
+        fi
         unset _nb_user
     fi
     /opt/scidesktop/run-as-user /opt/slurm/bin/slurm-session run </dev/null &

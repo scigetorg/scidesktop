@@ -279,12 +279,55 @@ class Client:
         return receipt
 
 
-def restore(archive_path, destination):
+_DEFAULT_MAX_RESTORE_CEILING = 1024 * 1024 * 1024 * 1024  # 1 TiB
+_DEFAULT_MAX_RESTORE_FALLBACK = 100 * 1024 * 1024 * 1024  # 100 GiB
+
+
+def _default_max_restore_bytes(parent):
+    env_val = os.environ.get("SCIGET_JOBS_MAX_RESTORE_BYTES")
+    if env_val is not None and env_val.strip() != "":
+        try:
+            limit = int(env_val)
+        except ValueError as err:
+            raise JobError(
+                f"Invalid SCIGET_JOBS_MAX_RESTORE_BYTES value: {env_val!r}"
+            ) from err
+        if limit <= 0:
+            raise JobError("SCIGET_JOBS_MAX_RESTORE_BYTES must be positive")
+        return limit
+    try:
+        free = shutil.disk_usage(parent).free
+    except OSError:
+        return _DEFAULT_MAX_RESTORE_FALLBACK
+    if free <= 0:
+        return _DEFAULT_MAX_RESTORE_FALLBACK
+    return min(free, _DEFAULT_MAX_RESTORE_CEILING)
+
+
+def _copy_bounded(source, stream, remaining, limit):
+    """Copy bytes from *source* to *stream* without exceeding *remaining*."""
+    while True:
+        chunk = source.read(1024 * 1024)
+        if not chunk:
+            return remaining
+        remaining -= len(chunk)
+        if remaining < 0:
+            raise JobError(
+                f"Archive exceeds maximum restore size limit ({limit} bytes; "
+                "set SCIGET_JOBS_MAX_RESTORE_BYTES to override)"
+            )
+        stream.write(chunk)
+
+
+def restore(archive_path, destination, max_bytes=None):
     """Restore without a cluster or external repositories; reject tar links."""
     destination = Path(destination)
     if destination.exists():
         raise JobError("Restore destination must not exist")
     destination.parent.mkdir(parents=True, exist_ok=True)
+    if max_bytes is None:
+        max_bytes = _default_max_restore_bytes(destination.parent)
+    remaining = max_bytes
     with tempfile.TemporaryDirectory(prefix="restore-", dir=destination.parent) as temp:
         root = Path(temp)
         exported = root / "export"
@@ -302,7 +345,7 @@ def restore(archive_path, destination):
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     with target.open("xb") as stream, archive.extractfile(member) as source:
-                        shutil.copyfileobj(source, stream)
+                        remaining = _copy_bounded(source, stream, remaining, max_bytes)
         metadata = read(exported / "archive.json")
         restored = root / "datasets"
         restored.mkdir()

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -p
 # CVMFS delivery, in the mode the deployment supports.
 #
 # SCIDESKTOP_CVMFS_MODE:
@@ -67,12 +67,46 @@ parse_single_line() {
     fi
 }
 
+parse_cache_base() {
+    local raw="$1" default="$2"
+    if [[ "${raw}" == *$'\n'* || "${raw}" == *$'\r'* ]] \
+        || [[ "${raw}" != /* ]] \
+        || [[ "/${raw}/" == *"/../"* ]] \
+        || [[ "${raw}" == /home/* || "${raw}" == /tmp || "${raw}" == /tmp/* || "${raw}" == /dev/shm || "${raw}" == /dev/shm/* ]] \
+        || [ -L "${raw}" ]; then
+        echo "[cvmfs] ignoring invalid CVMFS_CACHE_BASE; using ${default}" >&2
+        printf '%s' "${default}"
+    else
+        printf '%s' "${raw}"
+    fi
+}
+
+parse_repos() {
+    local raw="$1" repo
+    local valid=()
+    if [[ "${raw}" == *$'\n'* || "${raw}" == *$'\r'* ]]; then
+        echo "[cvmfs] ignoring multiline SCIDESKTOP_CVMFS_REPOSITORIES" >&2
+        return 0
+    fi
+    IFS=, read -ra _raw_repos <<< "${raw}"
+    for repo in "${_raw_repos[@]}"; do
+        [ -n "${repo}" ] || continue
+        if [[ "${repo}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            valid+=("${repo}")
+        else
+            echo "[cvmfs] ignoring invalid repository name: ${repo}" >&2
+        fi
+    done
+    local IFS=,
+    printf '%s' "${valid[*]}"
+}
+
 render_config_body() {
     local repos="${SCIDESKTOP_CVMFS_REPOSITORIES:-}"
     local proxy cache_base
     proxy="$(parse_single_line CVMFS_HTTP_PROXY "${CVMFS_HTTP_PROXY:-DIRECT}" DIRECT)"
-    cache_base="$(parse_single_line CVMFS_CACHE_BASE "${CVMFS_CACHE_BASE:-/var/lib/cvmfs}" /var/lib/cvmfs)"
-    repos="$(parse_single_line SCIDESKTOP_CVMFS_REPOSITORIES "${repos}" "")"
+    cache_base="$(parse_cache_base "${CVMFS_CACHE_BASE:-/var/lib/cvmfs}" /var/lib/cvmfs)"
+    repos="$(parse_repos "${repos}")"
     local quota prefetch pool_size low_speed timeout_val timeout_direct max_retries reset_after
     local nfiles hard
 
@@ -98,6 +132,7 @@ render_config_body() {
     printf 'CVMFS_HTTP_PROXY=%s\n' "$(quote_sh "${proxy}")"
     printf 'CVMFS_QUOTA_LIMIT=%s\n' "$(quote_sh "${quota}")"
     printf 'CVMFS_CACHE_BASE=%s\n' "$(quote_sh "${cache_base}")"
+    printf 'CVMFS_SUID=%s\n' "$(quote_sh no)"
     if [ -n "${repos}" ]; then
         printf 'CVMFS_REPOSITORIES=%s\n' "$(quote_sh "${repos}")"
     fi
@@ -155,8 +190,8 @@ disabled)
     exit 0
     ;;
 external)
-    if find /cvmfs -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null | grep -q .; then
-        echo "[cvmfs] using mounted /cvmfs: $(ls /cvmfs | tr '\n' ' ')"
+    if timeout -k 1 3 find /cvmfs -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null | grep -q .; then
+        echo "[cvmfs] using mounted /cvmfs: $(timeout -k 1 3 ls /cvmfs 2>/dev/null | tr '\n' ' ')"
     else
         echo "[cvmfs] /cvmfs is empty; container delivery falls back to the registry"
     fi
@@ -179,27 +214,38 @@ internal)
     [ -c /dev/fuse ] || { echo "[cvmfs] no /dev/fuse; skipping"; exit 0; }
     [ -n "${REPOS}" ] || { echo "[cvmfs] internal mode needs SCIDESKTOP_CVMFS_REPOSITORIES; skipping"; exit 0; }
 
-    cache_base="${CVMFS_CACHE_BASE:-/var/lib/cvmfs}"
+    cache_base="$(parse_cache_base "${CVMFS_CACHE_BASE:-/var/lib/cvmfs}" /var/lib/cvmfs)"
     mkdir -p "${cache_base}"
     if ! write_config_atomic /etc/cvmfs/default.d/60-scidesktop.conf; then
         echo "[cvmfs] failed to write /etc/cvmfs/default.d/60-scidesktop.conf; skipping"
         exit 0
     fi
-    IFS=, read -ra _repos <<< "${REPOS}"
+    _cvmfs_mount_env=(PATH=/usr/sbin:/usr/bin:/sbin:/bin)
+    for _pvar in http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY; do
+        if [ -n "${!_pvar:-}" ]; then
+            _cvmfs_mount_env+=("${_pvar}=${!_pvar}")
+        fi
+    done
+    validated_repos="$(parse_repos "${REPOS}")"
+    IFS=, read -ra _repos <<< "${validated_repos}"
     for repo in "${_repos[@]}"; do
         [ -n "${repo}" ] || continue
-        if [[ ! "${repo}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-            echo "[cvmfs] ignoring invalid repository name: ${repo}"
-            continue
-        fi
         mkdir -p "/cvmfs/${repo}"
         if mountpoint -q "/cvmfs/${repo}"; then
             echo "[cvmfs] ${repo} already mounted"
-        elif error="$(mount -t cvmfs "${repo}" "/cvmfs/${repo}" 2>&1 >/dev/null)"; then
-            echo "[cvmfs] mounted ${repo}"
         else
-            echo "[cvmfs] failed to mount ${repo}; check its config and key under /etc/cvmfs"
-            [ -z "${error}" ] || echo "[cvmfs] the client said: ${error//$'\n'/ }"
+            rc=0
+            error="$(timeout -k 2 90 env -i "${_cvmfs_mount_env[@]}" mount -t cvmfs -o nosuid,nodev "${repo}" "/cvmfs/${repo}" 2>&1 >/dev/null)" || rc=$?
+            if [ "${rc}" -eq 0 ]; then
+                echo "[cvmfs] mounted ${repo}"
+            else
+                echo "[cvmfs] failed to mount ${repo}; check its config and key under /etc/cvmfs"
+                if [ "${rc}" -eq 124 ]; then
+                    echo "[cvmfs] mount of ${repo} timed out after 90s"
+                elif [ -n "${error}" ]; then
+                    echo "[cvmfs] the client said: ${error//$'\n'/ }"
+                fi
+            fi
         fi
     done
     ;;

@@ -86,7 +86,7 @@ COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 FROM os AS test
 COPY --from=component / /
 COPY --chmod=0755 test-page-config-hook.py /tmp/test-page-config-hook.py
-COPY test-mcp-port.py /tmp/test-mcp-port.py
+COPY --chmod=0644 test-mcp-port.py /tmp/test-mcp-port.py
 ENV PATH=/opt/conda/bin:${PATH}
 USER ${NB_UID}
 RUN set -e \
@@ -129,10 +129,12 @@ RUN set -e \
     && echo "rfc3987_syntax import: ${us:-0} us" && [ "${us:-0}" -lt 750000 ] \
     # JupyterLab extensions (Jupyter AI, RISE, scheduler, resource usage, widgets) are compatible.
     && labs=$(jupyter labextension list 2>&1) \
-    && for e in '@jupyter-ai/acp-client' '@jupyter-ai/persona-manager' jupyterlab-chat-extension '@jupyter-server/resource-usage' jupyterlab-rise '@jupyterlab/scheduler' anywidget ipycanvas; do \
+    && for e in '@jupyter-ai/acp-client' '@jupyter-ai/chat-commands' '@jupyter-ai/persona-manager' jupyter-chat-components jupyterlab-chat-extension '@jupyter-server/resource-usage' jupyterlab-rise '@jupyterlab/scheduler' anywidget ipycanvas; do \
          grep -q "${e} .*enabled.*OK" <<<"${labs}" || { echo "JupyterLab extension ${e} not OK"; printf '%s\n' "${labs}"; exit 1; }; \
        done \
-    && python -c 'import pathlib, jupyter_ai_acp_client as c; d = pathlib.Path(c.__file__).parent; assert "scidesktop-acp-per-event-debug-log" in (d / "default_acp_client.py").read_text(); assert "scidesktop-acp-opencode-2" in (d / "acp_personas/opencode.py").read_text()' \
+    && python -c 'import pathlib, jupyter_ai_acp_client as c; d = pathlib.Path(c.__file__).parent; assert "scidesktop-acp-per-event-debug-log" in (d / "default_acp_client.py").read_text(); assert "scidesktop-acp-per-event-debug-log" in (d / "tool_call_manager.py").read_text(); assert "max_version = (3, 0, 0)" in (d / "acp_personas/opencode.py").read_text()' \
+    # @jupyter-ai/chat-commands has no /get-example dev call and aligns its @jupyter/chat range.
+    && python -c 'import json, pathlib, jupyter_ai_chat_commands as c; ext = pathlib.Path("/opt/conda/share/jupyter/labextensions/@jupyter-ai/chat-commands"); pkg = json.loads((ext / "package.json").read_text()); assert pkg["dependencies"]["@jupyter/chat"] == ">=0.17.0 <1", pkg["dependencies"]; entry = (ext / pkg["jupyterlab"]["_build"]["load"]).read_text(); assert "[,[-1,1],[0,0,17,0],2]" in entry; chunks = list((ext / "static").glob("996.*.js")); assert len(chunks) == 1 and "get-example" not in chunks[0].read_text(); app_src = (pathlib.Path(c.__file__).parent / "extension_app.py").read_text(); assert "scidesktop-chat-commands-drop-template-route" in app_src and "get-example" not in app_src' \
     && python -c 'import inspect, jupyter_ai_persona_manager.persona_manager as m; assert "scidesktop-mcp-real-port" in inspect.getsource(m)' \
     && python -c 'import inspect, jupyterlab_rise.app as a; assert "scidesktop-rise-extension-isolation" in inspect.getsource(a)' \
     # The desktop's readiness poll is capped (patches/simpervisor_ready_backoff.py).

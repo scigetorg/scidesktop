@@ -47,6 +47,33 @@ session = svc.Session.from_environ()
 for service in svc.services(session):
     for arg in service.argv:
         assert creds["postgres"] not in arg, f"password leaked in {service.name} argv"
+    senv = svc.env_for_service(service, session, creds)
+    if service.name.startswith("Airflow"):
+        assert senv["AIRFLOW__CORE__FERNET_KEY"] == creds["fernet"]
+        assert senv["AIRFLOW__API__SECRET_KEY"] == creds["api"]
+        assert senv["AIRFLOW__API_AUTH__JWT_SECRET"] == creds["jwt"]
+    else:
+        for key in ("AIRFLOW__CORE__FERNET_KEY", "AIRFLOW__API__SECRET_KEY", "AIRFLOW__API_AUTH__JWT_SECRET"):
+            assert key not in senv, f"{key} leaked to {service.name}"
+
+# Exclusive cluster lock prevents concurrent ownership, releases cleanly, and
+# tolerates filesystems returning ENOLCK (NFS without a lock manager).
+import errno as _errno
+from unittest.mock import patch as _patch
+lock_fd = svc.acquire_cluster_lock(state, timeout=0.1)
+try:
+    try:
+        svc.acquire_cluster_lock(state, timeout=0.1)
+        raise AssertionError("second concurrent acquire_cluster_lock should fail")
+    except RuntimeError:
+        pass
+finally:
+    os.close(lock_fd)
+with _patch.object(svc.fcntl, "flock", side_effect=OSError(_errno.ENOLCK, "No locks available")):
+    nolck_fd = svc.acquire_cluster_lock(state, timeout=0.1)
+    os.close(nolck_fd)
+lock_fd2 = svc.acquire_cluster_lock(state, timeout=0.1)
+os.close(lock_fd2)
 PYTHON
 "${env}/pg_ctl" -D "${work}/pg" -w -m fast stop >/dev/null
 

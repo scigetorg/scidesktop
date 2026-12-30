@@ -20,16 +20,21 @@ so `git log -p components/startup/docker-stacks` shows each one:
 
 - `start.sh`: replaced `sudo` privilege-drop and `GRANT_SUDO` with
   `setpriv --no-new-privs --inh-caps -all [--bounding-set -all]` so the OS
-  layer does not ship SUID `sudo`; use `bash -p` and scrub `LD_PRELOAD`/
-  `LD_LIBRARY_PATH` while root, never let `_START_SH_EXECUTED=1` bypass the
-  root privilege drop, validate `NB_USER`/`NB_UID`/`NB_GID`/`NB_GROUP`, and
-  validate `CHOWN_*_OPTS`/`CHOWN_EXTRA` without glob expansion.
-- `docker_healthcheck.py`: select Jupyter Server's `jpserver-<pid>.json`
-  runtime record so the API probe ignores the MCP extension's auxiliary record,
-  refuse running as root when `NB_USER != root`, and pass `PYTHONNOUSERSITE=1`
-  to the `jupyter --runtime-dir` probe.
-- `jupyter_server_config.py`: apply a temporary `0o077` umask around `GEN_CERT`
-  `openssl req` so the private key is never briefly world-readable.
+  layer does not ship SUID `sudo`; use `bash -p`, strip `BASH_FUNC_*` and
+  scrub dynamic-linker/shell overrides while root (restoring them only after
+  `setpriv` drops privileges), never let `_START_SH_EXECUTED=1` bypass the
+  root privilege drop, validate `NB_USER`/`NB_UID`/`NB_GID`/`NB_GROUP` (also
+  in the foreign-UID `/etc/passwd` path), validate `JUPYTER_ENV_VARS_TO_UNSET`
+  and `CHOWN_*_OPTS`/`CHOWN_EXTRA` without glob expansion, enforce `-h`/`-P`
+  on recursive `chown`, and propagate `usermod` errors.
+- `docker_healthcheck.py`: resolve `jupyter_runtime_dir()` in-process, probe
+  numeric `jpserver-<pid>.json` records (live PIDs and newest first) with
+  stdlib `urllib.request` and bounded timeouts so the API probe ignores MCP's
+  auxiliary record and stale crashed records, preserve custom/foreign-UID
+  `$HOME`, and refuse running as root when `NB_USER != root`.
+- `jupyter_server_config.py`: write `GEN_CERT`'s `openssl.cnf` in
+  `jupyter_data_dir()` (passed via `-config`) and apply a temporary `0o077`
+  umask around `openssl req` so the private key is never briefly world-readable.
 
 To update: copy the same files from a newer commit, update the commit above,
 and run `docker buildx bake startup-test` and the smoke test.

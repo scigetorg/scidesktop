@@ -1,36 +1,243 @@
 #!/bin/bash
-# Reads container CPU and memory limits from cgroup v2 or cgroup v1 and prints
-# shell-friendly KEY=VALUE lines (CPU_LIMIT, MEM_LIMIT) for each limit found.
+# Reads container CPU and memory limits from cgroup v2 or cgroup v1 (including
+# host cgroup namespaces via /proc/self/cgroup, parent hierarchy limits, and
+# cpuset.cpus.effective) and prints shell-friendly KEY=VALUE lines (CPU_LIMIT,
+# CPU_QUOTA, MEM_LIMIT) for each limit found.
 # Honors existing CPU_LIMIT/MEM_LIMIT env vars and SCIDESKTOP_CGROUP_ROOT.
 set -u
 cg="${SCIDESKTOP_CGROUP_ROOT:-/sys/fs/cgroup}"
-q="" p="" m=""
+proc_cg="${SCIDESKTOP_PROC_CGROUP:-/proc/self/cgroup}"
+
+# Count CPUs listed in a Linux cpuset range string (e.g. "0-3,6,8-9").
+count_cpuset() {
+    local spec="$1" total=0 part start end
+    spec="${spec//[[:space:]]/}"
+    [ -n "${spec}" ] || return 1
+    IFS=',' read -r -a parts <<<"${spec}"
+    for part in "${parts[@]}"; do
+        if [[ "${part}" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+            start="${BASH_REMATCH[1]}"
+            end="${BASH_REMATCH[2]}"
+            [ "${end}" -ge "${start}" ] || return 1
+            total=$(( total + end - start + 1 ))
+        elif [[ "${part}" =~ ^[0-9]+$ ]]; then
+            total=$(( total + 1 ))
+        else
+            return 1
+        fi
+    done
+    [ "${total}" -gt 0 ] || return 1
+    printf '%s' "${total}"
+}
+
+# Resolve a relative cgroup path from /proc/self/cgroup for v2 ("0::/...") or a
+# v1 controller name (e.g. "cpu", "memory", "cpuset"). Only used when
+# SCIDESKTOP_CGROUP_ROOT is unset (or SCIDESKTOP_PROC_CGROUP is explicitly set).
+cgroup_relpath() {
+    local kind="$1" id ctrls path
+    if [ -n "${SCIDESKTOP_CGROUP_ROOT:-}" ] && [ -z "${SCIDESKTOP_PROC_CGROUP:-}" ]; then
+        printf '/'
+        return 0
+    fi
+    [ -r "${proc_cg}" ] || { printf '/'; return 0; }
+    while IFS=':' read -r id ctrls path; do
+        if [ "${kind}" = v2 ]; then
+            if [ "${id}" = "0" ] && [ -z "${ctrls}" ]; then
+                printf '%s' "${path:-/}"
+                return 0
+            fi
+        else
+            case ",${ctrls}," in
+                *",${kind},"*)
+                    printf '%s' "${path:-/}"
+                    return 0
+                    ;;
+            esac
+        fi
+    done < "${proc_cg}"
+    printf '/'
+}
+
+# Find the mount directory under ${cg} for a cgroup v1 controller (handles
+# combined mounts like cpu,cpuacct).
+v1_ctrl_root() {
+    local ctrl="$1" d base
+    if [ -d "${cg}/${ctrl}" ]; then
+        printf '%s' "${cg}/${ctrl}"
+        return 0
+    fi
+    for d in "${cg}"/*; do
+        [ -d "${d}" ] || continue
+        base="$(basename "${d}")"
+        case ",${base}," in
+            *",${ctrl},"*)
+                printf '%s' "${d}"
+                return 0
+                ;;
+        esac
+    done
+    return 1
+}
+
+# Walk from start_dir upward to root_dir (inclusive), calling fn on each dir.
+walk_up() {
+    local cur="$1" root="$2" fn="$3"
+    cur="${cur%/}"
+    root="${root%/}"
+    while [ -n "${cur}" ]; do
+        "${fn}" "${cur}"
+        [ "${cur}" = "${root}" ] && break
+        case "${cur}" in
+            "${root}"/*) cur="${cur%/*}" ;;
+            *) break ;;
+        esac
+    done
+}
+
+# Compare fractional quota q1/p1 < q2/p2 using integer cross-multiplication.
+quota_is_smaller() {
+    local q1="$1" p1="$2" q2="$3" p2="$4"
+    awk -v q1="${q1}" -v p1="${p1}" -v q2="${q2}" -v p2="${p2}" \
+        'BEGIN { exit !((q1 * p2) < (q2 * p1)) }'
+}
+
+best_q="" best_p="" best_cpuset="" best_mem=""
+
+check_v2_dir() {
+    local d="$1" q="" p="" m="" cs="" n=""
+    if [ -r "${d}/cpu.max" ]; then
+        read -r q p < "${d}/cpu.max" || true
+        if [[ "${q}" =~ ^[0-9]+$ ]] && [[ "${p}" =~ ^[1-9][0-9]*$ ]]; then
+            if [ -z "${best_q}" ] || quota_is_smaller "${q}" "${p}" "${best_q}" "${best_p}"; then
+                best_q="${q}"
+                best_p="${p}"
+            fi
+        fi
+    fi
+    if [ -r "${d}/cpuset.cpus.effective" ]; then
+        cs="$(cat "${d}/cpuset.cpus.effective" 2>/dev/null || true)"
+        if n="$(count_cpuset "${cs}")"; then
+            if [ -z "${best_cpuset}" ] || [ "${n}" -lt "${best_cpuset}" ]; then
+                best_cpuset="${n}"
+            fi
+        fi
+    fi
+    if [ -r "${d}/memory.max" ]; then
+        m="$(cat "${d}/memory.max" 2>/dev/null || true)"
+        if [[ "${m}" =~ ^[0-9]+$ ]] && [ "${#m}" -lt 19 ]; then
+            if [ -z "${best_mem}" ] || [ "${m}" -lt "${best_mem}" ]; then
+                best_mem="${m}"
+            fi
+        fi
+    fi
+}
+
+check_v1_cpu_dir() {
+    local d="$1" q="" p=""
+    if [ -r "${d}/cpu.cfs_quota_us" ] && [ -r "${d}/cpu.cfs_period_us" ]; then
+        q="$(cat "${d}/cpu.cfs_quota_us" 2>/dev/null || true)"
+        p="$(cat "${d}/cpu.cfs_period_us" 2>/dev/null || true)"
+        if [[ "${q}" =~ ^[0-9]+$ ]] && [[ "${p}" =~ ^[1-9][0-9]*$ ]]; then
+            if [ -z "${best_q}" ] || quota_is_smaller "${q}" "${p}" "${best_q}" "${best_p}"; then
+                best_q="${q}"
+                best_p="${p}"
+            fi
+        fi
+    fi
+}
+
+check_v1_cpuset_dir() {
+    local d="$1" cs="" n=""
+    if [ -r "${d}/cpuset.cpus" ]; then
+        cs="$(cat "${d}/cpuset.cpus" 2>/dev/null || true)"
+        if n="$(count_cpuset "${cs}")"; then
+            if [ -z "${best_cpuset}" ] || [ "${n}" -lt "${best_cpuset}" ]; then
+                best_cpuset="${n}"
+            fi
+        fi
+    fi
+}
+
+check_v1_mem_dir() {
+    local d="$1" m="" hm=""
+    if [ -r "${d}/memory.limit_in_bytes" ]; then
+        m="$(cat "${d}/memory.limit_in_bytes" 2>/dev/null || true)"
+        if [[ "${m}" =~ ^[0-9]+$ ]] && [ "${#m}" -lt 19 ]; then
+            if [ -z "${best_mem}" ] || [ "${m}" -lt "${best_mem}" ]; then
+                best_mem="${m}"
+            fi
+        fi
+    fi
+    if [ -r "${d}/memory.stat" ]; then
+        hm="$(awk '$1 == "hierarchical_memory_limit" { print $2; exit }' "${d}/memory.stat" 2>/dev/null || true)"
+        if [[ "${hm}" =~ ^[0-9]+$ ]] && [ "${#hm}" -lt 19 ]; then
+            if [ -z "${best_mem}" ] || [ "${hm}" -lt "${best_mem}" ]; then
+                best_mem="${hm}"
+            fi
+        fi
+    fi
+}
+
+is_v2=0
+if [ -r "${cg}/cgroup.controllers" ] || [ -r "${cg}/cpu.max" ] || [ -r "${cg}/memory.max" ]; then
+    is_v2=1
+fi
+
+if [ "${is_v2}" -eq 1 ]; then
+    rel="$(cgroup_relpath v2)"
+    start="${cg}${rel%/}"
+    [ -d "${start}" ] || start="${cg}"
+    walk_up "${start}" "${cg}" check_v2_dir
+else
+    if cpu_root="$(v1_ctrl_root cpu)"; then
+        rel="$(cgroup_relpath cpu)"
+        start="${cpu_root}${rel%/}"
+        [ -d "${start}" ] || start="${cpu_root}"
+        walk_up "${start}" "${cpu_root}" check_v1_cpu_dir
+    fi
+    if cs_root="$(v1_ctrl_root cpuset)"; then
+        rel="$(cgroup_relpath cpuset)"
+        start="${cs_root}${rel%/}"
+        [ -d "${start}" ] || start="${cs_root}"
+        walk_up "${start}" "${cs_root}" check_v1_cpuset_dir
+    fi
+    if mem_root="$(v1_ctrl_root memory)"; then
+        rel="$(cgroup_relpath memory)"
+        start="${mem_root}${rel%/}"
+        [ -d "${start}" ] || start="${mem_root}"
+        walk_up "${start}" "${mem_root}" check_v1_mem_dir
+    fi
+fi
+
+# Only treat cpuset as a real cap when it is narrower than all online host CPUs.
+if [ -n "${best_cpuset}" ]; then
+    host_cpus="$(nproc --all 2>/dev/null || true)"
+    if [[ "${host_cpus}" =~ ^[1-9][0-9]*$ ]] && [ "${best_cpuset}" -ge "${host_cpus}" ]; then
+        best_cpuset=""
+    fi
+fi
 
 if [ -n "${CPU_LIMIT:-}" ]; then
     echo "CPU_LIMIT=${CPU_LIMIT}"
 else
-    if [ -r "${cg}/cpu.max" ]; then
-        read -r q p < "${cg}/cpu.max" || true
-    elif [ -r "${cg}/cpu/cpu.cfs_quota_us" ]; then
-        q=$(cat "${cg}/cpu/cpu.cfs_quota_us" 2>/dev/null || true)
-        p=$(cat "${cg}/cpu/cpu.cfs_period_us" 2>/dev/null || true)
-    fi
-    if [[ "${q}" =~ ^[0-9]+$ ]] && [[ "${p}" =~ ^[1-9][0-9]*$ ]]; then
-        echo "CPU_LIMIT=$(( (q + p - 1) / p ))"
-        awk -v q="${q}" -v p="${p}" 'BEGIN { printf "CPU_QUOTA=%g\n", q / p }'
+    if [ -n "${best_q}" ] && [ -n "${best_p}" ]; then
+        cpu_ceil=$(( (best_q + best_p - 1) / best_p ))
+        [ "${cpu_ceil}" -ge 1 ] || cpu_ceil=1
+        if [ -n "${best_cpuset}" ] && [ "${best_cpuset}" -lt "${cpu_ceil}" ]; then
+            echo "CPU_LIMIT=${best_cpuset}"
+            echo "CPU_QUOTA=${best_cpuset}"
+        else
+            echo "CPU_LIMIT=${cpu_ceil}"
+            awk -v q="${best_q}" -v p="${best_p}" 'BEGIN { printf "CPU_QUOTA=%g\n", q / p }'
+        fi
+    elif [ -n "${best_cpuset}" ]; then
+        echo "CPU_LIMIT=${best_cpuset}"
+        echo "CPU_QUOTA=${best_cpuset}"
     fi
 fi
 
 if [ -n "${MEM_LIMIT:-}" ]; then
     echo "MEM_LIMIT=${MEM_LIMIT}"
-else
-    if [ -r "${cg}/memory.max" ]; then
-        m=$(cat "${cg}/memory.max" 2>/dev/null || true)
-    elif [ -r "${cg}/memory/memory.limit_in_bytes" ]; then
-        m=$(cat "${cg}/memory/memory.limit_in_bytes" 2>/dev/null || true)
-    fi
-    # cgroup v1 reports "unlimited" as a huge number (>= 19 digits).
-    if [[ "${m}" =~ ^[0-9]+$ ]] && [ "${#m}" -lt 19 ]; then
-        echo "MEM_LIMIT=${m}"
-    fi
+elif [ -n "${best_mem}" ]; then
+    echo "MEM_LIMIT=${best_mem}"
 fi

@@ -3,7 +3,7 @@
 
 ``MCPExtensionApp.mcp_port`` is 0 in this image: the OS picks a free port, and
 ``jupyter_server_mcp`` keeps it in ``mcp_server_instance.port``.
-``jupyter-ai-persona-manager`` 0.2.2 hands the agents the configured port
+``jupyter-ai-persona-manager`` 0.4.0 hands the agents the configured port
 instead, so they get ``http://localhost:0/mcp`` and cannot connect. With port 0
 the patched code asks the MCP extension of the same Jupyter server for its
 port, and offers no built-in MCP server while there is none. Other ports and

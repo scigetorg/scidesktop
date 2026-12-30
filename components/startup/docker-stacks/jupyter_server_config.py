@@ -31,8 +31,9 @@ if "GEN_CERT" in os.environ:
     dir_name.mkdir(parents=True, exist_ok=True)
     pem_file = dir_name / "notebook.pem"
 
-    # Generate an openssl.cnf file to set the distinguished name
-    cnf_file = Path(os.getenv("CONDA_DIR", "/usr/lib")) / "ssl/openssl.cnf"
+    # Generate an openssl.cnf file in jupyter_data_dir() so GEN_CERT works even
+    # when /opt/conda is read-only.
+    cnf_file = dir_name / "openssl.cnf"
     if not cnf_file.exists():
         cnf_file.write_text(OPENSSL_CONFIG)
 
@@ -44,6 +45,8 @@ if "GEN_CERT" in os.environ:
             [
                 "openssl",
                 "req",
+                "-config",
+                str(cnf_file),
                 "-new",
                 "-newkey=rsa:2048",
                 "-days=365",

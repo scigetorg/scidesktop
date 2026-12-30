@@ -6,7 +6,8 @@ mkdir -p "${XDG_RUNTIME_DIR}"
 # IceWM runs commands from its configuration there, applications take their
 # environment from it, and the logs are appended to: refuse a folder, or a link
 # to one, that someone else made in a shared /tmp.
-if [ "$(stat -c %u "${XDG_RUNTIME_DIR}")" != "$(id -u)" ] || [ ! -O "${XDG_RUNTIME_DIR}" ] \
+if [ -L "${XDG_RUNTIME_DIR}" ] || [ ! -d "${XDG_RUNTIME_DIR}" ] \
+    || [ "$(stat -c %u "${XDG_RUNTIME_DIR}")" != "$(id -u)" ] || [ ! -O "${XDG_RUNTIME_DIR}" ] \
     || ! chmod 700 "${XDG_RUNTIME_DIR}"; then
     echo "[desktop] ERROR: ${XDG_RUNTIME_DIR} is not ours" >&2
     exit 1

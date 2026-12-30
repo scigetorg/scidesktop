@@ -42,6 +42,16 @@ if [ -n "\${BAD_ALIAS_DIGEST:-}" ] && [[ "\$*" == *"imagetools inspect"*"/old:"*
     echo '"sha256:0"'
     exit
 fi
+if [ -n "\${FAIL_ONCE_MATCH:-}" ] && [[ "\$*" == *"\${FAIL_ONCE_MATCH}"* ]]; then
+    count=0
+    [ -f "\${FAIL_COUNT_FILE}" ] && count="\$(cat "\${FAIL_COUNT_FILE}")"
+    count=\$((count + 1))
+    echo "\${count}" >"\${FAIL_COUNT_FILE}"
+    if [ "\${count}" -le "\${FAIL_TIMES:-1}" ]; then
+        echo "\${FAIL_MSG:-503 Service Unavailable}" >&2
+        exit 1
+    fi
+fi
 "${real_docker}" "\$@" || exit
 if [ -n "\${ADVANCE_AFTER:-}" ] && [[ "\$*" == *"\${ADVANCE_AFTER}"* ]] && [ ! -e "\${CASE_DIR}/advanced" ]; then
     touch "\${CASE_DIR}/advanced"
@@ -51,16 +61,45 @@ fi
 SHIM
 chmod +x "${work}/bin/docker"
 
-# holds <image>:<tag>: the images the registry's index under that tag points
-# at, or none. Two indexes of the same images can list them in another order,
-# and the registry answers a plain request for a Docker manifest list with
-# one architecture's image, so the index is read as buildx reads it.
+# holds <image>:<tag>: sorted child manifest digests in the index, "none" when
+# the tag is genuinely absent (MANIFEST_UNKNOWN/NAME_UNKNOWN/not found/404), or
+# "ERROR" on any other lookup or parse failure so a broken registry never
+# satisfies a negative assertion.
 holds() {
-    local found
-    found="$(docker buildx imagetools inspect --raw "${registry}/${name}/$1" 2>/dev/null \
-        | python3 -c 'import json, sys; print(" ".join(sorted(m["digest"] for m in json.load(sys.stdin)["manifests"])))' \
-        2>/dev/null)" || true
-    echo "${found:-none}"
+    local out_file err_file rc found
+    out_file="$(mktemp)"
+    err_file="$(mktemp)"
+    set +e
+    docker buildx imagetools inspect --raw "${registry}/${name}/$1" >"${out_file}" 2>"${err_file}"
+    rc=$?
+    set -e
+    if [ "${rc}" -ne 0 ]; then
+        if grep -Eiq 'MANIFEST_UNKNOWN|NAME_UNKNOWN|manifest unknown|repository name not known|status code 404|HTTP/[0-9.]+ 404|: not found$' "${err_file}"; then
+            rm -f "${out_file}" "${err_file}"
+            echo "none"
+            return 0
+        fi
+        echo "publish-manifests-test: unexpected imagetools inspect failure for ${registry}/${name}/$1:" >&2
+        cat "${err_file}" >&2
+        rm -f "${out_file}" "${err_file}"
+        echo "ERROR"
+        return 0
+    fi
+    if ! found="$(python3 - "${out_file}" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    doc = json.load(fh)
+digests = sorted(m["digest"] for m in doc["manifests"])
+print(" ".join(digests))
+PY
+    )"; then
+        echo "publish-manifests-test: failed to parse manifest index for ${registry}/${name}/$1" >&2
+        rm -f "${out_file}" "${err_file}"
+        echo "ERROR"
+        return 0
+    fi
+    rm -f "${out_file}" "${err_file}"
+    echo "${found:-ERROR}"
 }
 
 # publish <case> [<advance after>]: a repository whose commit is the head of
@@ -90,6 +129,7 @@ publish() {
     short_sha="$(printf '%.7s' "${sha}")"
     date="$(TZ=UTC git -C "${dir}/repo" show --no-patch --date=format-local:%Y-%m-%d --format=%cd HEAD)"
     PATH="${work}/bin:${PATH}" CASE_DIR="${dir}" ADVANCE_AFTER="${2:-}" GITHUB_SHA="${sha}" \
+        PUBLISH_RETRY_DELAYS="1" \
         PUBLISH_DIGESTS_OUT="${dir}/digests.json" PUBLISH_ALIASES="$1/old=$1/a" \
         GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.org GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.org \
         "${dir}/repo/.github/scripts/publish-manifests" "${registry}/${name}" run "$1/a" "$1/b"
@@ -111,12 +151,14 @@ digest() {
 failed=0
 # expect <what> <tag> <tag it must equal, or none>
 expect() {
-    local want=none
+    local got want=none
     [ "$3" = none ] || want="$(holds "$3")"
-    if [ "$(holds "$2")" = "${want}" ] && { [ "$3" = none ] || [ "${want}" != none ]; }; then
+    got="$(holds "$2")"
+    if [ "${got}" != ERROR ] && [ "${want}" != ERROR ] && [ "${got}" = "${want}" ] \
+        && { [ "$3" = none ] || [ "${want}" != none ]; }; then
         echo "ok: $1"
     else
-        echo "FAIL: $1 ($2 holds $(holds "$2"), expected ${want})" >&2
+        echo "FAIL: $1 ($2 holds ${got}, expected ${want})" >&2
         failed=1
     fi
 }
@@ -144,6 +186,31 @@ if [ "$(digest "steady/old:latest")" = "$(digest "steady/a:latest")" ]; then
     echo "ok: the old name serves the digest of a"
 else
     echo "FAIL: steady/old:latest and steady/a:latest differ in digest" >&2
+    failed=1
+fi
+
+# Transient registry errors during rolling-tag updates retry and succeed.
+fail_file="${work}/transient_count"
+FAIL_ONCE_MATCH="transient/b:latest" FAIL_MSG="503 Service Unavailable" FAIL_TIMES=1 FAIL_COUNT_FILE="${fail_file}" \
+    publish transient
+expect "transient 503 retried: b:latest moved" "transient/b:latest" "transient/b:${short_sha}"
+if [ "$(cat "${fail_file}")" -eq 2 ]; then
+    echo "ok: transient 503 triggered exactly one retry"
+else
+    echo "FAIL: expected 2 calls for transient 503 retry, got $(cat "${fail_file}")" >&2
+    failed=1
+fi
+
+# Auth errors fail fast without retrying.
+auth_file="${work}/auth_count"
+if FAIL_ONCE_MATCH="authfail/a:" FAIL_MSG="UNAUTHORIZED: authentication required" FAIL_TIMES=3 FAIL_COUNT_FILE="${auth_file}" \
+    publish authfail >"${work}/authfail.log" 2>&1; then
+    echo "FAIL: auth error should have failed" >&2
+    failed=1
+elif [ "$(cat "${auth_file}")" -eq 1 ]; then
+    echo "ok: auth error failed fast without retrying"
+else
+    echo "FAIL: auth error retried ($(cat "${auth_file}") calls)" >&2
     failed=1
 fi
 

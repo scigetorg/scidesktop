@@ -216,6 +216,11 @@ jobs:
       attestations: write
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -223,7 +228,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Resolve published multi-arch digest
+      - name: Resolve published multi-arch and per-architecture digests
         id: digest
         env:
           IMAGE_NAME: ${{ matrix.image }}
@@ -236,8 +241,25 @@ jobs:
               echo "Unexpected published digest for ${repo}: '${digest}'" >&2
               exit 1
           fi
-          echo "repo=${repo}" >> "${GITHUB_OUTPUT}"
-          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+          arches="$(docker buildx imagetools inspect --raw "${repo}@${digest}" | python3 -c '
+          import json, sys
+          doc = json.load(sys.stdin)
+          by_arch = {}
+          for m in doc.get("manifests") or []:
+              plat = m.get("platform") or {}
+              if plat.get("os") == "linux" and plat.get("architecture") in ("amd64", "arm64"):
+                  by_arch[plat["architecture"]] = m["digest"]
+          for a in ("amd64", "arm64"):
+              d = by_arch.get(a, "")
+              if not d.startswith("sha256:") or len(d) != 71:
+                  sys.exit(f"Missing {a} digest in multi-arch index: {by_arch}")
+              print(f"{a}={d}")
+          ')"
+          {
+              echo "repo=${repo}"
+              echo "digest=${digest}"
+              echo "${arches}"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -246,43 +268,58 @@ jobs:
           subject-digest: ${{ steps.digest.outputs.digest }}
           push-to-registry: true
 
-      - name: Generate SPDX SBOM
+      - name: Generate per-architecture SPDX SBOMs
         id: sbom
         env:
-          IMAGE_REF: ${{ steps.digest.outputs.repo }}@${{ steps.digest.outputs.digest }}
+          REPO: ${{ steps.digest.outputs.repo }}
+          AMD64_DIGEST: ${{ steps.digest.outputs.amd64 }}
+          ARM64_DIGEST: ${{ steps.digest.outputs.arm64 }}
         run: |
           set -euo pipefail
-          ver="0.76.2"
-          sha="bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
-          curl -fsSL -o /tmp/trivy.tar.gz \
-              "https://github.com/aquasecurity/trivy/releases/download/v${ver}/trivy_${ver}_Linux-64bit.tar.gz"
-          printf '%s  %s\n' "${sha}" /tmp/trivy.tar.gz | sha256sum -c -
-          tar -xzf /tmp/trivy.tar.gz -C /tmp trivy
-          /tmp/trivy image --image-src remote --format spdx-json --output /tmp/sbom.spdx.json "${IMAGE_REF}"
-          python3 - /tmp/sbom.spdx.json <<'PY'
+          .github/scripts/install-trivy /tmp
+          for arch in amd64 arm64; do
+              if [ "${arch}" = amd64 ]; then
+                  ref="${REPO}@${AMD64_DIGEST}"
+              else
+                  ref="${REPO}@${ARM64_DIGEST}"
+              fi
+              out="/tmp/sbom-${arch}.spdx.json"
+              /tmp/trivy image --image-src remote --platform "linux/${arch}" \
+                  --format spdx-json --output "${out}" "${ref}"
+              python3 - "${out}" "${arch}" <<'PY'
           import json, os, sys
-          path = sys.argv[1]
+          path, arch = sys.argv[1], sys.argv[2]
           data = json.load(open(path, encoding="utf-8"))
           with open(path, "w", encoding="utf-8") as fh:
               json.dump(data, fh, separators=(",", ":"))
           size = os.path.getsize(path)
-          print(f"SPDX SBOM size: {size} bytes ({len(data.get('packages') or [])} packages)")
+          print(f"SPDX SBOM ({arch}) size: {size} bytes ({len(data.get('packages') or [])} packages)")
           PY
-          size="$(stat -c %s /tmp/sbom.spdx.json)"
-          if [ "${size}" -le 16000000 ]; then
-              echo "attestable=true" >> "${GITHUB_OUTPUT}"
-          else
-              echo "::warning::SPDX SBOM (${size} bytes) exceeds 16 MB attest-sbom limit; skipping SBOM attestation"
-              echo "attestable=false" >> "${GITHUB_OUTPUT}"
-          fi
+              size="$(stat -c %s "${out}")"
+              if [ "${size}" -le 16000000 ]; then
+                  echo "${arch}_attestable=true" >> "${GITHUB_OUTPUT}"
+              else
+                  echo "::warning::SPDX SBOM for ${arch} (${size} bytes) exceeds 16 MB attest-sbom limit; skipping SBOM attestation"
+                  echo "${arch}_attestable=false" >> "${GITHUB_OUTPUT}"
+              fi
+          done
 
-      - name: Attest SPDX SBOM
-        if: steps.sbom.outputs.attestable == 'true'
+      - name: Attest SPDX SBOM (amd64)
+        if: steps.sbom.outputs.amd64_attestable == 'true'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
           subject-name: ${{ steps.digest.outputs.repo }}
-          subject-digest: ${{ steps.digest.outputs.digest }}
-          sbom-path: /tmp/sbom.spdx.json
+          subject-digest: ${{ steps.digest.outputs.amd64 }}
+          sbom-path: /tmp/sbom-amd64.spdx.json
+          push-to-registry: true
+
+      - name: Attest SPDX SBOM (arm64)
+        if: steps.sbom.outputs.arm64_attestable == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ steps.digest.outputs.repo }}
+          subject-digest: ${{ steps.digest.outputs.arm64 }}
+          sbom-path: /tmp/sbom-arm64.spdx.json
           push-to-registry: true
 
   # The images-* artifacts exist only to hand built layers from build to scan
