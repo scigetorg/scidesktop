@@ -171,11 +171,18 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && NXF_OFFLINE=true SCIDESKTOP_NEXTFLOW_PROVENANCE_DIR="${HOME}/prov-out" \
         nextflow run "${HOME}/prov.nf" \
         -c /etc/scidesktop/nextflow/scidesktop.config -profile provenance \
-        -work-dir "${HOME}/prov-work" \
-    && test -s "${HOME}/prov-out/execution_report.html" \
-    && test -s "${HOME}/prov-out/execution_trace.tsv" \
-    && test -s "${HOME}/prov-out/execution_timeline.html" \
-    && test -s "${HOME}/prov-out/pipeline_dag.mmd" \
+        -work-dir "${HOME}/prov-work-1" \
+    && NXF_OFFLINE=true SCIDESKTOP_NEXTFLOW_PROVENANCE_DIR="${HOME}/prov-out" \
+        nextflow run "${HOME}/prov.nf" \
+        -c /etc/scidesktop/nextflow/scidesktop.config -profile provenance \
+        -work-dir "${HOME}/prov-work-2" \
+    && [ "$(find "${HOME}/prov-out" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 2 ] \
+    && for d in "${HOME}/prov-out"/*; do \
+        test -s "${d}/execution_report.html" \
+        && test -s "${d}/execution_trace.tsv" \
+        && test -s "${d}/execution_timeline.html" \
+        && test -s "${d}/pipeline_dag.mmd"; \
+    done \
     && snakemake --version \
     && snakemake --executor slurm --help >/dev/null \
     && printf 'rule all:\n    output: "done.txt"\n    shell: "echo smk-ok > {output}"\n' > "${HOME}/Snakefile" \

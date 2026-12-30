@@ -39,13 +39,22 @@ NF
     NXF_OFFLINE=true SCIDESKTOP_NEXTFLOW_PROVENANCE_DIR="${work}/prov" \
         nextflow run "${work}/main.nf" \
         -c "${SCIDESKTOP_NEXTFLOW_CONFIG}" -profile provenance \
-        -work-dir "${work}/nf-prov-work" >/dev/null 2>&1
-    [ -s "${work}/prov/execution_report.html" ] \
-        && [ -s "${work}/prov/execution_trace.tsv" ] \
-        && [ -s "${work}/prov/execution_timeline.html" ] \
-        && [ -s "${work}/prov/pipeline_dag.mmd" ] \
-        && grep -q "HELLO" "${work}/prov/execution_trace.tsv" \
-        && echo "nextflow_provenance=ok"
+        -work-dir "${work}/nf-prov-work-1" >/dev/null 2>&1
+    NXF_OFFLINE=true SCIDESKTOP_NEXTFLOW_PROVENANCE_DIR="${work}/prov" \
+        nextflow run "${work}/main.nf" \
+        -c "${SCIDESKTOP_NEXTFLOW_CONFIG}" -profile provenance \
+        -work-dir "${work}/nf-prov-work-2" >/dev/null 2>&1
+    prov_runs=0
+    for d in "${work}/prov"/*; do
+        [ -d "${d}" ] || continue
+        [ -s "${d}/execution_report.html" ] \
+            && [ -s "${d}/execution_trace.tsv" ] \
+            && [ -s "${d}/execution_timeline.html" ] \
+            && [ -s "${d}/pipeline_dag.mmd" ] \
+            && grep -q "HELLO" "${d}/execution_trace.tsv"
+        prov_runs=$((prov_runs + 1))
+    done
+    [ "${prov_runs}" -eq 2 ] && echo "nextflow_provenance=ok"
 
     nft_ver="$(nf-test version 2>&1)"
     printf "%s\n" "${nft_ver}" | grep -qi "nf-test" && echo "nf_test_ver=ok"
