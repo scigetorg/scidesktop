@@ -24,6 +24,12 @@ EXPECTED_MENTIONS = (
     "Tomviz",
     "HyperSpy",
     "SerialEM",
+    "No credentials or secrets",
+    "No PPI or sensitive data",
+    "No model training on institutional data",
+    "Raw data is read-only",
+    "local or sovereign LLM",
+    "not a technical enforcement mechanism",
     "scigethelpers cite",
     "/etc/scidesktop/nextflow/scidesktop.config",
 )
@@ -35,7 +41,21 @@ NEW_HOME = """
     for file in .codex/config.toml .claude/settings.json .config/opencode/opencode.json; do
         cmp -s "${HOME}/${file}" "/etc/scidesktop/home-defaults/${file}" && echo "settings=${file}"
     done
-    for text in /opt/microscopy-env h5py mrcfile Tomviz HyperSpy SerialEM "scigethelpers cite" /etc/scidesktop/nextflow/scidesktop.config; do
+    for text in \
+        "/opt/microscopy-env" \
+        "h5py" \
+        "mrcfile" \
+        "Tomviz" \
+        "HyperSpy" \
+        "SerialEM" \
+        "No credentials or secrets" \
+        "No PPI or sensitive data" \
+        "No model training on institutional data" \
+        "Raw data is read-only" \
+        "local or sovereign LLM" \
+        "not a technical enforcement mechanism" \
+        "scigethelpers cite" \
+        "/etc/scidesktop/nextflow/scidesktop.config"; do
         grep -qF "${text}" /opt/microscopy-agents/AGENTS.md && echo "mentions=${text}"
     done
 """

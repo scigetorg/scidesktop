@@ -846,6 +846,16 @@
       ]
     },
     {
+      "description": "Component openmetadata-link: its updates arrive together and run its own test.",
+      "matchFileNames": [
+        "components/openmetadata-link/**"
+      ],
+      "groupName": "component openmetadata-link",
+      "addLabels": [
+        "component:openmetadata-link"
+      ]
+    },
+    {
       "description": "Component datascience-env: its updates arrive together and run its own test.",
       "matchFileNames": [
         "components/datascience-env/**"

@@ -42,3 +42,17 @@ if grep -rnE '"model"|sk-[A-Za-z0-9]{8}|Bearer |https?://' "${component}"; then
     echo "microscopy-agents unexpectedly presets a model, endpoint URL, or credential" >&2
     exit 1
 fi
+
+# Required governance and guidance clauses stay present.
+for text in \
+    "No credentials or secrets" \
+    "No PPI or sensitive data" \
+    "No model training on institutional data" \
+    "Raw data is read-only" \
+    "local or sovereign LLM" \
+    "not a technical enforcement mechanism"; do
+    grep -qF "${text}" "${component}/AGENTS.md" || {
+        echo "microscopy-agents/AGENTS.md missing required guidance: ${text}" >&2
+        exit 1
+    }
+done

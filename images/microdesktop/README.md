@@ -99,25 +99,27 @@ tile, and a locked Python bioimaging kernel.
   the identical container image locally on a Windows PC using Docker Desktop
   with WSL2—preserving the exact same kernel versions, viewers, and tool
   catalogs across facility and cloud sessions.
-- **Linux-compatible alternatives to Windows-only software (SW-05).**
-  Proprietary Windows-only packages such as **Avizo** and **TIMA** cannot run
-  natively in a Linux container VRE. Recommended open, Linux-compatible
-  alternatives include:
-  - *Avizo (3D volumetric visualization, segmentation, tomography):* **Tomviz**,
-    **TomoPy + ASTRA Toolbox**, **ParaView**, **3D Slicer**, and **napari**
-    (alongside Fiji/ImageJ2 via `sciget`).
-  - *TIMA (automated mineralogy, EDS/XRF spectral analysis, multimodal spatial
-    correlation):* **HyperSpy** (TEM/SEM/EDS/EELS spectral analysis), **PyMca**
-    (XRF/EDS spectroscopy), and **QGIS** (2D multimodal spatial registration and
-    mineral phase mapping).
+- **Open, Linux-compatible alternatives to proprietary and Windows-only
+  software (SW-05).** Commercial/proprietary packages such as **Avizo / Amira**
+  (which offer Linux installers from Thermo Fisher but cannot be bundled in an
+  open container image due to commercial licensing and redistribution
+  restrictions) and Windows-only facility packages such as **TIMA** are not
+  included in `microdesktop`. Recommended open, Linux-compatible alternatives:
+  - *Avizo / Amira (3D volumetric visualization, segmentation, tomography):*
+    **Tomviz**, **TomoPy + ASTRA Toolbox**, **ParaView**, **3D Slicer**, and
+    **napari** (alongside Fiji/ImageJ2 via `sciget`).
+  - *TIMA (Windows-only automated mineralogy, EDS/XRF spectral analysis,
+    multimodal spatial correlation):* **HyperSpy** (TEM/SEM/EDS/EELS spectral
+    analysis), **PyMca** (XRF/EDS spectroscopy), and **QGIS** (2D multimodal
+    spatial registration and mineral phase mapping).
 - **Instrument-control software is out of scope (SW-08).** Microscope
-  acquisition and hardware-control software—such as **SerialEM**, vendor
-  acquisition suites, and real-time stage, beam, or camera drivers—cannot run
-  inside `microdesktop` because containerized VRE sessions have no direct access
-  to microscope hardware or vendor acquisition interfaces. Acquire raw data on
-  the facility instrument workstation and transfer datasets into `microdesktop`
-  (via Clowder, Globus, DataLad, `rclone`, `rsync`, or `sftp`) for
-  reconstruction, visualization, and analysis.
+  acquisition and hardware-control software—such as **SerialEM** (Windows-only
+  instrument acquisition), vendor acquisition suites, and real-time stage, beam,
+  or camera drivers—cannot run inside `microdesktop` because containerized VRE
+  sessions have no direct access to microscope hardware or vendor acquisition
+  interfaces. Acquire raw data on the facility instrument workstation and
+  transfer datasets into `microdesktop` (via Clowder, Globus, DataLad, `rclone`,
+  `rsync`, or `sftp`) for reconstruction, visualization, and analysis.
 
 ## Building and running
 
@@ -126,12 +128,15 @@ From the repository root:
 ```sh
 docker buildx bake microdesktop       # builds scidesktop and the components, then microdesktop:latest
 docker run --rm -p 8888:8888 --shm-size=2g -e JUPYTER_TOKEN=microdesktop \
+    -v microdesktop-home:/home/jovyan \
     --security-opt seccomp=unconfined --security-opt apparmor=unconfined microdesktop
 ./test/image-smoke.sh microdesktop    # the base's end-to-end checks and each component's
 ```
 
-Open <http://localhost:8888/lab?token=microdesktop>. In a terminal:
-`sciget find`, then `sciget install nextpyp/<version>`.
+The `-v microdesktop-home:/home/jovyan` mount keeps your home directory
+persistent across local restarts (omitting `-v` makes `$HOME` ephemeral on
+`docker run --rm`). Open <http://localhost:8888/lab?token=microdesktop>. In a
+terminal: `sciget find`, then `sciget install nextpyp/<version>`.
 
 ## What is here
 

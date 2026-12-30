@@ -4,7 +4,10 @@ This session is a `microdesktop` container: JupyterLab, a Linux desktop,
 browser-based microscopy viewers, curated microscopy sciget/EESSI tools,
 workflow engines (Nextflow, nf-test, Viash, Snakemake), and a locked Python
 3.13 bioimaging kernel. You run as the notebook user without root. The home
-folder persists between sessions; `/tmp` does not.
+folder persists across sessions when backed by a persistent home volume (such
+as JupyterHub or `docker run -v ...:/home/jovyan`); ephemeral containers started
+without a home volume (e.g. `docker run --rm`) discard `$HOME` on exit, and
+`/tmp` never persists.
 
 ## Microscopy Python kernel
 
@@ -64,18 +67,22 @@ Apptainer (`apptainer` / `sciget`).
   imaging stacks).
 - Load exact `tool/version` modules rather than unpinned names.
 
-## Linux-compatible alternatives to Windows-only software
+## Open, Linux-compatible alternatives to proprietary and Windows-only software
 
-Proprietary Windows-only facility applications cannot run natively in this
-Linux container VRE. Prefer open, Linux-compatible workflows:
+Proprietary licensed tools (which cannot be bundled in open container images due
+to commercial licensing and redistribution restrictions) and Windows-only
+facility applications cannot be shipped in this Linux VRE. Prefer open,
+Linux-compatible workflows:
 
-- **Avizo alternatives** (3D volumetric visualization, segmentation, and
-  tomography): **Tomviz**, **TomoPy + ASTRA Toolbox**, **ParaView**, **3D
-  Slicer**, and **napari** (plus Fiji/ImageJ2 via sciget).
-- **TIMA alternatives** (automated mineralogy, EDS/XRF spectral analysis, and
-  multimodal spatial mapping): **HyperSpy** (TEM/SEM/EDS/EELS spectral
-  processing), **PyMca** (XRF/EDS spectroscopy), and **QGIS** (2D multimodal
-  spatial registration and mineral phase mapping).
+- **Avizo / Amira alternatives** (commercial/licensed 3D volumetric
+  visualization, segmentation, and tomography — Linux installers exist from
+  Thermo Fisher, but commercial licensing prevents redistribution in open
+  images): **Tomviz**, **TomoPy + ASTRA Toolbox**, **ParaView**, **3D Slicer**,
+  and **napari** (plus Fiji/ImageJ2 via sciget).
+- **TIMA alternatives** (Windows-only automated mineralogy, EDS/XRF spectral
+  analysis, and multimodal spatial mapping): **HyperSpy** (TEM/SEM/EDS/EELS
+  spectral processing), **PyMca** (XRF/EDS spectroscopy), and **QGIS** (2D
+  multimodal spatial registration and mineral phase mapping).
 
 ## Instrument-control software is out of scope
 
