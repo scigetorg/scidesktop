@@ -10,6 +10,36 @@
   order: 9999;
 }
 
+/* Show the external-link indicator as a top-right corner badge on the card
+   rather than appending " [↗]" to the label text, preventing orphaned arrow
+   lines on multi-word titles. */
+.jp-LauncherCard:has(svg[data-icon^="scidesktop-launcher-links:ext-"]) {
+  position: relative;
+}
+
+.jp-LauncherCard:has(svg[data-icon^="scidesktop-launcher-links:ext-"])::after {
+  content: "\2197";
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--jp-ui-font-color2);
+  opacity: 0.78;
+  pointer-events: none;
+}
+
+.jp-LauncherCard:has(svg[data-icon^="scidesktop-launcher-links:ext-"]):hover::after,
+.jp-LauncherCard:has(svg[data-icon^="scidesktop-launcher-links:ext-"]):focus-visible::after {
+  color: var(--jp-brand-color1);
+  opacity: 1;
+}
+
+.jp-LauncherCard:has(svg[data-icon^="scidesktop-launcher-links:"]) .jp-LauncherCard-label p {
+  text-wrap: balance;
+}
+
 /* Keep the controls visible as the catalog scrolls. The available width is
    the Lab panel's, which may be much narrower than the browser window. */
 .sd-apps {

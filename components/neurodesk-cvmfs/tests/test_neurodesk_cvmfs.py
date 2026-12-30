@@ -194,15 +194,16 @@ def test_lmod_cache_warmup_and_live_local_modules(synced):
 
 
 def test_filebundle_prefetch_populates_cold_cache(ref):
-    """On a fresh cold-cache internal mount, opening the published FSL 6.0.7.23
+    """On a fresh cold-cache internal mount, opening the published FSL
     startup trigger prefetches untouched dependencies from its published bundle
     manifest (matching their catalog hashes) when CVMFS_PREFETCH_FILEBUNDLES=yes
     and leaves them cold when CVMFS_PREFETCH_FILEBUNDLES=no."""
-    container_dir = f"/cvmfs/{REPOSITORY}/containers/fsl_6.0.7.23_20261013"
+    container = "fsl_6.0.7.24_20261202"
+    container_dir = f"/cvmfs/{REPOSITORY}/containers/{container}"
     trigger = f"{container_dir}/.neurodesk-startup"
     bundle = f"{container_dir}/.cvmfsbundle-.neurodesk-startup"
     sibling = f"{container_dir}/container_runtime.sh"
-    simg_prefix = "/containers/fsl_6.0.7.23_20261013/fsl_6.0.7.23_20261013.simg/"
+    simg_prefix = f"/containers/{container}/{container}.simg/"
 
     def xattr(session, attr, path):
         # First lookup inside a nested container catalog (e.g. FSL's SQLite

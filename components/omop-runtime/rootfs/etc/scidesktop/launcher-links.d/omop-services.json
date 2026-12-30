@@ -5,7 +5,7 @@
     "title": "ATLAS 3",
     "caption": "Open OHDSI ATLAS 3 cohort design and characterisation platform",
     "category": "Scidesktop",
-    "icon": "external",
+    "icon": "compass",
     "rank": 20
   },
   {
@@ -14,7 +14,7 @@
     "title": "Ares",
     "caption": "Open OHDSI Ares data quality and network characterisation viewer",
     "category": "Scidesktop",
-    "icon": "external",
+    "icon": "metrics",
     "rank": 21
   },
   {
@@ -23,7 +23,7 @@
     "title": "Data2Evidence",
     "caption": "Open Data2Evidence low-code OMOP analytics platform",
     "category": "Scidesktop",
-    "icon": "external",
+    "icon": "pipeline",
     "rank": 22
   },
   {
@@ -32,7 +32,7 @@
     "title": "Hecate",
     "caption": "Open Hecate OHDSI vocabulary search",
     "category": "Scidesktop",
-    "icon": "external",
+    "icon": "search",
     "rank": 23
   },
   {
@@ -41,7 +41,7 @@
     "title": "OHDSI Shiny",
     "caption": "Open shared OHDSI Shiny Server for HADES and Strategus results",
     "category": "Scidesktop",
-    "icon": "external",
+    "icon": "dashboard",
     "rank": 24
   }
 ]

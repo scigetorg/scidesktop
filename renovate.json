@@ -476,21 +476,6 @@
       ]
     },
     {
-      "description": "Component coding-agents: its versions in docker-bake.hcl join the component's group. Each bump needs every *_SHA256 variable of that agent updated: Codex has two for codex and two for codex-code-mode-host.",
-      "matchFileNames": [
-        "docker-bake.hcl"
-      ],
-      "matchDepNames": [
-        "openai/codex",
-        "claude-code",
-        "opencode"
-      ],
-      "groupName": "component coding-agents",
-      "addLabels": [
-        "component:coding-agents"
-      ]
-    },
-    {
       "description": "Component t3-code: a bump needs both T3_CODE_SHA256 variables updated, and its test fails if the web client moved an anchor the base-path adapter rewrites (docs/coding-agents.md).",
       "matchFileNames": [
         "docker-bake.hcl"
@@ -664,20 +649,15 @@
       ]
     },
     {
-      "description": "Codex CLI and its ACP adapter move together because acp-adapters checks codex-acp's declared @openai/codex semver range at build time.",
+      "description": "The ACP adapters move with the agents they run, in .github/workflows/coding-agents.yml.",
+      "matchFileNames": [
+        "components/acp-adapters/**"
+      ],
       "matchDepNames": [
-        "openai/codex",
-        "@agentclientprotocol/codex-acp"
+        "@agentclientprotocol/codex-acp",
+        "@agentclientprotocol/claude-agent-acp"
       ],
-      "groupName": "codex and codex-acp",
-      "separateMajorMinor": false,
-      "addLabels": [
-        "component:coding-agents",
-        "component:acp-adapters"
-      ],
-      "prBodyNotes": [
-        "Update `CODEX_SHA256_{AMD64,ARM64}` and `CODEX_CODE_MODE_HOST_SHA256_{AMD64,ARM64}` in `docker-bake.hcl` and run `components/acp-adapters/lock`. If the build fails `verify_codex_acp_compatibility.cjs`, wait for a matching `codex-acp` release or test with `CODEX_ACP_RANGE_EXCEPTION=<candidate-version> docker buildx bake acp-adapters-test` and record the exception only if it passes."
-      ]
+      "enabled": false
     },
     {
       "description": "Component jupyterlab-scigethelpers: its updates arrive together and run its own test.",
@@ -762,6 +742,16 @@
       "addLabels": [
         "component:jupyterlab-myst"
       ]
+    },
+    {
+      "description": "jupyterhub-singleuser stays on the major version of the Hub in the stable Zero to JupyterHub chart. Raise with HUB_VERSION in test/core/test_smoke.py once a stable chart ships JupyterHub 6.",
+      "matchFileNames": [
+        "components/jupyter-env/**"
+      ],
+      "matchDepNames": [
+        "jupyterhub-singleuser"
+      ],
+      "allowedVersions": "<6"
     },
     {
       "description": "Component jupyterlab-myst: keep @jupyter/ydoc within major version 4 until JupyterLab and RISE move to YDoc 5.",

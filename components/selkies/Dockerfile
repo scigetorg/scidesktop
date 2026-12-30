@@ -65,7 +65,7 @@ COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 FROM os AS test
 COPY --from=startup / /
 COPY --from=component / /
-RUN /opt/selkies/bin/python -c 'import pathlib, selkies, pixelflux, pcmflux; root = pathlib.Path(selkies.__file__).parent; js = (root / "selkies_web/selkies-core.js").read_text(); html = (root / "selkies_web/index.html").read_text(); ih = (root / "input_handler.py").read_text(); assert "__scidesktopCapDensity" in js; assert "__scidesktopMacClipboard" in js; assert "mac-clipboard-shim.js" in html; assert (root / "selkies_web/mac-clipboard-shim.js").is_file(); assert "def offer_primary(" in ih; print("selkies", selkies.__file__)' \
+RUN /opt/selkies/bin/python -c 'import json, pathlib, selkies, pixelflux, pcmflux; root = pathlib.Path(selkies.__file__).parent; js = (root / "selkies_web/selkies-core.js").read_text(); html = (root / "selkies_web/index.html").read_text(); manifest = json.loads((root / "selkies_web/manifest.json").read_text()); ui = next((root / "selkies_web/assets").glob("index-*.js")).read_text(); ih = (root / "input_handler.py").read_text(); assert "__scidesktopCapDensity" in js; assert "__scidesktopMacClipboard" in js; assert "document.title=`SciDesktop`" in js; assert "Mozilla Public" in js; assert "mac-clipboard-shim.js" in html; assert "<title>SciDesktop</title>" in html; assert manifest["name"] == "SciDesktop" and manifest["background_color"] == "#182230"; assert "__scidesktopUiTidy" in ui and "https://github.com/selkies-project/selkies" in ui; assert (root / "selkies_web/mac-clipboard-shim.js").is_file(); assert "def offer_primary(" in ih; print("selkies", selkies.__file__)' \
     && /opt/selkies/bin/selkies --help >/dev/null \
     && ! (ldd /opt/selkies/lib/python3*/site-packages/pixelflux/*.so 2>/dev/null | grep -q 'not found')
 RUN /opt/selkies/bin/python - <<'PY'
@@ -84,6 +84,7 @@ with tempfile.TemporaryDirectory() as tmp:
                               ServerApp=types.SimpleNamespace(jpserver_extensions={}))
     exec(open("/etc/scidesktop/jupyter_server_config.d/selkies.py").read(), {"c": c})
     assert list(c.ServerProxy.servers) == ["desktop"]
+    assert c.ServerProxy.servers["desktop"]["launcher_entry"]["title"] == "Desktop (Standard)"
     assert c.ServerApp.jpserver_extensions["desktop_app"]
     data, actions = applications(include_catalog=False)
     assert [a["name"] for a in data["apps"]] == ["ImgApp", "Plot"]

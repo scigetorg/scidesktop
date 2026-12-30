@@ -37,6 +37,7 @@ EOF
 # It serves the editor on a Unix socket only the user can open, as the tile
 # starts it, on this OS and without a network.
 code-server --auth none --disable-telemetry --disable-update-check \
+    --disable-getting-started-override \
     --builtin-extensions-dir /usr/local/share/code-server/extensions \
     --socket "${socket}" --socket-mode 0600 "${HOME}" >"${HOME}/log" 2>&1 &
 pid=$!
@@ -65,6 +66,8 @@ curl -fsS --unix-socket "${socket}" -o "${HOME}/healthz" http://localhost/health
 grep -q '"status"' "${HOME}/healthz"
 curl -fsSL --unix-socket "${socket}" -o "${HOME}/page" "http://localhost/?folder=${HOME}"
 grep -q 'vscode-workbench-web-configuration' "${HOME}/page" || { cat "${HOME}/log" >&2; exit 1; }
+grep -q 'isEnabledCoderGettingStarted&quot;:false' "${HOME}/page" || { cat "${HOME}/log" >&2; exit 1; }
+grep -q 'enableWorkspaceTrust&quot;:true' "${HOME}/page" || { cat "${HOME}/log" >&2; exit 1; }
 
 # The system extensions folder holds every extension of the release, and is
 # the one the tile starts code-server with.
@@ -72,9 +75,53 @@ grep -q 'vscode-workbench-web-configuration' "${HOME}/page" || { cat "${HOME}/lo
 test -s /usr/local/share/code-server/extensions/git/package.json
 grep -q '"--builtin-extensions-dir", "/usr/local/share/code-server/extensions"' \
     /etc/scidesktop/jupyter_server_config.d/code-server.py
+grep -q '"--disable-getting-started-override"' \
+    /etc/scidesktop/jupyter_server_config.d/code-server.py
+! grep -q -- '--disable-workspace-trust' \
+    /etc/scidesktop/jupyter_server_config.d/code-server.py
 test -x /opt/scidesktop/code_server_ready.py
 grep -q '"/opt/scidesktop/code_server_ready.py"' \
     /etc/scidesktop/jupyter_server_config.d/code-server.py
+
+# Default workbench settings keep Workspace Trust intact, suppress unauthenticated
+# Copilot/Agent Host startup against pruned SDK prebuilds, and hide only
+# internal container dotfiles.
+/opt/code-server/lib/node -e '
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const settings = JSON.parse(
+  fs.readFileSync("/etc/scidesktop/home-defaults/.local/share/code-server/User/settings.json", "utf8")
+);
+assert.equal(settings["chat.disableAIFeatures"], true);
+assert.equal(settings["chat.defaultToCopilotHarness"], false);
+assert.equal(settings["chat.editor.preferCopilotHarness"], false);
+assert.equal(settings["workbench.startupEditor"], "none");
+assert.equal(settings["workbench.secondarySideBar.defaultVisibility"], "hidden");
+assert.equal(settings["workbench.welcomePage.walkthroughs.openOnInstall"], false);
+assert.equal(settings["workbench.welcomePage.experimentalOnboarding"], false);
+assert.notEqual(settings["security.workspace.trust.enabled"], false);
+assert.equal(
+  Object.keys(settings).some((k) => k.startsWith("security.workspace.trust")),
+  false,
+  "default settings must not override security.workspace.trust.*"
+);
+assert.equal(
+  JSON.stringify(settings).includes("/home/jovyan"),
+  false,
+  "default settings must not globally trust /home/jovyan"
+);
+const excl = settings["files.exclude"] || {};
+for (const hidden of ["**/.ipynb_checkpoints", "**/.cache", "**/.local", "**/.vscode-oss-shared"]) {
+  assert.equal(excl[hidden], true, "expected " + hidden + " excluded");
+}
+for (const kept of [".gitignore", ".env", ".bashrc", ".profile", ".config", ".ssh"]) {
+  assert.equal(
+    Object.keys(excl).some((p) => p.includes(kept)),
+    false,
+    "must not hide " + kept
+  );
+}
+'
 
 # The tile's icon and the notices redistribution needs come with the release.
 test -s /opt/code-server/src/browser/media/favicon.svg
@@ -85,7 +132,7 @@ test -s /opt/code-server/ThirdPartyNotices.txt
 ! ls -d /opt/code-server/lib/vscode/node_modules/@*/copilot-sdk-linux-* >/dev/null 2>&1
 
 # Nothing root-owned is writable by group or others, and the user can read it all.
-if find /opt/code-server /usr/local/share/code-server /opt/scidesktop/code_server_ready.py ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then
+if find /opt/code-server /usr/local/share/code-server /opt/scidesktop/code_server_ready.py /etc/scidesktop/home-defaults/.local/share/code-server/User/settings.json ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then
     echo "bad permissions on the files above" >&2
     exit 1
 fi

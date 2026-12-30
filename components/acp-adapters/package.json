@@ -4,8 +4,8 @@
   "private": true,
   "description": "The Agent Client Protocol adapters Jupyter AI uses for Codex and Claude Code. Run components/acp-adapters/lock after changing a version.",
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.99.1",
-    "@agentclientprotocol/codex-acp": "2.14.1"
+    "@agentclientprotocol/claude-agent-acp": "0.118.1",
+    "@agentclientprotocol/codex-acp": "2.18.0"
   },
   "overrides": {
     "cross-spawn": "^7.1.2"

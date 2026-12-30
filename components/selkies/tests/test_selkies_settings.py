@@ -13,7 +13,18 @@ def test_selkies_streams_websockets_without_mode_switch_or_turbo(session):
     env = session.out(
         "tr '\\0' '\\n' </proc/$(pgrep -o -f -- 'selkies --addr=')/environ", user=None, login=False
     )
-    assert "SELKIES_VIDEO_STREAMING_MODE=false" in env.splitlines(), env
+    env_lines = set(env.splitlines())
+    assert "SELKIES_VIDEO_STREAMING_MODE=false" in env_lines, env
+    assert "SELKIES_UI_TITLE=SciDesktop" in env_lines, env
+    assert "SELKIES_UI_SHOW_LOGO=false" in env_lines, env
+    assert "SELKIES_GAMEPAD_ENABLED=false|locked" in env_lines, env
+    assert "SELKIES_UI_SIDEBAR_SHOW_GAMEPADS=false" in env_lines, env
+    assert "SELKIES_UI_SIDEBAR_SHOW_GAMING_MODE=false" in env_lines, env
+
+    html_code, html = http(session, "/desktop/", "-L", timeout=60, user=None)
+    assert html_code == "200" and "<title>SciDesktop</title>" in html, (
+        f"/desktop/: HTTP {html_code}: {html[:300]}"
+    )
 
 
 def test_selkies_honors_disable_downloads_env(new_session):

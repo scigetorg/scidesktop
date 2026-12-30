@@ -29,3 +29,77 @@ x_alive() {
     export DISPLAY="${display}"
     xrdb -query >/dev/null 2>&1
 }
+
+# Subtle dark-slate default root background (harmonizes with IceWM Arc-Dark's
+# #2f343f taskbar and SciDesktop's dark UI palette instead of pitch-black).
+SCIDESKTOP_DESKTOP_BG_DEFAULT="#182230"
+
+# Matches desktop_scale.py's user_dir(): $XDG_CONFIG_HOME/icewm when present,
+# otherwise ~/.icewm.
+_icewm_user_dir() {
+    local xdg="${XDG_CONFIG_HOME:-${HOME}/.config}/icewm"
+    if [ -d "${xdg}" ]; then
+        printf '%s\n' "${xdg}"
+    else
+        printf '%s\n' "${HOME}/.icewm"
+    fi
+}
+
+# Prints the last non-comment assignment for IceWM setting $1 in the user's own
+# preferences / prefoverride files (prefoverride wins over preferences).
+# Returns 0 if the user set the key, 1 otherwise.
+_icewm_user_setting() {
+    local key="$1" dir file line val found=1
+    dir="$(_icewm_user_dir)"
+    val=""
+    for file in "${dir}/preferences" "${dir}/prefoverride"; do
+        [ -r "${file}" ] || continue
+        while IFS= read -r line || [ -n "${line}" ]; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            case "${line}" in
+                ''|'#'*) continue ;;
+            esac
+            if [[ "${line}" =~ ^${key}[[:space:]]*=[[:space:]]*(.*)$ ]]; then
+                val="${BASH_REMATCH[1]}"
+                val="${val%"${val##*[![:space:]]}"}"
+                case "${val}" in
+                    \"*\") val="${val#\"}"; val="${val%\"}" ;;
+                    \'*\') val="${val#\'}"; val="${val%\'}" ;;
+                esac
+                found=0
+            fi
+        done <"${file}"
+    done
+    [ "${found}" -eq 0 ] || return 1
+    printf '%s\n' "${val}"
+}
+
+# Returns 0 when the user configured a non-empty DesktopBackgroundImage in
+# their own IceWM config.
+icewm_user_has_bg_image() {
+    local img=""
+    img="$(_icewm_user_setting DesktopBackgroundImage 2>/dev/null || true)"
+    [ -n "${img}" ]
+}
+
+# Paints the X11 root window with a subtle dark-slate background unless the
+# user configured their own DesktopBackgroundImage (in which case icewmbg owns
+# the wallpaper). Honors a user's DesktopBackgroundColor or
+# SCIDESKTOP_DESKTOP_BG_COLOR override, and runs before icewm-session so any
+# ~/.icewm/startup wallpaper script also wins.
+apply_desktop_background() {
+    if icewm_user_has_bg_image; then
+        return 0
+    fi
+    command -v xsetroot >/dev/null 2>&1 || return 0
+    local color=""
+    if color="$(_icewm_user_setting DesktopBackgroundColor 2>/dev/null)"; then
+        :
+    else
+        color="${SCIDESKTOP_DESKTOP_BG_COLOR:-${SCIDESKTOP_DESKTOP_BG_DEFAULT}}"
+    fi
+    if [ -z "${color}" ] || [[ "${color}" == -* ]] || [[ "${color}" =~ [[:space:]] ]]; then
+        color="${SCIDESKTOP_DESKTOP_BG_DEFAULT}"
+    fi
+    xsetroot -solid "${color}" >/dev/null 2>&1 || true
+}

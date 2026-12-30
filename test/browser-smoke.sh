@@ -54,7 +54,7 @@ fi
 
 echo "browser smoke: ${IMAGE}"
 docker run -d --name "${NAME}" -p "127.0.0.1:${PORT}:8888" --shm-size=2g \
-    -e JUPYTER_TOKEN="${TOKEN}" \
+    -e JUPYTER_TOKEN="${TOKEN}" -e SCIDESKTOP_AGENT_UPDATES=no \
     -e SCIDESKTOP_WEBKNOSSOS_URL="https://webknossos.example.org/jh-auth/login" \
     -e SCIDESKTOP_OPENMETADATA_URL="https://openmetadata.example.org" \
     -e SCIDESKTOP_ATLAS_URL="https://atlas.example.org/atlas" \
@@ -68,10 +68,10 @@ docker run -d --name "${NAME}" -p "127.0.0.1:${PORT}:8888" --shm-size=2g \
     || { echo "  FAIL  container did not start"; exit 1; }
 
 for _ in $(seq 1 120); do
-    curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/api" 2>/dev/null && break
+    curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:${PORT}/api" 2>/dev/null && break
     sleep 1
 done
-if ! curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/api" 2>/dev/null; then
+if ! curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:${PORT}/api" 2>/dev/null; then
     echo "  FAIL  jupyter did not respond"
     exit 1
 fi
@@ -155,8 +155,19 @@ case "${flavour}" in
     preclinicaldesktop) expected_webapps="https://preclinicalapps.sciget.org/" ;;
     *) expected_webapps="https://webapps.sciget.org/" ;;
 esac
-if [ -n "${flavour}" ] && docker exec "${NAME}" curl -fsSI --max-time 5 "${expected_webapps}" >/dev/null 2>&1; then
-    args+=("--expected-webapps-url=${expected_webapps}")
+if [ -n "${flavour}" ]; then
+    webapps_rc=0
+    docker exec "${NAME}" /opt/conda/bin/python3 -c \
+        'import sys; sys.path.append("/opt/launcher-links/lib"); from scidesktop_launcher_links.links import is_url_reachable; sys.exit(0 if is_url_reachable(sys.argv[1]) else 10)' \
+        "${expected_webapps}" || webapps_rc=$?
+    if [ "${webapps_rc}" -eq 0 ]; then
+        args+=("--expected-webapps-url=${expected_webapps}")
+    elif [ "${webapps_rc}" -eq 10 ]; then
+        echo "  SKIP  Webapps browser tile check (${expected_webapps} unreachable from container)"
+    else
+        echo "  FAIL  Webapps reachability probe errored (exit ${webapps_rc})"
+        exit 1
+    fi
 fi
 if [ "${flavour}" = "microdesktop" ]; then
     args+=("--has-webknossos")
@@ -764,7 +775,7 @@ if [ "${has_mrseq}" = yes ] || [ "${has_neuroglancer}" = yes ]; then
     hub_port="$((PORT + 1))"
     echo "browser smoke: ${IMAGE} at ${hub_url}"
     docker run -d --name "${NAME}-hub" -p "127.0.0.1:${hub_port}:8888" --shm-size=2g \
-        -e JUPYTER_TOKEN="${TOKEN}" -e JUPYTERHUB_SERVICE_PREFIX="${hub_url}" \
+        -e JUPYTER_TOKEN="${TOKEN}" -e SCIDESKTOP_AGENT_UPDATES=no -e JUPYTERHUB_SERVICE_PREFIX="${hub_url}" \
         "${IMAGE}" start-notebook.py "--ServerApp.base_url=${hub_url}" \
         '--ServerApp.tornado_settings={"headers":{"Content-Security-Policy":"frame-ancestors '\''none'\''; report-uri /hub/security/csp-report"}}' >/dev/null \
         || { echo "  FAIL  container did not start"; exit 1; }

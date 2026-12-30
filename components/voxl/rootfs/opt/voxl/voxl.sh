@@ -167,6 +167,45 @@ export DISPLAY=":${display_num}"
 xset s off -dpms >/dev/null 2>&1 || true
 printf '%s\n' 'Xcursor.size: 24' 'Xft.dpi: 96' | xrdb -merge >/dev/null 2>&1 || true
 
+# Paint a subtle dark-slate root background unless the user configured their
+# own IceWM DesktopBackgroundImage; honor a user's DesktopBackgroundColor or
+# SCIDESKTOP_DESKTOP_BG_COLOR override.
+_voxl_icewm_setting() {
+    local key="$1" dir file line val="" found=1
+    dir="${XDG_CONFIG_HOME:-${HOME}/.config}/icewm"
+    [ -d "${dir}" ] || dir="${HOME}/.icewm"
+    for file in "${dir}/preferences" "${dir}/prefoverride"; do
+        [ -r "${file}" ] || continue
+        while IFS= read -r line || [ -n "${line}" ]; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            case "${line}" in
+                ''|'#'*) continue ;;
+            esac
+            if [[ "${line}" =~ ^${key}[[:space:]]*=[[:space:]]*(.*)$ ]]; then
+                val="${BASH_REMATCH[1]}"
+                val="${val%"${val##*[![:space:]]}"}"
+                case "${val}" in
+                    \"*\") val="${val#\"}"; val="${val%\"}" ;;
+                    \'*\') val="${val#\'}"; val="${val%\'}" ;;
+                esac
+                found=0
+            fi
+        done <"${file}"
+    done
+    [ "${found}" -eq 0 ] || return 1
+    printf '%s\n' "${val}"
+}
+voxl_user_bg_image="$(_voxl_icewm_setting DesktopBackgroundImage 2>/dev/null || true)"
+if [ -z "${voxl_user_bg_image}" ] && command -v xsetroot >/dev/null 2>&1; then
+    if ! voxl_bg_color="$(_voxl_icewm_setting DesktopBackgroundColor 2>/dev/null)"; then
+        voxl_bg_color="${SCIDESKTOP_DESKTOP_BG_COLOR:-#182230}"
+    fi
+    if [ -z "${voxl_bg_color}" ] || [[ "${voxl_bg_color}" == -* ]] || [[ "${voxl_bg_color}" =~ [[:space:]] ]]; then
+        voxl_bg_color="#182230"
+    fi
+    xsetroot -solid "${voxl_bg_color}" >/dev/null 2>&1 || true
+fi
+
 # Dedicated xsettingsd config so voxl stays at 96 DPI instead of reading a
 # missing or stale HiDPI ~/.xsettingsd left by Selkies.
 xsettings_cfg="${state_dir}/xsettingsd"
@@ -177,12 +216,17 @@ if [ -n "${start_session_cmd}" ]; then
     setsid env -u VOXL_PASSWORD "${start_session_cmd}" >"${state_dir}/session.log" 2>&1 &
     session_pid=$!
 else
+    voxl_icewm_nobg="--nobg"
+    [ -z "${voxl_user_bg_image}" ] || voxl_icewm_nobg=""
     setsid env -u VOXL_PASSWORD bash -c '
         eval "$(/usr/bin/dbus-launch --sh-syntax --exit-with-x11)"
         export DBUS_SESSION_BUS_ADDRESS
         xsettingsd -c "$1" >/dev/null 2>&1 &
-        exec /usr/bin/icewm-session --nobg
-    ' _ "${xsettings_cfg}" >"${state_dir}/session.log" 2>&1 &
+        if [ -n "$2" ]; then
+            exec /usr/bin/icewm-session "$2"
+        fi
+        exec /usr/bin/icewm-session
+    ' _ "${xsettings_cfg}" "${voxl_icewm_nobg}" >"${state_dir}/session.log" 2>&1 &
     session_pid=$!
 fi
 
@@ -191,7 +235,7 @@ fi
 "${voxl_bin}" \
     --addr 127.0.0.1 \
     --port "${port}" \
-    --title "Scidesktop (voxl)" \
+    --title "SciDesktop (voxl)" \
     --allowed-hosts '*' \
     --enable-resize \
     --resize-scale "${resize_scale}" \

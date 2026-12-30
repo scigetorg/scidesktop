@@ -10,6 +10,15 @@ import { ServerConnection } from "@jupyterlab/services";
 import { ISettingRegistry } from "@jupyterlab/settingregistry";
 import { LabIcon } from "@jupyterlab/ui-components";
 import { Widget } from "@lumino/widgets";
+import {
+  appendTextWithInlineCode,
+  clearNode,
+  el,
+  renderChecks,
+  renderCitations,
+  renderEnvironment,
+  renderKernels,
+} from "./render.js";
 
 const PLUGIN_ID = "jupyterlab-scigethelpers:plugin";
 const OPEN_CMD = "jupyterlab-scigethelpers:open";
@@ -27,23 +36,6 @@ const helpersIcon = new LabIcon({
   name: "jupyterlab-scigethelpers:icon",
   svgstr: HELPERS_SVG,
 });
-
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) {
-    node.className = className;
-  }
-  if (text !== undefined && text !== null) {
-    node.textContent = String(text);
-  }
-  return node;
-}
-
-function clearNode(node) {
-  while (node.firstChild) {
-    node.removeChild(node.firstChild);
-  }
-}
 
 async function apiRequest(endpoint, method = "GET", body = undefined) {
   const settings = ServerConnection.makeSettings();
@@ -101,6 +93,10 @@ class SessionHelpersContent extends Widget {
     this._citeError = false;
     this._busy = { overview: false, info: false, check: false, cite: false };
     this._overviewPending = false;
+    this._detailsState = {
+      componentsExpanded: false,
+      diagnosticsExpanded: false,
+    };
 
     this.addClass("jp-ScigetHelpers");
     this._container = el("div", "jp-ScigetHelpers-container");
@@ -116,13 +112,12 @@ class SessionHelpersContent extends Widget {
     const header = el("div", "jp-ScigetHelpers-header");
     const titleBox = el("div");
     titleBox.appendChild(el("h1", "jp-ScigetHelpers-title", "Sciget Helpers"));
-    titleBox.appendChild(
-      el(
-        "p",
-        "jp-ScigetHelpers-subtitle",
-        "Environment status, health checks, tool citations, and container/uv kernel helpers backed by scigethelpers."
-      )
+    const subtitle = el("p", "jp-ScigetHelpers-subtitle");
+    appendTextWithInlineCode(
+      subtitle,
+      "Environment status, health checks, tool citations, and container/uv kernel helpers backed by `scigethelpers`."
     );
+    titleBox.appendChild(subtitle);
     header.appendChild(titleBox);
 
     const headerActions = el("div", "jp-ScigetHelpers-headerActions");
@@ -407,228 +402,44 @@ class SessionHelpersContent extends Widget {
   }
 
   _renderEnv() {
-    clearNode(this._envBody);
-    if (this._overview && this._overview.error) {
-      this._envBody.appendChild(
-        el("p", "jp-ScigetHelpers-status jp-ScigetHelpers-statusError", this._overview.error)
-      );
-      return;
-    }
     const info =
       (this._liveInfo && !this._liveInfo.error ? this._liveInfo : null) ||
       (this._overview && this._overview.info) ||
       null;
-    if (!info) {
-      this._envBody.appendChild(el("p", "jp-ScigetHelpers-muted", "Loading session summary..."));
-      return;
-    }
-
-    const dl = el("dl", "jp-ScigetHelpers-kv");
-    const addRow = (label, value) => {
-      dl.appendChild(el("dt", null, label));
-      dl.appendChild(el("dd", null, value));
-    };
-
-    const comps = Array.isArray(info.components) ? info.components : [];
-    addRow("User", `${info.user || "unknown"} (${info.home || ""})`);
-    addRow("CPUs / RAM", `${info.cpus || "?"} CPUs, ${info.memory || "unknown"}`);
-    if (info.home_disk) {
-      addRow(
-        "Home disk",
-        `${info.home_disk.free_gib} GiB free of ${info.home_disk.total_gib} GiB`
-      );
-    }
-
-    const gpu = info.gpu || {};
-    if (!gpu.probed) {
-      addRow("GPU", "Not probed yet (click Probe GPU & CVMFS)");
-    } else if (gpu.state === "ok" && Array.isArray(gpu.devices)) {
-      addRow("GPU", gpu.devices.join("; "));
-    } else if (gpu.state === "error") {
-      addRow("GPU", `Error: ${gpu.error || "unknown"}`);
-    } else {
-      addRow("GPU", "None visible");
-    }
-
-    const cvmfs = info.cvmfs || {};
-    if (cvmfs.mode === "disabled") {
-      addRow("CVMFS", "Disabled");
-    } else if (!Array.isArray(cvmfs.configured_repos) || cvmfs.configured_repos.length === 0) {
-      addRow("CVMFS", "Not configured");
-    } else if (!cvmfs.probed) {
-      addRow("CVMFS", `${cvmfs.configured_repos.join(", ")} (not probed yet)`);
-    } else {
-      const summaries = (cvmfs.repos || []).map((r) =>
-        r.ok
-          ? `${r.repo} (mounted${r.host ? `, ${r.host}` : ""})`
-          : `${r.repo} (${r.error || "unavailable"})`
-      );
-      addRow("CVMFS", summaries.join("; "));
-    }
-
-    addRow(
-      "Components",
-      comps.length > 0 ? `${comps.length} installed (${comps.join(", ")})` : "unknown"
-    );
-
-    this._envBody.appendChild(dl);
-    if (this._liveInfo && this._liveInfo.error) {
-      this._envBody.appendChild(
-        el("p", "jp-ScigetHelpers-status jp-ScigetHelpers-statusError", this._liveInfo.error)
-      );
-    }
+    renderEnvironment(this._envBody, {
+      overviewError: (this._overview && this._overview.error) || null,
+      info,
+      liveError: (this._liveInfo && this._liveInfo.error) || null,
+      state: this._detailsState,
+      onToggle: (section, isOpen) => {
+        if (section === "components") {
+          this._detailsState.componentsExpanded = isOpen;
+        } else if (section === "diagnostics") {
+          this._detailsState.diagnosticsExpanded = isOpen;
+        }
+      },
+    });
   }
 
   _renderChecks() {
-    clearNode(this._checkBody);
-    if (!this._checks) {
-      this._checkBody.appendChild(
-        el(
-          "p",
-          "jp-ScigetHelpers-muted",
-          "Checks run on demand so startup stays fast. Click Run Environment Check or run `scigethelpers check` in a terminal."
-        )
-      );
-      return;
-    }
-    if (this._checks.error) {
-      this._checkBody.appendChild(
-        el("p", "jp-ScigetHelpers-status jp-ScigetHelpers-statusError", this._checks.error)
-      );
-      return;
-    }
-    const ul = el("ul", "jp-ScigetHelpers-list");
-    for (const item of this._checks.checks || []) {
-      const li = el("li", "jp-ScigetHelpers-listItem");
-      const status = String(item.status || "SKIP").toUpperCase();
-      const cls =
-        status === "PASS"
-          ? "jp-ScigetHelpers-badge-pass"
-          : status === "FAIL"
-            ? "jp-ScigetHelpers-badge-fail"
-            : "jp-ScigetHelpers-badge-skip";
-      li.appendChild(el("span", `jp-ScigetHelpers-badge ${cls}`, status));
-      li.appendChild(el("strong", null, String(item.name || "")));
-      li.appendChild(el("span", null, String(item.detail || "")));
-      ul.appendChild(li);
-    }
-    this._checkBody.appendChild(ul);
+    renderChecks(this._checkBody, this._checks);
   }
 
   _renderCite() {
-    clearNode(this._citeBody);
-    const cite = this._overview && this._overview.citations;
-    if (!cite) {
-      this._openCiteBtn.hidden = true;
-      this._citeBody.appendChild(el("p", "jp-ScigetHelpers-muted", "Loading citation status..."));
-      return;
-    }
-
-    const canOpenInLab = Boolean(cite.citations_exists && cite.relative_path);
-    this._openCiteBtn.hidden = !canOpenInLab;
-
-    const dl = el("dl", "jp-ScigetHelpers-kv");
-    const unique = Array.isArray(cite.unique_tools) ? cite.unique_tools : [];
-    dl.appendChild(el("dt", null, "Recorded"));
-    dl.appendChild(
-      el(
-        "dd",
-        null,
-        `${cite.load_count || 0} module load(s) across ${unique.length} unique tool version(s)`
-      )
-    );
-    dl.appendChild(el("dt", null, "Output file"));
-    if (cite.citations_exists) {
-      const note = cite.relative_path
-        ? `${cite.citations_path} (updated ${cite.citations_mtime || "unknown"})`
-        : `${cite.citations_path} (outside Jupyter root_dir; open from a terminal)`;
-      dl.appendChild(el("dd", null, note));
-    } else {
-      dl.appendChild(el("dd", null, `Not yet generated (${cite.citations_path || "~/CITATIONS.md"})`));
-    }
-    this._citeBody.appendChild(dl);
-
-    if (unique.length > 0) {
-      const ul = el("ul", "jp-ScigetHelpers-list");
-      for (const tool of unique.slice(0, 8)) {
-        const label = tool.version ? `${tool.name}/${tool.version}` : tool.name;
-        ul.appendChild(el("li", "jp-ScigetHelpers-listItem", label));
-      }
-      if (unique.length > 8) {
-        ul.appendChild(
-          el("li", "jp-ScigetHelpers-muted", `… and ${unique.length - 8} more`)
-        );
-      }
-      this._citeBody.appendChild(ul);
-    }
-
-    if (this._citeMessage) {
-      this._citeBody.appendChild(
-        el(
-          "p",
-          `jp-ScigetHelpers-status${this._citeError ? " jp-ScigetHelpers-statusError" : ""}`,
-          this._citeMessage
-        )
-      );
-    }
+    renderCitations(this._citeBody, {
+      cite: (this._overview && this._overview.citations) || null,
+      citeMessage: this._citeMessage,
+      citeError: this._citeError,
+      openCiteBtn: this._openCiteBtn,
+    });
   }
 
   _renderKernels() {
-    clearNode(this._kernelBody);
-    const cKernels = (this._overview && this._overview.container_kernels) || [];
-    const uvKernels = (this._overview && this._overview.uv_kernels) || [];
-
-    const summary = el(
-      "p",
-      "jp-ScigetHelpers-muted",
-      `Registered kernels: ${cKernels.length} container kernel(s), ${uvKernels.length} project uv kernel(s).`
-    );
-    this._kernelBody.appendChild(summary);
-
-    if (cKernels.length > 0 || uvKernels.length > 0) {
-      const ul = el("ul", "jp-ScigetHelpers-list");
-      for (const k of cKernels) {
-        const li = el("li", "jp-ScigetHelpers-listItem");
-        li.appendChild(
-          el(
-            "span",
-            `jp-ScigetHelpers-badge ${k.available ? "jp-ScigetHelpers-badge-pass" : "jp-ScigetHelpers-badge-fail"}`,
-            k.available ? "CONTAINER" : "MISSING"
-          )
-        );
-        li.appendChild(el("span", null, `${k.display_name || k.name} (${k.module || ""})`));
-        ul.appendChild(li);
-      }
-      for (const k of uvKernels) {
-        const li = el("li", "jp-ScigetHelpers-listItem");
-        li.appendChild(
-          el(
-            "span",
-            `jp-ScigetHelpers-badge ${k.available ? "jp-ScigetHelpers-badge-pass" : "jp-ScigetHelpers-badge-fail"}`,
-            k.available ? "UV" : "MISSING"
-          )
-        );
-        li.appendChild(el("span", null, `${k.display_name || k.name} (${k.project || ""})`));
-        ul.appendChild(li);
-      }
-      this._kernelBody.appendChild(ul);
-    }
-
-    const commands = [
-      "scigethelpers kernel add <module/version>",
-      "scigethelpers uv init <project-folder>",
-      "scigethelpers agent preflight",
-      "scigethelpers --help",
-    ];
-    for (const cmd of commands) {
-      const row = el("div", "jp-ScigetHelpers-cmdRow");
-      row.appendChild(el("code", "jp-ScigetHelpers-code", cmd));
-      const copyBtn = el("button", "jp-ScigetHelpers-button", "Copy");
-      copyBtn.type = "button";
-      copyBtn.addEventListener("click", () => void copyToClipboard(cmd, copyBtn));
-      row.appendChild(copyBtn);
-      this._kernelBody.appendChild(row);
-    }
+    renderKernels(this._kernelBody, {
+      containerKernels: (this._overview && this._overview.container_kernels) || [],
+      uvKernels: (this._overview && this._overview.uv_kernels) || [],
+      onCopy: copyToClipboard,
+    });
   }
 }
 

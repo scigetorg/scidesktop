@@ -86,12 +86,13 @@ COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 FROM os AS test
 COPY --from=component / /
 COPY --chmod=0755 test-page-config-hook.py /tmp/test-page-config-hook.py
+COPY --chmod=0644 test-mcp-port.py /tmp/test-mcp-port.py
 ENV PATH=/opt/conda/bin:${PATH}
 USER ${NB_UID}
 RUN set -e \
     && jupyter lab --version \
     && jupyterhub-singleuser --version \
-    && python -c 'import jupyter_server_proxy, ipykernel, jupyterlab, ipywidgets, anywidget, ipycanvas, jupyterlab_git, jupyterlmod, jupyter_resource_usage, jupyter_scheduler, nbgitpuller, papermill, bash_kernel, jupyter_ai_acp_client, jupyterlab_chat, fastmcp; import importlib.metadata as im; assert tuple(int(p) for p in im.version("fastmcp").split(".")[:3]) >= (3, 4, 10), im.version("fastmcp")' \
+    && python -c 'import jupyter_server_proxy, ipykernel, jupyterlab, ipywidgets, anywidget, ipycanvas, jupyterlab_git, jupyterlmod, jupyter_resource_usage, jupyter_scheduler, nbgitpuller, papermill, bash_kernel, jupyter_ai_acp_client, jupyterlab_chat, fastmcp; import importlib.metadata as im; assert tuple(int(p) for p in im.version("fastmcp").split(".")[:3]) >= (3, 4, 10), im.version("fastmcp"); assert tuple(int(p) for p in im.version("jupyter-resource-usage").split(".")[:3]) >= (1, 3, 2), im.version("jupyter-resource-usage")' \
     && pip check \
     # .github/scan-exceptions.txt: setuptools' package_index module is not shipped.
     && [ -z "$(find /opt/conda -name package_index.py)" ] \
@@ -116,6 +117,9 @@ RUN set -e \
     && grep -q "terminado_settings = {'shell_command': \['/bin/bash', '-l'\]}" <<<"${cfg}" \
     && grep -q 'check_for_updates_class = .*NeverCheckForUpdate' <<<"${cfg}" \
     && grep -q "'scidesktop_page_config': True" <<<"${cfg}" \
+    && grep -q 'track_cpu_percent = True' <<<"${cfg}" \
+    && grep -q 'track_disk_usage = True' <<<"${cfg}" \
+    && grep -q 'enable_prometheus_metrics = False' <<<"${cfg}" \
     && test ! -d /opt/conda/pkgs -o -z "$(ls -A /opt/conda/pkgs 2>/dev/null | grep -v -E '^(cache|urls|urls.txt)$')" \
     && grep -E 'enabled|disabled' <<<"${exts}" \
     # rfc3987_syntax must not compile its parsers at import (patches/).
@@ -125,10 +129,13 @@ RUN set -e \
     && echo "rfc3987_syntax import: ${us:-0} us" && [ "${us:-0}" -lt 750000 ] \
     # JupyterLab extensions (Jupyter AI, RISE, scheduler, resource usage, widgets) are compatible.
     && labs=$(jupyter labextension list 2>&1) \
-    && for e in '@jupyter-ai/acp-client' '@jupyter-ai/persona-manager' jupyterlab-chat-extension '@jupyter-server/resource-usage' jupyterlab-rise '@jupyterlab/scheduler' anywidget ipycanvas; do \
+    && for e in '@jupyter-ai/acp-client' '@jupyter-ai/chat-commands' '@jupyter-ai/persona-manager' jupyter-chat-components jupyterlab-chat-extension '@jupyter-server/resource-usage' jupyterlab-rise '@jupyterlab/scheduler' anywidget ipycanvas; do \
          grep -q "${e} .*enabled.*OK" <<<"${labs}" || { echo "JupyterLab extension ${e} not OK"; printf '%s\n' "${labs}"; exit 1; }; \
        done \
-    && python -c 'import pathlib, jupyter_ai_acp_client as c; d = pathlib.Path(c.__file__).parent; assert "scidesktop-acp-per-event-debug-log" in (d / "default_acp_client.py").read_text(); assert "scidesktop-acp-opencode-2" in (d / "acp_personas/opencode.py").read_text()' \
+    && python -c 'import pathlib, jupyter_ai_acp_client as c; d = pathlib.Path(c.__file__).parent; assert "scidesktop-acp-per-event-debug-log" in (d / "default_acp_client.py").read_text(); assert "scidesktop-acp-per-event-debug-log" in (d / "tool_call_manager.py").read_text(); assert "max_version = (3, 0, 0)" in (d / "acp_personas/opencode.py").read_text()' \
+    # @jupyter-ai/chat-commands has no /get-example dev call and aligns its @jupyter/chat range.
+    && python -c 'import json, pathlib, jupyter_ai_chat_commands as c; ext = pathlib.Path("/opt/conda/share/jupyter/labextensions/@jupyter-ai/chat-commands"); pkg = json.loads((ext / "package.json").read_text()); assert pkg["dependencies"]["@jupyter/chat"] == ">=0.17.0 <1", pkg["dependencies"]; entry = (ext / pkg["jupyterlab"]["_build"]["load"]).read_text(); assert "[,[-1,1],[0,0,17,0],2]" in entry; chunks = list((ext / "static").glob("996.*.js")); assert len(chunks) == 1 and "get-example" not in chunks[0].read_text(); app_src = (pathlib.Path(c.__file__).parent / "extension_app.py").read_text(); assert "scidesktop-chat-commands-drop-template-route" in app_src and "get-example" not in app_src' \
+    && python -c 'import inspect, jupyter_ai_persona_manager.persona_manager as m; assert "scidesktop-mcp-real-port" in inspect.getsource(m)' \
     && python -c 'import inspect, jupyterlab_rise.app as a; assert "scidesktop-rise-extension-isolation" in inspect.getsource(a)' \
     # The desktop's readiness poll is capped (patches/simpervisor_ready_backoff.py).
     && python -c 'import inspect, simpervisor.process as p; assert "min(2 * wait_time, 0.1)" in inspect.getsource(p)' \
@@ -143,7 +150,9 @@ RUN set -e \
     # page_config_hook (including JupyterHub's) and drops @jupyterhub/jupyter-server-proxy
     # from disabledExtensions at render time for legacy Neurodesktop homes without
     # mutating disk or overriding operator/deliberate disables.
-    && python /tmp/test-page-config-hook.py
+    && python /tmp/test-page-config-hook.py \
+    # Jupyter AI's agents can reach the Jupyter MCP server (patches/persona_manager_mcp_port.py).
+    && python /tmp/test-mcp-port.py
 # Startup bytecode is pre-compiled: initializing ServerApp must not trigger a
 # bulk recompile/copy-up storm into /opt/conda.
 RUN python - <<'PY'
@@ -163,6 +172,11 @@ with tempfile.TemporaryDirectory() as tmp:
         f"--ServerApp.root_dir={tmp}",
         "--MCPExtensionApp.mcp_port=0",
     ])
+    ru = app.web_app.settings["jupyter_resource_usage_display_config"]
+    assert ru.track_cpu_percent is True, ru.track_cpu_percent
+    assert ru.track_disk_usage is True, ru.track_disk_usage
+    assert ru.enable_prometheus_metrics is False, ru.enable_prometheus_metrics
+    assert ru.disk_path == tmp, ru.disk_path
 after = set(prefix.rglob("*.pyc"))
 added = sorted(str(p) for p in (after - before))
 assert len(added) <= 50, f"startup wrote {len(added)} unexpected .pyc files: {added[:10]}"

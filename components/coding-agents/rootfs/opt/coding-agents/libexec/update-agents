@@ -1,0 +1,30 @@
+#!/bin/bash
+# Installs the agents' newer releases for this user, one after another.
+# An agent that cannot be updated keeps its version.
+#
+#   update-agents <seconds to wait first>
+#   update-agents --remove      go back to the image's versions
+set -u
+directory="${HOME:?}/.local/share/scidesktop/agents"
+agents=(/opt/coding-agents/bin/* /opt/antigravity-acp/bin/agy)
+if [ "$1" = --remove ]; then
+    [ -d "${directory}" ] || exit 0
+    for agent in "${agents[@]}"; do
+        [ ! -x "${agent}" ] || "${agent}" update --remove
+    done
+    echo "[coding-agents] using the image's agents only"
+    exit 0
+fi
+umask 077
+mkdir -p "${directory}" || exit 1
+exec > "${directory}/update.log" 2>&1
+if [ -e "${directory}/no-automatic-updates" ]; then
+    echo "Automatic updates are off: ${directory}/no-automatic-updates exists."
+    exit 0
+fi
+sleep "$1"
+for agent in "${agents[@]}"; do
+    [ -x "${agent}" ] || continue
+    timeout -k 10 900 nice -n 19 "${agent}" update --automatic ||
+        echo "${agent##*/} was not updated."
+done

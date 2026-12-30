@@ -36,24 +36,34 @@ it, with `NEURODESK_API_KEY` from the deployment.
 
 ## What is installed
 
-`jupyter-ai` 3.2.0 from conda-forge, in the Jupyter environment's lock for
-both architectures, with what it depends on: the chat (`jupyterlab-chat`),
-the agent client (`jupyter-ai-acp-client`), the persona manager and router,
-live documents (`jupyter-live-content`) and the notebook tools the agents
-can call (`jupyter-ai-tools`, `jupyter-server-mcp`). The optional model
-packages (`jupyter-ai-litellm`, Jupyternaut, the `%%ai` magics) are not
-installed.
+`jupyter-ai` 3.3.0 from conda-forge, in the Jupyter environment's lock for
+both architectures, with what it depends on: the chat (`jupyterlab-chat`,
+`jupyter-chat-components`), the agent client (`jupyter-ai-acp-client`), the
+persona manager, router and chat commands (`jupyter-ai-chat-commands`), live
+documents (`jupyter-live-content`) and the notebook tools the agents can call
+(`jupyter-ai-tools`, `jupyter-server-mcp`). The optional model packages
+(`jupyter-ai-litellm`, Jupyternaut, the `%%ai` magics) are not installed.
 
-Two workarounds are applied to `jupyter-ai-acp-client` 0.3.4 at build time,
-from neurodesktop (`components/jupyter-env/patches/acp_client_workarounds.py`):
+Three anchored build-time patches apply to Jupyter AI packages in
+`components/jupyter-env/patches/`:
 
-- It logs every streamed chunk of a reply at `INFO`, thousands of lines per
-  answer. Those four statements are demoted to `DEBUG`.
-- It refuses OpenCode 2. OpenCode 2 speaks the same protocol, so the version
-  check admits it.
+- `acp_client_workarounds.py` (from neurodesktop) patches
+  `jupyter-ai-acp-client` 0.4.0 to demote its four per-event `INFO` logs
+  (`agent_message_chunk`, `session_update`, `tool_call_start`,
+  `tool_call_progress`) to `DEBUG`, keeping server logs readable during
+  streaming replies. OpenCode 2.x support is native in `0.4.0`.
+- `jupyter_ai_chat_commands_compat.py` patches `jupyter-ai-chat-commands` 0.0.4
+  to drop the leftover template `/jupyter-ai-chat-commands/get-example` client
+  call and server handler and widen its `@jupyter/chat` shared-singleton range
+  to `>=0.17.0 <1` (renaming modified webpack assets by content hash) so
+  `jupyterlab-chat` 0.26.x loads without version-mismatch warnings while
+  keeping `@file:` and `/refresh-personas` intact.
+- `persona_manager_mcp_port.py` patches `jupyter-ai-persona-manager` 0.4.0.
+  The Jupyter MCP server listens on a free port the system picks, but the
+  agents were given port 0. They now get the real port.
 
-Each is tied to the exact upstream text, and the build fails when that text
-changes, so an update cannot keep or misapply a workaround silently.
+Each is tied to the exact upstream text or file hash, and the build fails when
+that changes, so an update cannot keep or misapply a workaround silently.
 
 ## The adapters for Codex and Claude Code
 
@@ -94,12 +104,13 @@ confirming the agent launchers receive their expected flags.
   ([coding-agents.md](coding-agents.md)).
 - **neurodesktop's widget and collaboration patches.** They work around
   `jupyter-collaboration` and `jupyter-server-documents`, which Jupyter AI
-  3.2 on conda-forge no longer needs.
+  3.3 on conda-forge no longer needs.
 
 ## Checks
 
 `components/jupyter-env`'s test checks the extensions load, are compatible
-with this JupyterLab and carry the workarounds. `test/core/test_common.py` checks on
+with this JupyterLab and carry the workarounds, and lists the Jupyter MCP
+server's tools at the address the agents get. `test/core/test_common.py` checks on
 every image that JupyterLab's page loads the chat extensions and the
 notebook server loads theirs. `components/acp-adapters/tests/` starts each adapter in a session, verifies
 `initialize` and `session/new` against both the default launchers and a
@@ -112,11 +123,21 @@ workarounds file is MIT, from neurodesktop. The two adapters are Apache-2.0;
 their dependencies' licences are in `/opt/acp-adapters/lib/node_modules`.
 Node.js is MIT (shared from `components/code-server`).
 Notebook Intelligence (`components/notebook-intelligence`) is GPL-3.0,
-installed from its upstream PyPI release with one anchored build-time patch
-(`patch_nbi_claude.py`, gating `ClaudeCodeClient.__init__`'s background CLI
-connect on `claude_settings.enabled`, without neurodesktop's settings-refresh
-or Ollama empty-family patches). Its licence text is in
-`/opt/notebook-intelligence/licenses/LICENSE`, the modification notice and
-upstream corresponding-source directions are in
-`/opt/notebook-intelligence/licenses/SOURCE`, and the patch script itself ships
-next to them at `/opt/notebook-intelligence/licenses/patch_nbi_claude.py`.
+installed from its upstream PyPI release with three anchored build-time patches
+(without neurodesktop's settings-refresh or Ollama empty-family patches):
+
+- `patch_nbi_claude.py`: gates `ClaudeCodeClient.__init__`'s background CLI
+  connect on `claude_settings.enabled`.
+- `patch_nbi_tokenizer.py`: defers `warm_tokenizer_encoding()` from startup
+  until the first chat request.
+- `patch_nbi_unconfigured.py`: defaults unconfigured `chat_model` and
+  `inline_completion_model` to `{"provider": "none", "model": "none"}` so fresh
+  workspaces stay quietly idle until a user configures a provider (operators
+  using `NBI_CHAT_MODEL_*` or `NBI_INLINE_COMPLETION_MODEL_*` env overrides
+  must therefore set both provider and model ID together), and demotes
+  unreachable local Ollama `ConnectionError` probe logs to `DEBUG`.
+
+Its licence text is in `/opt/notebook-intelligence/licenses/LICENSE`, the
+modification notice and upstream corresponding-source directions are in
+`/opt/notebook-intelligence/licenses/SOURCE`, and all three patch scripts ship
+next to them under `/opt/notebook-intelligence/licenses/`.

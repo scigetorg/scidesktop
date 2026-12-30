@@ -24,15 +24,33 @@ What an agent stores (its sign-in, settings and history) is in your home:
 
 ### Updating your agents
 
+Each session checks for newer releases in the background, up to a minute after
+it starts, and installs them for the user. It checks Claude Code's `stable` channel and the
+newest OpenCode and Antigravity. Codex stays within the image's minor version
+(for example 0.180.x), because Jupyter AI's Codex adapter supports no other.
+New chats use the new version. If an update fails, or the home has less than
+2 GiB free or does not support file locks, the agent keeps its version. The
+result is in `~/.local/share/scidesktop/agents/update.log`. The copies take up
+to 1.7 GB in the home. An update removes a copy that the image has caught up
+with.
+
+To turn the check off:
+
+- for one user: `touch ~/.local/share/scidesktop/agents/no-automatic-updates`
+- for a deployment: set `SCIDESKTOP_AGENT_UPDATES=no`. With `image`,
+  sessions run the image's versions only: the releases already in a home are
+  removed at the start. Use it to recall a bad release.
+
 T3 can report a new Codex or Claude release without showing an update
-button for the bundled CLI. Run the matching command in a terminal as
-the notebook user. Use these commands without extra flags. Each checks
-the vendor's stable release and installs an upgrade only if it is newer.
-No sudo or npm is needed.
+button for the bundled CLI. To update without waiting for the next session,
+run the matching command in a terminal as the notebook user. Each installs the
+vendor's release only if it is newer. `codex update` also installs a new minor
+version, which Jupyter AI's adapter may not accept. No sudo or npm is needed.
 
 ```sh
 codex update
 claude update
+opencode update
 agy update
 ```
 
@@ -42,17 +60,18 @@ that file is a link into a `codex-<version>.<id>/` directory, which holds `codex
 `codex-code-mode-host` it runs tools with. The previous version's directory is
 kept for running sessions. The upgrade persists with the home directory.
 Refresh the provider in **Settings → Providers** and start a new chat.
-Running processes keep their version.
+Running processes keep their version. Where several machines share the home
+over NFS, an update on one can stop an agent that runs on another; restart it.
 User-configured provider paths take precedence.
 
 An older, prerelease, unresponsive or unreadable user binary, or a Codex
 without its `codex-code-mode-host`, falls back to the image. To return to the
-tested image version after an incompatible upgrade, move the corresponding
-file out of that directory. Jupyter AI's
+tested image version after an incompatible upgrade, turn the check off as
+above and move the corresponding file out of that directory. Jupyter AI's
 Codex and Claude adapters use the same launchers. The build verifies those
 adapters against the bundled versions.
 
-The `agy` launcher disables background self-updates. The image does the
+The `agy` launcher disables the agent's own background updates. The image does the
 same in new Codex, Claude and OpenCode config files. Existing files are
 preserved.
 
@@ -255,9 +274,32 @@ integration were not:
 
 ## Updating
 
-Versions and checksums are in `docker-bake.hcl`; Renovate proposes new
-versions. A version bump fails the build until all checksums of that tool are
-updated:
+The agents and their ACP adapters are updated every day by
+`.github/workflows/coding-agents.yml`. It runs
+`.github/scripts/update-coding-agents` and opens one pull request, or
+refreshes the open one:
+
+| Tool | Version |
+| --- | --- |
+| Claude Code | the vendor's `stable` channel |
+| claude-agent-acp | the newest release made for that Claude Code or an older one |
+| codex-acp | the newest release |
+| Codex | the newest release that codex-acp accepts |
+| OpenCode, Antigravity | the newest release |
+
+A person with write access chooses **Approve workflows to run** in the pull
+request, because GitHub holds the checks of a pull request that a workflow
+opened. When they pass, it can be merged. The job leaves a pull request alone
+once it is approved or has a commit from somebody else. To decline a set of
+versions, close the pull request and keep its branch: the job proposes nothing
+until a newer version appears.
+
+To update at another time, run the workflow by hand, or run the script (it
+needs npm) and commit its changes.
+
+Renovate proposes new versions of T3 Code. Every version is in
+`docker-bake.hcl` with its checksums, and the build fails until all checksums
+of that tool are updated:
 
 | Tool | Where the checksums come from |
 | --- | --- |
@@ -292,7 +334,7 @@ or notice in the image.
 | OpenCode | MIT | `/opt/coding-agents/licenses/opencode-LICENSE` |
 | Claude Code | proprietary: "© Anthropic PBC. All rights reserved. Use is subject to Anthropic's Commercial Terms of Service" | `/opt/coding-agents/licenses/claude-code-LICENSE.md` |
 | T3 Code | MIT; its bundled packages are listed with their licences | `/opt/t3-code/app/LICENSE`, `/opt/t3-code/app/client/third-party-licenses.json` |
-| the tile's icon | BSD-3-Clause (JupyterLab's code icon) | `/opt/t3-code/lib/scigent.svg` |
+| the tile's icon | MIT (original SciGet / scidesktop artwork, repository [LICENSE](../LICENSE)) | `/opt/t3-code/lib/scigent.svg` |
 
 Claude Code is not open source and its terms grant no redistribution right in
 so many words. The image carries Anthropic's own release binary, unmodified

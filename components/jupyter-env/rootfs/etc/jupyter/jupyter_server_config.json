@@ -15,5 +15,10 @@
   },
   "MCPExtensionApp": {
     "mcp_port": 0
+  },
+  "ResourceUseDisplay": {
+    "track_cpu_percent": true,
+    "track_disk_usage": true,
+    "enable_prometheus_metrics": false
   }
 }

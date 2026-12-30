@@ -5,6 +5,31 @@
  */
 (() => {
   const prefix = __T3_CODE_PREFIX__;
+  const BRAND_TITLE = 'scigent.ai';
+  // Keep the browser tab aligned with the scigent.ai launcher identity when
+  // T3 Code's router updates document.title for threads or channels.
+  function formatTitle(value) {
+    const raw = String(value ?? '').trim();
+    if (!raw) return BRAND_TITLE;
+    return raw.replace(/(^| - |: )T3 Code(?:\s+\([^)]+\))?$/, `$1${BRAND_TITLE}`);
+  }
+  window.__t3CodeFormatTitle = formatTitle;
+  const titleDesc = typeof Document !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(Document.prototype, 'title')
+    : null;
+  if (titleDesc?.get && titleDesc?.set) {
+    Object.defineProperty(document, 'title', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return titleDesc.get.call(document);
+      },
+      set(value) {
+        const next = formatTitle(value);
+        if (titleDesc.get.call(document) !== next) titleDesc.set.call(document, next);
+      },
+    });
+  }
   function target(value) {
     const url = new URL(value, location.href);
     const protocol = url.protocol.replace(/^ws/, 'http');
@@ -21,6 +46,7 @@
   const SIGN_IN_PAGES = new Set([
     'https://accounts.google.com/o/oauth2/auth',
     'https://accounts.google.com/o/oauth2/v2/auth',
+    'https://claude.ai/oauth/authorize',
     'https://claude.com/cai/oauth/authorize',
     'https://platform.claude.com/oauth/authorize'
   ]);
@@ -155,6 +181,7 @@
     }
   };
   document.addEventListener('DOMContentLoaded', () => {
+    document.title = document.title;
     new MutationObserver(syncConnect).observe(document.body, { childList: true, subtree: true });
     syncConnect();
   });

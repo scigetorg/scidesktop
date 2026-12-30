@@ -2,7 +2,9 @@
 """Checkout unit tests for components/code-server's socket readiness launcher."""
 from __future__ import annotations
 
+import fnmatch
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -38,6 +40,22 @@ PROXY_CONFIG = (
     / "jupyter_server_config.d"
     / "code-server.py"
 )
+DEFAULT_SETTINGS = (
+    ROOT
+    / "components"
+    / "code-server"
+    / "rootfs"
+    / "etc"
+    / "scidesktop"
+    / "home-defaults"
+    / ".local"
+    / "share"
+    / "code-server"
+    / "User"
+    / "settings.json"
+)
+CODE_SERVER_ROOTFS = ROOT / "components" / "code-server" / "rootfs"
+CODE_SERVER_DOCKERFILE = ROOT / "components" / "code-server" / "Dockerfile"
 
 FAKE_CODE_SERVER = """\
 import os, signal, socket, sys, time
@@ -643,7 +661,9 @@ class SocketPublicationTests(unittest.TestCase):
 
     def test_launcher_packaging_and_proxy_wiring(self):
         mode = stat.S_IMODE(LAUNCHER.stat().st_mode)
-        self.assertEqual(mode & 0o111, 0o111)
+        # Check owner-exec bit (git mode 100755); the rootfs stage's `chmod -R a+rX,go-w`
+        # propagates execute permission to group/other regardless of checkout umask.
+        self.assertEqual(mode & 0o100, 0o100)
         self.assertEqual(
             LAUNCHER.read_text(encoding="utf-8").splitlines()[0],
             "#!/opt/conda/bin/python3 -I",
@@ -660,6 +680,150 @@ class SocketPublicationTests(unittest.TestCase):
         self.assertIn("--socket", vscode["command"])
         socket_idx = vscode["command"].index("--socket")
         self.assertEqual(vscode["command"][socket_idx + 1], "{unix_socket}")
+
+
+class CodeServerDefaultsAndTrustTests(unittest.TestCase):
+    @staticmethod
+    def _load_proxy_server():
+        c = SimpleNamespace(ServerProxy=SimpleNamespace(servers={}))
+        exec(
+            compile(PROXY_CONFIG.read_text(encoding="utf-8"), str(PROXY_CONFIG), "exec"),
+            {"c": c},
+        )
+        return c.ServerProxy.servers["vscode"]
+
+    @staticmethod
+    def _matches_exclude(pattern: str, rel_path: str) -> bool:
+        candidates = [rel_path]
+        if pattern.startswith("**/"):
+            suffix = pattern[3:]
+            if fnmatch.fnmatch(rel_path, suffix):
+                return True
+            parts = rel_path.split("/")
+            for i in range(len(parts)):
+                if fnmatch.fnmatch("/".join(parts[i:]), suffix):
+                    return True
+        return any(fnmatch.fnmatch(c, pattern) for c in candidates)
+
+    def test_proxy_flags_suppress_coder_promo_and_preserve_workspace_trust(self):
+        vscode = self._load_proxy_server()
+        cmd = vscode["command"]
+        self.assertIn("--disable-telemetry", cmd)
+        self.assertIn("--disable-update-check", cmd)
+        self.assertIn("--disable-getting-started-override", cmd)
+        self.assertIn("--builtin-extensions-dir", cmd)
+        self.assertNotIn("--disable-workspace-trust", cmd)
+        for arg in cmd:
+            self.assertNotIn("disable-workspace-trust", arg)
+
+    def test_default_settings_polish_workbench_and_prevent_copilot_sdk_errors(self):
+        settings = json.loads(DEFAULT_SETTINGS.read_text(encoding="utf-8"))
+        self.assertEqual(settings.get("update.mode"), "none")
+        self.assertIs(settings.get("extensions.autoUpdate"), False)
+        self.assertIs(settings.get("remote.autoForwardPorts"), False)
+        self.assertIs(settings.get("remote.restoreForwardedPorts"), False)
+        self.assertIs(settings.get("terminal.integrated.inheritEnv"), True)
+        self.assertEqual(settings.get("telemetry.telemetryLevel"), "off")
+
+        # Built-in AI features are disabled by default so VS Code's Agent Host
+        # does not spawn against the pruned @microsoft/copilot-sdk native binary
+        # or open an unauthenticated Copilot chat sidebar on first launch.
+        self.assertIs(settings.get("chat.disableAIFeatures"), True)
+        self.assertIs(settings.get("chat.defaultToCopilotHarness"), False)
+        self.assertIs(settings.get("chat.editor.preferCopilotHarness"), False)
+
+        # Clean first-run workbench without promotional/onboarding clutter.
+        self.assertEqual(settings.get("workbench.startupEditor"), "none")
+        self.assertEqual(
+            settings.get("workbench.secondarySideBar.defaultVisibility"), "hidden"
+        )
+        self.assertIs(
+            settings.get("workbench.welcomePage.walkthroughs.openOnInstall"), False
+        )
+        self.assertIs(
+            settings.get("workbench.welcomePage.experimentalOnboarding"), False
+        )
+
+        # Dockerfile keeps pruning @microsoft/copilot-sdk-linux-* to avoid
+        # ~223 MB bloat, matching the disabled-by-default AI runtime setting.
+        dockerfile = CODE_SERVER_DOCKERFILE.read_text(encoding="utf-8")
+        self.assertIn("@microsoft/copilot-sdk-linux-", dockerfile)
+
+    def test_workspace_trust_is_strictly_preserved(self):
+        raw_settings = DEFAULT_SETTINGS.read_text(encoding="utf-8")
+        settings = json.loads(raw_settings)
+
+        self.assertIsNot(settings.get("security.workspace.trust.enabled"), False)
+        for key in settings:
+            self.assertFalse(
+                key.startswith("security.workspace.trust"),
+                f"default settings must not override Workspace Trust key {key!r}",
+            )
+        self.assertNotIn("/home/jovyan", raw_settings)
+
+        # No rootfs file may disable Workspace Trust or pre-seed a global trust
+        # store for /home/jovyan.
+        for path in CODE_SERVER_ROOTFS.rglob("*"):
+            if not path.is_file() or path.is_symlink() or "__pycache__" in path.parts:
+                continue
+            self.assertNotIn(
+                path.name,
+                {"state.vscdb", "storage.json", "argv.json"},
+                f"unexpected pre-seeded state/config file: {path}",
+            )
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("--disable-workspace-trust", text, str(path))
+            self.assertNotIn("security.workspace.trust.enabled", text, str(path))
+            self.assertNotIn("trustedFolders", text, str(path))
+            self.assertNotIn("/home/jovyan", text, str(path))
+
+    def test_files_exclude_hides_internal_container_dotfiles_conservatively(self):
+        settings = json.loads(DEFAULT_SETTINGS.read_text(encoding="utf-8"))
+        excludes = settings.get("files.exclude")
+        self.assertIsInstance(excludes, dict)
+        active_patterns = [pat for pat, enabled in excludes.items() if enabled]
+
+        for hidden in (
+            ".ipynb_checkpoints",
+            "analysis/.ipynb_checkpoints",
+            ".cache",
+            ".local",
+            ".vscode-oss-shared",
+            ".dbus",
+            ".lmod.d",
+            ".apptainer",
+            ".pki",
+            ".nv",
+            ".npm",
+        ):
+            self.assertTrue(
+                any(self._matches_exclude(p, hidden) for p in active_patterns),
+                f"expected internal container dotfile {hidden!r} to be hidden",
+            )
+
+        for preserved in (
+            ".gitignore",
+            "project/.gitignore",
+            ".gitattributes",
+            ".env",
+            "project/.env.local",
+            ".bashrc",
+            ".profile",
+            ".config",
+            ".config/opencode/AGENTS.md",
+            ".ssh",
+            ".jupyter",
+            ".claude",
+            ".codex",
+            ".vscode",
+            ".github",
+            "getting-started.ipynb",
+            "work/analysis.py",
+        ):
+            self.assertFalse(
+                any(self._matches_exclude(p, preserved) for p in active_patterns),
+                f"must NOT hide important user file/directory {preserved!r}",
+            )
 
 
 if __name__ == "__main__":

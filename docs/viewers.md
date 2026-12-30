@@ -12,7 +12,7 @@ in their own `/opt/<component>` folders outside `/opt/conda` (with
 | `jupyterlab-geojson` | `ecodesktop` | [jupyterlab-geojson](https://github.com/jupyterlab/jupyter-renderers), a Leaflet map: the wheel from PyPI, unmodified | `.geojson` and `.geo.json` on double-click; `.json` through **Open With** |
 | `jupyterlab-h5web` | `ecodesktop`, `genomicsdesktop`, `mrseqdesktop` | [jupyterlab-h5web](https://github.com/silx-kit/jupyterlab-h5web), the H5Web viewer: the wheels from PyPI with `patch_h5web.py` | HDF5 files on double-click: `.h5`, `.hdf5`, `.nc` and `.nc4` (NetCDF-4), `.h5ad`, `.loom` and others |
 | `jupyterlab-neuroglancer` | `microdesktop`, `dermdesktop` | [Google Neuroglancer](https://github.com/google/neuroglancer) standalone WebGL2 client at a pinned commit, with a TIFF reader of ours | TIFF images (`.tif`, `.tiff`, `.ome.tif`) and whole slides (`.svs`, `.ndpi`) on double-click; **OME-Zarr** (Zarr v2 & v3), **N5**, and **Precomputed** folders via right-click → **Open in Neuroglancer** (or right-clicking `.zattrs`/`.zgroup`/`.zarray`/`zarr.json`/`attributes.json` → **Open Dataset in Neuroglancer**); `.ngstate` on double-click; `.nii`, `.nii.gz`, `.vtk`, `.obj`, `.swc` via **Open With**; blank viewer via the **Neuroglancer** launcher tile |
-| `jupyterlab-niivue` | `microdesktop`, `neurodesktop`, `dermdesktop`, `preclinicaldesktop`, `molecularimagingdesktop`, `mrseqdesktop` | [jupyterlab-niivue](https://github.com/niivue/niivue-vscode/tree/main/apps/jupyter), the NiiVue viewer: the wheel from PyPI with a small patch | On double-click: images (`.nii`, `.nii.gz`, `.mgz`, `.dcm`, and others such as `.nrrd` and `.mif`); surfaces (`.gii`, `.pial`, `.inflated`); tractograms (`.trk`, `.tck`, `.trx`, `.tt.gz`); `.nvd` NiiVue documents. TIFF stacks through **Open With** |
+| `jupyterlab-niivue` | `microdesktop`, `neurodesktop`, `dermdesktop`, `preclinicaldesktop`, `molecularimagingdesktop`, `mrseqdesktop` | [jupyterlab-niivue](https://github.com/niivue/niivue-vscode/tree/main/apps/jupyter), the NiiVue viewer: the wheel from PyPI with a small patch | On double-click: images (`.nii`, `.nii.gz`, `.mgz`, `.dcm`, and others such as `.nrrd` and `.mif`); surfaces (`.gii`, `.pial`, `.inflated`); tractograms (`.trk`, `.tck`, `.trx`, `.tt.gz`); `.nvd` NiiVue documents. TIFF images and stacks through **Open With** |
 | `jupyterlab-tabular-viewer` | `datadesktop`, `omopdesktop` | [jupyterlab-tabular-data-viewer-extension](https://github.com/stellarshenson/jupyterlab_tabular_data_viewer_extension): the wheel from PyPI with `patch_tabular_viewer.py` | Parquet, `.xlsx` and SQLite files as tables on double-click; `.csv` files stay with JupyterLab's own viewer |
 | `jupyterlab-seqeyes` | `mrseqdesktop` | [SeqEyes](https://github.com/bughht/seqeyes_plugin), a viewer for Pulseq MRI sequences: its web files from the PyPI wheel, unmodified, with a small opener written here | `.seq` on double-click |
 
@@ -44,10 +44,10 @@ In NiiVue:
   Dropping such a file on a surface can open it as a separate, meaningless 1 x 1 x 1 volume.
 - **Large tractograms** need about 16 times their file size in graphics memory. One of 36 MB loaded in our test and one of
   72 MB was refused with a message. Open one bundle, or fewer streamlines.
-- **TIFF stacks** open through **Open With** → **NiiVue Viewer**. It reads
-  ImageJ calibration in millimetres and micrometres, and shows sizes and
-  positions with their unit. It loads the whole file into the browser.
-  For large TIFFs use Neuroglancer on `microdesktop` or `dermdesktop`.
+- **TIFF images and stacks** open through **Open With** → **NiiVue Viewer**.
+  The volume viewer reads ImageJ calibration in millimetres and micrometres
+  and shows sizes and positions with their unit. [Large TIFFs](#tiff-images-and-slides)
+  open as slides.
 
 **A DICOM whole-slide image is refused, with a message.** NiiVue would draw its
 tiles as a stack of slices, which looks like a volume. Files with a single
@@ -94,19 +94,27 @@ about 20 seconds for 1 million cells.
 ### TIFF images and slides
 
 On `microdesktop` and `dermdesktop`, double-click a TIFF in JupyterLab or choose
-**Open With** → **Neuroglancer**. For a smaller TIFF stack, right-click the
-file and choose **Open With** → **NiiVue Viewer**. This loads the whole stack
-into the browser and leaves Neuroglancer as the default.
+**Open With** → **Neuroglancer**. To use NiiVue, right-click the file and
+choose **Open With** → **NiiVue Viewer**. Neuroglancer stays the default.
 If Neuroglancer is missing from the menu, check the image running your session.
 Older images can have the Neuroglancer launcher without the TIFF reader.
 
-The notebook server presents the TIFF to Neuroglancer as OME-Zarr tiles.
-Opening it in this read-only viewer creates no JupyterLab checkpoint copy.
+NiiVue opens a TIFF of 64 MiB or more, or one of unknown size, as a 2D slide.
+Drag to pan and scroll to zoom. Use the plane and channel controls when
+available. Smaller files open in the volume viewer, which loads the whole
+file into the browser. The cutoff uses the size on disk, so compressed
+images can take more memory. On images without the TIFF tile service,
+NiiVue can stream tiled TIFF pyramids using HTTP byte ranges.
+
+The notebook server presents the TIFF to Neuroglancer and the NiiVue slide
+viewer as OME-Zarr tiles. Neither viewer creates a JupyterLab checkpoint copy.
 The browser requests the visible area at the current zoom, slice and time point.
 For a large image without a pyramid, the server samples pixels to make smaller
 tiles on demand. Zoom in for the original pixels. A compressed image without a
 pyramid can take longer to open because the server may need to decode every
 block of the visible plane to draw the overview.
+
+In Neuroglancer, the following controls and limits apply.
 
 - **Fluorescence and other grey images** get one layer per channel, each with its own colour and contrast. The contrast starts from the middle plane. Change z and time in the bar at the top.
 - **Colour images and slides** open as one layer in their own colours, on white, with the whole image in view.
