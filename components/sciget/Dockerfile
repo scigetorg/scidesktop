@@ -91,6 +91,10 @@ cat > "$HOME/apps.json" <<'JSON'
     "hiddenGUI-viewer 1":{"version":"20260101","image":"viewer_1","exec":"private","show_in_applist":false},
     "otherGUI-viewer 1":{"version":"20260101","image":"viewer_1","exec":"wrong-cpu","architecture":"other-cpu"}
   }},
+  "whiterabbit": {"description":"OMOP ETL scanner","apps":{
+    "WhiteRabbitGUI-whiterabbit 0.10.0":{"version":"20260101","image":"whiterabbit_0.10.0","exec":"whiteRabbit"},
+    "Rabbit-in-a-Hat-whiterabbit 0.10.0":{"version":"20260101","image":"whiterabbit_0.10.0","exec":"rabbitInAHat"}
+  }},
   "ignored": {"apps":{"ignored 2":{"version":"20260101","show_in_applist":false}}}
 }
 JSON
@@ -101,6 +105,9 @@ echo "$result"
 [[ "$result" == *'"name":"viewer/1","tool":"viewer","version":"1"'* ]]
 [[ "$result" == *'"description":"Microscope image viewer"'* ]]
 [[ "$result" == *'"launchers":[{"label":"viewer","args":["viewer","--gui"]}]'* ]]
+[[ "$result" == *'"name":"whiterabbit/0.10.0","tool":"whiterabbit","version":"0.10.0"'* ]]
+[[ "$result" == *'{"label":"Rabbit-in-a-Hat","args":["rabbitInAHat"]}'* ]]
+[[ "$result" == *'{"label":"WhiteRabbit","args":["whiteRabbit"]}'* ]]
 [[ "$result" != *ignored* ]]
 EOF
 # On arm64, x86_64 tools are listed only with emulation and unpacked containers,
