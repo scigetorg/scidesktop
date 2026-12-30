@@ -10,6 +10,7 @@ from typing import Any
 
 
 STATUS_VALUES = {"unknown", "not_run", "ok", "behind", "stale", "failed"}
+_MAX_MANIFEST_BYTES = 10 * 1024 * 1024
 
 
 class RunManifestError(ValueError):
@@ -18,6 +19,10 @@ class RunManifestError(ValueError):
 
 def _load_json(path: Path) -> Any:
     try:
+        if path.stat().st_size > _MAX_MANIFEST_BYTES:
+            raise RunManifestError(
+                f"run JSON exceeds {_MAX_MANIFEST_BYTES} byte limit: {path}"
+            )
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise RunManifestError(f"cannot read run JSON from {path}: {error}") from error

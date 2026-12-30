@@ -159,6 +159,35 @@ class ClowderTransport:
             status_code=status,
         )
 
+    @staticmethod
+    def _is_blocked_redirect_host(hostname: str) -> bool:
+        """Return True for loopback/link-local/metadata hosts."""
+        import ipaddress
+        import socket
+
+        host = hostname.strip().rstrip(".").lower()
+        if not host:
+            return True
+        if host in ("localhost", "ip6-localhost", "ip6-loopback") or host.endswith(".localhost"):
+            return True
+        addrs = []
+        try:
+            addrs.append(ipaddress.ip_address(host))
+        except ValueError:
+            try:
+                infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+            except OSError:
+                return False
+            for info in infos:
+                try:
+                    addrs.append(ipaddress.ip_address(info[4][0]))
+                except ValueError:
+                    continue
+        for addr in addrs:
+            if addr.is_loopback or addr.is_link_local or addr.is_unspecified:
+                return True
+        return False
+
     def _safe_redirect_target(self, current_url: str, location: str) -> str:
         next_url = urljoin(current_url, location)
         parsed = urlparse(next_url)
@@ -170,6 +199,18 @@ class ClowderTransport:
             and not self.profile.allow_http
         ):
             raise ApiError("Refusing downgrade redirect from https:// to http://")
+        base_host = self._base_origin[1].split(":", 1)[0]
+        if self._base_origin[1].startswith("["):
+            base_host = self._base_origin[1].partition("]")[0].lstrip("[")
+        target_host = parsed.hostname or ""
+        if (
+            target_host.lower() != base_host.lower()
+            and not self._is_blocked_redirect_host(base_host)
+            and self._is_blocked_redirect_host(target_host)
+        ):
+            raise ApiError(
+                f"Refusing cross-origin redirect to loopback or link-local host: {target_host!r}"
+            )
         return next_url
 
     def request(

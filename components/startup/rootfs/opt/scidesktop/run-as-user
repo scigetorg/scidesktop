@@ -10,20 +10,26 @@ set -euo pipefail
 if [ "$(/usr/bin/id -u)" -eq 0 ]; then
     orig_path="${PATH:-/usr/local/bin:/usr/bin:/bin}"
     env_restore=()
-    for _var in BASH_ENV ENV CDPATH LD_PRELOAD LD_LIBRARY_PATH; do
+    for _var in BASH_ENV ENV CDPATH LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT \
+        LD_DEBUG LD_DEBUG_OUTPUT LD_PROFILE LD_PROFILE_OUTPUT \
+        GCONV_PATH HOSTALIASES LOCPATH NLSPATH PS4 GLOBIGNORE; do
         if [ "${!_var+set}" = set ]; then
             env_restore+=("${_var}=${!_var}")
-            unset "${_var}"
+            unset -v -- "${_var}"
         fi
     done
     unset _var
     PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     export PATH
     user="${NB_USER:-jovyan}"
-    home="$(/usr/bin/getent passwd "${user}" | /usr/bin/cut -d: -f6)"
+    if [[ ! "${user}" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]]; then
+        echo "[run-as-user] ERROR: invalid NB_USER '${user}'" >&2
+        exit 1
+    fi
+    home="$(/usr/bin/getent passwd -- "${user}" | /usr/bin/cut -d: -f6)"
     setpriv_args=(
-        --reuid "$(/usr/bin/id -u "${user}")"
-        --regid "$(/usr/bin/id -g "${user}")"
+        --reuid "$(/usr/bin/id -u -- "${user}")"
+        --regid "$(/usr/bin/id -g -- "${user}")"
         --init-groups
         --no-new-privs
         --inh-caps -all
@@ -34,8 +40,10 @@ if [ "$(/usr/bin/id -u)" -eq 0 ]; then
     elif ! /bin/grep -qx 'CapBnd:[[:space:]]*0000000000000000' /proc/self/status 2>/dev/null; then
         echo "[run-as-user] WARNING: could not clear capability bounding set; continuing with NoNewPrivs=1" >&2
     fi
-    exec /usr/bin/env "HOME=${home}" "USER=${user}" "LOGNAME=${user}" \
-        "PATH=${orig_path}" "${env_restore[@]}" \
-        /usr/bin/setpriv "${setpriv_args[@]}" -- "$@"
+    # Restore user PATH and scrubbed loader/shell overrides ONLY after setpriv
+    # drops privileges and locks NoNewPrivs=1.
+    exec /usr/bin/setpriv "${setpriv_args[@]}" -- \
+        /usr/bin/env -- "HOME=${home}" "USER=${user}" "LOGNAME=${user}" \
+        "PATH=${orig_path}" "${env_restore[@]}" "$@"
 fi
 exec /usr/bin/setpriv --no-new-privs --inh-caps -all --ambient-caps -all -- "$@"

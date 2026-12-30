@@ -614,8 +614,13 @@ def cmd_exec_groundworkers(env: dict[str, str] | os._Environ[str]) -> int:
     for drop_key in (
         f"SINGULARITYENV_{AGENT_ASSETS_ENV}",
         f"SINGULARITYENV_{OA_CONFIG_ENV}",
+        "PGPASSWORD",
         "APPTAINERENV_PGPASSWORD",
         "SINGULARITYENV_PGPASSWORD",
+        "JUPYTER_TOKEN",
+        "JUPYTERHUB_API_TOKEN",
+        "OMOP_GROUNDWORKERS_API_KEY",
+        "OMOP_STUDY_AGENT_API_KEY",
     ):
         child_env.pop(drop_key, None)
 

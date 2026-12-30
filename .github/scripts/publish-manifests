@@ -43,16 +43,125 @@ for pair in ${PUBLISH_ALIASES:-}; do
     names+=("${alias_name}")
 done
 
+max_attempts="${PUBLISH_MAX_ATTEMPTS:-4}"
+op_timeout="${PUBLISH_OP_TIMEOUT_SECONDS:-120}"
+retry_delays_str="${PUBLISH_RETRY_DELAYS:-5 15 30}"
+read -r -a retry_delays <<< "${retry_delays_str}"
+
+is_auth_failure() {
+    local log_file="$1"
+    grep -Ei \
+        '(unauthorized|unauthenticated|authentication required|incorrect username|invalid username|forbidden|denied:|requested access.*denied)' \
+        "${log_file}" >/dev/null
+}
+
+retry_delay_for_attempt() {
+    local attempt="$1"
+    local idx=$((attempt - 1))
+    local last=$((${#retry_delays[@]} - 1))
+    if [ "${idx}" -gt "${last}" ]; then
+        idx="${last}"
+    fi
+    echo "${retry_delays[${idx}]}"
+}
+
+check_branch_head() {
+    local image="$1" attempt rc head log_file delay
+    for attempt in $(seq 1 "${max_attempts}"); do
+        log_file="$(mktemp)"
+        set +e
+        head="$(timeout "${op_timeout}s" git ls-remote origin "refs/heads/${branch}" 2>"${log_file}" | cut -f 1)"
+        rc=${PIPESTATUS[0]}
+        set -e
+        if [ "${rc}" -eq 0 ] && [ -n "${head}" ]; then
+            rm -f "${log_file}"
+            if [ "${head}" != "${sha}" ]; then
+                echo "publish-manifests: ${short_sha} is not the head of ${branch} ($(printf '%.7s' "${head}")); :latest and :${date} of ${image} and any image after it are left where they are"
+                return 75
+            fi
+            return 0
+        fi
+        [ -s "${log_file}" ] && cat "${log_file}" >&2
+        rm -f "${log_file}"
+        if [ "${rc}" -eq 0 ] && [ -z "${head}" ]; then
+            echo "publish-manifests: origin has no branch ${branch}" >&2
+            return 1
+        fi
+        if [ "${attempt}" -lt "${max_attempts}" ]; then
+            delay="$(retry_delay_for_attempt "${attempt}")"
+            echo "publish-manifests: git ls-remote failed (attempt ${attempt}/${max_attempts}); retrying in ${delay}s" >&2
+            sleep "${delay}"
+        else
+            echo "publish-manifests: git ls-remote failed after ${max_attempts} attempts" >&2
+            return "${rc}"
+        fi
+    done
+}
+
+run_docker_retry() {
+    local out_file="$1"
+    local guard_image="$2"
+    shift 2
+    local attempt rc log_file err_file delay
+
+    for attempt in $(seq 1 "${max_attempts}"); do
+        if [ -n "${guard_image}" ]; then
+            rc=0
+            check_branch_head "${guard_image}" || rc=$?
+            if [ "${rc}" -ne 0 ]; then
+                return "${rc}"
+            fi
+        fi
+        log_file="$(mktemp)"
+        err_file="$(mktemp)"
+        set +e
+        if [ -n "${out_file}" ]; then
+            timeout "${op_timeout}s" docker "$@" >"${out_file}" 2>"${err_file}"
+            rc=$?
+            cp "${err_file}" "${log_file}"
+        else
+            timeout "${op_timeout}s" docker "$@" >"${log_file}" 2>&1
+            rc=$?
+        fi
+        set -e
+        [ -s "${log_file}" ] && cat "${log_file}" >&2
+        if [ "${rc}" -eq 0 ]; then
+            rm -f "${log_file}" "${err_file}"
+            return 0
+        fi
+        if is_auth_failure "${log_file}"; then
+            rm -f "${log_file}" "${err_file}"
+            echo "publish-manifests: docker $* failed with an authentication or authorization error; not retrying" >&2
+            return "${rc}"
+        fi
+        rm -f "${log_file}" "${err_file}"
+        if [ "${attempt}" -lt "${max_attempts}" ]; then
+            delay="$(retry_delay_for_attempt "${attempt}")"
+            echo "publish-manifests: docker $* failed (attempt ${attempt}/${max_attempts}, exit ${rc}); retrying in ${delay}s" >&2
+            sleep "${delay}"
+        else
+            echo "publish-manifests: docker $* failed after ${max_attempts} attempts" >&2
+            return "${rc}"
+        fi
+    done
+}
+
 for image in "$@"; do
     repo="${registry,,}/${image}"
     sources=()
     for arch in ${arches}; do
         sources+=("${repo}:${candidate}-${arch}")
     done
-    docker buildx imagetools create --tag "${repo}:${short_sha}" "${sources[@]}"
+    run_docker_retry "" "" buildx imagetools create --tag "${repo}:${short_sha}" "${sources[@]}"
     # The moving tags follow only an image that holds every architecture.
-    inspect_out="$(docker buildx imagetools inspect "${repo}:${short_sha}" \
-        --format '{{json .Manifest.Digest}}|{{range .Manifest.Manifests}}{{if eq .Platform.OS "linux"}}{{.Platform.Architecture}} {{end}}{{end}}')"
+    inspect_file="$(mktemp)"
+    if ! run_docker_retry "${inspect_file}" "" buildx imagetools inspect "${repo}:${short_sha}" \
+        --format '{{json .Manifest.Digest}}|{{range .Manifest.Manifests}}{{if eq .Platform.OS "linux"}}{{.Platform.Architecture}} {{end}}{{end}}'; then
+        rm -f "${inspect_file}"
+        exit 1
+    fi
+    inspect_out="$(cat "${inspect_file}")"
+    rm -f "${inspect_file}"
     digest="${inspect_out%%|*}"
     digest="${digest//\"/}"
     published="${inspect_out#*|}"
@@ -67,8 +176,14 @@ for image in "$@"; do
     published_digests["${image}"]="${digest}"
     echo "published ${repo}:${short_sha} (${digest}) for ${arches}"
     for alias_name in ${aliases[${image}]:-}; do
-        docker buildx imagetools create --tag "${registry,,}/${alias_name}:${short_sha}" "${repo}@${digest}"
-        alias_digest="$(docker buildx imagetools inspect "${registry,,}/${alias_name}:${short_sha}" --format '{{json .Manifest.Digest}}')"
+        run_docker_retry "" "" buildx imagetools create --tag "${registry,,}/${alias_name}:${short_sha}" "${repo}@${digest}"
+        alias_file="$(mktemp)"
+        if ! run_docker_retry "${alias_file}" "" buildx imagetools inspect "${registry,,}/${alias_name}:${short_sha}" --format '{{json .Manifest.Digest}}'; then
+            rm -f "${alias_file}"
+            exit 1
+        fi
+        alias_digest="$(cat "${alias_file}")"
+        rm -f "${alias_file}"
         if [ "${alias_digest//\"/}" != "${digest}" ]; then
             echo "publish-manifests: ${registry,,}/${alias_name}:${short_sha} is ${alias_digest}, not ${digest}" >&2
             exit 1
@@ -94,15 +209,15 @@ PY
 fi
 
 for image in "$@"; do
-    head="$(git ls-remote origin "refs/heads/${branch}" | cut -f 1)"
-    [ -n "${head}" ] || { echo "publish-manifests: origin has no branch ${branch}" >&2; exit 1; }
-    if [ "${head}" != "${sha}" ]; then
-        echo "publish-manifests: ${short_sha} is not the head of ${branch} ($(printf '%.7s' "${head}")); :latest and :${date} of ${image} and any image after it are left where they are"
-        exit 0
-    fi
     for name in "${image}" ${aliases[${image}]:-}; do
         repo="${registry,,}/${name}"
-        docker buildx imagetools create --tag "${repo}:${date}" --tag "${repo}:latest" "${repo}@${published_digests[${name}]}"
+        rc=0
+        run_docker_retry "" "${image}" buildx imagetools create --tag "${repo}:${date}" --tag "${repo}:latest" "${repo}@${published_digests[${name}]}" || rc=$?
+        if [ "${rc}" -eq 75 ]; then
+            exit 0
+        elif [ "${rc}" -ne 0 ]; then
+            exit "${rc}"
+        fi
         echo "tagged ${repo}:${date} and :latest"
     done
 done

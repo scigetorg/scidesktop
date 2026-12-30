@@ -79,6 +79,12 @@ case "$agent" in
         tar -czf payload antigravity
         hash=$(sha512sum payload | cut -d' ' -f1)
         printf '{"version":"99.0.0","url":"https://storage.googleapis.com/antigravity-public/antigravity-cli/test/cli.tar.gz","sha512":"%s"}' "$hash" > agy.json
+        # Reject dot-segment traversal out of the antigravity-cli GCS prefix.
+        printf '{"version":"99.0.0","url":"https://storage.googleapis.com/antigravity-public/antigravity-cli/../../other-bucket/cli.tar.gz","sha512":"%s"}' "$hash" > agy-traversal.json
+        mv agy.json agy.good.json
+        mv agy-traversal.json agy.json
+        if "$agent" update >/dev/null 2>&1; then echo "accepted GCS traversal URL" >&2; exit 1; fi
+        mv agy.good.json agy.json
         ;;
 esac
 cp payload good

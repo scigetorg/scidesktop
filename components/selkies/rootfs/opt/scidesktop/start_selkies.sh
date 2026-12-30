@@ -119,7 +119,9 @@ unset -f _scidesktop_truthy
 selkies_pid=
 trap '[ -z "${selkies_pid}" ] || kill "${selkies_pid}" 2>/dev/null; exit 0' TERM INT HUP
 start_session || exit 1
+restart_backoff=1
 while true; do
+    started_at=${SECONDS}
     echo "[selkies] starting on 127.0.0.1:${PORT} under '${SUBFOLDER:-/}' for ${DISPLAY}"
     # Selkies refuses to start without a password; the Jupyter config
     # generates one per container and the proxy sends the matching header.
@@ -145,6 +147,13 @@ while true; do
     fi
     wait "${selkies_pid}" || true
     selkies_pid=
-    sleep 1
+    if [ $((SECONDS - started_at)) -ge 30 ]; then
+        restart_backoff=1
+    fi
+    sleep "${restart_backoff}"
+    if [ "${restart_backoff}" -lt 30 ]; then
+        restart_backoff=$((restart_backoff * 2))
+        [ "${restart_backoff}" -le 30 ] || restart_backoff=30
+    fi
     until start_session; do sleep 5; done
 done

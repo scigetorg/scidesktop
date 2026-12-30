@@ -82,7 +82,7 @@ ENV CONDA_DIR=/opt/conda \
     SCIDESKTOP_VERSION="${SCIDESKTOP_VERSION}"
 
 EXPOSE 8888
-HEALTHCHECK --interval=3s --timeout=1s --start-period=3s --retries=3 \
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
     CMD ["/opt/scidesktop/run-as-user", "/opt/conda/bin/python3", "-I", "/etc/jupyter/docker_healthcheck.py"]
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/start.sh"]
 CMD ["start-notebook.py"]

@@ -135,17 +135,36 @@ fi
 # Brace-group redirects only the open error, keeping stderr intact afterwards.
 { exec 9>"${lock_file}"; } 2>/dev/null || exit 0
 # Wait for a running warm-up, then look again: it may have given up because the
-# folders kept changing, or missed a change made while it published.
-if ! flock -w "${TIMEOUT}" 9; then
+# folders kept changing, or missed a change made while it published. On
+# filesystems without flock (e.g. Lustre/NFS nolock), fall back to an atomic
+# mkdir lockdir.
+_warm_lock_dir=""
+_warm_rc=0
+flock -w "${TIMEOUT}" -E 75 9 2>/dev/null || _warm_rc=$?
+if [ "${_warm_rc}" -eq 75 ]; then
     log "[WARN] Another warm-up still holds the lock after ${TIMEOUT}s; skipping."
     exit 0
+elif [ "${_warm_rc}" -ne 0 ]; then
+    _warm_lock_dir="${lock_file}.d"
+    _warm_lock_deadline=$(( $(date +%s) + TIMEOUT ))
+    while ! mkdir "${_warm_lock_dir}" 2>/dev/null; do
+        if [ -n "$(find "${_warm_lock_dir}" -maxdepth 0 -mmin +20 2>/dev/null)" ]; then
+            rmdir "${_warm_lock_dir}" 2>/dev/null || true
+        fi
+        if [ "$(date +%s)" -ge "${_warm_lock_deadline}" ]; then
+            log "[WARN] Another warm-up still holds the lock after ${TIMEOUT}s; skipping."
+            exit 0
+        fi
+        sleep 0.5
+    done
 fi
 find_dirs "$@"
-[ "${#DIRS[@]}" -gt 0 ] || exit 0
+[ "${#DIRS[@]}" -gt 0 ] || { [ -z "${_warm_lock_dir}" ] || rmdir "${_warm_lock_dir}" 2>/dev/null || true; exit 0; }
 
 stage_root=""
 cleanup_stage() {
     [ -n "${stage_root}" ] && rm -rf "${stage_root}" 2>/dev/null || true
+    [ -n "${_warm_lock_dir}" ] && rmdir "${_warm_lock_dir}" 2>/dev/null || true
 }
 trap cleanup_stage EXIT
 

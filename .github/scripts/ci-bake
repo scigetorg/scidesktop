@@ -37,8 +37,14 @@ until docker buildx bake "${args[@]}" "$@" 2>&1 | tee "${log}"; do
         "(${cache_repo}|/v2/${cache_path}/blobs/).*blob unknown|blob unknown.*(${cache_repo}|/v2/${cache_path}/blobs/)" \
         "${log}"; then
         blob_retried=1
-        echo "::warning::A registry cache blob vanished during the build; building once more without it."
-        args_out="$(.github/scripts/bake-args "${arch}" ci no-cache)"
+        retry_mode="no-cache"
+        case "${cache_mode}" in
+            write-test-cache) retry_mode="write-test-only" ;;
+            write-cache) retry_mode="write-only" ;;
+            write-image-cache) retry_mode="write-image-only" ;;
+        esac
+        echo "::warning::A registry cache blob vanished during the build; building once more without cache-from (${retry_mode})."
+        args_out="$(.github/scripts/bake-args "${arch}" ci "${retry_mode}")"
         mapfile -t args <<<"${args_out}"
         continue
     fi

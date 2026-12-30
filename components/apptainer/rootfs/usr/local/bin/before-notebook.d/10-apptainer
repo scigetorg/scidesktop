@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -p
 # Checks whether unprivileged user namespaces work for Apptainer and records
 # when they do not.
 #
@@ -60,7 +60,7 @@ if [ "${userns}" = no ]; then
         "Containers are unavailable here: this platform blocks unprivileged user" \
         "namespaces, so Apptainer cannot run tools. JupyterLab and the desktop still" \
         "work. Operators: see the scidesktop operator runbook, Platform requirements." \
-        "With docker run, add: --cap-drop ALL --security-opt no-new-privileges:true --security-opt seccomp=unconfined --security-opt apparmor=unconfined" \
+        "With docker run, prefer the shipped profiles: --cap-drop ALL --security-opt no-new-privileges:true --security-opt seccomp=deploy/seccomp-apptainer.json --security-opt apparmor=scidesktop-apptainer" \
         > "${tmp_status}"
     chmod 0644 "${tmp_status}"
     mv -f "${tmp_status}" "${STATUS}"

@@ -34,9 +34,13 @@ class _FakeCallContext:
             cls._value = value
 
 
-def _handler(method="GET", headers=None, *, token_authenticated=False, origin_ok=True):
+def _handler(method="GET", headers=None, *, token_authenticated=False, origin_ok=True, host=None, protocol="https"):
+    req = types.SimpleNamespace(method=method, headers=headers or {})
+    if host is not None:
+        req.host = host
+        req.protocol = protocol
     return types.SimpleNamespace(
-        request=types.SimpleNamespace(method=method, headers=headers or {}),
+        request=req,
         token_authenticated=token_authenticated,
         check_origin=lambda: origin_ok,
     )
@@ -134,6 +138,111 @@ class ProxyHardeningTests(unittest.TestCase):
         keep_cookie(resp2)
         self.assertNotIn("Access-Control-Allow-Origin", resp2.headers)
         self.assertEqual(resp2.headers["Set-Cookie"], "_token=xyz")
+
+    def test_cookie_post_enforces_same_host_even_when_check_origin_permissive(self):
+        fn = proxy_hardening.make_request_headers(strip_cookies=True, label="VS Code")
+        # Simulate c.ServerApp.allow_origin = "*" (check_origin returns True).
+        _FakeCallContext.set(
+            _FakeCallContext.JUPYTER_HANDLER,
+            _handler(
+                "POST",
+                headers={"Origin": "https://evil.example"},
+                origin_ok=True,
+                host="hub.example",
+                protocol="https",
+            ),
+        )
+        with self.assertRaises(_FakeHTTPError) as ctx:
+            fn()
+        self.assertEqual(ctx.exception.status_code, 403)
+
+        # Default port normalization (:443 == https host) and IPv6 host match.
+        _FakeCallContext.set(
+            _FakeCallContext.JUPYTER_HANDLER,
+            _handler(
+                "POST",
+                headers={"Origin": "https://hub.example:443"},
+                origin_ok=True,
+                host="hub.example",
+                protocol="https",
+            ),
+        )
+        self.assertEqual(fn()["Cookie"], "")
+
+        _FakeCallContext.set(
+            _FakeCallContext.JUPYTER_HANDLER,
+            _handler(
+                "POST",
+                headers={"Origin": "http://[::1]:8888"},
+                origin_ok=True,
+                host="[::1]:8888",
+                protocol="http",
+            ),
+        )
+        self.assertEqual(fn()["Cookie"], "")
+
+        # Malformed Origin must fail closed with 403, not ValueError (500),
+        # even when Jupyter's default check_origin() would raise ValueError.
+        malformed_handler = _handler(
+            "POST",
+            headers={"Origin": "http://[::1"},
+            origin_ok=True,
+            host="hub.example",
+            protocol="https",
+        )
+        malformed_handler.check_origin = lambda: (_ for _ in ()).throw(ValueError("Invalid IPv6 URL"))
+        _FakeCallContext.set(_FakeCallContext.JUPYTER_HANDLER, malformed_handler)
+        with self.assertRaises(_FakeHTTPError) as ctx:
+            fn()
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_allow_cookies_filters_request_and_response_cookies(self):
+        req_fn = proxy_hardening.make_request_headers(
+            {"Connection": "keep-alive"},
+            strip_cookies=False,
+            allow_cookies=("_token",),
+            label="Airflow",
+        )
+        _FakeCallContext.set(
+            _FakeCallContext.JUPYTER_HANDLER,
+            _handler(
+                "GET",
+                headers={"Cookie": "jupyterhub-user-alice=secret; _xsrf=abc; _token=af123"},
+            ),
+        )
+        hdrs = req_fn()
+        self.assertEqual(hdrs["Cookie"], "_token=af123")
+        self.assertEqual(hdrs["X-XSRFToken"], "")
+        self.assertEqual(hdrs["Connection"], "keep-alive")
+
+        class _MultiHeaders:
+            def __init__(self, items):
+                self._items = list(items)
+
+            def __contains__(self, key):
+                return any(k.lower() == key.lower() for k, _ in self._items)
+
+            def __delitem__(self, key):
+                self._items = [(k, v) for k, v in self._items if k.lower() != key.lower()]
+
+            def get_list(self, key):
+                return [v for k, v in self._items if k.lower() == key.lower()]
+
+            def add(self, key, val):
+                self._items.append((key, val))
+
+        rewrite = proxy_hardening.make_rewrite_response(
+            strip_set_cookie=False,
+            allow_cookies=("_token",),
+        )
+        multi = _MultiHeaders([
+            ("Access-Control-Allow-Origin", "*"),
+            ("Set-Cookie", "_token=fresh; Path=/airflow; HttpOnly"),
+            ("Set-Cookie", "jupyterhub-user-alice=hijack; Path=/"),
+        ])
+        rewrite(types.SimpleNamespace(headers=multi))
+        self.assertNotIn("Access-Control-Allow-Origin", multi)
+        self.assertEqual(multi.get_list("Set-Cookie"), ["_token=fresh; Path=/airflow; HttpOnly"])
 
 
 if __name__ == "__main__":

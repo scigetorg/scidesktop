@@ -26,7 +26,7 @@ SESSION = """
     # exceed. Only that error is tried again.
     for attempt in 1 2 3 4; do
         models="$(opencode models --standalone 2>&1)" && break
-        case "${models}" in *"did not finish activating"*) ;; *) break ;; esac
+        case "${models}" in *"did not finish activating"*|*"No plugins were active in "*) ;; *) break ;; esac
         [ "${attempt}" = 4 ] || sleep $((attempt * 10))
     done
     grep "^neurodesk/" <<< "${models}" || tail -n 20 <<< "${models}"

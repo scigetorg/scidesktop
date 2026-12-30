@@ -8,10 +8,13 @@ if "/opt/scidesktop" not in sys.path:
     sys.path.append("/opt/scidesktop")
 from proxy_hardening import make_request_headers, make_rewrite_response  # noqa: E402
 
-# Desktop credential, generated per container. The proxy injects the matching
-# header, so the user never sees a login prompt.
+# Desktop credential, generated per container. Pop any operator-supplied
+# SELKIES_BASIC_AUTH_PASSWORD from the Jupyter Server environment so kernels,
+# terminals, and desktop children do not inherit it (preserving exact bytes
+# when non-empty).
 _user = os.environ.get("NB_USER", "jovyan")
-_password = os.environ.get("SELKIES_BASIC_AUTH_PASSWORD") or secrets.token_urlsafe(24)
+_raw_pw = os.environ.pop("SELKIES_BASIC_AUTH_PASSWORD", "")
+_password = _raw_pw if _raw_pw.strip() else secrets.token_urlsafe(24)
 _auth = base64.b64encode(f"{_user}:{_password}".encode()).decode()
 
 # update() adds to the entries of other components; nothing here assigns the

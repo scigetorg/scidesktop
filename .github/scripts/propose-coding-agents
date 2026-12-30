@@ -16,6 +16,24 @@ if [ -n "${unexpected}" ] || [ -n "$(git diff --cached --summary)" ]; then
     echo "::error::The update changes more than the agents' versions: ${unexpected}"
     exit 1
 fi
+# Validate that every changed line in docker-bake.hcl touches only coding-agent
+# version/checksum variables and carries a safe single-line string value.
+if ! git diff --cached -U0 -- docker-bake.hcl | python3 -c '
+import re, sys
+allowed = re.compile(
+    r"^[+-]variable \"(CODEX|CLAUDE_CODE|OPENCODE|ANTIGRAVITY_ACP)_(VERSION|CODE_MODE_HOST_SHA256_(AMD64|ARM64)|SHA256_(AMD64|ARM64))\" \{ default = \"[A-Za-z0-9._-]+\" \}$"
+)
+for raw in sys.stdin:
+    line = raw.rstrip("\r\n")
+    if not line or line.startswith(("diff ", "index ", "--- ", "+++ ", "@@ ")):
+        continue
+    if line[0] in ("+", "-") and not allowed.fullmatch(line):
+        sys.stderr.write(f"unexpected docker-bake.hcl change: {line}\n")
+        sys.exit(1)
+'; then
+    echo "::error::The update modifies disallowed lines in docker-bake.hcl"
+    exit 1
+fi
 
 change() { git patch-id --stable | cut -d' ' -f1; }
 new="$(git diff --cached | change)"

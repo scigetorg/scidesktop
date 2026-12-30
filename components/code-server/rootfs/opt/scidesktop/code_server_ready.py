@@ -204,7 +204,11 @@ def run(command: list[str], poll_interval: float = 0.05) -> int:
     finally:
         if child.poll() is None:
             child.terminate()
-            child.wait()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
         publication.cleanup()
     return 128 - returncode if returncode < 0 else returncode
 

@@ -95,9 +95,10 @@ mapfile -t CATALOG_ROWS < <(jq -rn \
 
 [ "${#CATALOG_ROWS[@]}" -gt 0 ] || exit 0
 
-# Trigger autofs and check containers/modules.
+# Trigger autofs and check containers/modules with a bounded timeout so a
+# stalled CVMFS mount never hangs container startup or interactive shells.
 cvmfs_modules="${CVMFS_ROOT}/containers/modules"
-ls "${cvmfs_modules}" >/dev/null 2>&1 || exit 0
+timeout -k 1 3 ls "${cvmfs_modules}" >/dev/null 2>&1 || exit 0
 
 # Pick a private, writable base directory for the symlink views. Never fall back
 # to a predictable path in world-writable /tmp.
@@ -141,19 +142,55 @@ arch_scope="${arch}-${root_hash}"
 state_dir="${view_base}/.state/${arch_scope}"
 mkdir -p "${state_dir}" 2>/dev/null || exit 0
 
-cvmfs_state="$(stat -c '%Y:%i' "${cvmfs_modules}" 2>/dev/null || echo 0)"
+cvmfs_state="$(timeout -k 1 3 stat -c '%Y:%i' "${cvmfs_modules}" 2>/dev/null || echo 0)"
 if command -v getfattr >/dev/null 2>&1; then
-    cvmfs_rev="$(getfattr --only-values -n user.revision "${CVMFS_ROOT}" 2>/dev/null || true)"
+    cvmfs_rev="$(timeout -k 1 3 getfattr --only-values -n user.revision "${CVMFS_ROOT}" 2>/dev/null || true)"
     [ -n "${cvmfs_rev}" ] && cvmfs_state="${cvmfs_state}:rev${cvmfs_rev}"
 fi
 
-acquire_lock() {
-    # Never block shell startup (MODE=paths) behind an in-flight background sync.
-    if [ "${MODE}" = "paths" ]; then
-        flock -n 9
-    else
-        flock -w 30 9
+# Acquire flock on FD 9; if the filesystem does not support flock (e.g. Lustre
+# mounted without -o flock or NFS nolock, where flock exits != 0 and != 75),
+# fall back to an atomic mkdir lockdir on the same shared directory.
+_LOCK_DIR=""
+_SNAPSHOT_FILE=""
+_cleanup_lock_subshell() {
+    if [ -n "${_SNAPSHOT_FILE:-}" ]; then
+        rm -f "${_SNAPSHOT_FILE}" 2>/dev/null || true
     fi
+    if [ -n "${_LOCK_DIR:-}" ]; then
+        rmdir "${_LOCK_DIR}" 2>/dev/null || true
+    fi
+}
+
+acquire_lock() {
+    local lock_dir="${1:-}.d" rc=0
+    _LOCK_DIR=""
+    _SNAPSHOT_FILE=""
+    trap _cleanup_lock_subshell EXIT
+    if [ "${MODE}" = "paths" ]; then
+        flock -n -E 75 9 2>/dev/null || rc=$?
+    else
+        flock -w 30 -E 75 9 2>/dev/null || rc=$?
+    fi
+    if [ "${rc}" -eq 0 ]; then
+        return 0
+    elif [ "${rc}" -eq 75 ]; then
+        return 1
+    fi
+    [ -n "${1:-}" ] || return 0
+    local deadline=$((SECONDS + 30))
+    while ! mkdir "${lock_dir}" 2>/dev/null; do
+        # Reap abandoned lockdirs older than 2 minutes.
+        if [ -n "$(find "${lock_dir}" -maxdepth 0 -mmin +2 2>/dev/null)" ]; then
+            rmdir "${lock_dir}" 2>/dev/null || true
+        fi
+        if [ "${MODE}" = "paths" ] || [ "${SECONDS}" -ge "${deadline}" ]; then
+            return 1
+        fi
+        sleep 0.2
+    done
+    _LOCK_DIR="${lock_dir}"
+    return 0
 }
 
 invalidate_lmod_cache() {
@@ -200,7 +237,7 @@ prune_disabled_catalog() {
         return 0
     fi
     (
-        acquire_lock || exit 0
+        acquire_lock "${lock_file}" || exit 0
         prune_all_links "${view_dir}"
         rm -f "${stamp_file}"
     ) 9>"${lock_file}"
@@ -220,7 +257,7 @@ sync_catalog() {
         if [ -r "${stamp_file}" ] \
             || [ -n "$(find "${view_dir}" -mindepth 2 -maxdepth 2 -type l -print -quit 2>/dev/null)" ]; then
             (
-                acquire_lock || exit 0
+                acquire_lock "${lock_file}" || exit 0
                 if [ ! -r "${apps_json}" ]; then
                     prune_all_links "${view_dir}"
                     rm -f "${stamp_file}"
@@ -240,7 +277,7 @@ sync_catalog() {
     fi
 
     (
-        acquire_lock || exit 0
+        acquire_lock "${lock_file}" || exit 0
         if [ ! -r "${apps_json}" ]; then
             prune_all_links "${view_dir}"
             rm -f "${stamp_file}"
@@ -251,7 +288,7 @@ sync_catalog() {
         local snapshot=""
         snapshot="$(mktemp "${state_dir}/.apps-snapshot.XXXXXX" 2>/dev/null || true)"
         [ -n "${snapshot}" ] || exit 0
-        trap 'rm -f "${snapshot}"' EXIT
+        _SNAPSHOT_FILE="${snapshot}"
         cp -- "${apps_json}" "${snapshot}" 2>/dev/null || exit 0
 
         apps_hash="$(sha256sum "${snapshot}" 2>/dev/null | cut -d ' ' -f 1)"

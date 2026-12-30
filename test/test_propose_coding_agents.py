@@ -53,14 +53,23 @@ class Propose(unittest.TestCase):
         return self.top / name
 
     def pin(self, agent, other):
-        lines = [f"agent = {agent}", *(f"line {n}" for n in range(9)), f"other = {other}", ""]
+        lines = [
+            f'variable "CODEX_VERSION" {{ default = "{agent}" }}',
+            *(f"# line {n}" for n in range(9)),
+            f'variable "UBUNTU" {{ default = "{other}" }}',
+            "",
+        ]
         (self.checkout / "docker-bake.hcl").write_text("\n".join(lines))
 
-    def propose(self, version, file="docker-bake.hcl"):
+    def propose(self, version, file="docker-bake.hcl", target='variable "CODEX_VERSION" { default = "1" }'):
         """Runs the script on a fresh checkout, with a change to `file`; its exit code and calls to gh."""
         self.checkout = self.clone(f"run-{next(self.runs)}")
         path = self.checkout / file
-        path.write_text(path.read_text().replace("agent = 1", f"agent = {version}") if path.exists() else version)
+        if path.exists():
+            replacement = target.replace('"1"', f'"{version}"')
+            path.write_text(path.read_text().replace(target, replacement))
+        else:
+            path.write_text(version)
         self.git("add", "--intent-to-add", ".")
         update = self.checkout.with_suffix(".update")
         update.mkdir()
@@ -89,7 +98,7 @@ class Propose(unittest.TestCase):
         self.assertEqual(self.proposed(), first)
         self.assertEqual(self.propose("3"), (0, ["pr list", "pr view", "pr edit"]))
         self.assertNotEqual(self.proposed(), first)
-        self.assertIn("agent = 3", self.git("show", f"origin/{BRANCH}:docker-bake.hcl"))
+        self.assertIn('variable "CODEX_VERSION" { default = "3" }', self.git("show", f"origin/{BRANCH}:docker-bake.hcl"))
 
     def test_leaves_an_approved_pull_request_alone(self):
         self.propose("2")
@@ -137,7 +146,7 @@ class Propose(unittest.TestCase):
         # Also when the lines around it have changed since.
         self.checkout = self.clone("main")
         text = (self.checkout / "docker-bake.hcl").read_text()
-        (self.checkout / "docker-bake.hcl").write_text(text.replace("line 0", "another line"))
+        (self.checkout / "docker-bake.hcl").write_text(text.replace("# line 0", "# another line"))
         self.git("commit", "--quiet", "-am", "another")
         self.git("push", "--quiet", "origin", "main")
         self.assertEqual(self.propose("2"), (0, ["pr list", "pr list"]))
@@ -165,6 +174,13 @@ class Propose(unittest.TestCase):
 
     def test_refuses_any_other_file(self):
         self.assertEqual(self.propose("x", file="other.sh"), (1, []))
+        self.assertEqual(self.proposed(), [])
+
+    def test_refuses_non_agent_bake_variable(self):
+        self.assertEqual(
+            self.propose("99.99", target='variable "UBUNTU" { default = "1" }'),
+            (1, []),
+        )
         self.assertEqual(self.proposed(), [])
 
 

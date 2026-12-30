@@ -42,6 +42,16 @@ if [ -n "\${BAD_ALIAS_DIGEST:-}" ] && [[ "\$*" == *"imagetools inspect"*"/old:"*
     echo '"sha256:0"'
     exit
 fi
+if [ -n "\${FAIL_ONCE_MATCH:-}" ] && [[ "\$*" == *"\${FAIL_ONCE_MATCH}"* ]]; then
+    count=0
+    [ -f "\${FAIL_COUNT_FILE}" ] && count="\$(cat "\${FAIL_COUNT_FILE}")"
+    count=\$((count + 1))
+    echo "\${count}" >"\${FAIL_COUNT_FILE}"
+    if [ "\${count}" -le "\${FAIL_TIMES:-1}" ]; then
+        echo "\${FAIL_MSG:-503 Service Unavailable}" >&2
+        exit 1
+    fi
+fi
 "${real_docker}" "\$@" || exit
 if [ -n "\${ADVANCE_AFTER:-}" ] && [[ "\$*" == *"\${ADVANCE_AFTER}"* ]] && [ ! -e "\${CASE_DIR}/advanced" ]; then
     touch "\${CASE_DIR}/advanced"
@@ -119,6 +129,7 @@ publish() {
     short_sha="$(printf '%.7s' "${sha}")"
     date="$(TZ=UTC git -C "${dir}/repo" show --no-patch --date=format-local:%Y-%m-%d --format=%cd HEAD)"
     PATH="${work}/bin:${PATH}" CASE_DIR="${dir}" ADVANCE_AFTER="${2:-}" GITHUB_SHA="${sha}" \
+        PUBLISH_RETRY_DELAYS="1" \
         PUBLISH_DIGESTS_OUT="${dir}/digests.json" PUBLISH_ALIASES="$1/old=$1/a" \
         GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.org GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.org \
         "${dir}/repo/.github/scripts/publish-manifests" "${registry}/${name}" run "$1/a" "$1/b"
@@ -175,6 +186,31 @@ if [ "$(digest "steady/old:latest")" = "$(digest "steady/a:latest")" ]; then
     echo "ok: the old name serves the digest of a"
 else
     echo "FAIL: steady/old:latest and steady/a:latest differ in digest" >&2
+    failed=1
+fi
+
+# Transient registry errors during rolling-tag updates retry and succeed.
+fail_file="${work}/transient_count"
+FAIL_ONCE_MATCH="transient/b:latest" FAIL_MSG="503 Service Unavailable" FAIL_TIMES=1 FAIL_COUNT_FILE="${fail_file}" \
+    publish transient
+expect "transient 503 retried: b:latest moved" "transient/b:latest" "transient/b:${short_sha}"
+if [ "$(cat "${fail_file}")" -eq 2 ]; then
+    echo "ok: transient 503 triggered exactly one retry"
+else
+    echo "FAIL: expected 2 calls for transient 503 retry, got $(cat "${fail_file}")" >&2
+    failed=1
+fi
+
+# Auth errors fail fast without retrying.
+auth_file="${work}/auth_count"
+if FAIL_ONCE_MATCH="authfail/a:" FAIL_MSG="UNAUTHORIZED: authentication required" FAIL_TIMES=3 FAIL_COUNT_FILE="${auth_file}" \
+    publish authfail >"${work}/authfail.log" 2>&1; then
+    echo "FAIL: auth error should have failed" >&2
+    failed=1
+elif [ "$(cat "${auth_file}")" -eq 1 ]; then
+    echo "ok: auth error failed fast without retrying"
+else
+    echo "FAIL: auth error retried ($(cat "${auth_file}") calls)" >&2
     failed=1
 fi
 
