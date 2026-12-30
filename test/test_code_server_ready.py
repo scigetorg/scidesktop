@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import fnmatch
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -978,15 +979,15 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
     def test_jsonc_comments_bom_and_trailing_commas_supported(self):
         jsonc = (
             "\ufeff{\n"
-            "    // User comment with URL https://example.com\n"
-            '    "update.mode": "none", /* inline block comment */\n'
-            '    "custom.url": "https://example.org/a/*not-a-comment*/,}",\n'
-            '    "custom.escaped": "quote \\" // still string \\\\",\n'
-            '    "custom.list": [\n'
-            '        "one",\n'
-            '        "two", // trailing comma in array\n'
-            "    ],\n"
-            '    "terminal.integrated.inheritEnv": true, /* trailing comma */\n'
+            "  // User comment with URL https://example.com\n"
+            '  "update.mode": "none", /* inline block comment */\n'
+            '  "custom.url": "https://example.org/a/*not-a-comment*/,}",\n'
+            '  "custom.escaped": "quote \\" // still string \\\\",\n'
+            '  "custom.list": [\n'
+            '    "one",\n'
+            '    "two", // trailing comma in array\n'
+            "  ],\n"
+            '  "terminal.integrated.inheritEnv": true // inline comment on last entry\n'
             "}\n"
         )
         self._write_user_settings(jsonc)
@@ -997,11 +998,87 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
 
         self.assertTrue(changed)
         self.assertTrue(self.marker_path.is_file())
-        migrated = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        updated_text = self.settings_path.read_text(encoding="utf-8")
+        # User comments, BOM, URLs, and 2-space indentation must remain intact.
+        self.assertTrue(updated_text.startswith("\ufeff{"))
+        self.assertIn("// User comment with URL https://example.com", updated_text)
+        self.assertIn("/* inline block comment */", updated_text)
+        self.assertIn("// trailing comma in array", updated_text)
+        self.assertIn("// inline comment on last entry", updated_text)
+        self.assertIn('\n  "chat.disableAIFeatures": true', updated_text)
+        migrated = self.mod._loads_jsonc(updated_text)
+        self.assertIsInstance(migrated, dict)
         self.assertEqual(migrated["custom.url"], "https://example.org/a/*not-a-comment*/,}")
         self.assertEqual(migrated["custom.escaped"], 'quote " // still string \\')
         self.assertEqual(migrated["custom.list"], ["one", "two"])
         self.assertIs(migrated["chat.disableAIFeatures"], True)
+        self.assertEqual(migrated["workbench.startupEditor"], "none")
+
+        # Also verify trailing-comma JSONC objects and compact single-line objects.
+        for name, raw in (
+            ("trailing-comma", '{\n  "update.mode": "none", /* keep */\n}\n'),
+            ("single-line", '{"update.mode": "none"}'),
+            ("empty-object", "{}"),
+        ):
+            dd = self.tmp_path / f"jsonc-{name}"
+            (dd / "User").mkdir(parents=True)
+            sf = dd / "User" / "settings.json"
+            sf.write_text(raw, encoding="utf-8")
+            self.assertTrue(
+                self.mod.migrate_user_settings(user_data_dir=dd, defaults_path=DEFAULT_SETTINGS),
+                name,
+            )
+            out_text = sf.read_text(encoding="utf-8")
+            if "/* keep */" in raw:
+                self.assertIn("/* keep */", out_text)
+            parsed = self.mod._loads_jsonc(out_text)
+            self.assertIs(parsed["chat.disableAIFeatures"], True, name)
+
+    def test_empty_and_comments_only_settings_treated_as_empty_object(self):
+        cases = (
+            ("empty", ""),
+            ("whitespace", "   \n\t\n"),
+            ("bom-whitespace", "\ufeff  \n"),
+            ("line-comment-no-nl", "// user notes without trailing newline"),
+            ("block-and-line-comments", "// header\n/* block comment */\n"),
+        )
+        for name, raw in cases:
+            dd = self.tmp_path / f"empty-{name}"
+            (dd / "User").mkdir(parents=True)
+            sf = dd / "User" / "settings.json"
+            sf.write_text(raw, encoding="utf-8")
+
+            changed = self.mod.migrate_user_settings(
+                user_data_dir=dd, defaults_path=DEFAULT_SETTINGS
+            )
+
+            self.assertTrue(changed, name)
+            self.assertTrue((dd / "User" / self.mod.SETTINGS_MIGRATION_MARKER).is_file(), name)
+            updated = sf.read_text(encoding="utf-8")
+            if "// user notes" in raw:
+                self.assertIn("// user notes without trailing newline", updated)
+            if "/* block comment */" in raw:
+                self.assertIn("/* block comment */", updated)
+            parsed = self.mod._loads_jsonc(updated)
+            self.assertEqual(parsed, self.default_settings, name)
+
+    def test_existing_s7_home_with_copilot_reenabled_is_not_reverted(self):
+        # Simulates a user whose home was created with S7 defaults (carrying
+        # chat.defaultToCopilotHarness) and who opted back into Copilot (which
+        # removes chat.disableAIFeatures) before the migration marker existed.
+        s7_without_disable = dict(self.default_settings)
+        del s7_without_disable["chat.disableAIFeatures"]
+        raw = json.dumps(s7_without_disable, indent=4) + "\n"
+        self._write_user_settings(raw)
+
+        changed = self.mod.migrate_user_settings(
+            user_data_dir=self.data_dir, defaults_path=DEFAULT_SETTINGS
+        )
+
+        self.assertFalse(changed)
+        self.assertTrue(self.marker_path.is_file())
+        self.assertEqual(self.settings_path.read_text(encoding="utf-8"), raw)
+        self.assertNotIn("chat.disableAIFeatures", json.loads(raw))
 
     def test_brand_new_home_creates_marker_without_rewriting_settings(self):
         raw = "// Keep this formatting\n" + DEFAULT_SETTINGS.read_text(encoding="utf-8")
@@ -1035,13 +1112,17 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
         self.assertFalse(self.settings_path.exists())
 
     def test_malformed_and_non_object_json_left_untouched(self):
+        deep_nested = (b'{"a":' * 200000) + b"1" + (b"}" * 200000)
         bad_payloads = [
             b'{"update.mode": "none"',
             b"{,}",
             b'{"a": 1,, }',
             b'{"a": 1} /* unterminated',
-            b"",
-            b"   \n",
+            b'{"a": "\\ud800"}',
+            b'{"n": 1e999}',
+            b'{"n": NaN}',
+            b'{"n": Infinity}',
+            deep_nested,
             b"[1, 2, 3]\n",
             b'"just a string"\n',
             b"42\n",
@@ -1060,9 +1141,59 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
                 user_data_dir=data_dir, defaults_path=DEFAULT_SETTINGS
             )
 
-            self.assertFalse(changed, f"payload {idx}: {payload!r}")
+            self.assertFalse(changed, f"payload {idx}: {payload[:80]!r}")
             self.assertEqual(settings_file.read_bytes(), payload)
             self.assertFalse((user_dir / self.mod.SETTINGS_MIGRATION_MARKER).exists())
+
+    def test_run_launches_child_even_on_pathological_settings_or_migration_error(self):
+        deep_nested = (b'{"a":' * 200000) + b"1" + (b"}" * 200000)
+        fake_cs = self.tmp_path / "fake-cs-ok"
+        fake_cs.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(0)\n", encoding="utf-8")
+        fake_cs.chmod(0o755)
+        socket_dir = Path(tempfile.mkdtemp(prefix="jupyter-server-proxy-", dir="/tmp"))
+        try:
+            for name, payload in (
+                ("surrogate", b'{"a":"\\ud800"}'),
+                ("overflow", b'{"n":1e999}'),
+                ("deep-nesting", deep_nested),
+            ):
+                dd = self.tmp_path / f"run-{name}"
+                (dd / "User").mkdir(parents=True)
+                sf = dd / "User" / "settings.json"
+                sf.write_bytes(payload)
+                with mock.patch.object(self.mod, "DEFAULT_SETTINGS_PATH", DEFAULT_SETTINGS):
+                    rc = self.mod.run(
+                        [
+                            str(fake_cs),
+                            "--user-data-dir",
+                            str(dd),
+                            "--socket",
+                            str(socket_dir / "socket"),
+                        ]
+                    )
+                self.assertEqual(rc, 0, name)
+                self.assertEqual(sf.read_bytes(), payload, name)
+                self.assertFalse((dd / "User" / self.mod.SETTINGS_MIGRATION_MARKER).exists(), name)
+
+            # Even an unexpected error inside migrate_user_settings must not block startup.
+            stderr = io.StringIO()
+            with (
+                mock.patch.object(
+                    self.mod, "migrate_user_settings", side_effect=RuntimeError("boom")
+                ),
+                mock.patch.object(self.mod.sys, "stderr", stderr),
+            ):
+                rc = self.mod.run(
+                    [
+                        str(fake_cs),
+                        "--socket",
+                        str(socket_dir / "socket"),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertIn("warning: settings migration skipped (RuntimeError)", stderr.getvalue())
+        finally:
+            shutil.rmtree(socket_dir, ignore_errors=True)
 
     def test_symlink_settings_and_symlink_dirs_left_untouched(self):
         # Case 1: settings.json is a symlink to another file.
@@ -1095,7 +1226,7 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
         self.assertTrue(dangling_link.is_symlink())
         self.assertFalse(missing_target.exists())
 
-        # Case 3: symlinked User directory.
+        # Case 3: symlinked User directory logs a short stderr note and stays untouched.
         real_user_dir = self.tmp_path / "real-user-dir"
         real_user_dir.mkdir()
         (real_user_dir / "settings.json").write_text('{"update.mode": "none"}\n', encoding="utf-8")
@@ -1103,16 +1234,38 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
         linked_data_dir.mkdir()
         (linked_data_dir / "User").symlink_to(real_user_dir)
 
-        self.assertFalse(
-            self.mod.migrate_user_settings(
-                user_data_dir=linked_data_dir, defaults_path=DEFAULT_SETTINGS
+        stderr = io.StringIO()
+        with mock.patch.object(self.mod.sys, "stderr", stderr):
+            self.assertFalse(
+                self.mod.migrate_user_settings(
+                    user_data_dir=linked_data_dir, defaults_path=DEFAULT_SETTINGS
+                )
             )
-        )
+        self.assertIn("symlinked directory", stderr.getvalue())
         self.assertEqual(
             (real_user_dir / "settings.json").read_text(encoding="utf-8"),
             '{"update.mode": "none"}\n',
         )
         self.assertFalse((real_user_dir / self.mod.SETTINGS_MIGRATION_MARKER).exists())
+
+        # Case 3b: symlinked code-server directory also logs a short stderr note.
+        real_cs_dir = self.tmp_path / "real-cs-dir"
+        (real_cs_dir / "User").mkdir(parents=True)
+        (real_cs_dir / "User" / "settings.json").write_text(
+            '{"update.mode": "none"}\n', encoding="utf-8"
+        )
+        linked_cs_dir = self.tmp_path / "linked-cs"
+        linked_cs_dir.symlink_to(real_cs_dir)
+
+        stderr = io.StringIO()
+        with mock.patch.object(self.mod.sys, "stderr", stderr):
+            self.assertFalse(
+                self.mod.migrate_user_settings(
+                    user_data_dir=linked_cs_dir, defaults_path=DEFAULT_SETTINGS
+                )
+            )
+        self.assertIn("symlinked directory", stderr.getvalue())
+        self.assertFalse((real_cs_dir / "User" / self.mod.SETTINGS_MIGRATION_MARKER).exists())
 
         # Case 4: settings.json is a directory.
         dir_settings = self.tmp_path / "dir-settings"
