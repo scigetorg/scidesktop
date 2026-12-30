@@ -7,7 +7,7 @@
 #
 # SCIDESKTOP_EESSI_CATALOG_REFRESH: yes (default) | no
 if [ "${SCIDESKTOP_CVMFS_MODE:-external}" != disabled ] \
-    && timeout -k 1 3 ls "${EESSI_MODULE_ROOT:-/cvmfs/software.eessi.io/init/modules}" >/dev/null 2>&1; then
+    && timeout -k 1 15 ls "${EESSI_MODULE_ROOT:-/cvmfs/software.eessi.io/init/modules}" >/dev/null 2>&1; then
     if [ "$(/usr/bin/id -u)" -eq 0 ]; then
         _eessi_user="${NB_USER:-jovyan}"
         _eessi_home="$(/usr/bin/getent passwd "${_eessi_user}" | cut -d: -f6)"

@@ -68,8 +68,11 @@ for _live, _mtime, json_file in candidates:
     if remaining <= 0:
         break
     try:
-        url = json.loads(json_file.read_bytes())["url"]
-    except (OSError, ValueError, KeyError) as exc:
+        record = json.loads(json_file.read_bytes())
+        url = record["url"]
+        if not isinstance(url, str):
+            raise TypeError("url is not a string")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         last_error = exc
         continue
 

@@ -158,6 +158,11 @@ with tempfile.TemporaryDirectory(prefix="sj-home-", dir="/tmp") as home:
     assert (tmp_path / "restored/output/result.txt").read_bytes() == b"1\n2\n3\n"
     assert (tmp_path / "restored/input/data/a/numbers.bin").read_bytes() == b"1\n2\n3\n"
     assert core.git(tmp_path / "restored/output", "rev-parse", "HEAD") == collection["commit"]
+    try:
+        client.restore(archive["path"], tmp_path / "restored-too-big", max_bytes=1)
+        raise AssertionError("expected restore size limit error")
+    except core.JobError as exc:
+        assert "SCIGET_JOBS_MAX_RESTORE_BYTES" in str(exc), str(exc)
 PY
 
 # 4. Permissions and manifest check.

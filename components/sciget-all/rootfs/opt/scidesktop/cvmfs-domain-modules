@@ -151,8 +151,22 @@ fi
 # Acquire flock on FD 9; if the filesystem does not support flock (e.g. Lustre
 # mounted without -o flock or NFS nolock, where flock exits != 0 and != 75),
 # fall back to an atomic mkdir lockdir on the same shared directory.
+_LOCK_DIR=""
+_SNAPSHOT_FILE=""
+_cleanup_lock_subshell() {
+    if [ -n "${_SNAPSHOT_FILE:-}" ]; then
+        rm -f "${_SNAPSHOT_FILE}" 2>/dev/null || true
+    fi
+    if [ -n "${_LOCK_DIR:-}" ]; then
+        rmdir "${_LOCK_DIR}" 2>/dev/null || true
+    fi
+}
+
 acquire_lock() {
     local lock_dir="${1:-}.d" rc=0
+    _LOCK_DIR=""
+    _SNAPSHOT_FILE=""
+    trap _cleanup_lock_subshell EXIT
     if [ "${MODE}" = "paths" ]; then
         flock -n -E 75 9 2>/dev/null || rc=$?
     else
@@ -175,7 +189,7 @@ acquire_lock() {
         fi
         sleep 0.2
     done
-    trap 'rmdir "'"${lock_dir}"'" 2>/dev/null || true' EXIT
+    _LOCK_DIR="${lock_dir}"
     return 0
 }
 
@@ -274,7 +288,7 @@ sync_catalog() {
         local snapshot=""
         snapshot="$(mktemp "${state_dir}/.apps-snapshot.XXXXXX" 2>/dev/null || true)"
         [ -n "${snapshot}" ] || exit 0
-        trap 'rm -f "${snapshot}"' EXIT
+        _SNAPSHOT_FILE="${snapshot}"
         cp -- "${apps_json}" "${snapshot}" 2>/dev/null || exit 0
 
         apps_hash="$(sha256sum "${snapshot}" 2>/dev/null | cut -d ' ' -f 1)"

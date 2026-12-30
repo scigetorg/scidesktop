@@ -152,7 +152,8 @@ jobs:
           else:
               truncated_listing = True
 
-          # Oldest first so each bounded batch clears the oldest backlog first.
+          # Delete oldest within the scanned window first so each bounded batch
+          # drains older untagged manifests before newer ones.
           stale.sort(key=lambda item: item[2])
           # Each deletion consumes 2 API calls (re-read GET + DELETE).
           remaining_budget_deletes = max(0, (max_api_calls - api_calls) // 2)
@@ -161,9 +162,9 @@ jobs:
 
           print(
               f"{package}: scanned {scanned} version(s) in {api_calls} page call(s)"
-              f"{' (listing capped)' if truncated_listing else ''} "
+              f"{' (stopped early at batch cap)' if truncated_listing else ''} "
               f"({tagged} tagged, {kept_recent} untagged created within {retention_days}d, "
-              f"{len(stale)} untagged created >{retention_days}d ago; processing {len(batch)} this run)"
+              f"{len(stale)} scanned untagged created >{retention_days}d ago; processing {len(batch)} this run)"
           )
           if dry_run:
               for vid, digest, ts_raw in batch:

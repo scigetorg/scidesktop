@@ -516,7 +516,8 @@ uid = os.getuid()
 norm = posixpath.normpath(raw)
 try:
     real = os.path.realpath(norm)
-    src_fd = os.open(real, os.O_RDONLY)
+    open_flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+    src_fd = os.open(real, open_flags)
 except OSError:
     print("ERR:PGPASSFILE is not a readable file")
     sys.exit(0)

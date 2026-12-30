@@ -181,6 +181,21 @@ class ProxyHardeningTests(unittest.TestCase):
         )
         self.assertEqual(fn()["Cookie"], "")
 
+        # Malformed Origin must fail closed with 403, not ValueError (500).
+        _FakeCallContext.set(
+            _FakeCallContext.JUPYTER_HANDLER,
+            _handler(
+                "POST",
+                headers={"Origin": "http://[::1"},
+                origin_ok=True,
+                host="hub.example",
+                protocol="https",
+            ),
+        )
+        with self.assertRaises(_FakeHTTPError) as ctx:
+            fn()
+        self.assertEqual(ctx.exception.status_code, 403)
+
     def test_allow_cookies_filters_request_and_response_cookies(self):
         req_fn = proxy_hardening.make_request_headers(
             {"Connection": "keep-alive"},

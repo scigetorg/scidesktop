@@ -329,7 +329,7 @@ def prepare_airflow(session, env):
         imported.touch()
 
 
-def acquire_cluster_lock(state):
+def acquire_cluster_lock(state, *, timeout=3.0):
     """Hold an exclusive lock on ~/.ai-ready/.postgres.lock while PostgreSQL runs.
 
     Prevents a second concurrent session sharing an NFS home from deleting the
@@ -338,20 +338,24 @@ def acquire_cluster_lock(state):
     """
     lock_path = state / ".postgres.lock"
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError as err:
-        os.close(fd)
-        raise RuntimeError(
-            "another AI Ready session already owns this ~/.ai-ready PostgreSQL cluster"
-        ) from err
-    except OSError as err:
-        if err.errno in (errno.ENOSYS, errno.EOPNOTSUPP):
-            log("filesystem does not support flock; continuing without cross-session PostgreSQL lock")
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return fd
-        os.close(fd)
-        raise
-    return fd
+        except BlockingIOError as err:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                raise RuntimeError(
+                    "another AI Ready session already owns this ~/.ai-ready PostgreSQL cluster"
+                ) from err
+            time.sleep(0.25)
+        except OSError as err:
+            if err.errno in (errno.ENOSYS, errno.EOPNOTSUPP, errno.ENOLCK):
+                log("filesystem does not support flock; continuing without cross-session PostgreSQL lock")
+                return fd
+            os.close(fd)
+            raise
 
 
 def serve(session, running):

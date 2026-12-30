@@ -12,9 +12,11 @@ to Quay.io, `quay.io/scigetorg/<image>:<short-sha>` can be used interchangeably
 with `ghcr.io/scigetorg/<image>:<short-sha>` in the `docker run` and
 `c.KubeSpawner.image` examples below (older GHCR tags are not backfilled, and
 rolling tags such as `latest` or `<YYYY-MM-DD>` can lag behind GHCR if a
-per-image mirror fails or is skipped when `main` advances). OCI-attached
-attestations live on GHCR; Quay.io digests can be verified against GitHub's
-attestation store with `gh attestation verify`. Repository admins enabling
+per-image mirror fails or is skipped when `main` advances). OCI-attached attestations live on GHCR: SLSA build provenance is attached to
+the multi-architecture manifest list, while SPDX SBOMs are attached to each
+per-architecture (`amd64` / `arm64`) manifest digest. Both GHCR and Quay.io
+digests can be verified against GitHub's attestation store with
+`gh attestation verify` (verify SBOMs against the per-architecture digest). Repository admins enabling
 Quay.io mirroring should store `QUAY_USERNAME` and `QUAY_ROBOT_TOKEN` in a
 `main`-only GitHub Environment rather than unscoped repository secrets.
 

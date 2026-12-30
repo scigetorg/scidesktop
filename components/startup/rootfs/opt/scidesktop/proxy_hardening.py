@@ -6,7 +6,8 @@ proxied backend. These helpers mirror t3_code_proxy.py so proxied services get
 consistent protection:
 
 - Mutating HTTP requests (anything outside GET/HEAD/OPTIONS) authenticated by
-  browser cookie must carry a same-host Origin header accepted by the Jupyter
+  browser cookie must carry a same-host Origin header (matching request.host
+  even if ServerApp.allow_origin is permissive) accepted by the Jupyter
   handler; token-authenticated API clients are unaffected.
 - Jupyter session cookies (Cookie, X-XSRFToken) are cleared before forwarding,
   or filtered to an explicit per-backend allowlist (e.g. Airflow's `_token`).
@@ -32,14 +33,17 @@ def _normalize_host_port(host, scheme):
     """Normalize host[:port] by lowercasing and eliding default http/https ports."""
     if not host:
         return ""
-    parsed = urlsplit(f"{scheme or 'http'}://{host}")
+    try:
+        parsed = urlsplit(f"{scheme or 'http'}://{host}")
+    except ValueError:
+        return ""
     hostname = (parsed.hostname or "").lower()
     if not hostname:
         return host.lower()
     try:
         port = parsed.port
     except ValueError:
-        return host.lower()
+        return ""
     if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
         port = None
     if ":" in hostname:
@@ -53,11 +57,16 @@ def _origin_matches_request_host(origin, request):
     if not host:
         # Minimal mock requests without `.host` rely on handler.check_origin().
         return True
-    parts = urlsplit(origin)
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return False
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return False
     req_scheme = getattr(request, "protocol", None) or parts.scheme
-    return _normalize_host_port(parts.netloc, parts.scheme) == _normalize_host_port(host, req_scheme)
+    origin_norm = _normalize_host_port(parts.netloc, parts.scheme)
+    req_norm = _normalize_host_port(host, req_scheme)
+    return bool(origin_norm) and origin_norm == req_norm
 
 
 def require_own_origin(handler, label="Proxied service"):

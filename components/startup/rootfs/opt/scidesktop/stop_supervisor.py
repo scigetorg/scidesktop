@@ -8,6 +8,7 @@ available so a recycled PID is never signaled.
 
 import atexit
 from contextlib import suppress
+import errno
 import os
 import signal
 import time
@@ -31,8 +32,12 @@ def _open_matching_pidfd(pid, marker):
     if hasattr(os, "pidfd_open"):
         try:
             pidfd = os.pidfd_open(pid, 0)
-        except OSError:
+        except ProcessLookupError:
             return None, False
+        except OSError:
+            # Older kernels or strict seccomp profiles may return ENOSYS/EPERM;
+            # fall back to /proc/<pid>/cmdline + os.kill so shutdown still works.
+            pidfd = None
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as cmdline:
             if marker.encode() not in cmdline.read():
@@ -48,9 +53,13 @@ def _open_matching_pidfd(pid, marker):
 
 def _send_signal(pid, pidfd, sig):
     if pidfd is not None and hasattr(signal, "pidfd_send_signal"):
-        signal.pidfd_send_signal(pidfd, sig)
-    else:
-        os.kill(pid, sig)
+        try:
+            signal.pidfd_send_signal(pidfd, sig)
+            return
+        except OSError as err:
+            if err.errno != errno.ENOSYS:
+                raise
+    os.kill(pid, sig)
 
 
 def stop_supervisors(entries):

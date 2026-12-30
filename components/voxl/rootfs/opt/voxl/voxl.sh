@@ -7,9 +7,9 @@
 # stream without it.
 #
 # The desktop is a dedicated Xvfb started with -shmem, so voxl reads the
-# framebuffer in place instead of copying it out through the X server. Xvfb
-# creates that segment world-accessible; scidesktop-shm-private restricts it
-# to its owner and refuses it if anyone else attached first.
+# framebuffer in place instead of copying it out through the X server. Our
+# built Xvfb creates that segment with mode 0600, and scidesktop-shm-private
+# verifies it is 0600 with a single attachment before streaming it.
 set -euo pipefail
 
 port="${1:?usage: voxl.sh PORT}"

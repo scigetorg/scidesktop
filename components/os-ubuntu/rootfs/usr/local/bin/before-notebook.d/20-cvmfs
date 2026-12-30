@@ -220,6 +220,12 @@ internal)
         echo "[cvmfs] failed to write /etc/cvmfs/default.d/60-scidesktop.conf; skipping"
         exit 0
     fi
+    _cvmfs_mount_env=(PATH=/usr/sbin:/usr/bin:/sbin:/bin)
+    for _pvar in http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY; do
+        if [ -n "${!_pvar:-}" ]; then
+            _cvmfs_mount_env+=("${_pvar}=${!_pvar}")
+        fi
+    done
     validated_repos="$(parse_repos "${REPOS}")"
     IFS=, read -ra _repos <<< "${validated_repos}"
     for repo in "${_repos[@]}"; do
@@ -227,7 +233,7 @@ internal)
         mkdir -p "/cvmfs/${repo}"
         if mountpoint -q "/cvmfs/${repo}"; then
             echo "[cvmfs] ${repo} already mounted"
-        elif error="$(timeout -k 2 30 env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin mount -t cvmfs -o nosuid,nodev "${repo}" "/cvmfs/${repo}" 2>&1 >/dev/null)"; then
+        elif error="$(timeout -k 2 30 env -i "${_cvmfs_mount_env[@]}" mount -t cvmfs -o nosuid,nodev "${repo}" "/cvmfs/${repo}" 2>&1 >/dev/null)"; then
             echo "[cvmfs] mounted ${repo}"
         else
             echo "[cvmfs] failed to mount ${repo}; check its config and key under /etc/cvmfs"

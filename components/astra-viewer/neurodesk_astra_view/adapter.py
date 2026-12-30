@@ -57,7 +57,7 @@ def _clean_git_env(*, isolate_config: bool = False) -> dict[str, str]:
 
 
 _MAX_YAML_BYTES = 5 * 1024 * 1024
-_ANNEX_REL_TARGET_RE = re.compile(r"^(?:\.\./)*\.git/annex/objects/[A-Za-z0-9._/-]+$")
+_ANNEX_REL_TARGET_RE = re.compile(r"^(?:\.\./)*\.git/annex/objects/[A-Za-z0-9._/%&=+,~:@-]+$")
 
 
 def _is_safe_annex_standin(link_target: str) -> bool:
@@ -83,7 +83,7 @@ def _git_toplevel(directory: Path) -> Path | None:
             ],
             capture_output=True,
             text=True,
-            env=_clean_git_env(isolate_config=True),
+            env=_clean_git_env(),
             timeout=15,
             check=False,
         )
@@ -114,7 +114,7 @@ def _is_git_tracked(repo_top: Path, target: Path) -> bool:
             ],
             capture_output=True,
             text=True,
-            env=_clean_git_env(isolate_config=True),
+            env=_clean_git_env(),
             timeout=15,
             check=False,
         )

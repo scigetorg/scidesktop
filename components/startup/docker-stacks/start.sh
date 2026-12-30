@@ -47,16 +47,9 @@ _log_info "Entered start.sh with args:" "$@"
 # JUPYTER_ENV_VARS_TO_UNSET.
 unset_explicit_env_vars() {
     if [ -n "${JUPYTER_ENV_VARS_TO_UNSET:-}" ]; then
-        if [[ "${JUPYTER_ENV_VARS_TO_UNSET}" == *$'\n'* || "${JUPYTER_ENV_VARS_TO_UNSET}" == *$'\r'* ]]; then
-            _log_warn "Ignoring multiline JUPYTER_ENV_VARS_TO_UNSET"
-            unset -v -- JUPYTER_ENV_VARS_TO_UNSET
-            return 0
-        fi
         local _unset_vars=() _kept_restore=() env_var_to_unset _entry
-        IFS=',' read -r -a _unset_vars <<<"${JUPYTER_ENV_VARS_TO_UNSET}"
+        IFS=$', \t\r\n' read -r -d '' -a _unset_vars < <(printf '%s\0' "${JUPYTER_ENV_VARS_TO_UNSET}") || true
         for env_var_to_unset in "${_unset_vars[@]}"; do
-            env_var_to_unset="${env_var_to_unset#"${env_var_to_unset%%[![:space:]]*}"}"
-            env_var_to_unset="${env_var_to_unset%"${env_var_to_unset##*[![:space:]]}"}"
             [ -n "${env_var_to_unset}" ] || continue
             if [[ ! "${env_var_to_unset}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
                 _log_warn "Ignoring invalid variable name '${env_var_to_unset}' in JUPYTER_ENV_VARS_TO_UNSET"
@@ -64,13 +57,17 @@ unset_explicit_env_vars() {
             fi
             case "${env_var_to_unset}" in
                 PATH|NB_USER|NB_UID|NB_GID|NB_GROUP|cmd|setpriv_args|nb_home|\
-                BASHOPTS|SHELLOPTS|EUID|UID|PPID|BASHPID|SHLVL|_START_SH_EXECUTED|_SCIDESKTOP_*)
+                BASHOPTS|SHELLOPTS|BASH_VERSINFO|EUID|UID|PPID|BASHPID|SHLVL|\
+                _START_SH_EXECUTED|_SCIDESKTOP_*)
                     _log_warn "Refusing to unset protected variable '${env_var_to_unset}'"
                     continue
                     ;;
             esac
             _log_info "Unset ${env_var_to_unset} due to JUPYTER_ENV_VARS_TO_UNSET"
-            unset -v -- "${env_var_to_unset}"
+            if ! unset -v -- "${env_var_to_unset}" 2>/dev/null; then
+                _log_warn "Could not unset readonly variable '${env_var_to_unset}'"
+                continue
+            fi
             # Also drop from deferred post-setpriv restoration so explicitly
             # unset loader/shell vars are never put back.
             _kept_restore=()

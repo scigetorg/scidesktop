@@ -2,6 +2,7 @@
 """Unit tests for security and resilience hardening across stack helpers."""
 
 import ast
+import errno
 import importlib.util
 import os
 from pathlib import Path
@@ -90,6 +91,31 @@ class StopSupervisorTests(unittest.TestCase):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
+
+    def test_stop_supervisors_falls_back_to_kill_when_pidfd_unavailable(self):
+        sys.path.insert(0, str(STARTUP_OPT))
+        try:
+            import stop_supervisor
+        finally:
+            if str(STARTUP_OPT) in sys.path:
+                sys.path.remove(str(STARTUP_OPT))
+
+        marker = "scidesktop_pidfd_fallback_marker"
+        script = "import signal, time; signal.signal(signal.SIGTERM, lambda *_: exit(0)); time.sleep(30)"
+        proc = subprocess.Popen([sys.executable, "-c", script, marker])
+        try:
+            time.sleep(0.1)
+            with patch.object(
+                stop_supervisor.os,
+                "pidfd_open",
+                side_effect=OSError(errno.ENOSYS, "Function not implemented"),
+            ):
+                stop_supervisor.stop_supervisors([(proc.pid, marker, 5)])
+            self.assertEqual(proc.wait(timeout=2), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
 
 
 class ResourceLimitsTests(unittest.TestCase):
@@ -200,8 +226,50 @@ class AstraAndBakeHardeningTests(unittest.TestCase):
                 exec(compile(ast.Module([node], []), str(adapter_path), "exec"), ns)
         fn = ns["_is_safe_annex_standin"]
         self.assertTrue(fn("../../.git/annex/objects/ab/cd/SHA256E-s10--deadbeef/SHA256E-s10--deadbeef"))
+        self.assertTrue(fn(".git/annex/objects/ab/cd/WORM-s1--foo%20bar+1=2&3/WORM-s1--foo%20bar+1=2&3"))
         self.assertFalse(fn("/tmp/.git/annex/objects/../../../../etc/passwd"))
         self.assertFalse(fn(".git/annex/objects/../../etc/passwd"))
+
+    def test_cvmfs_domain_modules_cleans_mkdir_lock_fallback(self):
+        script = ROOT / "components/sciget-all/rootfs/opt/scidesktop/cvmfs-domain-modules"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_bin = tmp_path / "bin"
+            fake_bin.mkdir()
+            # Stub flock to simulate ENOSYS / unsupported filesystem lock.
+            flock_stub = fake_bin / "flock"
+            flock_stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            flock_stub.chmod(0o755)
+            home = tmp_path / "home"
+            home.mkdir()
+            cvmfs_mods = tmp_path / "cvmfs"
+            cvmfs_mods.mkdir()
+            cat_file = tmp_path / "catalogs.yaml"
+            cat_file.write_text(
+                "catalogs:\n  - name: demo\n    url: https://example.invalid/apps.json\n    domain: demo\n",
+                encoding="utf-8",
+            )
+            cat_hash = __import__("hashlib").sha256(
+                b"https://example.invalid/apps.json\ndemo"
+            ).hexdigest()[:12]
+            apps_dir = home / ".cache/sciget/catalogs" / f"demo-{cat_hash}"
+            apps_dir.mkdir(parents=True)
+            (apps_dir / "apps.json").write_text("{}\n", encoding="utf-8")
+
+            env = dict(os.environ)
+            env["PATH"] = f"{fake_bin}:{env.get('PATH', '/usr/bin:/bin')}"
+            env["HOME"] = str(home)
+            env["SCIGET_CATALOGS_FILE"] = str(cat_file)
+            env["SCIGET_CACHE_DIR"] = str(home / ".cache/sciget")
+            env["SCIDESKTOP_CVMFS_MODULES_ROOT"] = str(cvmfs_mods)
+            env["SCIDESKTOP_LMOD_CACHE_WARMUP"] = "no"
+
+            for _ in range(2):
+                t0 = time.monotonic()
+                subprocess.run([str(script), "--sync"], env=env, check=True, capture_output=True)
+                self.assertLess(time.monotonic() - t0, 5.0)
+                lock_dirs = list((home / ".cache/scidesktop/cvmfs-modules").rglob("*.lock.d"))
+                self.assertEqual(lock_dirs, [])
 
     def test_bake_args_write_only_modes_omit_cache_from_and_keep_cache_to(self):
         script = ROOT / ".github/scripts/bake-args"

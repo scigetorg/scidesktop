@@ -77,10 +77,9 @@ int main(int argc, char **argv) {
             status = 2;
             continue;
         }
-        if ((ds.shm_perm.mode & 0777) != 0600 || ds.shm_nattch != 1 || ds.shm_lpid != (pid_t)pid) {
-            fprintf(stderr, "segment %ld has mode %o, %lu attachments, and lpid %ld (expected %ld); refusing it\n",
-                    shmid, (unsigned)(ds.shm_perm.mode & 0777), (unsigned long)ds.shm_nattch,
-                    (long)ds.shm_lpid, pid);
+        if ((ds.shm_perm.mode & 0777) != 0600 || ds.shm_nattch != 1) {
+            fprintf(stderr, "segment %ld has mode %o and %lu attachments; refusing it\n",
+                    shmid, (unsigned)(ds.shm_perm.mode & 0777), (unsigned long)ds.shm_nattch);
             status = 2;
         }
     }

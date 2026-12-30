@@ -70,10 +70,12 @@ RUN printf '#!/bin/bash\necho hook-ran\n' > /usr/local/bin/before-notebook.d/10-
     && rm -f /tmp/ld-root-probe* \
     && env 'BASH_FUNC_id%%=() { echo HIJACKED; }' start.sh true 2>&1 | { ! grep -q HIJACKED; } \
     # JUPYTER_ENV_VARS_TO_UNSET must never evaluate Bash subscripts, unset protected vars,
-    # or restore an explicitly unset loader var after setpriv.
-    && out=$(env LD_LIBRARY_PATH=/tmp/probe-lib JUPYTER_ENV_VARS_TO_UNSET='cmd[$(touch /tmp/arith-exec)],NB_USER,LD_LIBRARY_PATH' \
-        start.sh bash -c 'printf "%s|%s\n" "${NB_USER}" "${LD_LIBRARY_PATH:-unset}"' 2>/dev/null | tail -1) \
-    && [ "${out}" = "${NB_USER}|unset" ] \
+    # abort on readonly Bash vars, or restore an explicitly unset loader var after setpriv,
+    # while still honoring comma, space, and newline delimiters.
+    && out=$(env LD_LIBRARY_PATH=/tmp/probe-lib SECRET_A=1 SECRET_B=2 SECRET_C=3 \
+        JUPYTER_ENV_VARS_TO_UNSET=$'cmd[$(touch /tmp/arith-exec)],NB_USER,BASH_VERSINFO,LD_LIBRARY_PATH,SECRET_A SECRET_B\nSECRET_C' \
+        start.sh bash -c 'printf "%s|%s|%s|%s|%s\n" "${NB_USER}" "${LD_LIBRARY_PATH:-unset}" "${SECRET_A:-u}" "${SECRET_B:-u}" "${SECRET_C:-u}"' 2>/dev/null | tail -1) \
+    && [ "${out}" = "${NB_USER}|unset|u|u|u" ] \
     && test ! -e /tmp/arith-exec \
     # Invalid NB_USER, NB_UID, or unsafe CHOWN_HOME_OPTS are rejected cleanly as root.
     && ! env NB_USER='../bad' start.sh true >/dev/null 2>&1 \
