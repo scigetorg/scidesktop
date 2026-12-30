@@ -278,12 +278,12 @@ variable "ASTRONOMYDESKTOP_IMAGE" { default = "astronomydesktop:latest" }
 # sciget is built from source at this commit until it publishes an image
 # (Renovate tracks its main branch). For local sciget development, build your
 # working copy instead: SCIGET_SRC=../sciget docker buildx bake --allow=fs.read=..
-variable "SCIGET_COMMIT" { default = "1f8b97f9a43d3c19ba8a98f5d2ddaac9ec82e219" }
+variable "SCIGET_COMMIT" { default = "a3c4b7edcd59cdc1deed7f3656bf37a93e906294" }
 variable "SCIGET_SRC" { default = "https://github.com/scigetorg/sciget.git#${SCIGET_COMMIT}" }
 # NeuroDesk/neurocontainers recipe icons extracted at build time for the
 # JupyterLab Applications tab (Renovate tracks its main branch). For local
 # icon development: NEUROCONTAINERS_SRC=../neurocontainers docker buildx bake --allow=fs.read=..
-variable "NEUROCONTAINERS_COMMIT" { default = "662006a1f2ce627cb6ee19b2c9fd24ee9aae32b7" }
+variable "NEUROCONTAINERS_COMMIT" { default = "0c245e6aa2e957f2fe94036ce92bd32d2eb53ce8" }
 variable "NEUROCONTAINERS_SRC" { default = "https://github.com/neurodesk/neurocontainers.git#${NEUROCONTAINERS_COMMIT}" }
 # Intersect Australia's AI Ready workshop (Apache-2.0): its notebooks, DAGs and
 # requirements are taken from this commit (Renovate tracks its main branch).

@@ -35,7 +35,9 @@ RUN /opt/selkies/bin/python - <<'PY'
 import json
 from pathlib import Path
 import stat
+import struct
 import sys
+import zlib
 
 sys.path.insert(0, "/opt/scidesktop")
 import scidesktop_apps as apps
@@ -49,13 +51,55 @@ assert root.stat().st_uid == 0
 assert manifest["icon_count"] >= 290, manifest
 assert len(index) >= manifest["icon_count"], (len(index), manifest)
 
-for tool in ("datalad", "dbt", "deepplp", "globus", "fsl", "afni", "napari"):
+
+def decode_png_info(raw: bytes) -> tuple[int, int]:
+    assert raw.startswith(b"\x89PNG\r\n\x1a\n")
+    pos = 8
+    width = height = 0
+    bit_depth = color_type = interlace = 0
+    saw_ihdr = saw_iend = False
+    idats = []
+    while pos < len(raw):
+        assert pos + 8 <= len(raw)
+        length, ctype = struct.unpack(">I4s", raw[pos:pos + 8])
+        assert pos + 12 + length <= len(raw)
+        cdata = raw[pos + 8:pos + 8 + length]
+        (crc,) = struct.unpack(">I", raw[pos + 8 + length:pos + 12 + length])
+        assert (zlib.crc32(ctype + cdata) & 0xFFFFFFFF) == crc, ctype
+        if not saw_ihdr:
+            assert ctype == b"IHDR" and length == 13
+            width, height, bit_depth, color_type, comp, filt, interlace = struct.unpack(">IIBBBBB", cdata)
+            assert comp == 0 and filt == 0
+            saw_ihdr = True
+        elif ctype == b"IDAT":
+            idats.append(cdata)
+        elif ctype == b"IEND":
+            saw_iend = True
+            break
+        pos += 12 + length
+    assert saw_ihdr and saw_iend and idats
+    pixels = zlib.decompress(b"".join(idats))
+    if interlace == 0:
+        channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color_type]
+        row_bytes = (width * channels * bit_depth + 7) // 8
+        assert len(pixels) == height * (1 + row_bytes), (len(pixels), width, height, channels, bit_depth)
+    return width, height
+
+
+fixed_png_icons = ("deepplp", "carrottransform", "groundworkers", "jidt", "synthea")
+for tool in ("datalad", "dbt", "globus", "fsl", "afni", "napari", *fixed_png_icons):
     assert tool in index, f"missing expected icon for {tool}"
     url = apps.neurocontainer_icon(tool)
     assert url == f"scidesktop/applications/icons/{index[tool]}", (tool, url)
     assert apps.neurocontainer_icon(f"{tool}_arm64") == url
     resolved = apps.resolve_icon_file(index[tool])
     assert resolved is not None and resolved[0] == root / index[tool]
+
+for tool in fixed_png_icons:
+    filename = index[tool]
+    assert filename == f"{tool}.png", (tool, filename)
+    dims = decode_png_info((root / filename).read_bytes())
+    assert dims == (128, 128), (tool, dims)
 
 assert index["datalad"].endswith(".png"), index["datalad"]
 assert index["napari"].endswith(".svg"), index["napari"]
