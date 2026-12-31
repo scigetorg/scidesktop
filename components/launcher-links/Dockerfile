@@ -29,6 +29,7 @@ RUN --network=none --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/
     && mv /src/labextension/labextension "${labextension}" \
     && find /out/opt/launcher-links -name __pycache__ -prune -exec rm -rf {} + \
     && find /out/opt/launcher-links -name "*.map" -delete \
+    && PYTHONDONTWRITEBYTECODE=1 /opt/conda/bin/python -c 'import pathlib, py_compile; root = pathlib.Path("/out/opt/launcher-links/lib"); [py_compile.compile(str(p), dfile=str(pathlib.Path("/opt/launcher-links/lib") / p.relative_to(root)), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH) for p in sorted((root / "scidesktop_launcher_links").rglob("*.py"))]' \
     && test -f "${labextension}/package.json" \
     && install -d -m 0755 /out/usr/local/share/jupyter/labextensions /out/opt/scidesktop/manifest.d \
     && ln -s /opt/launcher-links/lib/share/jupyter/labextensions/scidesktop-launcher-links \

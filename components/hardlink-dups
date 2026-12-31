@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Hardlink byte-identical files inside an immutable component staging tree.
+
+Modes:
+  hardlink-dups --glob PATTERN DIR   Hardlink identical files matching PATTERN in DIR.
+  hardlink-dups --trees DIR_A DIR_B  Hardlink files in DIR_B identical to DIR_A.
+"""
+
+import argparse
+import filecmp
+import hashlib
+import os
+from pathlib import Path
+
+
+def _hardlink_glob(directory: Path, pattern: str) -> int:
+    seen: dict[str, Path] = {}
+    linked = 0
+    for path in sorted(directory.glob(pattern)):
+        if not path.is_file() or path.is_symlink():
+            continue
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        first = seen.get(digest)
+        if first is None:
+            seen[digest] = path
+        elif filecmp.cmp(first, path, shallow=False):
+            os.remove(path)
+            os.link(first, path)
+            assert path.stat().st_ino == first.stat().st_ino
+            linked += 1
+    return linked
+
+
+def _hardlink_trees(tree_a: Path, tree_b: Path) -> int:
+    linked = 0
+    for src in sorted(tree_a.rglob("*")):
+        if not src.is_file() or src.is_symlink():
+            continue
+        dst = tree_b / src.relative_to(tree_a)
+        if dst.is_file() and not dst.is_symlink() and filecmp.cmp(src, dst, shallow=False):
+            os.remove(dst)
+            os.link(src, dst)
+            assert dst.stat().st_ino == src.stat().st_ino
+            linked += 1
+    return linked
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--glob", nargs=2, metavar=("PATTERN", "DIR"))
+    group.add_argument("--trees", nargs=2, metavar=("DIR_A", "DIR_B"))
+    args = parser.parse_args()
+    if args.glob:
+        pattern, directory = args.glob
+        linked = _hardlink_glob(Path(directory), pattern)
+    else:
+        tree_a, tree_b = args.trees
+        linked = _hardlink_trees(Path(tree_a), Path(tree_b))
+    print(f"hardlinked {linked} identical file(s)")
+    assert linked >= 1, "expected at least one duplicate file to hardlink"
+
+
+if __name__ == "__main__":
+    main()

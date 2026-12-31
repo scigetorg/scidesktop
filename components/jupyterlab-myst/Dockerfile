@@ -58,6 +58,7 @@ RUN --network=none --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/
     && cp -a /src/jupyterlab_myst/labextension "${labextension}" \
     && find /out/opt/jupyterlab-myst -name __pycache__ -prune -exec rm -rf {} + \
     && find /out/opt/jupyterlab-myst -type f \( -name "*.js.map" -o -name "*.css.map" \) -delete \
+    && PYTHONDONTWRITEBYTECODE=1 /opt/conda/bin/python -c 'import pathlib, py_compile; root = pathlib.Path("/out/opt/jupyterlab-myst/lib"); [py_compile.compile(str(p), dfile=str(pathlib.Path("/opt/jupyterlab-myst/lib") / p.relative_to(root)), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH) for p in sorted((root / "jupyterlab_myst").rglob("*.py"))]' \
     && test -f "${labextension}/package.json" \
     && test -n "$(find "${labextension}/static" -type f -name 'remoteEntry*.js')" \
     && install -m 0644 /src/LICENSE /out/opt/jupyterlab-myst/LICENSE \

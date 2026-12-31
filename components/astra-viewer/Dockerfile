@@ -62,6 +62,7 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && install -d -m 0755 "$(dirname "${labext}")" \
     && mv /tmp/labextension "${labext}" \
     && find /out/opt/astra-viewer -type d -name __pycache__ -prune -exec rm -rf {} + \
+    && PYTHONDONTWRITEBYTECODE=1 /opt/conda/bin/python -c 'import pathlib, py_compile; root = pathlib.Path("/out/opt/astra-viewer/pkg"); [py_compile.compile(str(p), dfile=str(pathlib.Path("/opt/astra-viewer/pkg") / p.relative_to(root)), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH) for p in sorted((root / "neurodesk_astra_view").rglob("*.py"))]' \
     && install -d -m 0755 /out/usr/local/share/jupyter/labextensions /out/opt/scidesktop/manifest.d \
     && ln -s /opt/astra-viewer/lib/share/jupyter/labextensions/scidesktop-astra-viewer \
         /out/usr/local/share/jupyter/labextensions/scidesktop-astra-viewer \

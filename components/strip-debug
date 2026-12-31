@@ -1,0 +1,70 @@
+#!/bin/bash
+# Strips DWARF debug sections (`--strip-debug`) from regular ELF files under
+# the given paths while preserving symlinks, permissions, dynamic symbols,
+# build IDs, Go metadata, and Node single-executable binaries.
+#
+#   strip-debug [--exclude <path-glob>]... <path> [<path> ...]
+set -euo pipefail
+
+strip_bin="${STRIP:-strip}"
+readelf_bin="${READELF:-readelf}"
+if ! command -v "${strip_bin}" >/dev/null 2>&1; then
+    echo "strip-debug: strip executable not found: ${strip_bin}" >&2
+    exit 1
+fi
+if ! command -v "${readelf_bin}" >/dev/null 2>&1; then
+    echo "strip-debug: readelf executable not found: ${readelf_bin}" >&2
+    exit 1
+fi
+
+excludes=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --exclude)
+            [ "$#" -ge 2 ] || { echo "strip-debug: --exclude requires an argument" >&2; exit 2; }
+            excludes+=(! -path "$2")
+            shift 2
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            echo "strip-debug: unknown option: $1" >&2
+            exit 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+if [ "$#" -eq 0 ]; then
+    echo "usage: strip-debug [--exclude <path-glob>]... <path> [...]" >&2
+    exit 2
+fi
+
+elf_magic="$(mktemp)"
+trap 'rm -f "${elf_magic}"' EXIT
+printf '\177ELF' > "${elf_magic}"
+
+stripped=0
+for target in "$@"; do
+    if [ ! -e "${target}" ]; then
+        echo "strip-debug: missing path: ${target}" >&2
+        exit 1
+    fi
+    while IFS= read -r -d '' f; do
+        cmp -s -n 4 "${elf_magic}" "${f}" || continue
+        if ! sections="$("${readelf_bin}" -S -W "${f}")"; then
+            echo "strip-debug: readelf failed on ${f}" >&2
+            exit 1
+        fi
+        if [[ "${sections}" == *".note.node.sea"* ]]; then
+            continue
+        fi
+        "${strip_bin}" --strip-debug "${f}"
+        stripped=$((stripped + 1))
+    done < <(find "${target}" -type f "${excludes[@]}" -print0)
+done
+echo "strip-debug: stripped DWARF debug info from ${stripped} ELF file(s)"

@@ -22,6 +22,7 @@ RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/
 # needs jupyter-server, which the Jupyter environment has.
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
+    --mount=type=bind,from=components,source=hardlink-dups,target=/usr/local/bin/hardlink-dups \
     --mount=type=bind,source=patch_jupyterlab_slurm.py,target=/tmp/patch_jupyterlab_slurm.py \
     : "${JUPYTERLAB_SLURM_VERSION:?}" "${JUPYTERLAB_SLURM_SHA256:?}" \
     && wheel="jupyterlab_slurm-${JUPYTERLAB_SLURM_VERSION}-py3-none-any.whl" \
@@ -34,6 +35,13 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && labextension="${lib}/share/jupyter/labextensions/jupyterlab-slurm" \
     && test -f "${labextension}/package.json" \
     && find /out/opt/jupyterlab-slurm -name "*.map" -delete \
+    # Hardlink byte-identical labextension assets in the same layer as pip install
+    # (avoiding overlayfs cross-layer copy-up inode divergence) and pre-compile
+    # bytecode under immutable root-owned /opt/jupyterlab-slurm/lib.
+    && /opt/conda/bin/python /usr/local/bin/hardlink-dups \
+        --trees "${lib}/jupyterlab_slurm/labextension" "${labextension}" \
+    && PYTHONDONTWRITEBYTECODE=1 /opt/conda/bin/python -c \
+        'import pathlib, py_compile; root = pathlib.Path("/out/opt/jupyterlab-slurm/lib"); files = sorted((root / "jupyterlab_slurm").rglob("*.py")); assert files; [py_compile.compile(str(p), dfile=str(pathlib.Path("/opt/jupyterlab-slurm/lib") / p.relative_to(root)), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH) for p in files]' \
     && install -m 0644 "${lib}/jupyterlab_slurm-${JUPYTERLAB_SLURM_VERSION}.dist-info/licenses/LICENSE" \
         /out/opt/jupyterlab-slurm/LICENSE \
     # JupyterLab looks for extensions here without being told.
