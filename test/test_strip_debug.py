@@ -61,11 +61,15 @@ fi
         sea = tree / "node-sea-app"
         excluded = tree / "excluded" / "libskip.so"
         text = tree / "README.txt"
+        empty = tree / "empty"
+        short = tree / "short"
         link = tree / "libfoo.so.1"
 
         for p in (normal, sea, excluded):
             p.write_bytes(b"\x7fELF" + b"\x00" * 60)
         text.write_text("XELF not an elf\n", encoding="utf-8")
+        empty.write_bytes(b"")
+        short.write_bytes(b"\x7fE")
         link.symlink_to(normal)
 
         proc = subprocess.run(
@@ -104,6 +108,42 @@ fi
             check=False,
         )
         self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(self.log.exists())
+
+    def test_find_failure_aborts_loudly(self) -> None:
+        tree = self.root / "find-fail"
+        tree.mkdir()
+        (tree / "libfoo.so").write_bytes(b"\x7fELF\x00\x00")
+        fail_bin = self.root / "fail-find-bin"
+        fail_bin.mkdir()
+        _write_exe(fail_bin / "find", "#!/bin/bash\necho 'find: permission denied' >&2\nexit 1\n")
+        env = self._env(PATH=f"{fail_bin}:{os.environ['PATH']}")
+        proc = subprocess.run(
+            [str(HELPER), str(tree)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(self.log.exists())
+
+    def test_cmp_failure_aborts_without_stripping(self) -> None:
+        target = self.root / "unreadable.so"
+        target.write_bytes(b"\x7fELF\x00\x00")
+        fail_bin = self.root / "fail-cmp-bin"
+        fail_bin.mkdir()
+        _write_exe(fail_bin / "cmp", "#!/bin/bash\necho 'cmp: permission denied' >&2\nexit 2\n")
+        env = self._env(PATH=f"{fail_bin}:{os.environ['PATH']}")
+        proc = subprocess.run(
+            [str(HELPER), str(target)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("cmp failed", proc.stderr)
         self.assertFalse(self.log.exists())
 
 
