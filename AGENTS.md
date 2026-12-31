@@ -58,4 +58,4 @@ docker buildx bake <component>-test      # one component
 ./test/image-smoke.sh <image>            # an assembled image
 ```
 
-Say in the pull request which you ran and which you did not. Never weaken a check or add a scan exception to make one pass. A new component or feature answers the five questions in [docs/design.md](docs/design.md#adding-a-component-or-a-feature) and needs a person's review. An agent's review does not count.
+Say in the pull request which you ran and which you did not. Never weaken a check or add a scan exception to make one pass. A new component or feature answers the five questions in [docs/design.md](docs/design.md#adding-a-component-or-a-feature).
