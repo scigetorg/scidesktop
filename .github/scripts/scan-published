@@ -16,8 +16,10 @@ from importlib.machinery import SourceFileLoader
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -34,11 +36,13 @@ FAIL = re.compile(r"\s+\[FAIL\] (\S+): (.*)")
 ADVISORY = re.compile(r"(?:CVE|GHSA|PYSEC)-\S+")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 AUTH_ERROR_RE = re.compile(
-    r"(unauthorized|unauthenticated|authentication required|incorrect username|"
-    r"invalid username|forbidden|denied:|requested access.*denied)",
+    r"(?:(?<![A-Za-z0-9_])"
+    r"(?:unauthorized|unauthenticated|authentication required|incorrect username|"
+    r"invalid username|forbidden|requested access[^\n]*denied)"
+    r"(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])denied:)",
     re.IGNORECASE,
 )
-READONLY_DENIED_RE = re.compile(r"denied: system is currently read-only", re.IGNORECASE)
+READONLY_MAINTENANCE_RE = re.compile(r"system is currently read-only", re.IGNORECASE)
 DEFAULT_ATTEMPTS = 4
 RETRY_DELAYS = (5, 15, 30)
 METADATA_TIMEOUT_SECONDS = 120
@@ -53,30 +57,35 @@ def load(name):
     return module
 
 
+def _reject_json_constant(token):
+    raise ValueError(f"non-standard JSON constant: {token}")
+
+
 def _is_auth_failure(stderr_text):
     """True when stderr indicates an authentication or authorization failure."""
-    filtered = "\n".join(
-        line for line in stderr_text.splitlines() if not READONLY_DENIED_RE.search(line)
-    )
-    return bool(AUTH_ERROR_RE.search(filtered))
+    if READONLY_MAINTENANCE_RE.search(stderr_text):
+        return False
+    return bool(AUTH_ERROR_RE.search(stderr_text))
 
 
 def _valid_json_file(path):
-    """True when path exists, is non-empty, and holds a UTF-8 JSON object."""
+    """True when path exists, is non-empty, and holds a strict finite JSON object."""
     try:
         if not path.is_file() or path.stat().st_size == 0:
             return False
-        return isinstance(json.loads(path.read_text(encoding="utf-8")), dict)
+        data = json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
+        return isinstance(data, dict)
     except (OSError, UnicodeDecodeError, ValueError):
         return False
 
 
 def _valid_json_object_bytes(raw):
-    """True when raw bytes parse as a UTF-8 JSON object."""
+    """True when raw bytes parse as a strict finite UTF-8 JSON object."""
     if not raw:
         return False
     try:
-        return isinstance(json.loads(raw.decode("utf-8")), dict)
+        data = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+        return isinstance(data, dict)
     except (UnicodeDecodeError, ValueError):
         return False
 
@@ -87,6 +96,13 @@ def _decode_stderr(raw):
     if isinstance(raw, bytes):
         return raw.decode("utf-8", errors="replace")
     return str(raw)
+
+
+def _kill_process_group(pid):
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def run(
@@ -105,27 +121,40 @@ def run(
     for attempt in range(1, attempts + 1):
         if output_path is not None:
             output_path.unlink(missing_ok=True)
+        proc = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
         try:
-            done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+            stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as exc:
-            stderr_text = _decode_stderr(exc.stderr)
+            _kill_process_group(proc.pid)
+            _, drained_stderr = proc.communicate()
+            stderr_text = _decode_stderr(drained_stderr or exc.stderr)
             if stderr_text:
                 sys.stderr.write(stderr_text)
             if output_path is not None:
                 output_path.unlink(missing_ok=True)
             last_err = f"timed out after {timeout}s"
+        except BaseException:
+            if proc.poll() is None:
+                _kill_process_group(proc.pid)
+                proc.wait()
+            raise
         else:
-            stderr_text = _decode_stderr(getattr(done, "stderr", b""))
+            stderr_text = _decode_stderr(stderr)
             if stderr_text:
                 sys.stderr.write(stderr_text)
-            if done.returncode == 0:
+            if proc.returncode == 0:
                 invalid = None
                 if output_path is not None and not _valid_json_file(output_path):
                     output_path.unlink(missing_ok=True)
                     invalid = f"missing, empty, or invalid JSON output {output_path}"
                 elif validate is not None:
                     try:
-                        ok = bool(validate(done.stdout))
+                        ok = bool(validate(stdout))
                     except (ValueError, UnicodeDecodeError):
                         ok = False
                     if not ok:
@@ -133,7 +162,7 @@ def run(
                             output_path.unlink(missing_ok=True)
                         invalid = "invalid command output"
                 if invalid is None:
-                    return done.stdout
+                    return stdout
                 last_err = invalid
             else:
                 if output_path is not None:
@@ -141,11 +170,11 @@ def run(
                 if fail_fast_auth and _is_auth_failure(stderr_text):
                     print(
                         f"scan-published: {label} failed with an authentication or authorization "
-                        f"error (exit {done.returncode}); not retrying",
+                        f"error (exit {proc.returncode}); not retrying",
                         file=sys.stderr,
                     )
-                    raise RuntimeError(f"exit {done.returncode}: {label}")
-                last_err = f"exit {done.returncode}"
+                    raise RuntimeError(f"exit {proc.returncode}: {label}")
+                last_err = f"exit {proc.returncode}"
         if attempt < attempts:
             delay = delays[min(attempt - 1, len(delays) - 1)] if delays else 0
             print(
@@ -192,7 +221,7 @@ def scan(registry, arch, images, folder):
         )
         if image == "scidesktop":
             # Trivy reads Nextflow, a jar behind a shell script, only by a .jar name.
-            (folder / "nextflow").mkdir(exist_ok=True)
+            (folder / "nextflow").mkdir()
             script = 'set -o pipefail; crane export "$1" - | tar -xO "$2"'
             jar = run(
                 ["bash", "-c", script, "bash", ref, NEXTFLOW],
@@ -279,4 +308,8 @@ def main(registry, arch, output):
 if __name__ == "__main__":
     if len(sys.argv) != 4:
         sys.exit(__doc__)
-    sys.exit(main(*sys.argv[1:]))
+    try:
+        sys.exit(main(*sys.argv[1:]))
+    except RuntimeError as exc:
+        print(f"scan-published: {exc}", file=sys.stderr)
+        sys.exit(1)

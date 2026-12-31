@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 import unittest
 
 import yaml
@@ -154,7 +155,33 @@ class TestRetryCmd(unittest.TestCase):
         self.assertEqual(count, 3)
         self.assertEqual(sleeps, ["5", "15"])
         self.assertEqual(json.loads(out_text), {"manifests": []})
-        self.assertIn("missing, empty, or invalid JSON", proc.stderr)
+        self.assertIn("missing, empty, or invalid JSON object", proc.stderr)
+
+    def test_validate_json_rejects_non_objects_and_non_finite_constants(self):
+        for bad_payload in ("null", "[]", "123", '"hello"', '{"v": NaN}', '{"v": Infinity}'):
+            proc, count, sleeps, out_text = self._run_attempts(
+                ["--attempts", "2", "--delays", "5", "--output", "{TMP}/out.json", "--validate-json"],
+                [
+                    f'printf \'%s\\n\' \'{bad_payload}\' > "$ATTEMPT_DIR/out.json"\nexit 0\n',
+                    'printf \'{"ok":true}\\n\' > "$ATTEMPT_DIR/out.json"\nexit 0\n',
+                ],
+            )
+            self.assertEqual(proc.returncode, 0, f"{bad_payload}: {proc.stderr}")
+            self.assertEqual(count, 2, bad_payload)
+            self.assertEqual(sleeps, ["5"], bad_payload)
+            self.assertEqual(json.loads(out_text), {"ok": True}, bad_payload)
+
+        proc_fail, count_fail, sleeps_fail, out_fail = self._run_attempts(
+            ["--attempts", "2", "--delays", "3", "--output", "{TMP}/out.json", "--validate-json"],
+            [
+                'printf \'{"v": NaN}\\n\' > "$ATTEMPT_DIR/out.json"\nexit 0\n',
+                'printf \'null\\n\' > "$ATTEMPT_DIR/out.json"\nexit 0\n',
+            ],
+        )
+        self.assertEqual(proc_fail.returncode, 1)
+        self.assertEqual(count_fail, 2)
+        self.assertEqual(sleeps_fail, ["3"])
+        self.assertIsNone(out_fail)
 
     def test_invalid_json_exhaustion_fails_cleanly_and_removes_corrupt_file(self):
         corrupt = 'printf "not-json\\n" > "$ATTEMPT_DIR/out.json"\nexit 0\n'
@@ -183,40 +210,145 @@ class TestRetryCmd(unittest.TestCase):
         self.assertEqual(json.loads(out_text), {"manifests": [{"digest": "sha256:abc"}]})
 
     def test_fail_fast_on_auth_error_but_retry_readonly_maintenance(self):
-        proc, count, sleeps, _ = self._run_attempts(
-            ["--fail-fast-auth"],
-            [
-                'echo "UNAUTHORIZED: authentication required" >&2\nexit 1\n',
-                'echo "should not run"\nexit 0\n',
-            ],
-        )
-        self.assertEqual(proc.returncode, 1)
-        self.assertEqual(count, 1)
-        self.assertEqual(sleeps, [])
-        self.assertIn("not retrying", proc.stderr)
+        for auth_msg in ("UNAUTHORIZED: authentication required", "403 Forbidden"):
+            proc, count, sleeps, _ = self._run_attempts(
+                ["--fail-fast-auth"],
+                [
+                    f'echo "{auth_msg}" >&2\nexit 1\n',
+                    'echo "should not run"\nexit 0\n',
+                ],
+            )
+            self.assertEqual(proc.returncode, 1, auth_msg)
+            self.assertEqual(count, 1, auth_msg)
+            self.assertEqual(sleeps, [], auth_msg)
+            self.assertIn("not retrying", proc.stderr, auth_msg)
 
-        proc_ro, count_ro, sleeps_ro, _ = self._run_attempts(
-            ["--fail-fast-auth"],
-            [
-                'echo "DENIED: System is currently read-only" >&2\nexit 1\n',
-                'echo "ok"\nexit 0\n',
-            ],
-        )
-        self.assertEqual(proc_ro.returncode, 0, proc_ro.stderr)
-        self.assertEqual(count_ro, 2)
-        self.assertEqual(sleeps_ro, ["5"])
-        self.assertEqual(proc_ro.stdout, "ok\n")
+        for retryable_msg in (
+            "DENIED: System is currently read-only",
+            "403 Forbidden\\ndenied: System is currently read-only",
+            "unexpected EOF reading app/forbiddenapis-3.4.jar",
+        ):
+            proc_ok, count_ok, sleeps_ok, _ = self._run_attempts(
+                ["--fail-fast-auth"],
+                [
+                    f'printf "{retryable_msg}\\n" >&2\nexit 1\n',
+                    'echo "ok"\nexit 0\n',
+                ],
+            )
+            self.assertEqual(proc_ok.returncode, 0, f"{retryable_msg}: {proc_ok.stderr}")
+            self.assertEqual(count_ok, 2, retryable_msg)
+            self.assertEqual(sleeps_ok, ["5"], retryable_msg)
+            self.assertEqual(proc_ok.stdout, "ok\n", retryable_msg)
 
     def test_timeout_triggers_retry_and_returns_124_on_exhaustion(self):
         hang = 'python3 -c "import time; time.sleep(5)"\n'
         proc, count, sleeps, _ = self._run_attempts(
-            ["--attempts", "2", "--delays", "5", "--timeout", "1"],
+            ["--attempts", "2", "--delays", "5", "--timeout", "1", "--kill-after", "1"],
             [hang, hang],
         )
         self.assertEqual(proc.returncode, 124)
         self.assertEqual(count, 2)
         self.assertEqual(sleeps, ["5"])
         self.assertIn("timed out after 1s", proc.stderr)
+
+    def test_sigterm_ignoring_process_escalates_to_sigkill_and_retries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            pid_file = tmp_path / "ignored.pid"
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            sleep_log = tmp_path / "sleeps.log"
+            runs_file = tmp_path / "runs"
+
+            fake_sleep = bin_dir / "sleep"
+            fake_sleep.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$SLEEP_LOG"\n', encoding="utf-8")
+            fake_sleep.chmod(0o755)
+
+            cmd = tmp_path / "ignore-term.sh"
+            cmd.write_text(
+                '#!/bin/sh\n'
+                'echo x >> "$RUNS_FILE"\n'
+                'n=$(wc -l < "$RUNS_FILE" | tr -d " ")\n'
+                'if [ "$n" -eq 1 ]; then\n'
+                '    exec python3 -c "import os, signal, sys, time; '
+                'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+                'open(sys.argv[1], \'w\').write(str(os.getpid())); '
+                'sys.stderr.write(\'stalled-on-socket\\n\'); sys.stderr.flush(); '
+                'time.sleep(60)" "$PID_FILE"\n'
+                'fi\n'
+                'echo "recovered"\n'
+                'exit 0\n',
+                encoding="utf-8",
+            )
+            cmd.chmod(0o755)
+
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "SLEEP_LOG": str(sleep_log),
+                "RUNS_FILE": str(runs_file),
+                "PID_FILE": str(pid_file),
+            }
+            t0 = time.monotonic()
+            proc = subprocess.run(
+                [str(SCRIPT), "--attempts", "2", "--delays", "5", "--timeout", "1", "--kill-after", "1", "--", str(cmd)],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            elapsed = time.monotonic() - t0
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertLess(elapsed, 8.0, f"timeout -k took too long: {elapsed:.2f}s")
+            self.assertEqual(proc.stdout, "recovered\n")
+            self.assertEqual(sleep_log.read_text(encoding="utf-8").splitlines(), ["5"])
+            self.assertIn("timed out after 1s (exit 137", proc.stderr)
+            killed_pid = int(pid_file.read_text(encoding="utf-8").strip())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(killed_pid, 0)
+
+            # Exhausting on a SIGTERM-ignoring process exits 137 cleanly.
+            proc_exhaust = subprocess.run(
+                [
+                    str(SCRIPT), "--attempts", "1", "--timeout", "1", "--kill-after", "1", "--",
+                    "python3", "-c",
+                    "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)",
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(proc_exhaust.returncode, 137)
+            self.assertIn("timed out after 1s (exit 137", proc_exhaust.stderr)
+
+    def test_stderr_streams_live_before_command_completes(self):
+        t0 = time.monotonic()
+        with subprocess.Popen(
+            [
+                str(SCRIPT), "--attempts", "1", "--",
+                "python3", "-c",
+                "import sys, time; "
+                "sys.stderr.write('early-stderr\\n'); sys.stderr.flush(); "
+                "time.sleep(1.2); "
+                "sys.stderr.write('late-stderr\\n'); sys.stderr.flush(); "
+                "sys.stdout.write('final-stdout\\n')",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as proc:
+            first_line = proc.stderr.readline()
+            t_first = time.monotonic() - t0
+            rest_err = proc.stderr.read()
+            stdout = proc.stdout.read()
+            rc = proc.wait()
+        t_total = time.monotonic() - t0
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(first_line, "early-stderr\n")
+        self.assertLess(t_first, 0.8, f"stderr was buffered instead of streamed live ({t_first:.2f}s)")
+        self.assertGreaterEqual(t_total, 1.1)
+        self.assertEqual(rest_err, "late-stderr\n")
+        self.assertEqual(stdout, "final-stdout\n")
 
     def test_invalid_arguments_return_exit_2(self):
         bad_invocations = [
@@ -226,6 +358,7 @@ class TestRetryCmd(unittest.TestCase):
             ["--attempts", "0", "--", "true"],
             ["--delays", "5 bad", "--", "true"],
             ["--timeout", "-1", "--", "true"],
+            ["--kill-after", "-1", "--", "true"],
             ["--unknown-flag", "--", "true"],
         ]
         for args in bad_invocations:
