@@ -380,5 +380,31 @@ for pg_fvar in PGPASSFILE PGSERVICEFILE PGSSLROOTCERT; do
 done
 rm -rf "${fake_bin}"
 
-# 14. Manifest exists and is valid JSON.
+# 14. PGPASSFILE rejects FIFOs without blocking (O_NONBLOCK + fstat S_ISREG)
+#     and enforces the exact 1 MiB staging-size cap (1048576 passes, 1048577 fails).
+mkfifo -m 0600 "${WORK}/pgpass_fifo"
+timeout -k 1 5 bash -ec "
+    PGHOST=db.internal PGPASSFILE='${WORK}/pgpass_fifo'
+    . '${HOOK}'
+    [ -z \"\${PGHOST:-}\" ]
+    [ -z \"\${PGPASSFILE:-}\" ]
+    [ \"\${OMOP_PG_CONFIG_ERROR:-}\" = 'PGPASSFILE is not a readable file' ]
+"
+staged_1m="$(
+    _SCIDESKTOP_BINDPATH_AUTO=1 \
+    PGHOST=db.internal \
+    PGPASSFILE=/omop/test-pgpass-k8s/pgpass-1m \
+    bash -ec ". '${HOOK}'; [ -z \"\${OMOP_PG_CONFIG_ERROR:-}\" ]; printf '%s' \"\${PGPASSFILE}\""
+)"
+[[ "${staged_1m}" =~ ^${XDG_RUNTIME_DIR}/omop-pg/pgpass-[0-9a-f]{16}$ ]]
+[ "$(stat -c '%s %a %u' "${staged_1m}")" = "1048576 600 $(id -u)" ]
+bash -ec "
+    PGHOST=db.internal PGPASSFILE=/omop/test-pgpass-k8s/pgpass-over-1m
+    . '${HOOK}'
+    [ -z \"\${PGHOST:-}\" ]
+    [ -z \"\${PGPASSFILE:-}\" ]
+    [ \"\${OMOP_PG_CONFIG_ERROR:-}\" = 'PGPASSFILE exceeds maximum supported size' ]
+"
+
+# 15. Manifest exists and is valid JSON.
 /opt/conda/bin/python3 -c 'import json; d = json.load(open("/opt/scidesktop/manifest.d/omop-runtime.json")); assert "omop-runtime" in d'

@@ -68,7 +68,11 @@ RUN install -d -m 0555 /omop/test-agent-assets /omop/test-agent-assets/..2026_12
     && chown 0:"${NB_GID}" /omop/test-pgpass-k8s/..2026_12_22/pgpass \
     && chmod 0440 /omop/test-pgpass-k8s/..2026_12_22/pgpass \
     && ln -s ..2026_12_22 /omop/test-pgpass-k8s/..data \
-    && ln -s ..data/pgpass /omop/test-pgpass-k8s/pgpass
+    && ln -s ..data/pgpass /omop/test-pgpass-k8s/pgpass \
+    && truncate -s 1048576 /omop/test-pgpass-k8s/pgpass-1m \
+    && truncate -s 1048577 /omop/test-pgpass-k8s/pgpass-over-1m \
+    && chown 0:"${NB_GID}" /omop/test-pgpass-k8s/pgpass-1m /omop/test-pgpass-k8s/pgpass-over-1m \
+    && chmod 0440 /omop/test-pgpass-k8s/pgpass-1m /omop/test-pgpass-k8s/pgpass-over-1m
 USER ${NB_UID}
 RUN --mount=type=bind,source=test.sh,target=/tmp/test.sh bash /tmp/test.sh
 RUN --mount=type=bind,source=tests/test_omop_launchers.py,target=/tmp/test_omop_launchers.py \
