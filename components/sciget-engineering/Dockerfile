@@ -2,8 +2,6 @@
 # The engineering tools for sciget: replaces the base's sciget-all list with
 # the engineering catalog and its datascience companion.
 #
-# apps-catalog publishes EESSI tools for this domain and no containers yet, so
-# sciget's own tools come from `datascience`.
 # Configuration only; sciget itself and the CVMFS modulepath hook are in the base.
 
 ARG UBUNTU_IMAGE
