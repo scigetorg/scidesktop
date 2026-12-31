@@ -110,9 +110,9 @@ variable "T3_CODE_SHA256_ARM64" { default = "16e3f22dcad0a3263d8c8908961ab085a7c
 
 # Google Antigravity ACP server for Gemini models in T3 Code (components/antigravity-acp).
 # Google publishes the native CLI under a version and build ID.
-variable "ANTIGRAVITY_ACP_VERSION" { default = "1.6.5-6320729260687360" }
-variable "ANTIGRAVITY_ACP_SHA256_AMD64" { default = "308f1921e3148e6bd0a3414c033b2e131eca530016c633bb3a0283c7c2d5130b" }
-variable "ANTIGRAVITY_ACP_SHA256_ARM64" { default = "d6e8f61839a3a4a6fa9e81c2c2621dca02949173f1fa6bc5676f89b8b65abd77" }
+variable "ANTIGRAVITY_ACP_VERSION" { default = "1.6.7-6098544143237120" }
+variable "ANTIGRAVITY_ACP_SHA256_AMD64" { default = "5b977614001ccb9463753b89073c78ad2a38cb1f28f411512f9f1764e8d7f597" }
+variable "ANTIGRAVITY_ACP_SHA256_ARM64" { default = "64e6b4a11b351e6b9a7bdd17763671cc0ed1bb49a439c2d0395d6057981b1200" }
 
 # The relay client T3 Connect uses (components/t3-connect): cloudflared's
 # release executable. T3 Code checks the version it is given.
