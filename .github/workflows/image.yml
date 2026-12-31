@@ -207,7 +207,7 @@ jobs:
     needs: publish
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -244,9 +244,20 @@ jobs:
               echo "Unexpected published digest for ${repo}: '${digest}'" >&2
               exit 1
           fi
-          arches="$(docker buildx imagetools inspect --raw "${repo}@${digest}" | python3 -c '
+          manifest_file="$(mktemp)"
+          trap 'rm -f "${manifest_file}"' EXIT
+          .github/scripts/retry-cmd \
+              --attempts 4 \
+              --delays "5 15 30" \
+              --timeout 120 \
+              --stdout "${manifest_file}" \
+              --validate-json \
+              --fail-fast-auth \
+              -- docker buildx imagetools inspect --raw "${repo}@${digest}"
+          arches="$(python3 - "${manifest_file}" <<'PY'
           import json, sys
-          doc = json.load(sys.stdin)
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              doc = json.load(fh)
           by_arch = {}
           for m in doc.get("manifests") or []:
               plat = m.get("platform") or {}
@@ -257,7 +268,8 @@ jobs:
               if not d.startswith("sha256:") or len(d) != 71:
                   sys.exit(f"Missing {a} digest in multi-arch index: {by_arch}")
               print(f"{a}={d}")
-          ')"
+          PY
+          )"
           {
               echo "repo=${repo}"
               echo "digest=${digest}"
@@ -287,12 +299,21 @@ jobs:
                   ref="${REPO}@${ARM64_DIGEST}"
               fi
               out="/tmp/sbom-${arch}.spdx.json"
-              /tmp/trivy image --image-src remote --platform "linux/${arch}" \
-                  --format spdx-json --output "${out}" "${ref}"
+              .github/scripts/retry-cmd \
+                  --attempts 4 \
+                  --delays "5 15 30" \
+                  --timeout 360 \
+                  --output "${out}" \
+                  --validate-json \
+                  --fail-fast-auth \
+                  -- /tmp/trivy image --image-src remote --platform "linux/${arch}" \
+                      --skip-version-check --no-progress --timeout 5m \
+                      --format spdx-json --output "${out}" "${ref}"
               python3 - "${out}" "${arch}" <<'PY'
           import json, os, sys
           path, arch = sys.argv[1], sys.argv[2]
-          data = json.load(open(path, encoding="utf-8"))
+          with open(path, encoding="utf-8") as fh:
+              data = json.load(fh)
           with open(path, "w", encoding="utf-8") as fh:
               json.dump(data, fh, separators=(",", ":"))
           size = os.path.getsize(path)

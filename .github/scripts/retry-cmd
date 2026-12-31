@@ -1,0 +1,259 @@
+#!/usr/bin/env bash
+# Run a command with bounded retries and backoff for transient registry or
+# network errors.
+#
+#   retry-cmd [options] [--] <command> [<arg>...]
+#
+# Options:
+#   --attempts <N>         Maximum attempts (default: RETRY_MAX_ATTEMPTS or 4)
+#   --delays "<d1 d2 ...>" Space-separated retry delays in seconds; the last
+#                          value repeats if needed (default: RETRY_DELAYS or
+#                          "5 15 30")
+#   --timeout <seconds>    Per-attempt timeout in seconds; 0 disables timeout
+#                          (default: RETRY_TIMEOUT_SECONDS or 0)
+#   --kill-after <seconds> Grace period after SIGTERM before SIGKILL when
+#                          --timeout is active; 0 disables SIGKILL escalation
+#                          (default: RETRY_KILL_AFTER_SECONDS or 10)
+#   --output <path>        File written by the command; removed before each
+#                          attempt and after failed attempts
+#   --stdout <path>        Capture command stdout to <path>; removed before
+#                          each attempt and after failed attempts
+#   --validate-json        Require the --output or --stdout file to exist, be
+#                          non-empty, and parse as a strict finite JSON object
+#   --fail-fast-auth       Do not retry authentication or authorization errors
+set -euo pipefail
+
+max_attempts="${RETRY_MAX_ATTEMPTS:-4}"
+retry_delays_str="${RETRY_DELAYS:-5 15 30}"
+op_timeout="${RETRY_TIMEOUT_SECONDS:-0}"
+kill_after="${RETRY_KILL_AFTER_SECONDS:-10}"
+output_file=""
+stdout_file=""
+validate_json=0
+fail_fast_auth=0
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --attempts)
+            [ "$#" -ge 2 ] || { echo "retry-cmd: --attempts requires a value" >&2; exit 2; }
+            max_attempts="$2"
+            shift 2
+            ;;
+        --delays)
+            [ "$#" -ge 2 ] || { echo "retry-cmd: --delays requires a value" >&2; exit 2; }
+            retry_delays_str="$2"
+            shift 2
+            ;;
+        --timeout)
+            [ "$#" -ge 2 ] || { echo "retry-cmd: --timeout requires a value" >&2; exit 2; }
+            op_timeout="$2"
+            shift 2
+            ;;
+        --kill-after)
+            [ "$#" -ge 2 ] || { echo "retry-cmd: --kill-after requires a value" >&2; exit 2; }
+            kill_after="$2"
+            shift 2
+            ;;
+        --output)
+            [ "$#" -ge 2 ] || { echo "retry-cmd: --output requires a value" >&2; exit 2; }
+            output_file="$2"
+            shift 2
+            ;;
+        --stdout)
+            [ "$#" -ge 2 ] || { echo "retry-cmd: --stdout requires a value" >&2; exit 2; }
+            stdout_file="$2"
+            shift 2
+            ;;
+        --validate-json)
+            validate_json=1
+            shift
+            ;;
+        --fail-fast-auth)
+            fail_fast_auth=1
+            shift
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            echo "retry-cmd: unknown option: $1" >&2
+            exit 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+if [ "$#" -eq 0 ]; then
+    echo "usage: retry-cmd [options] [--] <command> [<arg>...]" >&2
+    exit 2
+fi
+if ! [[ "${max_attempts}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "retry-cmd: --attempts must be a positive integer; got '${max_attempts}'" >&2
+    exit 2
+fi
+if ! [[ "${op_timeout}" =~ ^[0-9]+$ ]]; then
+    echo "retry-cmd: --timeout must be a non-negative integer; got '${op_timeout}'" >&2
+    exit 2
+fi
+if ! [[ "${kill_after}" =~ ^[0-9]+$ ]]; then
+    echo "retry-cmd: --kill-after must be a non-negative integer; got '${kill_after}'" >&2
+    exit 2
+fi
+if [ -n "${output_file}" ] && [ -n "${stdout_file}" ]; then
+    echo "retry-cmd: --output and --stdout cannot be combined" >&2
+    exit 2
+fi
+if [ "${validate_json}" -eq 1 ] && [ -z "${output_file}" ] && [ -z "${stdout_file}" ]; then
+    echo "retry-cmd: --validate-json requires --output or --stdout" >&2
+    exit 2
+fi
+
+retry_delays=()
+read -r -a retry_delays <<< "${retry_delays_str}" || true
+if [ "${#retry_delays[@]}" -eq 0 ]; then
+    echo "retry-cmd: --delays must specify at least one non-negative integer" >&2
+    exit 2
+fi
+for delay_item in "${retry_delays[@]}"; do
+    if ! [[ "${delay_item}" =~ ^[0-9]+$ ]]; then
+        echo "retry-cmd: invalid delay '${delay_item}'; expected non-negative integer seconds" >&2
+        exit 2
+    fi
+done
+
+tmp_dir="$(mktemp -d)"
+cleanup() {
+    rm -rf "${tmp_dir}"
+}
+# shellcheck disable=SC2317,SC2329
+on_signal() {
+    local code="$1"
+    trap - EXIT INT TERM
+    pkill -TERM -P "$$" 2>/dev/null || true
+    cleanup
+    exit "${code}"
+}
+trap cleanup EXIT
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+
+retry_delay_for_attempt() {
+    local attempt="$1"
+    local idx=$((attempt - 1))
+    local last=$((${#retry_delays[@]} - 1))
+    if [ "${idx}" -gt "${last}" ]; then
+        idx="${last}"
+    fi
+    echo "${retry_delays[${idx}]}"
+}
+
+# Quay maintenance responses ("System is currently read-only") can accompany
+# a 403/DENIED line and are transient, so check the whole attempt log before
+# classifying any line as an authentication or authorization failure.
+is_auth_failure() {
+    local log_file="$1"
+    [ -s "${log_file}" ] || return 1
+    if grep -Eiq 'system is currently read-only' "${log_file}"; then
+        return 1
+    fi
+    grep -Eiq \
+        '((^|[^[:alnum:]_])(unauthorized|unauthenticated|authentication required|incorrect username|invalid username|forbidden|requested access.*denied)([^[:alnum:]_]|$)|(^|[^[:alnum:]_])denied:)' \
+        "${log_file}"
+}
+
+validate_json_file() {
+    local path="$1"
+    [ -s "${path}" ] || return 1
+    python3 -c '
+import json, sys
+
+def reject_constant(token):
+    raise ValueError(f"non-standard JSON constant: {token}")
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    data = json.load(fh, parse_constant=reject_constant)
+if not isinstance(data, dict):
+    sys.exit(1)
+' "${path}" >/dev/null 2>&1
+}
+
+target_file="${stdout_file:-${output_file}}"
+out_log="${tmp_dir}/out"
+err_log="${tmp_dir}/err"
+auth_log="${tmp_dir}/auth"
+
+for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+    if [ -n "${target_file}" ]; then
+        rm -f "${target_file}"
+    fi
+    : > "${out_log}"
+    : > "${err_log}"
+
+    cmd=("$@")
+    if [ "${op_timeout}" -gt 0 ]; then
+        if [ "${kill_after}" -gt 0 ]; then
+            cmd=(timeout -k "${kill_after}s" "${op_timeout}s" "${cmd[@]}")
+        else
+            cmd=(timeout "${op_timeout}s" "${cmd[@]}")
+        fi
+    fi
+
+    # Stream stderr live while capturing it synchronously via tee, keeping
+    # stdout isolated in cmd_stdout until the attempt succeeds.
+    cmd_stdout="${stdout_file:-${out_log}}"
+    set +e
+    "${cmd[@]}" 2>&1 >"${cmd_stdout}" | tee "${err_log}" >&2
+    rc="${PIPESTATUS[0]}"
+    set -e
+
+    json_invalid=0
+    if [ "${rc}" -eq 0 ] && [ "${validate_json}" -eq 1 ]; then
+        if ! validate_json_file "${target_file}"; then
+            echo "retry-cmd: $* produced missing, empty, or invalid JSON object at ${target_file} (attempt ${attempt}/${max_attempts})" >&2
+            json_invalid=1
+            rc=1
+        fi
+    fi
+
+    if [ "${rc}" -eq 0 ]; then
+        if [ -z "${stdout_file}" ] && [ -s "${out_log}" ]; then
+            cat "${out_log}"
+        fi
+        exit 0
+    fi
+
+    if [ -z "${stdout_file}" ] && [ -s "${out_log}" ]; then
+        cat "${out_log}" >&2
+    fi
+    if [ -n "${target_file}" ]; then
+        rm -f "${target_file}"
+    fi
+
+    if [ "${fail_fast_auth}" -eq 1 ] && [ "${json_invalid}" -eq 0 ]; then
+        if [ -n "${stdout_file}" ]; then
+            cp "${err_log}" "${auth_log}"
+        else
+            cat "${out_log}" "${err_log}" > "${auth_log}"
+        fi
+        if is_auth_failure "${auth_log}"; then
+            echo "retry-cmd: $* failed with an authentication or authorization error (exit ${rc}); not retrying" >&2
+            exit "${rc}"
+        fi
+    fi
+
+    if [ "${op_timeout}" -gt 0 ] && { [ "${rc}" -eq 124 ] || [ "${rc}" -eq 137 ]; }; then
+        echo "retry-cmd: $* timed out after ${op_timeout}s (exit ${rc}, attempt ${attempt}/${max_attempts})" >&2
+    fi
+
+    if [ "${attempt}" -lt "${max_attempts}" ]; then
+        delay="$(retry_delay_for_attempt "${attempt}")"
+        echo "retry-cmd: $* failed (attempt ${attempt}/${max_attempts}, exit ${rc}); retrying in ${delay}s" >&2
+        sleep "${delay}"
+    else
+        echo "retry-cmd: $* failed after ${max_attempts} attempts (exit ${rc})" >&2
+        exit "${rc}"
+    fi
+done
