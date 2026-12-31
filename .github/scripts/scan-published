@@ -32,6 +32,18 @@ NEXTFLOW = "opt/workflow-engines/bin/nextflow"
 INSTALLED = re.compile(r"/(?:site-packages|lib)/[^/]+\.(?:dist|egg)-info/[^/]+$")
 FAIL = re.compile(r"\s+\[FAIL\] (\S+): (.*)")
 ADVISORY = re.compile(r"(?:CVE|GHSA|PYSEC)-\S+")
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+AUTH_ERROR_RE = re.compile(
+    r"(unauthorized|unauthenticated|authentication required|incorrect username|"
+    r"invalid username|forbidden|denied:|requested access.*denied)",
+    re.IGNORECASE,
+)
+READONLY_DENIED_RE = re.compile(r"denied: system is currently read-only", re.IGNORECASE)
+DEFAULT_ATTEMPTS = 4
+RETRY_DELAYS = (5, 15, 30)
+METADATA_TIMEOUT_SECONDS = 120
+SCAN_TIMEOUT_SECONDS = 360
+EXPORT_TIMEOUT_SECONDS = 600
 
 
 def load(name):
@@ -41,39 +53,159 @@ def load(name):
     return module
 
 
-def run(command, attempts=3):
+def _is_auth_failure(stderr_text):
+    """True when stderr indicates an authentication or authorization failure."""
+    filtered = "\n".join(
+        line for line in stderr_text.splitlines() if not READONLY_DENIED_RE.search(line)
+    )
+    return bool(AUTH_ERROR_RE.search(filtered))
+
+
+def _valid_json_file(path):
+    """True when path exists, is non-empty, and holds a UTF-8 JSON object."""
+    try:
+        if not path.is_file() or path.stat().st_size == 0:
+            return False
+        return isinstance(json.loads(path.read_text(encoding="utf-8")), dict)
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False
+
+
+def _valid_json_object_bytes(raw):
+    """True when raw bytes parse as a UTF-8 JSON object."""
+    if not raw:
+        return False
+    try:
+        return isinstance(json.loads(raw.decode("utf-8")), dict)
+    except (UnicodeDecodeError, ValueError):
+        return False
+
+
+def _decode_stderr(raw):
+    if raw is None:
+        return ""
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", errors="replace")
+    return str(raw)
+
+
+def run(
+    command,
+    attempts=DEFAULT_ATTEMPTS,
+    delays=RETRY_DELAYS,
+    timeout=None,
+    output_json=None,
+    validate=None,
+    fail_fast_auth=True,
+):
     """Standard output of a command that reads from the network."""
+    output_path = Path(output_json) if output_json is not None else None
+    label = " ".join(command[:3])
+    last_err = "failed"
     for attempt in range(1, attempts + 1):
-        done = subprocess.run(command, stdout=subprocess.PIPE)
-        if done.returncode == 0:
-            return done.stdout
+        if output_path is not None:
+            output_path.unlink(missing_ok=True)
+        try:
+            done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            stderr_text = _decode_stderr(exc.stderr)
+            if stderr_text:
+                sys.stderr.write(stderr_text)
+            if output_path is not None:
+                output_path.unlink(missing_ok=True)
+            last_err = f"timed out after {timeout}s"
+        else:
+            stderr_text = _decode_stderr(getattr(done, "stderr", b""))
+            if stderr_text:
+                sys.stderr.write(stderr_text)
+            if done.returncode == 0:
+                invalid = None
+                if output_path is not None and not _valid_json_file(output_path):
+                    output_path.unlink(missing_ok=True)
+                    invalid = f"missing, empty, or invalid JSON output {output_path}"
+                elif validate is not None:
+                    try:
+                        ok = bool(validate(done.stdout))
+                    except (ValueError, UnicodeDecodeError):
+                        ok = False
+                    if not ok:
+                        if output_path is not None:
+                            output_path.unlink(missing_ok=True)
+                        invalid = "invalid command output"
+                if invalid is None:
+                    return done.stdout
+                last_err = invalid
+            else:
+                if output_path is not None:
+                    output_path.unlink(missing_ok=True)
+                if fail_fast_auth and _is_auth_failure(stderr_text):
+                    print(
+                        f"scan-published: {label} failed with an authentication or authorization "
+                        f"error (exit {done.returncode}); not retrying",
+                        file=sys.stderr,
+                    )
+                    raise RuntimeError(f"exit {done.returncode}: {label}")
+                last_err = f"exit {done.returncode}"
         if attempt < attempts:
-            time.sleep(10 * attempt)
-    raise RuntimeError(f"exit {done.returncode}: {' '.join(command[:3])}")
+            delay = delays[min(attempt - 1, len(delays) - 1)] if delays else 0
+            print(
+                f"scan-published: {label} failed ({last_err}, attempt {attempt}/{attempts}); "
+                f"retrying in {delay}s",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
+    raise RuntimeError(f"{last_err} after {attempts} attempts: {label}")
 
 
 def scan(registry, arch, images, folder):
     """Write trivy-<image>.json and layers-<image>.json, as scan-gate reads them."""
     trivy = ["trivy", "--quiet"]
-    options = ["--skip-db-update", "--list-all-pkgs", "--scanners", "vuln", "--format", "json", "--output"]
+    options = [
+        "--skip-version-check", "--timeout", "5m", "--skip-db-update",
+        "--list-all-pkgs", "--scanners", "vuln", "--format", "json", "--output",
+    ]
     platform = ["--platform", f"linux/{arch}"]
     # All digests first, so that a release during the scan does not mix two.
     names = {image: f"{registry}/{image}" for image in images}
-    refs = {image: f"{name}@{run(['crane', 'digest', *platform, f'{name}:latest']).decode().strip()}"
-            for image, name in names.items()}
+    refs = {}
+    for image, name in names.items():
+        digest = run(
+            ["crane", "digest", *platform, f"{name}:latest"],
+            timeout=METADATA_TIMEOUT_SECONDS,
+            validate=lambda out: bool(DIGEST_RE.fullmatch(out.decode("utf-8").strip())),
+        ).decode("utf-8").strip()
+        refs[image] = f"{name}@{digest}"
     for image, ref in refs.items():
-        config = json.loads(run(["crane", "config", ref]))
+        config = json.loads(run(
+            ["crane", "config", ref],
+            timeout=METADATA_TIMEOUT_SECONDS,
+            validate=_valid_json_object_bytes,
+        ))
         if config["architecture"] != arch:
             raise RuntimeError(f"{ref} is {config['architecture']}, not {arch}")
         (folder / f"layers-{image}.json").write_text(json.dumps(config["rootfs"]["diff_ids"]))
-        run([*trivy, "image", "--image-src", "remote", *platform, *options, str(folder / f"trivy-{image}.json"), ref])
+        report = folder / f"trivy-{image}.json"
+        run(
+            [*trivy, "image", "--image-src", "remote", *platform, *options, str(report), ref],
+            timeout=SCAN_TIMEOUT_SECONDS,
+            output_json=report,
+        )
         if image == "scidesktop":
             # Trivy reads Nextflow, a jar behind a shell script, only by a .jar name.
-            (folder / "nextflow").mkdir()
+            (folder / "nextflow").mkdir(exist_ok=True)
             script = 'set -o pipefail; crane export "$1" - | tar -xO "$2"'
-            jar = run(["bash", "-c", script, "bash", ref, NEXTFLOW])
+            jar = run(
+                ["bash", "-c", script, "bash", ref, NEXTFLOW],
+                timeout=EXPORT_TIMEOUT_SECONDS,
+                validate=bool,
+            )
             (folder / "nextflow/nextflow.jar").write_bytes(jar)
-            run([*trivy, "rootfs", *options, str(folder / "trivy-nextflow.json"), str(folder / "nextflow")])
+            nf_report = folder / "trivy-nextflow.json"
+            run(
+                [*trivy, "rootfs", *options, str(nf_report), str(folder / "nextflow")],
+                timeout=SCAN_TIMEOUT_SECONDS,
+                output_json=nf_report,
+            )
 
 
 def python_packages(folder, images, normal):
