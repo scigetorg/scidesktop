@@ -12,6 +12,15 @@ RUN apt-get update \
     && apt-get install --no-install-recommends -y ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# Build-only binutils used to strip DWARF debug sections from CERN's CVMFS
+# binaries/libraries during install-cvmfs without installing binutils in the OS layer.
+FROM ${UBUNTU_IMAGE} AS strip-tools
+ARG TARGETARCH
+ARG APT_CACHE_ID
+RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
+    --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
+    apt-get update && apt-get install --no-install-recommends -y binutils
+
 # Packages from the dated snapshot, before the OS layer's runtime integration files.
 FROM ${UBUNTU_IMAGE} AS build
 ARG APT_SNAPSHOT
@@ -49,6 +58,9 @@ RUN --mount=type=bind,source=install-cvmfs,target=/tmp/os-ubuntu/install-cvmfs \
     --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     --mount=type=bind,from=components,source=apt-retry,target=/usr/local/bin/apt-retry \
+    --mount=type=bind,from=components,source=strip-debug,target=/usr/local/bin/strip-debug \
+    --mount=type=bind,from=strip-tools,source=/usr/bin,target=/tmp/strip-tools/bin \
+    --mount=type=bind,from=strip-tools,source=/usr/lib,target=/tmp/strip-tools/lib \
     --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     CVMFS_VERSION="${CVMFS_VERSION:?}" \

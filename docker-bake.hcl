@@ -133,6 +133,13 @@ variable "CROSS_SPAWN_SHA256" { default = "0410553aef3843250cad63603c4d808217ac1
 # renovate: datasource=npm depName=tar
 variable "NODE_TAR_VERSION" { default = "8.1.9" }
 variable "NODE_TAR_SHA256" { default = "05ebae98f888f03a43bb1e1a15725e5a7f2866152dc4daddc9978aacc1cb6e1e" }
+# Security patch for ws bundled inside code-server and its VS Code copy
+# (CVE-2026-162252, CVE-2026-162253; GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr,
+# GHSA-25qv-j4h4-x525, GHSA-8862-65x6-997w). Drop once a coder/code-server
+# release ships ws >= 8.23.4 in both locations.
+# renovate: datasource=npm depName=ws
+variable "NODE_WS_VERSION" { default = "8.23.4" }
+variable "NODE_WS_SHA256" { default = "59990f8b4b3109a7ad3ce00796bf5bfc59a87e2897e9d104b799e0517339ac76" }
 
 # voxl desktop streaming server (components/voxl), fetched from crates.io with
 # pinned VOXL_SHA256, patched locally (voxl-mac-clipboard.patch), and built with --locked.
@@ -1179,6 +1186,8 @@ target "code-server" {
     CROSS_SPAWN_SHA256       = CROSS_SPAWN_SHA256
     NODE_TAR_VERSION         = NODE_TAR_VERSION
     NODE_TAR_SHA256          = NODE_TAR_SHA256
+    NODE_WS_VERSION          = NODE_WS_VERSION
+    NODE_WS_SHA256           = NODE_WS_SHA256
   }
 }
 

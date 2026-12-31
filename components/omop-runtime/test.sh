@@ -327,5 +327,58 @@ warn_out="$(
 grep -q "PGPASSFILE.*was not auto-bound" <<<"${warn_out}"
 grep -q "OMOP_AGENT_ASSETS_DIR.*was not auto-bound" <<<"${warn_out}"
 
-# 12. Manifest exists and is valid JSON.
+# 12. Trailing-newline paths must be rejected before any filesystem creation.
+nl_target="${WORK}/usagi-nl-bad"
+bash -ec '
+    USAGI_WORK_DIR="$1"
+    OMOP_VOCAB_DIR="$2"
+    . "$3"
+    [ -z "${USAGI_WORK_DIR:-}" ]
+    [ -z "${OMOP_VOCAB_DIR:-}" ]
+' _ "${nl_target}"$'\n' "${WORK}/vocab"$'\n' "${HOOK}"
+[ ! -e "${nl_target}" ] && [ ! -e "${nl_target}"$'\n' ]
+
+# 13. Missing or failing python3 fails closed across PGPASSFILE, PGSERVICEFILE,
+#     and PGSSLROOTCERT even when the target files are valid and readable.
+printf '[omop]\nhost=db.internal\n' > "${WORK}/pg_service.conf"
+printf -- '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n' > "${WORK}/root.crt"
+chmod 0644 "${WORK}/pg_service.conf" "${WORK}/root.crt"
+declare -A pg_valid_fixture=(
+    [PGPASSFILE]="${WORK}/pgpass_600"
+    [PGSERVICEFILE]="${WORK}/pg_service.conf"
+    [PGSSLROOTCERT]="${WORK}/root.crt"
+)
+fake_bin="$(mktemp -d)"
+printf '#!/bin/sh\nexit 1\n' > "${fake_bin}/python3"
+chmod 0755 "${fake_bin}/python3"
+for pg_fvar in PGPASSFILE PGSERVICEFILE PGSSLROOTCERT; do
+    # Failing python3 must fail closed with validator error.
+    bash -ec '
+        export PGHOST=db.internal
+        export "$1=$2"
+        tmp_hook="$(mktemp)"
+        trap "rm -f \"\${tmp_hook}\"" EXIT
+        sed -E "s|^_omop_py=.*|_omop_py=\"$3\"|; s|^\[ -x \"\\\$\{_omop_py\}\" \].*||" "$4" > "${tmp_hook}"
+        . "${tmp_hook}"
+        [ -z "${PGHOST:-}" ]
+        [ -z "${!1:-}" ]
+        [ "${OMOP_PG_CONFIG_ERROR:-}" = "failed to validate $1" ]
+    ' _ "${pg_fvar}" "${pg_valid_fixture[${pg_fvar}]}" "${fake_bin}/python3" "${HOOK}"
+    # Missing python3 (both interpreter-selection lines overridden) must fail closed
+    # with the missing-interpreter error rather than falling back to PATH python3.
+    bash -ec '
+        export PGHOST=db.internal
+        export "$1=$2"
+        tmp_hook="$(mktemp)"
+        trap "rm -f \"\${tmp_hook}\"" EXIT
+        sed -E "s|^_omop_py=.*|_omop_py=\"\"|; s|^\[ -x \"\\\$\{_omop_py\}\" \].*||" "$3" > "${tmp_hook}"
+        . "${tmp_hook}"
+        [ -z "${PGHOST:-}" ]
+        [ -z "${!1:-}" ]
+        [ "${OMOP_PG_CONFIG_ERROR:-}" = "$1 validation requires python3" ]
+    ' _ "${pg_fvar}" "${pg_valid_fixture[${pg_fvar}]}" "${HOOK}"
+done
+rm -rf "${fake_bin}"
+
+# 14. Manifest exists and is valid JSON.
 /opt/conda/bin/python3 -c 'import json; d = json.load(open("/opt/scidesktop/manifest.d/omop-runtime.json")); assert "omop-runtime" in d'

@@ -36,4 +36,16 @@ apt-get install --yes --no-install-recommends "${cvmfs_tmp}"/*.deb
 rm -rf "${cvmfs_tmp}"
 # Debug-instrumented CVMFS libraries (~32 MB) are unused at runtime.
 rm -f /usr/lib/libcvmfs_*_debug.so*
+# Strip DWARF debug sections (~61 MiB) from CERN's non-debug CVMFS ELF files
+# using the build-only binutils mount (preserving .dynsym, build IDs, symlinks).
+gnu_arch="$(target-arch uname)-linux-gnu"
+strip_targets=()
+for path in /usr/lib/libcvmfs_*.so* /usr/sbin/mount.cvmfs /usr/bin/cvmfs2 /usr/libexec/cvmfs; do
+    [ -e "${path}" ] && strip_targets+=("${path}")
+done
+[ "${#strip_targets[@]}" -gt 0 ]
+LD_LIBRARY_PATH="/tmp/strip-tools/lib:/tmp/strip-tools/lib/${gnu_arch}" \
+    STRIP="/tmp/strip-tools/bin/${gnu_arch}-strip" \
+    READELF="/tmp/strip-tools/bin/${gnu_arch}-readelf" \
+    strip-debug "${strip_targets[@]}"
 cvmfs2 --version

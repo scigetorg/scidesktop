@@ -6,7 +6,7 @@
 ARG UBUNTU_IMAGE
 FROM ${UBUNTU_IMAGE} AS build
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates curl \
+RUN apt-get update && apt-get install --no-install-recommends -y binutils ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 # A pin changed without ./lock fails here rather than installing the old lock.
 RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
@@ -16,6 +16,7 @@ RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/ch
 COPY requirements.lock /tmp/
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=components,source=trim-python-env,target=/usr/local/bin/trim-python-env \
+    --mount=type=bind,from=components,source=strip-debug,target=/usr/local/bin/strip-debug \
     /opt/conda/bin/python -m venv --without-pip /opt/datalad \
     && /opt/conda/bin/python -m pip --python /opt/datalad/bin/python install \
         --no-cache-dir --no-deps --require-hashes --no-compile -r /tmp/requirements.lock \
@@ -32,6 +33,8 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
         "(git://git-annex.branchable.com/, tag ${annex}); a mirror is at" \
         "https://github.com/datalad/git-annex/tree/${annex}" > /opt/datalad/licenses/git-annex-SOURCE \
     && trim-python-env /opt/datalad \
+    # Keep git-annex binaries/libraries unmodified as stated in git-annex-SOURCE.
+    && strip-debug --exclude '*/git_annex/*' --exclude '*/git_annex.libs/*' /opt/datalad/lib \
     && chmod -R a+rX,go-w /opt/datalad \
     && install -d -m 0755 /out/manifest \
     && /opt/datalad/bin/python -c 'import json, importlib.metadata as m; json.dump({p: m.version(p) for p in ("datalad", "datalad-container", "datalad-osf", "osfclient", "git-annex")}, open("/out/manifest/datalad.json", "w"))' \
