@@ -52,7 +52,7 @@ const dirs = [
   "/opt/code-server/lib/vscode/node_modules/ws",
 ];
 
-function atLeast(version, min) {
+function meetsMinVersion(version, min) {
   const parts = version.split(".").map(Number);
   for (let i = 0; i < 3; i += 1) {
     if (parts[i] !== min[i]) return parts[i] > min[i];
@@ -64,7 +64,7 @@ for (const dir of dirs) {
   const pkg = require(`${dir}/package.json`);
   assert.equal(pkg.name, "ws");
   assert.equal(pkg.version, expected, `${dir}: got ${pkg.version}, want ${expected}`);
-  assert.ok(atLeast(pkg.version, [8, 23, 4]), `${dir}: ${pkg.version} < 8.23.4`);
+  assert.ok(meetsMinVersion(pkg.version, [8, 23, 4]), `${dir}: ${pkg.version} < 8.23.4`);
 
   const wsMod = require(dir);
   const WebSocket = wsMod.WebSocket || wsMod;
