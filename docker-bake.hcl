@@ -285,7 +285,7 @@ variable "ASTRONOMYDESKTOP_IMAGE" { default = "astronomydesktop:latest" }
 # sciget is built from source at this commit until it publishes an image
 # (Renovate tracks its main branch). For local sciget development, build your
 # working copy instead: SCIGET_SRC=../sciget docker buildx bake --allow=fs.read=..
-variable "SCIGET_COMMIT" { default = "a3c4b7edcd59cdc1deed7f3656bf37a93e906294" }
+variable "SCIGET_COMMIT" { default = "1a3c163b016a3e03894e8a76279c49b0abe6588b" }
 variable "SCIGET_SRC" { default = "https://github.com/scigetorg/sciget.git#${SCIGET_COMMIT}" }
 # NeuroDesk/neurocontainers recipe icons extracted at build time for the
 # JupyterLab Applications tab (Renovate tracks its main branch). For local
