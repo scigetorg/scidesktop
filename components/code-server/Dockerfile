@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 # code-server (VS Code in the browser) at /opt/code-server, opened from the
 # VS Code launcher tile. It is the upstream release for the build's
-# architecture, checked against the checksum in docker-bake.hcl, with two of
-# its bundled npm packages (cross-spawn, tar) replaced by fixed releases. Not part of the base image; domain images copy it
+# architecture, checked against the checksum in docker-bake.hcl, with three of
+# its bundled npm packages (cross-spawn, tar, ws) replaced by fixed releases. Not part of the base image; domain images copy it
 # (docs/images.md).
 
 # Versions and checksums come from docker-bake.hcl.
@@ -18,6 +18,8 @@ ARG CROSS_SPAWN_VERSION
 ARG CROSS_SPAWN_SHA256
 ARG NODE_TAR_VERSION
 ARG NODE_TAR_SHA256
+ARG NODE_WS_VERSION
+ARG NODE_WS_SHA256
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
@@ -27,6 +29,7 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     : "${CODE_SERVER_VERSION:?}" "${CODE_SERVER_SHA256_AMD64:?}" "${CODE_SERVER_SHA256_ARM64:?}" \
       "${CROSS_SPAWN_VERSION:?}" "${CROSS_SPAWN_SHA256:?}" \
       "${NODE_TAR_VERSION:?}" "${NODE_TAR_SHA256:?}" \
+      "${NODE_WS_VERSION:?}" "${NODE_WS_SHA256:?}" \
     && sha256="CODE_SERVER_SHA256_${TARGETARCH^^}" \
     && release="code-server-${CODE_SERVER_VERSION}-linux-$(target-arch deb)" \
     && fetch "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/${release}.tar.gz" \
@@ -49,6 +52,20 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && mkdir -p /opt/code-server/lib/vscode/node_modules/tar \
     && tar -xzf /tmp/node-tar.tgz -C /opt/code-server/lib/vscode/node_modules/tar --strip-components=1 --no-same-owner \
     && rm /tmp/node-tar.tgz \
+    # Replace bundled ws in code-server (8.23.0) and VS Code (8.23.1) for
+    # CVE-2026-162252, CVE-2026-162253, GHSA-25qv-j4h4-x525, and
+    # GHSA-8862-65x6-997w; drop once a coder/code-server release ships
+    # ws >= 8.23.4 in both locations.
+    && fetch "https://registry.npmjs.org/ws/-/ws-${NODE_WS_VERSION}.tgz" \
+        "${NODE_WS_SHA256}" /tmp/node-ws.tgz \
+    && for ws_dir in /opt/code-server/node_modules/ws /opt/code-server/lib/vscode/node_modules/ws; do \
+        { test -d "${ws_dir}" \
+        && rm -rf "${ws_dir}" \
+        && mkdir -p "${ws_dir}" \
+        && tar -xzf /tmp/node-ws.tgz -C "${ws_dir}" --strip-components=1 --no-same-owner; } || exit 1; \
+    done \
+    && rm /tmp/node-ws.tgz \
+    && test "$(find /opt/code-server -path '*/ws/package.json' | wc -l)" -eq 2 \
     # Remove source maps, TypeScript declaration files, and unused bundled
     # Copilot SDK native prebuilds (~223 MB) not used in this stack. Guard the
     # directory check so a future upstream rename fails loudly instead of going
@@ -93,6 +110,8 @@ COPY --from=build /out/manifest/ /opt/scidesktop/manifest.d/
 COPY --from=build /out/usr/ /usr/
 
 FROM os AS test
+ARG NODE_WS_VERSION
 COPY --from=component / /
 USER ${NB_UID}
-RUN --mount=type=bind,source=test.sh,target=/tmp/test.sh bash /tmp/test.sh
+RUN --mount=type=bind,source=test.sh,target=/tmp/test.sh \
+    : "${NODE_WS_VERSION:?}" && NODE_WS_VERSION="${NODE_WS_VERSION}" bash /tmp/test.sh

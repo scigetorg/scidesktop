@@ -75,12 +75,13 @@ RUN --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     && make -C builddir \
     && make -C builddir install \
     && ./scripts/install-dependencies \
-    # Strip DWARF debug sections from built Go binaries while preserving
-    # .go.buildinfo and .gopclntab (verified via `go version -m` below).
+    # Strip DWARF debug sections from built Go and helper binaries while
+    # preserving .go.buildinfo and .gopclntab (verified via `go version -m` below).
     && strip --strip-debug \
         /opt/apptainer/bin/apptainer \
         /opt/apptainer/libexec/apptainer/bin/starter \
         /opt/apptainer/libexec/apptainer/bin/gocryptfs \
+        /opt/apptainer/libexec/apptainer/bin/fuse2fs \
     && go version -m /opt/apptainer/bin/apptainer | grep -q "golang.org/x/crypto" \
     && go version -m /opt/apptainer/libexec/apptainer/bin/gocryptfs | grep -q "golang.org/x/crypto" \
     && rm -rf /opt/apptainer/libexec/apptainer/cni \
@@ -115,6 +116,8 @@ RUN set -e \
     && grep -qx 'allow setuid = no' /opt/apptainer/etc/apptainer/apptainer.conf \
     && test -x /opt/apptainer/libexec/apptainer/bin/proot \
     && test -x /opt/apptainer/libexec/apptainer/bin/mksquashfs \
+    && fuse2fs_out="$(/opt/apptainer/libexec/apptainer/bin/fuse2fs --version 2>&1)" \
+    && grep -qi fuse2fs <<<"${fuse2fs_out}" \
     && missing=$(find /opt/apptainer -type f -perm -u+x -exec sh -c '[ "$(head -c 4 "$1" | tail -c 3)" = ELF ] && ldd "$1" 2>/dev/null | grep "not found" | sed "s|^|$1: |"' _ {} \; ) \
     && { [ -z "${missing}" ] || { echo "${missing}"; exit 1; }; }
 # APPTAINER_NV=1 only when the driver is loaded and the notebook user can

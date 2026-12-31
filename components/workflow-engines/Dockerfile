@@ -34,7 +34,7 @@ ARG TEMURIN_JRE_SHA256_ARM64
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN --mount=type=cache,id=apt-cache-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/cache/apt,sharing=private \
     --mount=type=cache,id=apt-lists-${APT_CACHE_ID}-plain-${TARGETARCH},target=/var/lib/apt/lists,sharing=private \
-    apt-get update && apt-get install --no-install-recommends -y ca-certificates curl
+    apt-get update && apt-get install --no-install-recommends -y binutils ca-certificates curl
 RUN --mount=type=bind,from=components,source=check-lock,target=/usr/local/bin/check-lock \
     --mount=type=bind,source=.,target=/src \
     check-lock /src/requirements.in /src/requirements.lock \
@@ -43,6 +43,7 @@ COPY requirements.lock /tmp/
 RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     --mount=type=bind,from=components,source=fetch,target=/usr/local/bin/fetch \
     --mount=type=bind,from=components,source=trim-python-env,target=/usr/local/bin/trim-python-env \
+    --mount=type=bind,from=components,source=strip-debug,target=/usr/local/bin/strip-debug \
     --mount=type=bind,source=repack-nf-test,target=/usr/local/bin/repack-nf-test \
     install -d -m 0755 /opt/workflow-engines/bin /opt/workflow-engines/nf-test /opt/workflow-engines/viash \
         /out/usr/local/bin /out/usr/bin /out/usr/lib/jvm /out/opt/scidesktop/manifest.d \
@@ -93,7 +94,7 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && /opt/conda/bin/python -m pip --python /opt/workflow-engines/snakemake/bin/python install \
         --no-cache-dir --no-deps --require-hashes --no-compile -r /tmp/requirements.lock \
     && trim-python-env /opt/workflow-engines/snakemake \
-    # Prune wrong-architecture PuLP CBC solver binaries (~7.7 MB).
+    # Prune wrong-architecture PuLP CBC solver binaries (~7.7 MB) before stripping.
     && cbc_dir="$(echo /opt/workflow-engines/snakemake/lib/python3.*/site-packages/pulp/solverdir/cbc/linux)" \
     && case "${TARGETARCH}" in \
         amd64) keep_cbc=i64 ;; \
@@ -104,6 +105,7 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && for entry in "${cbc_dir}"/*; do \
         [ "$(basename "${entry}")" = "${keep_cbc}" ] || rm -rf "${entry}"; \
     done \
+    && strip-debug /opt/workflow-engines/snakemake/lib \
     && ln -s /opt/workflow-engines/bin/nextflow /out/usr/local/bin/nextflow \
     && ln -s /opt/workflow-engines/snakemake/bin/snakemake /out/usr/local/bin/snakemake \
     && smk="$(/opt/workflow-engines/snakemake/bin/python -c 'import importlib.metadata as m; print(m.version("snakemake"))')" \

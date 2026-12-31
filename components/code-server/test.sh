@@ -34,6 +34,103 @@ EOF
 /opt/code-server/lib/node "${HOME}/tar-test.mjs" "${HOME}/test.tgz" "${HOME}/tar-out"
 [ "$(cat "${HOME}/tar-out/file")" = ok ]
 
+# Both bundled ws copies (code-server and VS Code) are at the patched release
+# (>= 8.23.4), no stale ws copy exists under /opt/code-server, and each copy
+# serves a loopback WebSocket ping and message exchange under code-server's Node.
+mapfile -t ws_pkgs < <(find /opt/code-server -path '*/ws/package.json' | sort)
+[ "${#ws_pkgs[@]}" -eq 2 ]
+[ "${ws_pkgs[0]}" = /opt/code-server/lib/vscode/node_modules/ws/package.json ]
+[ "${ws_pkgs[1]}" = /opt/code-server/node_modules/ws/package.json ]
+cat > "${HOME}/ws-test.mjs" <<'EOF'
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const expected = process.env.NODE_WS_VERSION;
+const require = createRequire(import.meta.url);
+const dirs = [
+  "/opt/code-server/node_modules/ws",
+  "/opt/code-server/lib/vscode/node_modules/ws",
+];
+
+function meetsMinVersion(version, min) {
+  const parts = version.split(".").map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if (parts[i] !== min[i]) return parts[i] > min[i];
+  }
+  return true;
+}
+
+for (const dir of dirs) {
+  const pkg = require(`${dir}/package.json`);
+  assert.equal(pkg.name, "ws");
+  assert.equal(pkg.version, expected, `${dir}: got ${pkg.version}, want ${expected}`);
+  assert.ok(meetsMinVersion(pkg.version, [8, 23, 4]), `${dir}: ${pkg.version} < 8.23.4`);
+
+  const wsMod = require(dir);
+  const WebSocket = wsMod.WebSocket || wsMod;
+  const { WebSocketServer } = wsMod;
+
+  await new Promise((resolve, reject) => {
+    const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    let settled = false;
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      wss.close(() => (err ? reject(err) : resolve()));
+    };
+    const timer = setTimeout(() => {
+      finish(new Error(`ws smoke test timed out for ${dir}`));
+    }, 10000);
+
+    wss.on("error", finish);
+    wss.on("connection", (serverWs) => {
+      serverWs.on("message", (data) => serverWs.send(`echo:${data.toString()}`));
+    });
+    wss.on("listening", () => {
+      const { port } = wss.address();
+      const client = new WebSocket(`ws://127.0.0.1:${port}`);
+      let gotPong = false;
+      let gotMessage = false;
+
+      client.on("error", finish);
+      client.on("open", () => {
+        client.ping("probe");
+        client.send("hello");
+      });
+      client.on("pong", (data) => {
+        try {
+          assert.equal(data.toString(), "probe");
+          gotPong = true;
+          if (gotPong && gotMessage) client.close();
+        } catch (err) {
+          client.terminate();
+          finish(err);
+        }
+      });
+      client.on("message", (data) => {
+        try {
+          assert.equal(data.toString(), "echo:hello");
+          gotMessage = true;
+          if (gotPong && gotMessage) client.close();
+        } catch (err) {
+          client.terminate();
+          finish(err);
+        }
+      });
+      client.on("close", () => {
+        if (!gotPong || !gotMessage) {
+          finish(new Error(`closed early for ${dir}: pong=${gotPong} msg=${gotMessage}`));
+          return;
+        }
+        finish();
+      });
+    });
+  });
+}
+EOF
+NODE_WS_VERSION="${NODE_WS_VERSION:?}" /opt/code-server/lib/node "${HOME}/ws-test.mjs"
+
 # It serves the editor on a Unix socket only the user can open, as the tile
 # starts it, on this OS and without a network.
 code-server --auth none --disable-telemetry --disable-update-check \

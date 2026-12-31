@@ -24,6 +24,7 @@ COPY linux-*.lock requirements.lock /tmp/
 COPY patches/ /tmp/patches/
 RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/target-arch \
     --mount=type=bind,from=components,source=trim-python-env,target=/usr/local/bin/trim-python-env \
+    --mount=type=bind,from=components,source=strip-debug,target=/usr/local/bin/strip-debug \
     micromamba create --yes --root-prefix /opt/conda --prefix /opt/conda \
         --file "/tmp/$(target-arch conda).lock" \
     # Keep users' installs on this Python minor, as docker-stacks does.
@@ -53,14 +54,22 @@ RUN --mount=type=bind,from=components,source=target-arch,target=/usr/local/bin/t
     && install -d -m 0755 /out/manifest \
     && /opt/conda/bin/python -c 'import importlib.metadata as im, json, glob; v = {m["name"]: m["version"] for m in map(lambda f: json.load(open(f)), glob.glob("/opt/conda/conda-meta/*.json"))}; d = {k: v.get(k) for k in ("python", "jupyterlab", "jupyterhub-singleuser", "jupyter-server-proxy", "ipykernel", "mamba", "ipywidgets", "anywidget", "ipycanvas", "jupyterlab-git", "jupyter-resource-usage", "jupyterlab_rise", "jupyter-scheduler", "nbgitpuller", "papermill", "pytest", "uv", "jupyter-ai")}; d["bash_kernel"] = im.version("bash_kernel"); json.dump(d, open("/out/manifest/jupyter-env.json", "w"))' \
     && trim-python-env /opt/conda \
-    # Strip DWARF debug sections from large conda-forge ELF binaries/libraries
-    # (preserving .dynsym) and drop build-only man/doc trees.
+    # Prune unused FontAwesome SVG/metadata/JS source trees (~22.7 MB) from
+    # jupyterhub-singleuser while keeping css/, webfonts/, license, and package metadata.
+    && fa_dir=/opt/conda/share/jupyterhub/static/components/@fortawesome/fontawesome-free \
+    && test -d "${fa_dir}/css" && test -d "${fa_dir}/webfonts" \
+    && rm -rf \
+        "${fa_dir}/svgs" \
+        "${fa_dir}/svgs-full" \
+        "${fa_dir}/metadata" \
+        "${fa_dir}/sprites" \
+        "${fa_dir}/sprites-full" \
+        "${fa_dir}/js" \
+        "${fa_dir}/scss" \
+    # Strip DWARF debug sections from conda-forge ELF binaries/libraries
+    # (preserving .dynsym, symlinks, and build IDs) and drop build-only man/doc trees.
     && rm -rf /opt/conda/share/doc /opt/conda/share/man \
-    && find /opt/conda/bin -maxdepth 1 -type f -name 'python3.*' ! -name '*-config' \
-        -exec bash -c 'for f; do if [ "$(head -c 4 "$f" | tail -c 3)" = ELF ]; then strip --strip-debug "$f" || exit 1; fi; done' _ {} + \
-    && find /opt/conda/lib -maxdepth 1 -type f \
-        \( -name 'libpython3.*.so*' -o -name 'libstdc++.so.*' -o -name 'libgfortran.so.*' -o -name 'libopenblas*.so*' \) \
-        -exec bash -c 'for f; do if [ "$(head -c 4 "$f" | tail -c 3)" = ELF ]; then strip --strip-debug "$f" || exit 1; fi; done' _ {} + \
+    && strip-debug /opt/conda/bin /opt/conda/lib \
     # Pre-compile bytecode only for modules imported during Jupyter server
     # startup (derived dynamically after patches and trim-python-env, using
     # default timestamp invalidation because /opt/conda is user-writable).
