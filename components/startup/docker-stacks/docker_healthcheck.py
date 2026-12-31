@@ -85,15 +85,15 @@ for _live, _mtime, json_file in candidates:
         print(f"Skipping the check for the non-HTTP(S) server URL: {url}")
         sys.exit(0)
 
-    parsed = urllib.parse.urlsplit(url + "api")
-    api_url = urllib.parse.urlunsplit((
-        parsed.scheme,
-        parsed.netloc,
-        urllib.parse.quote(parsed.path, safe="/:@!$&'()*+,;=-._~%"),
-        urllib.parse.quote(parsed.query, safe="/?:@!$&'()*+,;=-._~%"),
-        urllib.parse.quote(parsed.fragment, safe="/?:@!$&'()*+,;=-._~%"),
-    ))
     try:
+        parsed = urllib.parse.urlsplit(url + "api")
+        api_url = urllib.parse.urlunsplit((
+            parsed.scheme,
+            parsed.netloc,
+            urllib.parse.quote(parsed.path, safe="/:@!$&'()*+,;=-._~%"),
+            urllib.parse.quote(parsed.query, safe="/?:@!$&'()*+,;=-._~%"),
+            urllib.parse.quote(parsed.fragment, safe="/?:@!$&'()*+,;=-._~%"),
+        ))
         with opener.open(api_url, timeout=min(3.0, remaining)) as resp:
             if resp.status < 200 or resp.status >= 400:
                 raise RuntimeError(f"HTTP {resp.status} from {api_url}")

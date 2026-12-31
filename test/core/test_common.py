@@ -194,6 +194,22 @@ with TemporaryDirectory() as tmp:
             assert "503" in str(exc), exc
             got_503 = True
         assert got_503, "expected HTTP 503 failure for non-200 healthcheck"
+        # 4. A newer malformed stale URL falls through to a healthy subsequent record.
+        (rt / "jpserver-1.json").unlink()
+        good_rec = rt / "jpserver-999998.json"
+        bad_rec = rt / "jpserver-999999.json"
+        good_rec.write_text(json.dumps({"url": f"https://127.0.0.1:{port}/user/alice test/"}))
+        bad_rec.write_text(json.dumps({"url": "http://[bad/"}))
+        os.utime(good_rec, (1_700_000_000, 1_700_000_000))
+        os.utime(bad_rec, (1_800_000_000, 1_800_000_000))
+        fallback_ok = False
+        try:
+            runpy.run_path(sys.argv[1])
+            fallback_ok = True
+        except SystemExit as exc:
+            assert exc.code == 0, exc
+            fallback_ok = True
+        assert fallback_ok, "expected malformed stale URL to fall through to healthy record"
     finally:
         server.shutdown()
 ''')
