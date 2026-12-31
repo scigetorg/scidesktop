@@ -8,10 +8,10 @@ import pytest
 from harness.catalog import as_user, downloaded, native, offered
 from harness.session import docker
 
-CATALOGS = ["neuroimaging", "microscopy", "datascience", "dermatology", "preclinical", "molecular-imaging", "genomics", "omop", "ecology"]
+CATALOGS = ["neuroimaging", "microscopy", "datascience", "dermatology", "preclinical", "molecular-imaging", "genomics", "omop", "ecology", "engineering"]
 TOOLS = {"neuroimaging": "niimath", "microscopy": "nextpyp", "datascience": "postgresanalytics",
          "dermatology": "qupath", "preclinical": "brkraw", "molecular-imaging": "stir",
-         "genomics": "nextflow", "omop": "usagi", "ecology": "qgis"}
+         "genomics": "nextflow", "omop": "usagi", "ecology": "qgis", "engineering": "frugaleda"}
 # Tools to look for on arm64 where the tool above has no arm64 build.
 TOOLS_ARM64 = {"microscopy": "cellpose", "molecular-imaging": "amide", "ecology": "biodiverse"}
 

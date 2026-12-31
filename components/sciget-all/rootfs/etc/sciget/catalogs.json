@@ -61,5 +61,12 @@
     "domain": "ecology",
     "use": true,
     "dir": "/cvmfs/neurodesk.ardc.edu.au/containers"
+  },
+  {
+    "name": "engineering",
+    "url": "https://apps-catalog.scigetorg.workers.dev/domains.json",
+    "domain": "engineering",
+    "use": true,
+    "dir": "/cvmfs/neurodesk.ardc.edu.au/containers"
   }
 ]
