@@ -17,8 +17,9 @@ _log() {
             ;;
     esac
     if [[ "${level}" == "FATAL" ]] || [[ "${level}" == "ERROR" ]] || [[ "${level}" == "WARNING" ]] || [[ "${JUPYTER_DOCKER_STACKS_QUIET}" == "" ]]; then
-        local msg
-        msg="${level}[$(date '+%Y-%m-%d %H:%M:%S')] $*"
+        local msg _ts
+        printf -v _ts '%(%Y-%m-%d %H:%M:%S)T' -1
+        msg="${level}[${_ts}] $*"
         if [[ -t 2 ]] && [[ "${NO_COLOR:-}" == "" ]]; then
             local color=""
             case "${level}" in

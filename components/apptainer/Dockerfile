@@ -164,3 +164,21 @@ RUN set -e \
     && out=$(runuser -u "${NB_USER}" -- bash -ec '. /etc/bash.bashrc.d/apptainer.sh' 2>&1) \
     && [ -z "${out}" ] \
     && rm -f /tmp/.scidesktop-containers-unavailable
+# 21-apptainer-bindpath.sh preserves caller glob options (noglob, failglob,
+# dotglob) and GLOBIGNORE, and never binds empty /mnt.
+RUN set -e \
+    && [ -d /mnt ] && [ -z "$(ls -A /mnt)" ] \
+    && out=$(env -u APPTAINER_BIND -u APPTAINER_BINDPATH -u SINGULARITY_BIND -u SINGULARITY_BINDPATH \
+        bash -ec 'set -f; . /usr/local/bin/before-notebook.d/21-apptainer-bindpath.sh; case $- in *f*) ;; *) exit 1 ;; esac; printf "%s" "${APPTAINER_BINDPATH:-}"') \
+    && case ",${out}," in *",/mnt,"*) exit 1 ;; esac \
+    && out=$(env -u APPTAINER_BIND -u APPTAINER_BINDPATH -u SINGULARITY_BIND -u SINGULARITY_BINDPATH \
+        bash -ec 'shopt -s failglob; . /usr/local/bin/before-notebook.d/21-apptainer-bindpath.sh; shopt -q failglob; printf "%s" "${APPTAINER_BINDPATH:-}"') \
+    && case ",${out}," in *",/mnt,"*) exit 1 ;; esac \
+    && out=$(env -u APPTAINER_BIND -u APPTAINER_BINDPATH -u SINGULARITY_BIND -u SINGULARITY_BINDPATH \
+        bash -ec 'unset GLOBIGNORE; shopt -s dotglob; . /usr/local/bin/before-notebook.d/21-apptainer-bindpath.sh; shopt -q dotglob; [ -z "${GLOBIGNORE+x}" ]; printf "%s" "${APPTAINER_BINDPATH:-}"') \
+    && case ",${out}," in *",/mnt,"*) exit 1 ;; esac \
+    && touch /mnt/.probe \
+    && out=$(env -u APPTAINER_BIND -u APPTAINER_BINDPATH -u SINGULARITY_BIND -u SINGULARITY_BINDPATH \
+        bash -ec 'GLOBIGNORE="*"; shopt -u dotglob; . /usr/local/bin/before-notebook.d/21-apptainer-bindpath.sh; [ "${GLOBIGNORE}" = "*" ]; if shopt -q dotglob; then exit 1; fi; printf "%s" "${APPTAINER_BINDPATH:-}"') \
+    && rm -f /mnt/.probe \
+    && case ",${out}," in *",/mnt,"*) ;; *) exit 1 ;; esac

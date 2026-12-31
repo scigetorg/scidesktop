@@ -8,7 +8,8 @@ set -e
 # unprivileged payload, but use a strictly root-owned PATH and scrub dynamic
 # linker / shell override variables while running privileged setup as UID 0 so
 # writable user directories (e.g. /opt/conda/bin) can never hijack root commands.
-if [ "$(/usr/bin/id -u)" -eq 0 ]; then
+_scidesktop_uid="$(/usr/bin/id -u)"
+if [ "${_scidesktop_uid}" -eq 0 ]; then
     # Remove any exported shell functions (BASH_FUNC_*) from the root
     # environment before invoking child bash hooks or utilities.
     _sd_func_unsets=()
@@ -25,7 +26,7 @@ if [ "$(/usr/bin/id -u)" -eq 0 ]; then
 fi
 _SCIDESKTOP_USER_PATH="${PATH}"
 _SCIDESKTOP_RESTORE_ENV=()
-if [ "$(/usr/bin/id -u)" -eq 0 ]; then
+if [ "${_scidesktop_uid}" -eq 0 ]; then
     for _var in BASH_ENV ENV CDPATH LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT \
         LD_DEBUG LD_DEBUG_OUTPUT LD_PROFILE LD_PROFILE_OUTPUT \
         GCONV_PATH HOSTALIASES LOCPATH NLSPATH PS4 GLOBIGNORE; do
@@ -89,21 +90,44 @@ else
     cmd=("$@")
 fi
 
+# Read kernel /proc/self/status directly in pure Bash (fail-closed if unreadable).
+_scidesktop_status_locked() {
+    local _nnp=0 _inh=0 _amb=0 _line
+    while IFS= read -r _line; do
+        case "${_line}" in
+            NoNewPrivs:*1)
+                [[ "${_line}" =~ ^NoNewPrivs:[[:space:]]*1$ ]] && _nnp=1 ;;
+            CapInh:*0000000000000000)
+                [[ "${_line}" =~ ^CapInh:[[:space:]]*0000000000000000$ ]] && _inh=1 ;;
+            CapAmb:*0000000000000000)
+                [[ "${_line}" =~ ^CapAmb:[[:space:]]*0000000000000000$ ]] && _amb=1 ;;
+        esac
+    done < /proc/self/status 2>/dev/null || return 1
+    [ "${_nnp}" -eq 1 ] && [ "${_inh}" -eq 1 ] && [ "${_amb}" -eq 1 ]
+}
+
+_scidesktop_capbnd_empty() {
+    local _line
+    while IFS= read -r _line; do
+        case "${_line}" in
+            CapBnd:*0000000000000000)
+                [[ "${_line}" =~ ^CapBnd:[[:space:]]*0000000000000000$ ]] && return 0 ;;
+        esac
+    done < /proc/self/status 2>/dev/null || return 1
+    return 1
+}
+
 # When already non-root, check kernel /proc/self/status directly (no
 # caller-spoofable env flag) and lock NoNewPrivs + drop inheritable/ambient
 # caps BEFORE hooks or command execution so every child process inherits them.
-if [ "$(/usr/bin/id -u)" -ne 0 ] && ! {
-    /bin/grep -qx 'NoNewPrivs:[[:space:]]*1' /proc/self/status \
-        && /bin/grep -qx 'CapInh:[[:space:]]*0000000000000000' /proc/self/status \
-        && /bin/grep -qx 'CapAmb:[[:space:]]*0000000000000000' /proc/self/status
-}; then
+if [ "${_scidesktop_uid}" -ne 0 ] && ! _scidesktop_status_locked; then
     exec /usr/bin/setpriv --no-new-privs --inh-caps -all --ambient-caps -all -- /usr/local/bin/start.sh "${cmd[@]}"
 fi
 
 # Backwards compatibility: `start.sh` is executed by default in ENTRYPOINT
 # so it should no longer be specified in CMD. Never bypass privilege dropping
 # when started as UID 0; instead strip a redundant leading start.sh from cmd.
-if [ "$(/usr/bin/id -u)" -ne 0 ]; then
+if [ "${_scidesktop_uid}" -ne 0 ]; then
     if [ "${_START_SH_EXECUTED}" = "1" ]; then
         _log_warn "start.sh is the default ENTRYPOINT, do not include it in CMD"
         _log_info "Executing the command:" "${cmd[@]}"
@@ -131,7 +155,7 @@ source /usr/local/bin/run-hooks.sh /usr/local/bin/start-notebook.d
 # things before we run the command passed to start.sh as the desired user
 # (NB_USER).
 #
-if [ "$(id -u)" == 0 ]; then
+if [ "${_scidesktop_uid}" -eq 0 ]; then
     # Environment variables:
     # - NB_USER: the desired username and associated home folder
     # - NB_UID: the desired user id
@@ -309,19 +333,24 @@ if [ "$(id -u)" == 0 ]; then
         # Drop privileges via absolute root-owned setpriv (never resolving via
         # notebook-writable PATH entries like /opt/conda/bin), locking
         # NoNewPrivs and clearing inheritable, ambient, and bounding caps.
-        nb_home="$(/usr/bin/getent passwd "${NB_USER}" | cut -d: -f6)"
+        _nb_pw="$(/usr/bin/getent passwd "${NB_USER}")"
+        IFS=: read -r _ _ _nb_uid _nb_gid _ nb_home _ <<<"${_nb_pw}"
+        [ -n "${_nb_uid}" ] && [ -n "${_nb_gid}" ] && [ -n "${nb_home}" ] \
+            || _log_fatal "Could not resolve passwd entry for '${NB_USER}'"
         setpriv_args=(
-            --reuid "$(/usr/bin/id -u "${NB_USER}")"
-            --regid "$(/usr/bin/id -g "${NB_USER}")"
+            --reuid "${_nb_uid}"
+            --regid "${_nb_gid}"
             --init-groups
             --no-new-privs
             --inh-caps -all
             --ambient-caps -all
         )
-        if /usr/bin/setpriv --bounding-set -all -- /bin/true 2>/dev/null; then
-            setpriv_args+=(--bounding-set -all)
-        elif ! grep -qx 'CapBnd:[[:space:]]*0000000000000000' /proc/self/status 2>/dev/null; then
-            _log_warn "Could not clear capability bounding set (missing CAP_SETPCAP); continuing with NoNewPrivs=1"
+        if ! _scidesktop_capbnd_empty; then
+            if /usr/bin/setpriv --bounding-set -all -- /bin/true 2>/dev/null; then
+                setpriv_args+=(--bounding-set -all)
+            else
+                _log_warn "Could not clear capability bounding set (missing CAP_SETPCAP); continuing with NoNewPrivs=1"
+            fi
         fi
         # Restore user PATH and scrubbed loader/shell overrides ONLY after
         # setpriv drops UID/GID/capabilities and locks NoNewPrivs=1.

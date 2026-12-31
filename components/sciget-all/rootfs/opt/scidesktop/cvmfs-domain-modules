@@ -24,54 +24,36 @@ esac
 SYS_CATALOGS="${SCIGET_SYSTEM_CATALOGS:-/etc/sciget/catalogs.json}"
 SYS_CONFIG="${SCIGET_SYSTEM_CONFIG:-/etc/sciget/config.json}"
 USER_CONFIG="${SCIGET_CONFIG:-${XDG_CONFIG_HOME:-${HOME}/.config}/sciget/config.json}"
-USER_CATALOGS="$(dirname "${USER_CONFIG}")/catalogs.json"
+if [[ "${USER_CONFIG}" == */* ]]; then
+    USER_CATALOGS="${USER_CONFIG%/*}/catalogs.json"
+else
+    USER_CATALOGS="./catalogs.json"
+fi
 CVMFS_ROOT="${NEURODESK_CVMFS_ROOT:-/cvmfs/neurodesk.ardc.edu.au}"
 
-# Resolve sciget's cache_dir (user config overrides system config; default
-# matches sciget's XDG cache dir).
-sciget_cache=""
-for cfg in "${USER_CONFIG}" "${SYS_CONFIG}"; do
-    [ -r "${cfg}" ] || continue
-    val="$(jq -r 'if type == "object" and (.cache_dir | type) == "string" then .cache_dir else "" end' "${cfg}" 2>/dev/null || true)"
-    if [ -n "${val}" ]; then
-        sciget_cache="${val}"
-        break
-    fi
-done
-if [ -z "${sciget_cache}" ]; then
-    sciget_cache="${XDG_CACHE_HOME:-${HOME}/.cache}/sciget"
-elif [ "${sciget_cache}" = "~" ]; then
-    sciget_cache="${HOME}"
-else
-    # Literal leading "~/" check (not tilde expansion).
-    # shellcheck disable=SC2088
-    if [ "${sciget_cache:0:2}" = "~/" ]; then
-        sciget_cache="${HOME}/${sciget_cache:2}"
-    fi
-fi
-
 # Combine user and system catalogs.json using sciget's catalogLayers.combined()
-# semantics: user entries with a URL come first and hide same-named system
-# entries; user entries without a URL toggle the system entry's `use` flag.
-user_json="[]"
-sys_json="[]"
-if [ -r "${USER_CATALOGS}" ] && jq -e 'type == "array"' "${USER_CATALOGS}" >/dev/null 2>&1; then
-    user_json="$(cat "${USER_CATALOGS}")"
-fi
-if [ -r "${SYS_CATALOGS}" ] && jq -e 'type == "array"' "${SYS_CATALOGS}" >/dev/null 2>&1; then
-    sys_json="$(cat "${SYS_CATALOGS}")"
-fi
+# semantics in a single jq invocation: user entries with a URL come first and
+# hide same-named system entries; user entries without a URL toggle the system
+# entry's `use` flag.
+user_cat_file=/dev/null
+sys_cat_file=/dev/null
+[ -r "${USER_CATALOGS}" ] && user_cat_file="${USER_CATALOGS}"
+[ -r "${SYS_CATALOGS}" ] && sys_cat_file="${SYS_CATALOGS}"
+[ "${user_cat_file}" != /dev/null ] || [ "${sys_cat_file}" != /dev/null ] || exit 0
 
 # Emit CVMFS-backed catalogs as: name<US>url<US>domain<US>use (ASCII 0x1F avoids
 # Bash IFS whitespace-collapsing when `domain` is empty).
 mapfile -t CATALOG_ROWS < <(jq -rn \
     --arg root "${CVMFS_ROOT}" \
-    --argjson user "${user_json}" \
-    --argjson sys "${sys_json}" '
+    --rawfile user_raw "${user_cat_file}" \
+    --rawfile sys_raw "${sys_cat_file}" '
     def norm_use: if .use == false then false else true end;
-    def entries($a): if ($a | type) == "array" then $a else [] end;
-    (entries($user)) as $u
-    | (entries($sys)) as $s
+    def parse_arr($raw):
+        if ($raw | length) == 0 then []
+        else (try ($raw | fromjson | if type == "array" then . else [] end) catch [])
+        end;
+    (parse_arr($user_raw)) as $u
+    | (parse_arr($sys_raw)) as $s
     | (
         [ $u[] | select((.url // "") != "") | . + {use: norm_use} ]
         + [
@@ -95,10 +77,34 @@ mapfile -t CATALOG_ROWS < <(jq -rn \
 
 [ "${#CATALOG_ROWS[@]}" -gt 0 ] || exit 0
 
-# Trigger autofs and check containers/modules with a bounded timeout so a
-# stalled CVMFS mount never hangs container startup or interactive shells.
+# Trigger autofs and check containers/modules with a bounded timeout only when
+# at least one catalog references CVMFS_ROOT, before resolving sciget config/
+# cache settings, so a stalled CVMFS mount never hangs startup or shells.
 cvmfs_modules="${CVMFS_ROOT}/containers/modules"
 timeout -k 1 3 ls "${cvmfs_modules}" >/dev/null 2>&1 || exit 0
+
+# Resolve sciget's cache_dir (user config overrides system config; default
+# matches sciget's XDG cache dir).
+sciget_cache=""
+for cfg in "${USER_CONFIG}" "${SYS_CONFIG}"; do
+    [ -r "${cfg}" ] || continue
+    val="$(jq -r 'if type == "object" and (.cache_dir | type) == "string" then .cache_dir else "" end' "${cfg}" 2>/dev/null || true)"
+    if [ -n "${val}" ]; then
+        sciget_cache="${val}"
+        break
+    fi
+done
+if [ -z "${sciget_cache}" ]; then
+    sciget_cache="${XDG_CACHE_HOME:-${HOME}/.cache}/sciget"
+elif [ "${sciget_cache}" = "~" ]; then
+    sciget_cache="${HOME}"
+else
+    # Literal leading "~/" check (not tilde expansion).
+    # shellcheck disable=SC2088
+    if [ "${sciget_cache:0:2}" = "~/" ]; then
+        sciget_cache="${HOME}/${sciget_cache:2}"
+    fi
+fi
 
 # Pick a private, writable base directory for the symlink views. Never fall back
 # to a predictable path in world-writable /tmp.

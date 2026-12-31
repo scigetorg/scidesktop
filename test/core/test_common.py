@@ -112,6 +112,199 @@ with TemporaryDirectory() as directory:
     assert run.returncode == 0, f"Docker health check: {run.stdout}{run.stderr}"
 
 
+def test_docker_healthcheck_handles_base_path_https_and_unix_socket(session):
+    """docker_healthcheck.py probes base paths, self-signed HTTPS, ignores HTTP proxies,
+    skips non-HTTP(S) UNIX socket URLs, and rejects 5xx status codes."""
+    run = session.exec("/opt/conda/bin/python", "-", "/etc/jupyter/docker_healthcheck.py", input=r'''
+import http.server
+import json
+import os
+import runpy
+import ssl
+import subprocess
+import sys
+import threading
+import urllib.error
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_GET(self):
+        if self.path == "/user/alice%20test/api":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"version":"test"}')
+        else:
+            self.send_response(503)
+            self.end_headers()
+
+with TemporaryDirectory() as tmp:
+    tmp_path = Path(tmp)
+    rt = tmp_path / "rt"
+    rt.mkdir()
+    for k in ("NO_PROXY", "no_proxy"):
+        os.environ.pop(k, None)
+    os.environ["JUPYTER_RUNTIME_DIR"] = str(rt)
+    os.environ["HTTP_PROXY"] = "http://127.0.0.1:1"
+    os.environ["HTTPS_PROXY"] = "http://127.0.0.1:1"
+    os.environ["http_proxy"] = "http://127.0.0.1:1"
+    os.environ["https_proxy"] = "http://127.0.0.1:1"
+
+    # 1. Non-HTTP(S) UNIX socket URL exits cleanly with 0.
+    (rt / "jpserver-1.json").write_text(json.dumps({"url": "http+unix://%2Ftmp%2Fj.sock/"}))
+    exited_zero = False
+    try:
+        runpy.run_path(sys.argv[1])
+    except SystemExit as exc:
+        assert exc.code == 0, exc
+        exited_zero = True
+    assert exited_zero, "expected non-HTTP(S) URL to exit(0)"
+
+    # 2. Self-signed HTTPS with base path + space succeeds while proxies are ignored.
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+        "-keyout", str(key), "-out", str(cert), "-days", "1", "-subj", "/CN=127.0.0.1",
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        (rt / "jpserver-1.json").write_text(json.dumps({"url": f"https://127.0.0.1:{port}/user/alice test/"}))
+        ok_exit = False
+        try:
+            runpy.run_path(sys.argv[1])
+            ok_exit = True
+        except SystemExit as exc:
+            assert exc.code == 0, exc
+            ok_exit = True
+        assert ok_exit, "expected HTTPS healthcheck with space in path to succeed"
+        # 3. Non-200 status raises an error reporting HTTP 503.
+        (rt / "jpserver-1.json").write_text(json.dumps({"url": f"https://127.0.0.1:{port}/bad/"}))
+        got_503 = False
+        try:
+            runpy.run_path(sys.argv[1])
+        except (urllib.error.HTTPError, RuntimeError) as exc:
+            assert "503" in str(exc), exc
+            got_503 = True
+        assert got_503, "expected HTTP 503 failure for non-200 healthcheck"
+        # 4. A newer malformed stale URL falls through to a healthy subsequent record.
+        (rt / "jpserver-1.json").unlink()
+        good_rec = rt / "jpserver-999998.json"
+        bad_rec = rt / "jpserver-999999.json"
+        good_rec.write_text(json.dumps({"url": f"https://127.0.0.1:{port}/user/alice test/"}))
+        bad_rec.write_text(json.dumps({"url": "http://[bad/"}))
+        os.utime(good_rec, (1_700_000_000, 1_700_000_000))
+        os.utime(bad_rec, (1_800_000_000, 1_800_000_000))
+        fallback_ok = False
+        try:
+            runpy.run_path(sys.argv[1])
+            fallback_ok = True
+        except SystemExit as exc:
+            assert exc.code == 0, exc
+            fallback_ok = True
+        assert fallback_ok, "expected malformed stale URL to fall through to healthy record"
+    finally:
+        server.shutdown()
+''')
+    assert run.returncode == 0, f"Docker healthcheck matrix: {run.stdout}{run.stderr}"
+
+
+def test_start_notebook_dispatch(session):
+    """start-notebook.py execs sibling jupyter-<cmd> directly only for the packaged
+    jupyter dispatcher, preserves custom jupyter wrappers on PATH, falls back when
+    absent or RESTARTABLE=yes, and dispatches to start-singleuser.py on JUPYTERHUB_API_TOKEN."""
+    run = session.exec("/opt/conda/bin/python", "-", "/usr/local/bin/start-notebook.py", input=r'''
+import os
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+script = sys.argv[1]
+packaged_jupyter = Path(sys.prefix) / "bin" / "jupyter"
+packaged_lab = Path(sys.prefix) / "bin" / "jupyter-lab"
+assert packaged_jupyter.is_file() and packaged_lab.is_file()
+
+def run_case(env_updates, argv_tail):
+    recorded = {}
+    def fake_execvp(file, args):
+        recorded["file"] = file
+        recorded["args"] = list(args)
+        raise SystemExit(0)
+    with patch.dict(os.environ, env_updates, clear=False), \
+         patch.object(sys, "argv", [script, *argv_tail]), \
+         patch.object(os, "execvp", side_effect=fake_execvp):
+        try:
+            runpy.run_path(script)
+        except SystemExit:
+            pass
+    return recorded
+
+for k in ("JUPYTERHUB_API_TOKEN", "RESTARTABLE", "DOCKER_STACKS_JUPYTER_CMD", "NOTEBOOK_ARGS"):
+    os.environ.pop(k, None)
+
+# 1. Packaged jupyter on PATH resolves sibling jupyter-lab directly.
+r = run_case({"NOTEBOOK_ARGS": "--port 9999"}, ["--no-browser"])
+assert r["file"] == str(packaged_lab.resolve()), r
+assert r["args"] == [str(packaged_lab.resolve()), "--port", "9999", "--no-browser"], r
+
+# 2. Missing sibling falls back to `jupyter <cmd>`.
+r = run_case({"DOCKER_STACKS_JUPYTER_CMD": "customsub"}, ["--flag"])
+assert r["file"] == "jupyter" and r["args"] == ["jupyter", "customsub", "--flag"], r
+
+# 3. RESTARTABLE=yes preserves run-one-constantly jupyter <cmd>.
+r = run_case({"RESTARTABLE": "yes"}, ["--flag"])
+assert r["file"] == "run-one-constantly" and r["args"] == ["run-one-constantly", "jupyter", "lab", "--flag"], r
+
+# 4. JUPYTERHUB_API_TOKEN delegates to /usr/local/bin/start-singleuser.py.
+r = run_case({"JUPYTERHUB_API_TOKEN": "tok"}, ["--debug"])
+assert r["file"] == "/usr/local/bin/start-singleuser.py" and r["args"] == ["/usr/local/bin/start-singleuser.py", "--debug"], r
+
+# 5. Custom `jupyter` wrapper on PATH (even with sibling `jupyter-lab`) is NOT bypassed.
+with TemporaryDirectory() as tmp:
+    custom_dir = Path(tmp)
+    wrapper = custom_dir / "jupyter"
+    wrapper.write_text("#!/bin/sh\necho CUSTOM_JUPYTER_WRAPPER \"$@\"\n")
+    wrapper.chmod(0o755)
+    sibling = custom_dir / "jupyter-lab"
+    sibling.write_text("#!/bin/sh\necho WRONG_SIBLING \"$@\"\n")
+    sibling.chmod(0o755)
+    env = dict(os.environ, PATH=f"{custom_dir}:{os.environ['PATH']}")
+    out = subprocess.check_output([sys.executable, script, "--probe"], env=env, text=True)
+    assert "CUSTOM_JUPYTER_WRAPPER lab --probe" in out, out
+    assert "WRONG_SIBLING" not in out, out
+
+# 6. Activated virtualenv with its own python, custom `jupyter`, and sibling `jupyter-lab`
+#    is NOT bypassed when start-notebook.py runs via its `#!/usr/bin/env python` shebang.
+with TemporaryDirectory() as tmp:
+    venv_dir = Path(tmp) / "venv"
+    venv_bin = venv_dir / "bin"
+    venv_bin.mkdir(parents=True)
+    (venv_dir / "pyvenv.cfg").write_text(f"home = {Path(sys.executable).parent}\ninclude-system-site-packages = false\n")
+    (venv_bin / "python").symlink_to(sys.executable)
+    wrapper = venv_bin / "jupyter"
+    wrapper.write_text("#!/bin/sh\necho CUSTOM_VENV_WRAPPER \"$@\"\n")
+    wrapper.chmod(0o755)
+    sibling = venv_bin / "jupyter-lab"
+    sibling.write_text("#!/bin/sh\necho WRONG_VENV_SIBLING \"$@\"\n")
+    sibling.chmod(0o755)
+    env = dict(os.environ, PATH=f"{venv_bin}:{os.environ['PATH']}")
+    out = subprocess.check_output([script, "--probe"], env=env, text=True)
+    assert "CUSTOM_VENV_WRAPPER lab --probe" in out, out
+    assert "WRONG_VENV_SIBLING" not in out, out
+''')
+    assert run.returncode == 0, f"start-notebook dispatch: {run.stdout}{run.stderr}"
+
+
 def test_docker_healthcheck_drops_privileges_from_root(session):
     """The configured HEALTHCHECK command drops to NB_USER via run-as-user even
     when invoked as root (e.g. --user root containers), and docker_healthcheck.py

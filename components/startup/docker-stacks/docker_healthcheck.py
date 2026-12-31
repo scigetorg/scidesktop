@@ -8,9 +8,8 @@ import pwd
 import ssl
 import sys
 import time
+import urllib.parse
 import urllib.request
-
-from jupyter_core.paths import jupyter_runtime_dir
 
 # Several operations below deliberately don't check for possible errors
 # As this is a health check, it should succeed or raise an exception on error
@@ -22,12 +21,15 @@ if os.geteuid() == 0 and nb_user != "root":
     sys.exit("docker_healthcheck.py refuses to run as root when NB_USER != root")
 
 # Resolve HOME cleanly when Docker invokes the healthcheck without HOME (or
-# with /root for a non-root user), while preserving custom/foreign-UID $HOME.
+# with /root for a non-root user), while preserving custom/foreign-UID $HOME,
+# before importing jupyter_core.
 if not os.environ.get("HOME") or (os.geteuid() != 0 and os.environ.get("HOME") == "/root"):
     try:
         os.environ["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
     except KeyError:
         os.environ["HOME"] = "/home/" + nb_user
+
+from jupyter_core.paths import jupyter_runtime_dir
 
 runtime_dir = Path(jupyter_runtime_dir())
 
@@ -83,8 +85,15 @@ for _live, _mtime, json_file in candidates:
         print(f"Skipping the check for the non-HTTP(S) server URL: {url}")
         sys.exit(0)
 
-    api_url = url + "api"
     try:
+        parsed = urllib.parse.urlsplit(url + "api")
+        api_url = urllib.parse.urlunsplit((
+            parsed.scheme,
+            parsed.netloc,
+            urllib.parse.quote(parsed.path, safe="/:@!$&'()*+,;=-._~%"),
+            urllib.parse.quote(parsed.query, safe="/?:@!$&'()*+,;=-._~%"),
+            urllib.parse.quote(parsed.fragment, safe="/?:@!$&'()*+,;=-._~%"),
+        ))
         with opener.open(api_url, timeout=min(3.0, remaining)) as resp:
             if resp.status < 200 or resp.status >= 400:
                 raise RuntimeError(f"HTTP {resp.status} from {api_url}")

@@ -13,6 +13,7 @@ while IFS='=' read -r _sd_k _sd_v; do
         CPU_LIMIT|MEM_LIMIT) [ -n "${_sd_v}" ] && export "${_sd_k}=${_sd_v}" ;;
     esac
 done < <(/opt/scidesktop/resource-limits 2>/dev/null || true)
+_sd_n=""
 if [ -n "${CPU_LIMIT:-}" ]; then
     # KubeSpawner may pass a fraction ("1.5"); thread counts need a whole number.
     _sd_n=$(awk -v c="${CPU_LIMIT}" 'BEGIN { n = int(c); if (n < c) n++; if (n < 1) n = 1; print n }' 2>/dev/null || true)
@@ -21,14 +22,17 @@ if [ -n "${CPU_LIMIT:-}" ]; then
             [ -n "${!_sd_v:-}" ] || export "${_sd_v}=${_sd_n}"
         done
     fi
-    echo "[resources] CPU_LIMIT=${CPU_LIMIT} MEM_LIMIT=${MEM_LIMIT:-unset} threads=${_sd_n:-unset}"
+fi
+if [ -n "${CPU_LIMIT:-}" ] || [ -n "${MEM_LIMIT:-}" ]; then
+    echo "[resources] CPU_LIMIT=${CPU_LIMIT:-unset} MEM_LIMIT=${MEM_LIMIT:-unset} threads=${_sd_n:-unset}"
 fi
 if [ -z "${MPLCONFIGDIR:-}" ]; then
     _sd_home="${HOME:-}"
-    if [ "$(id -u)" -eq 0 ]; then
-        _sd_pw_home="$(getent passwd "${NB_USER:-jovyan}" 2>/dev/null | cut -d: -f6 || true)"
+    if [ "$(/usr/bin/id -u)" -eq 0 ]; then
+        _sd_pw="$(getent passwd "${NB_USER:-jovyan}" 2>/dev/null || true)"
+        IFS=: read -r _ _ _ _ _ _sd_pw_home _ <<<"${_sd_pw}"
         [ -n "${_sd_pw_home}" ] && _sd_home="${_sd_pw_home}"
-        unset _sd_pw_home
+        unset _sd_pw _sd_pw_home
     fi
     if [ -n "${_sd_home}" ]; then
         export MPLCONFIGDIR="${_sd_home}/.config/matplotlib-mpldir"

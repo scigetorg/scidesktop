@@ -26,9 +26,19 @@ alias l='ls -CF'
 if [ -n "${SCIDESKTOP_FLAVOUR:-}" ]; then
     _sd_label="${SCIDESKTOP_FLAVOUR}${SCIDESKTOP_VERSION:+-${SCIDESKTOP_VERSION}}"
     _sd_color=""
-    if [ -x /usr/bin/tput ] && tput setaf 1 >&/dev/null; then
-        _sd_color=yes
-    fi
+    case "${TERM:-}" in
+        xterm-color|*-256color|xterm-kitty|alacritty)
+            _sd_color=yes
+            ;;
+        dumb|"")
+            _sd_color=""
+            ;;
+        *)
+            if [ -x /usr/bin/tput ] && tput setaf 1 >&/dev/null; then
+                _sd_color=yes
+            fi
+            ;;
+    esac
     if [ "${_sd_color}" = yes ]; then
         _sd_ps1='\[\033[01;32m\]'"${_sd_label}"'\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '
     else
@@ -65,13 +75,22 @@ if [ -n "${SCIDESKTOP_FLAVOUR:-}" ]; then
         _scidesktop_prompt_init() { :; }
     }
 
-    if declare -p PROMPT_COMMAND 2>/dev/null | grep -q 'declare -a'; then
-        PROMPT_COMMAND=(_scidesktop_prompt_init "${PROMPT_COMMAND[@]}")
-    elif [ -n "${PROMPT_COMMAND:-}" ]; then
-        # shellcheck disable=SC2178,SC2128
-        PROMPT_COMMAND="_scidesktop_prompt_init; ${PROMPT_COMMAND}"
-    else
-        # shellcheck disable=SC2178
-        PROMPT_COMMAND="_scidesktop_prompt_init"
-    fi
+    _scidesktop_pc_decl="$(declare -p PROMPT_COMMAND 2>/dev/null || true)"
+    _scidesktop_pc_flags="${_scidesktop_pc_decl#declare }"
+    _scidesktop_pc_flags="${_scidesktop_pc_flags%% *}"
+    case "${_scidesktop_pc_flags}" in
+        -*a*)
+            PROMPT_COMMAND=(_scidesktop_prompt_init "${PROMPT_COMMAND[@]}")
+            ;;
+        *)
+            if [ -n "${PROMPT_COMMAND:-}" ]; then
+                # shellcheck disable=SC2178,SC2128
+                PROMPT_COMMAND="_scidesktop_prompt_init; ${PROMPT_COMMAND}"
+            else
+                # shellcheck disable=SC2178
+                PROMPT_COMMAND="_scidesktop_prompt_init"
+            fi
+            ;;
+    esac
+    unset _scidesktop_pc_decl _scidesktop_pc_flags
 fi

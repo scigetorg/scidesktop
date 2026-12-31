@@ -19,42 +19,47 @@
 _vgl_sys="${SCIDESKTOP_SYS_ROOT:-/sys}"
 _vgl_dev="${SCIDESKTOP_DEV_ROOT:-/dev}"
 _vgl_proc="${SCIDESKTOP_PROC_ROOT:-/proc}"
-_vgl_test=(test -r)
-[ "$(id -u)" -ne 0 ] || _vgl_test=(/opt/scidesktop/run-as-user test -r)
 
-if [ -z "${VGL_DISPLAY:-}" ]; then
+if [ -z "${VGL_DISPLAY:-}" ] && { [ -d "${_vgl_dev}/dri" ] || [ -f "${_vgl_proc}/driver/nvidia/version" ]; }; then
+    _vgl_test=(test -r)
+    [ "$(/usr/bin/id -u)" -ne 0 ] || _vgl_test=(/opt/scidesktop/run-as-user test -r)
     _vgl_found=""
     # 1. Preferred: match the NVIDIA PCI device's primary DRM card via by-path.
-    for _vgl_pci_dir in "${_vgl_sys}"/bus/pci/drivers/nvidia/[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]:*; do
-        [ -e "${_vgl_pci_dir}" ] || continue
-        _vgl_pci="$(basename "${_vgl_pci_dir}")"
-        _vgl_link="${_vgl_dev}/dri/by-path/pci-${_vgl_pci}-card"
-        if [ -e "${_vgl_link}" ]; then
-            _vgl_real="$(readlink -f "${_vgl_link}" 2>/dev/null || true)"
-            if [ -n "${_vgl_real}" ] && "${_vgl_test[@]}" "${_vgl_real}" 2>/dev/null; then
-                _vgl_found="${_vgl_real}"
-                break
+    if [ -d "${_vgl_dev}/dri/by-path" ]; then
+        for _vgl_pci_dir in "${_vgl_sys}"/bus/pci/drivers/nvidia/[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]:*; do
+            [ -e "${_vgl_pci_dir}" ] || continue
+            _vgl_pci="${_vgl_pci_dir##*/}"
+            _vgl_link="${_vgl_dev}/dri/by-path/pci-${_vgl_pci}-card"
+            if [ -e "${_vgl_link}" ]; then
+                _vgl_real="$(readlink -f "${_vgl_link}" 2>/dev/null || true)"
+                if [ -n "${_vgl_real}" ] && "${_vgl_test[@]}" "${_vgl_real}" 2>/dev/null; then
+                    _vgl_found="${_vgl_real}"
+                    break
+                fi
             fi
-        fi
-    done
+        done
+    fi
     # 2. Fallback when /dev/dri/by-path is absent (common in containers):
     # match only a primary /dev/dri/cardN whose sysfs device is NVIDIA
     # (driver "nvidia" or PCI vendor 0x10de), ignoring virtual GPUs.
-    if [ -z "${_vgl_found}" ]; then
+    if [ -z "${_vgl_found}" ] && [ -d "${_vgl_dev}/dri" ]; then
         for _vgl_drm in "${_vgl_sys}"/class/drm/card[0-9]*; do
             [ -e "${_vgl_drm}" ] || continue
-            _vgl_name="$(basename "${_vgl_drm}")"
+            _vgl_name="${_vgl_drm##*/}"
             case "${_vgl_name}" in
                 *-*) continue ;;
             esac
             _vgl_is_nv=""
             if [ -e "${_vgl_drm}/device/driver" ]; then
-                _vgl_drv="$(basename "$(readlink -f "${_vgl_drm}/device/driver" 2>/dev/null || true)")"
+                _vgl_drv="$(readlink -f "${_vgl_drm}/device/driver" 2>/dev/null || true)"
+                _vgl_drv="${_vgl_drv##*/}"
                 [ "${_vgl_drv}" = "nvidia" ] && _vgl_is_nv=1
             fi
             if [ -z "${_vgl_is_nv}" ] && [ -r "${_vgl_drm}/device/vendor" ]; then
-                _vgl_vendor="$(tr 'A-Z' 'a-z' < "${_vgl_drm}/device/vendor" 2>/dev/null | tr -d '[:space:]')"
-                [ "${_vgl_vendor}" = "0x10de" ] && _vgl_is_nv=1
+                _vgl_vendor=""
+                { read -r _vgl_vendor < "${_vgl_drm}/device/vendor"; } 2>/dev/null || true
+                _vgl_vendor="${_vgl_vendor//[[:space:]]/}"
+                [ "${_vgl_vendor,,}" = "0x10de" ] && _vgl_is_nv=1
             fi
             if [ -n "${_vgl_is_nv}" ] && "${_vgl_test[@]}" "${_vgl_dev}/dri/${_vgl_name}" 2>/dev/null; then
                 _vgl_found="$(readlink -f "${_vgl_dev}/dri/${_vgl_name}" 2>/dev/null || printf '%s' "${_vgl_dev}/dri/${_vgl_name}")"
@@ -77,11 +82,11 @@ if [ -z "${VGL_DISPLAY:-}" ]; then
     if [ -n "${_vgl_found}" ]; then
         export VGL_DISPLAY="${_vgl_found}"
     fi
-    unset _vgl_found _vgl_pci_dir _vgl_pci _vgl_link _vgl_real _vgl_drm _vgl_name _vgl_is_nv _vgl_drv _vgl_vendor _vgl_nvdev
+    unset _vgl_found _vgl_pci_dir _vgl_pci _vgl_link _vgl_real _vgl_drm _vgl_name _vgl_is_nv _vgl_drv _vgl_vendor _vgl_nvdev _vgl_test
 fi
 
 if [ -n "${VGL_DISPLAY:-}" ] && [ -z "${APPTAINERENV_VGL_DISPLAY+x}" ]; then
     export APPTAINERENV_VGL_DISPLAY="${VGL_DISPLAY}"
 fi
 
-unset _vgl_sys _vgl_dev _vgl_proc _vgl_test
+unset _vgl_sys _vgl_dev _vgl_proc

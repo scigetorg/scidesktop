@@ -1319,6 +1319,55 @@ class ApplicationsTest(unittest.TestCase):
             asyncio.run(Handler().post())
         self.assertEqual(ctx.exception.args, (500, "Could not start application: already open"))
 
+    def test_desktop_app_lazy_imports_on_cold_start(self):
+        script = f"""
+import sys, types
+sys.path.insert(0, {str(REPO_ROOT / "components/selkies/rootfs/opt/scidesktop")!r})
+for name in [
+    "jupyter_server", "jupyter_server.auth", "jupyter_server.auth.decorator",
+    "jupyter_server.base", "jupyter_server.base.handlers", "jupyter_server.utils",
+    "tornado",
+]:
+    mod = types.ModuleType(name)
+    sys.modules[name] = mod
+sys.modules["jupyter_server.auth.decorator"].authorized = lambda **kw: (lambda f: f)
+sys.modules["jupyter_server.base.handlers"].APIHandler = object
+sys.modules["jupyter_server.utils"].url_path_join = lambda *p: "/".join(p)
+sys.modules["tornado"].web = types.SimpleNamespace(authenticated=lambda f: f, HTTPError=Exception)
+
+import desktop_app
+assert "Xlib" not in sys.modules
+assert "scidesktop_apps" not in sys.modules
+assert "launch_status" not in sys.modules
+
+# Accessing a launch_status helper loads only launch_status.
+assert desktop_app._lazy("sanitize_text")("hi\\nthere") == "hi there"
+assert "launch_status" in sys.modules
+assert "scidesktop_apps" not in sys.modules
+assert "Xlib" not in sys.modules
+
+# Accessing INTERNAL_WINDOW_ROLES pulls LAUNCH_TERMINAL_ROLE from scidesktop_apps.
+roles = desktop_app.INTERNAL_WINDOW_ROLES
+assert "scidesktop_apps" in sys.modules
+import scidesktop_apps
+assert scidesktop_apps.LAUNCH_TERMINAL_ROLE in roles
+assert "Xlib" not in sys.modules
+
+# Accessing an Xlib symbol loads only Xlib (stubbed here for headless CI).
+xlib_mod = types.ModuleType("Xlib")
+xlib_mod.X = types.SimpleNamespace(AnyPropertyType=0)
+xlib_mod.display = types.SimpleNamespace(Display=None)
+xlib_mod.error = types.SimpleNamespace(XError=Exception)
+xlib_proto = types.ModuleType("Xlib.protocol")
+xlib_proto.event = types.SimpleNamespace()
+sys.modules["Xlib"] = xlib_mod
+sys.modules["Xlib.protocol"] = xlib_proto
+assert desktop_app._lazy("X") is xlib_mod.X
+assert desktop_app._lazy("xerror") is xlib_mod.error
+"""
+        proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
 
 class NeurocontainerIconsTest(unittest.TestCase):
     @staticmethod
