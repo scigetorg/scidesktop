@@ -197,7 +197,7 @@ over `/etc/sciget/catalogs.json`:
 | `sciget-genomics` | `genomics` | |
 | `sciget-omop` | `omop` (priority 1) + `datascience` (priority 2) | |
 | `sciget-molecular-modeling` | `molecular-modeling` (priority 1, EESSI tools only) + `datascience` (priority 2) | |
-| `sciget-engineering` | `engineering` (priority 1, EESSI tools only) + `datascience` (priority 2) | |
+| `sciget-engineering` | `engineering` (priority 1) + `datascience` (priority 2) | |
 | `sciget-astronomy` | `astronomy` (priority 1, EESSI tools only) + `datascience` (priority 2) | |
 
 `scidesktop` therefore offers neuroimaging, microscopy, datascience, dermatology, preclinical, molecular-imaging, genomics, omop and ecology tools out
