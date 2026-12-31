@@ -110,6 +110,97 @@ echo "$result"
 [[ "$result" == *'{"label":"WhiteRabbit","args":["whiteRabbit"]}'* ]]
 [[ "$result" != *ignored* ]]
 EOF
+# Catalog pass_env forwards comma-containing values via APPTAINERENV_* and
+# skips credential-like variable names and embedded URI credentials.
+RUN bash -euo pipefail <<'EOF'
+export HOME="$(mktemp -d)"
+trap 'rm -rf "$HOME"' EXIT
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME SCIGET_CONFIG
+mkdir -p "$HOME/bin" "$HOME/containers/dbtool_1.0_20260101"
+printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/apptainer"
+chmod 755 "$HOME/bin/apptainer"
+: > "$HOME/containers/dbtool_1.0_20260101/dbtool_1.0_20260101.simg"
+printf '%s\n' '{"schemaVersion":1,"appJsonUrl":"apps.json"}' > "$HOME/catalog.json"
+cat > "$HOME/apps.json" <<'JSON'
+{
+  "dbtool": {"description":"Database client","apps":{
+    "dbtool 1.0":{
+      "version":"20260101",
+      "image":"dbtool_1.0",
+      "pass_env":[
+        "PGHOST",
+        "PGOPTIONS",
+        "PGPORT",
+        "OMOP_DB_URL",
+        "SQLALCHEMY_URL",
+        "JDBC_URL",
+        "REDIS_URL",
+        "API_KEY_PROD",
+        "CUSTOM_ENDPOINT"
+      ]
+    }
+  }}
+}
+JSON
+sciget config set apptainer_path "$HOME/bin/apptainer"
+sciget config set container_dir "$HOME/containers"
+sciget catalog add fixture "$HOME/catalog.json"
+sciget refresh
+
+stderr_file="$HOME/dry-run.stderr"
+if ! out=$(
+    env -u APPTAINERENV_PGHOST -u SINGULARITYENV_PGHOST \
+        -u APPTAINERENV_PGOPTIONS -u SINGULARITYENV_PGOPTIONS \
+        -u APPTAINERENV_PGPORT -u SINGULARITYENV_PGPORT \
+        -u APPTAINERENV_CUSTOM_ENDPOINT -u SINGULARITYENV_CUSTOM_ENDPOINT \
+        PGHOST="db1.internal,db2.internal" \
+        PGOPTIONS="-c search_path=cdm,public" \
+        PGPORT="5432" \
+        OMOP_DB_URL="sentinel-omop-db-url" \
+        SQLALCHEMY_URL="sentinel-sqlalchemy-url" \
+        JDBC_URL="sentinel-jdbc-url" \
+        REDIS_URL="sentinel-redis-url" \
+        API_KEY_PROD="sentinel-api-key-prod" \
+        CUSTOM_ENDPOINT="postgres://u:secretpass@h/db" \
+        sciget exec --dry-run dbtool/1.0 true 2>"$stderr_file"
+); then
+    cat "$stderr_file" >&2
+    exit 1
+fi
+echo "$out"
+if [ -s "$stderr_file" ]; then
+    cat "$stderr_file" >&2
+    exit 1
+fi
+[[ " $out " == *" APPTAINERENV_PGHOST=db1.internal,db2.internal "* ]]
+[[ " $out " == *" APPTAINERENV_PGOPTIONS='-c search_path=cdm,public' "* ]]
+[[ " $out " == *" --env PGPORT=5432 "* ]]
+[[ "$out" != *"--env PGHOST="* ]]
+[[ "$out" != *"--env PGOPTIONS="* ]]
+for leaked in \
+    sentinel-omop-db-url OMOP_DB_URL \
+    sentinel-sqlalchemy-url SQLALCHEMY_URL \
+    sentinel-jdbc-url JDBC_URL \
+    sentinel-redis-url REDIS_URL \
+    sentinel-api-key-prod API_KEY_PROD \
+    secretpass CUSTOM_ENDPOINT; do
+    [[ "$out" != *"$leaked"* ]]
+done
+
+if ! safe_out=$(
+    env -u APPTAINERENV_CUSTOM_ENDPOINT -u SINGULARITYENV_CUSTOM_ENDPOINT \
+        CUSTOM_ENDPOINT="https://example.invalid/api" \
+        sciget exec --dry-run dbtool/1.0 true 2>"$stderr_file"
+); then
+    cat "$stderr_file" >&2
+    exit 1
+fi
+if [ -s "$stderr_file" ]; then
+    cat "$stderr_file" >&2
+    exit 1
+fi
+[[ " $safe_out " == *" --env CUSTOM_ENDPOINT=https://example.invalid/api "* ]]
+EOF
 # On arm64, x86_64 tools are listed only with emulation and unpacked containers,
 # and a user's or operator's own settings stay. A script stands in for the
 # probe, which must be an x86_64 program (ELF machine 3e) and only on arm64.
