@@ -36,6 +36,26 @@ NF
     NXF_OFFLINE=true nextflow run "${work}/main.nf" -work-dir "${work}/nf-work" >/dev/null 2>&1
     grep -rq "nextflow-offline-ok" "${work}/nf-work" && echo "nextflow_run=ok"
 
+    NXF_OFFLINE=true SCIDESKTOP_NEXTFLOW_PROVENANCE_DIR="${work}/prov" \
+        nextflow run "${work}/main.nf" \
+        -c "${SCIDESKTOP_NEXTFLOW_CONFIG}" -profile provenance \
+        -work-dir "${work}/nf-prov-work-1" >/dev/null 2>&1
+    NXF_OFFLINE=true SCIDESKTOP_NEXTFLOW_PROVENANCE_DIR="${work}/prov" \
+        nextflow run "${work}/main.nf" \
+        -c "${SCIDESKTOP_NEXTFLOW_CONFIG}" -profile provenance \
+        -work-dir "${work}/nf-prov-work-2" >/dev/null 2>&1
+    prov_runs=0
+    for d in "${work}/prov"/*; do
+        [ -d "${d}" ] || continue
+        test -s "${d}/execution_report.html" || exit 1
+        test -s "${d}/execution_trace.tsv" || exit 1
+        test -s "${d}/execution_timeline.html" || exit 1
+        test -s "${d}/pipeline_dag.mmd" || exit 1
+        grep -q "HELLO" "${d}/execution_trace.tsv" || exit 1
+        prov_runs=$((prov_runs + 1))
+    done
+    [ "${prov_runs}" -eq 2 ] && echo "nextflow_provenance=ok"
+
     nft_ver="$(nf-test version 2>&1)"
     printf "%s\n" "${nft_ver}" | grep -qi "nf-test" && echo "nf_test_ver=ok"
     cat > "${work}/main.nf.test" <<'NFT'
@@ -171,6 +191,7 @@ def on_slurm(ref):
     pytest.param("python=/opt/conda/bin/python", id="python"),
     pytest.param("nextflow_ver=ok", id="nextflow_ver"),
     pytest.param("nextflow_run=ok", id="nextflow_run"),
+    pytest.param("nextflow_provenance=ok", id="nextflow_provenance"),
     pytest.param("nf_test_ver=ok", id="nf_test_ver"),
     pytest.param("nf_test_run=ok", id="nf_test_run"),
     pytest.param("java_home=ok", id="java_home"),

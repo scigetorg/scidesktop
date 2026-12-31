@@ -1,0 +1,1 @@
+/opt/microscopy-agents/AGENTS.md

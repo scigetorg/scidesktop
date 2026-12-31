@@ -1,9 +1,10 @@
 """The microscopy-env component, in a session with EESSI mounted.
 
-The microscopy kernel: bioimaging imports and OME-TIFF and OME-Zarr write/read
-roundtrips via tifffile, zarr, ome-zarr, scikit-image and bioio; the CZI, LIF
-and ND2 readers and the anybioimage viewer. The default python3 kernel stays on
-/opt/conda, and Applications includes napari.
+The microscopy kernel: bioimaging imports and OME-TIFF, OME-Zarr, HDF5 (h5py)
+and MRC2014 (mrcfile) write/read roundtrips via tifffile, zarr, ome-zarr,
+scikit-image, h5py, mrcfile and bioio; the CZI, LIF and ND2 readers and the
+anybioimage viewer. The default python3 kernel stays on /opt/conda, and
+Applications includes napari.
 """
 from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
 
@@ -143,10 +144,53 @@ print("READERS_OK", len(viewer.rois_df))
 """
 
 
+HDF5_MRC_CODE = """
+import pathlib, tempfile
+import h5py
+import mrcfile
+import numpy as np
+
+work = pathlib.Path(tempfile.mkdtemp())
+
+# HDF5 chunked dataset write/read roundtrip with attributes
+vol = np.arange(4 * 16 * 16, dtype=np.float32).reshape(4, 16, 16)
+h5_path = work / "volume.h5"
+with h5py.File(h5_path, "w") as f:
+    ds = f.create_dataset("raw/volume", data=vol, chunks=(2, 8, 8), compression="gzip")
+    ds.attrs["voxel_size_nm"] = (10.0, 4.0, 4.0)
+with h5py.File(h5_path, "r") as f:
+    got_h5 = f["raw/volume"][:]
+    assert f["raw/volume"].chunks == (2, 8, 8), f["raw/volume"].chunks
+    assert np.allclose(f["raw/volume"].attrs["voxel_size_nm"], (10.0, 4.0, 4.0))
+    assert got_h5.dtype == vol.dtype and np.array_equal(got_h5, vol), (got_h5.dtype, got_h5.shape)
+
+# MRC2014 3D cryo-EM/tomography volume write/read + mmap roundtrip
+mrc_path = work / "tomo.mrc"
+with mrcfile.new(mrc_path, overwrite=True) as mrc:
+    mrc.set_data(vol)
+    mrc.voxel_size = (4.0, 4.0, 10.0)
+    mrc.update_header_stats()
+with mrcfile.open(mrc_path, mode="r") as mrc:
+    assert mrc.is_volume(), "expected 3D MRC volume"
+    assert mrc.data.dtype == vol.dtype and np.array_equal(mrc.data, vol), (mrc.data.dtype, mrc.data.shape)
+    assert np.isclose(mrc.voxel_size.x, 4.0) and np.isclose(mrc.voxel_size.z, 10.0), mrc.voxel_size
+with mrcfile.mmap(mrc_path, mode="r") as mrc:
+    assert isinstance(mrc.data, np.memmap), type(mrc.data)
+    assert np.array_equal(mrc.data, vol)
+print("HDF5_MRC_OK", h5py.__version__, mrcfile.__version__)
+"""
+
+
 def test_microscopy_kernel(eessi_session):
     out, base = run_kernels(eessi_session, ("microscopy", KERNEL_CODE), ("python3", "import sys; print(sys.executable)"))
     assert "MICRO_OK" in out, out
     assert base.startswith("/opt/conda/"), base
+
+
+def test_hdf5_and_mrc_roundtrip(eessi_session):
+    """h5py chunked HDF5 and mrcfile MRC2014 3D volume (+ mmap) roundtrips work in the microscopy kernel."""
+    (out,) = run_kernels(eessi_session, ("microscopy", HDF5_MRC_CODE))
+    assert "HDF5_MRC_OK" in out, out
 
 
 def test_vendor_files_and_viewer(eessi_session):

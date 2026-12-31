@@ -412,9 +412,11 @@ group "test" {
     "jupyterlab-myst-test",
     "jupyterlab-slurm-test",
     "launcher-links-test",
+    "openmetadata-link-test",
     "workflow-engines-test",
     "viash-hub-test",
     "microscopy-env-test",
+    "microscopy-agents-test",
     "clowder-test",
     "jupyterlab-clowder-test",
     "datascience-env-test",
@@ -1802,6 +1804,25 @@ target "genomics-env-test" {
   output   = ["type=cacheonly"]
 }
 
+# Optional: coding-agent instructions for microdesktop (microscopy Python
+# kernel, viewers, sciget/EESSI tools, Linux alternatives, AI governance
+# guidance, and workflow provenance). Copied by microdesktop.
+target "microscopy-agents" {
+  inherits = ["_component"]
+  context  = "components/microscopy-agents"
+  target   = "component"
+  contexts = {
+    coding-agents = "target:coding-agents"
+    startup       = "target:startup"
+  }
+}
+
+target "microscopy-agents-test" {
+  inherits = ["microscopy-agents"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 # Optional: coding-agent instructions for genomicsdesktop (Viash Hub,
 # OpenPipelines, rootless Apptainer Nextflow profiles, EESSI genomics modules).
 # Copied by genomicsdesktop.
@@ -1983,6 +2004,24 @@ target "mrseq-env-test" {
   output   = ["type=cacheonly"]
 }
 
+# Optional: shared OpenMetadata JupyterLab launcher tile drop-in
+# (SCIDESKTOP_OPENMETADATA_URL). Copied by datadesktop and microdesktop.
+target "openmetadata-link" {
+  inherits = ["_component"]
+  context  = "components/openmetadata-link"
+  target   = "component"
+  contexts = {
+    jupyter-env    = "target:jupyter-env"
+    launcher-links = "target:launcher-links"
+  }
+}
+
+target "openmetadata-link-test" {
+  inherits = ["openmetadata-link"]
+  target   = "test"
+  output   = ["type=cacheonly"]
+}
+
 # --- Images -----------------------------------------------------------------
 
 # The base: the components assembled on the OS layer.
@@ -2046,7 +2085,10 @@ target "microdesktop" {
     sciget-microscopy       = "target:sciget-microscopy"
     jupyterlab-neuroglancer = "target:jupyterlab-neuroglancer"
     jupyterlab-niivue       = "target:jupyterlab-niivue"
+    jupyterlab-h5web        = "target:jupyterlab-h5web"
+    openmetadata-link       = "target:openmetadata-link"
     microscopy-env          = "target:microscopy-env"
+    microscopy-agents       = "target:microscopy-agents"
     clowder                 = "target:clowder"
     jupyterlab-clowder      = "target:jupyterlab-clowder"
   }
@@ -2060,6 +2102,7 @@ target "datadesktop" {
   contexts = {
     scidesktop-base           = "target:scidesktop"
     sciget-datascience        = "target:sciget-datascience"
+    openmetadata-link         = "target:openmetadata-link"
     datascience-env           = "target:datascience-env"
     jupyterlab-tabular-viewer = "target:jupyterlab-tabular-viewer"
     ai-ready                  = "target:ai-ready"

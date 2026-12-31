@@ -7,6 +7,7 @@
 # no image of those names exists outside bake.
 #
 #   sciget-datascience narrows sciget to the datascience catalog only
+#   openmetadata-link  optional SCIDESKTOP_OPENMETADATA_URL launcher tile
 #   datascience-env    isolated Python 3.13 Data Science kernel (numpy, scipy,
 #                      pandas, polars, pyarrow, duckdb, jupysql, scikit-learn,
 #                      statsmodels, xgboost, optuna, shap, matplotlib,
@@ -27,6 +28,7 @@
 FROM scidesktop-base
 
 COPY --link --from=sciget-datascience / /
+COPY --link --from=openmetadata-link / /
 COPY --link --from=datascience-env / /
 COPY --link --from=jupyterlab-tabular-viewer / /
 COPY --link --from=ai-ready / /

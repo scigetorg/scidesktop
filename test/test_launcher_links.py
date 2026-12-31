@@ -359,7 +359,7 @@ class TestServiceTileIconsAndLayout(unittest.TestCase):
     INDEX_JS = REPO / "components/launcher-links/labextension/lib/index.js"
     STYLE_CSS = REPO / "components/launcher-links/labextension/style/index.css"
     OMOP_DROPIN_DIR = REPO / "components/omop-runtime/rootfs/etc/scidesktop/launcher-links.d"
-    OPENMETADATA_DROPIN_DIR = REPO / "components/datascience-env/rootfs/etc/scidesktop/launcher-links.d"
+    OPENMETADATA_DROPIN_DIR = REPO / "components/openmetadata-link/rootfs/etc/scidesktop/launcher-links.d"
     WEBKNOSSOS_DROPIN_DIR = REPO / "components/microscopy-env/rootfs/etc/scidesktop/launcher-links.d"
 
     def _parse_js_icon_svgs(self) -> dict[str, str]:
