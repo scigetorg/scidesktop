@@ -724,8 +724,7 @@ jobs:
             /usr/local/share/boost \
             /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
 
-      - &fusion-test-dependencies
-        name: Install Python venv on Fusion
+      - name: Install Python venv on Fusion
         if: runner.environment == 'self-hosted'
         run: |
           if ! python3 -c 'import ensurepip, venv' 2>/dev/null; then
