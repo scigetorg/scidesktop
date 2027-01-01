@@ -2475,9 +2475,11 @@ async function main() {
             fail("Saved windowingMode=full tracker setting");
           } else {
             await fwTab.goto(mystLabUrl("smoke_myst_full_windowing.ipynb"));
+            // Wait for MyST to normalize the fragment. Replacing the original
+            // link between mouse-down and mouse-up cancels the click.
             const fwReady = await findClickablePt(
               fwTab,
-              `document.querySelector('.myst a[href="#Far-Multi-Target"]')`,
+              `document.querySelector('.myst a[href="#far-multi-target"]')`,
               45000,
             );
             const fwErrStart = fwTab.errors.length;
