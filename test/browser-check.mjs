@@ -1767,7 +1767,9 @@ async function main() {
         const search = document.querySelector('.sd-apps input[type=search]');
         search.value = 'inspect voxels';
         search.dispatchEvent(new Event('input'));
-        const desc = document.querySelector('.sd-apps-row .sd-apps-description');
+        const row = [...document.querySelectorAll('.sd-apps-row')]
+          .find(r => r.querySelector('h3')?.textContent === 'Example viewer');
+        const desc = row?.querySelector('.sd-apps-description');
         const code = desc?.querySelector('code');
         const bold = desc?.querySelector('strong');
         const link = desc?.querySelector('a');

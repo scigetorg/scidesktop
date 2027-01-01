@@ -646,49 +646,48 @@ class ApplicationsTest(unittest.TestCase):
         # 2) Split download bar + <100% interruption resets stage and emits READY
         #    BEFORE exit (verified while the prompt is still open), not from exit 0.
         dl_log = self.root / "split-dl.log"
-        dl_script = (
-            "import sys, time; "
-            "sys.stderr.write('\\rDownloading foo from host:443: 1.2 MB of'); sys.stderr.flush(); "
-            "time.sleep(0.1); "
-            "sys.stderr.write(' 10 MB (12%)\\x1b[K'); sys.stderr.flush(); "
-            "time.sleep(0.2); "
-            "sys.stderr.write('\\nINFO: retrying\\n'); sys.stderr.flush(); "
-            "time.sleep(0.4); "
-            "sys.stdout.write('Apptainer> '); sys.stdout.flush(); "
-            "sys.stdin.readline()"
-        )
-        checks = {"saw_ready_early": False, "saw_ready_before_exit": False, "marker_cleared_after_99": False, "answered": False}
+        # Acknowledge each write through the PTY so a busy runner cannot
+        # coalesce the split bar or miss the interval before the prompt.
+        dl_script = r"""
+import sys, tty
+tty.setcbreak(0)
+for part in ("\rDownloading foo from host:443: 1.2 MB of", " 10 MB (12%)\x1b[K",
+             "\nINFO: retrying\n", "Apptainer> "):
+    print(part, end="", file=sys.stderr, flush=True)
+    sys.stdin.readline()
+"""
+        steps = [b"1.2 MB of", b"(12%)", b"INFO: retrying", b"Apptainer> "]
 
         def watch(buf, fd):
-            if b"(12%)" in buf and b"INFO:" not in buf:
-                if launch_status.read_launch_event(dl_log)[0] == "READY":
-                    checks["saw_ready_early"] = True
-            if b"INFO: retrying" in buf and b"Apptainer> " not in buf:
-                end_w = time.monotonic() + 0.35
-                while time.monotonic() < end_w:
-                    m = launch_status.read_trusted_progress(dl_log)
-                    if m and not m.startswith("Downloading"):
-                        checks["marker_cleared_after_99"] = True
+            if not steps or steps[0] not in buf:
+                return
+            step = steps.pop(0)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                progress = launch_status.read_trusted_progress(dl_log)
+                ready = launch_status.read_launch_event(dl_log)[0] == "READY"
+                if step == b"Apptainer> ":
+                    if ready:
                         break
-                    time.sleep(0.02)
-            if not checks["answered"] and b"Apptainer> " in buf:
-                end_w = time.monotonic() + 0.4
-                while time.monotonic() < end_w:
-                    if launch_status.read_launch_event(dl_log)[0] == "READY":
-                        checks["saw_ready_before_exit"] = True
+                else:
+                    self.assertFalse(ready, f"ready before the prompt at {step!r}")
+                    if step == b"1.2 MB of":
                         break
-                    time.sleep(0.02)
-                os.write(fd, b"exit\n")
-                checks["answered"] = True
+                    if step == b"(12%)" and "Downloading: 1.2 MB of 10 MB (12%)" in progress:
+                        break
+                    if step == b"INFO: retrying" and progress and not progress.startswith("Downloading"):
+                        break
+                time.sleep(0.02)
+            else:
+                self.fail(f"no expected status after {step!r}: {dl_log.read_text()}")
+            os.write(fd, b"\n")
 
         rc2, _ = _drive_runner_pty(
             "terminal", "SplitDL", [sys.executable, "-c", dl_script],
             dl_log, on_output=watch,
         )
         self.assertEqual(rc2, 0)
-        self.assertFalse(checks["saw_ready_early"])
-        self.assertTrue(checks["marker_cleared_after_99"])
-        self.assertTrue(checks["saw_ready_before_exit"])
+        self.assertFalse(steps, f"missing terminal output: {steps!r}")
 
         # 3) Coalesced 100% download newline + interactive prompt in ONE write emits READY
         #    and does not report FAILED on a later non-zero shell exit.

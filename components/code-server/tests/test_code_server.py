@@ -178,7 +178,9 @@ cat > "${tmp}/.local/share/code-server/User/settings.json" <<'EOF'
     "terminal.integrated.inheritEnv": true
 }
 EOF
-HOME="${tmp}" XDG_DATA_HOME="" /usr/local/bin/before-notebook.d/26-code-server
+# The installed launcher must ignore user modules during migration.
+echo 'raise RuntimeError("imported json from PYTHONPATH")' > "${tmp}/json.py"
+HOME="${tmp}" XDG_DATA_HOME="" PYTHONPATH="${tmp}" /usr/local/bin/before-notebook.d/26-code-server
 test -f "${tmp}/.local/share/code-server/User/.scidesktop-defaults-v1"
 /opt/conda/bin/python3 -I - "${tmp}/.local/share/code-server/User/settings.json" <<'PY'
 import json, sys
