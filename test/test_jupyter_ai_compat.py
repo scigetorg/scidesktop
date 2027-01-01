@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import logging
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -41,7 +43,7 @@ UPSTREAM_CHAT_CHUNK = (
 )
 
 UPSTREAM_EXTENSION_APP = """\
-class JaiChatCommandsExtension(ExtensionApp):
+class JaiChatCommandsExtension:
     name = "jupyter_ai_chat_commands"
     handlers = [
         (r"jupyter-ai-chat-commands/get-example/?", RouteHandler)
@@ -51,6 +53,7 @@ class JaiChatCommandsExtension(ExtensionApp):
 UPSTREAM_DEFAULT_ACP_CLIENT = """\
 class DefaultACPClient:
     def _handle_agent_message_chunk(self, session_id, update):
+        text = update.text
         persona.log.info(f"agent_message_chunk: {len(text)} chars")
 
     async def session_update(self, session_id, update):
@@ -63,12 +66,14 @@ class DefaultACPClient:
 UPSTREAM_TOOL_CALL_MANAGER = """\
 class ToolCallManager:
     def handle_start(self, session_id, update, persona):
+        kind_str = update.kind
         persona.log.info(
             f"tool_call_start: id={update.tool_call_id} title={update.title!r}"
             f" kind={kind_str}"
         )
 
     def handle_progress(self, session_id, update, persona):
+        status_str = update.status
         persona.log.info(
             f"tool_call_progress: id={update.tool_call_id} title={update.title!r}"
             f" status={status_str}"
@@ -131,50 +136,35 @@ class ChatCommandsCompatPatchTest(unittest.TestCase):
         with patch("sys.argv", ["patch", str(self.prefix), str(self.server_app)]):
             return chat_patcher.main()
 
-    def test_removes_get_example_and_widens_chat_range(self):
-        old_entry_name = self.entry.name
-        old_chunk_name = self.chunk.name
-
+    def test_patch_preserves_commands_and_removes_example_route(self):
         self.assertEqual(self.run_main(), 0)
-
-        pkg = json.loads(self.package.read_text(encoding="utf-8"))
-        self.assertEqual(pkg["dependencies"]["@jupyter/chat"], ">=0.17.0 <1")
-        new_load = pkg["jupyterlab"]["_build"]["load"]
-        self.assertNotEqual(new_load, f"static/{old_entry_name}")
-
-        new_entry = self.extension / new_load
-        self.assertTrue(new_entry.is_file())
-        self.assertFalse(self.entry.exists())
-        entry_text = new_entry.read_text(encoding="utf-8")
-        self.assertIn(chat_patcher.CHAT_RANGE_AFTER, entry_text)
-        self.assertNotIn(chat_patcher.CHAT_RANGE_BEFORE, entry_text)
-
-        chunks = list(self.static.glob("996.*.js"))
-        self.assertEqual(len(chunks), 1)
-        self.assertNotEqual(chunks[0].name, old_chunk_name)
-        chunk_text = chunks[0].read_text(encoding="utf-8")
+        chunk, = self.static.glob("996.*.js")
+        chunk_text = chunk.read_text(encoding="utf-8")
         self.assertNotIn("get-example", chunk_text)
         self.assertIn("@jupyter-ai/core:file-command-plugin", chunk_text)
         self.assertIn("@jupyter-ai/core:slash-command-plugin", chunk_text)
-
-        app_text = self.server_app.read_text(encoding="utf-8")
-        self.assertNotIn("get-example", app_text)
-        self.assertIn("handlers = []", app_text)
+        self.assertEqual(_load("extension_app", self.server_app).JaiChatCommandsExtension.handlers, [])
         self.assertFalse(chat_patcher.patch_server_extension(self.server_app))
 
-    def test_webpack_semver_range_accepts_0_26_x_and_rejects_out_of_range(self):
-        # Verify webpack 5's Module Federation range evaluator with our range array.
-        m = re.search(r",!1,(\[[^\n]+\])\)$", chat_patcher.CHAT_RANGE_AFTER)
-        self.assertIsNotNone(m, chat_patcher.CHAT_RANGE_AFTER)
-        range_expr = m.group(1)
+    def test_manifest_loads_rehashed_chunk_and_compatible_chat_versions(self):
+        self.assertEqual(self.run_main(), 0)
+        pkg = json.loads(self.package.read_text(encoding="utf-8"))
+        self.assertEqual(pkg["dependencies"]["@jupyter/chat"], ">=0.17.0 <1")
+        entry = self.extension / pkg["jupyterlab"]["_build"]["load"]
+        digest = hashlib.sha256(entry.read_bytes()).hexdigest()[:20]
+        self.assertEqual(entry.name, f"remoteEntry.{digest}.js")
+        self.assertFalse(self.entry.exists())
+
+        # Evaluate the patched loader and webpack's range predicate together.
         script = (
-            r"""
+            "const j = {}, h = (scope, name, eager, range) => range; let m;\n"
+            + entry.read_text(encoding="utf-8")
+            + r"""
 const t=e=>{var r=e=>e.split(".").map(e=>+e==e?+e:e),t=/^([^-+]+)?(?:-([^+]+))?(?:\+(.+))?$/.exec(e),n=t[1]?r(t[1]):[];return t[2]&&(n.length++,n.push.apply(n,r(t[2]))),t[3]&&(n.push([]),n.push.apply(n,r(t[3]))),n};
 const o=(e,r)=>{if(0 in e){r=t(r);var n=e[0],a=n<0;a&&(n=-n-1);for(var i=0,u=1,l=!0;;u++,i++){var s,d,c=u<e.length?(typeof e[u])[0]:"";if(i>=r.length||"o"==(d=(typeof(s=r[i]))[0]))return!l||("u"==c?u>n&&!a:""==c!=a);if("u"==d){if(!l||"u"!=c)return!1}else if(l)if(c==d)if(u<=n){if(s!=e[u])return!1}else{if(a?s>e[u]:s<e[u])return!1;s!=e[u]&&(l=!1)}else if("s"!=c&&"n"!=c){if(a||u<=n)return!1;l=!1,u--}else{if(u<=n||d<c!=a)return!1;l=!1}else"s"!=c&&"n"!=c&&(l=!1,u--)}}var f=[],p=f.pop.bind(f);for(i=1;i<e.length;i++){var h=e[i];f.push(1==h?p()|p():2==h?p()&p():h?o(h,r):!p())}return!!p()};
-const range = """
-            + range_expr
-            + r""";
+const range = m[1845]();
 process.stdout.write(JSON.stringify({
+  chunk: j.u(996),
   low: o(range, "0.16.9"),
   min: o(range, "0.17.0"),
   cur: o(range, "0.26.3"),
@@ -183,10 +173,12 @@ process.stdout.write(JSON.stringify({
 """
         )
         out = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
-        self.assertEqual(
-            json.loads(out.stdout),
-            {"low": False, "min": True, "cur": True, "major": False},
-        )
+        loaded = json.loads(out.stdout)
+        chunk, = self.static.glob("996.*.js")
+        digest = hashlib.sha256(chunk.read_bytes()).hexdigest()[:20]
+        self.assertEqual(loaded.pop("chunk"), f"996.{digest}.js?v={digest}")
+        self.assertEqual(chunk.name, f"996.{digest}.js")
+        self.assertEqual(loaded, {"low": False, "min": True, "cur": True, "major": False})
 
     def test_fails_atomically_on_hash_drift(self):
         self.chunk.write_text("// changed upstream", encoding="utf-8")
@@ -196,8 +188,8 @@ process.stdout.write(JSON.stringify({
         self.assertEqual(before, after)
 
 
-class AcpClientWorkaroundsTest(unittest.TestCase):
-    def test_demotes_info_logs_and_is_idempotent(self):
+class AcpClientWorkaroundsTest(unittest.IsolatedAsyncioTestCase):
+    async def test_patch_keeps_per_event_details_at_debug_level(self):
         with tempfile.TemporaryDirectory() as td:
             pkg = Path(td)
             (pkg / "default_acp_client.py").write_text(UPSTREAM_DEFAULT_ACP_CLIENT, encoding="utf-8")
@@ -206,12 +198,19 @@ class AcpClientWorkaroundsTest(unittest.TestCase):
             self.assertTrue(acp_patcher.patch_package(pkg))
             self.assertFalse(acp_patcher.patch_package(pkg))
 
-            client = (pkg / "default_acp_client.py").read_text(encoding="utf-8")
-            manager = (pkg / "tool_call_manager.py").read_text(encoding="utf-8")
-            self.assertNotIn("persona.log.info", client)
-            self.assertNotIn("persona.log.info", manager)
-            self.assertEqual(client.count("persona.log.debug"), 2)
-            self.assertEqual(manager.count("persona.log.debug"), 2)
+            client_module = _load("default_acp_client", pkg / "default_acp_client.py")
+            client = client_module.DefaultACPClient()
+            manager = _load("tool_call_manager", pkg / "tool_call_manager.py").ToolCallManager()
+            persona = client_module.persona = SimpleNamespace(log=logging.getLogger("persona"))
+            event = SimpleNamespace(text="hello", tool_call_id="42", title="test", kind="read", status="done")
+            with self.assertLogs(persona.log, level="DEBUG") as logs:
+                client._handle_agent_message_chunk("s1", event)
+                await client.session_update("s1", event)
+                manager.handle_start("s1", event, persona)
+                manager.handle_progress("s1", event, persona)
+            self.assertEqual([record.levelname for record in logs.records], ["DEBUG"] * 4)
+            for record, detail in zip(logs.records, ("5 chars", "session s1", "kind=read", "status=done")):
+                self.assertIn(detail, record.getMessage())
 
     def test_fails_atomically_on_anchor_drift(self):
         with tempfile.TemporaryDirectory() as td:

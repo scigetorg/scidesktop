@@ -6,7 +6,7 @@ scikit-image, h5py, mrcfile and bioio; the CZI, LIF and ND2 readers and the
 anybioimage viewer. The default python3 kernel stays on /opt/conda, and
 Applications includes napari.
 """
-from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
+from harness.envs import eessi_applications, run_kernels
 
 KERNEL_CODE = """
 import pathlib, site, sys, tempfile
@@ -23,8 +23,10 @@ work = pathlib.Path(tempfile.mkdtemp())
 # Synthetic 3D microscopy stack: Gaussian filter + OME-TIFF/BioImage roundtrip
 vol = np.zeros((4, 16, 16), dtype=np.uint16)
 vol[1:3, 4:12, 4:12] = 1000
-filt = gaussian(vol.astype(np.float32), sigma=1.0)
-assert filt.shape == vol.shape and float(filt.max()) > 0.0, (filt.shape, float(filt.max()))
+filt = gaussian(vol, sigma=1.0, mode="reflect", preserve_range=True)
+# Reflecting boundaries conserve total intensity while the bright block spreads.
+np.testing.assert_allclose(filt.sum(), vol.sum(), rtol=1e-6)
+assert filt.shape == vol.shape and 0 < filt[0, 8, 8] < filt[1, 8, 8] < 1000
 tif_path = work / "stack.ome.tif"
 tifffile.imwrite(tif_path, vol, ome=True, metadata={"axes": "ZYX"})
 img = BioImage(tif_path)
@@ -37,7 +39,6 @@ zarr_path = work / "sample.ome.zarr"
 root = zarr.open_group(str(zarr_path), mode="w")
 write_image(image=vol, group=root, axes="zyx")
 zimg = BioImage(zarr_path)
-assert zimg.data.shape[-3:] == (4, 16, 16), zimg.data.shape
 zarr_zyx = zimg.get_image_data("ZYX")
 assert zarr_zyx.dtype == vol.dtype and np.array_equal(zarr_zyx, vol), (zarr_zyx.dtype, zarr_zyx.shape)
 print("MICRO_OK", img.data.shape, zimg.data.shape, round(float(filt.max()), 1))
@@ -201,27 +202,3 @@ def test_vendor_files_and_viewer(eessi_session):
 
 def test_eessi_launcher_registers(eessi_session):
     assert "napari" in eessi_applications(eessi_session)
-
-
-def test_eessi_terminal_launchers_disable_server(eessi_session):
-    assert terminal_launchers_without_disable_server(eessi_session) == ""
-
-
-def test_webknossos_launcher_link_enabled(eessi_session):
-    """microdesktop enables the optional WEBKNOSSOS launcher tile via drop-in."""
-    run = eessi_session.exec("/opt/conda/bin/python", "-c", """
-import sys
-sys.path.append("/opt/launcher-links/lib")
-from scidesktop_launcher_links.handlers import collect_links
-
-def webknossos_links(env):
-    return [link for link in collect_links(environ=env) if link["id"] == "webknossos"]
-
-assert webknossos_links({}) == []
-links = webknossos_links({"SCIDESKTOP_WEBKNOSSOS_URL": "https://webknossos.example.org/jh-auth/login"})
-assert len(links) == 1, links
-assert links[0]["title"] == "WEBKNOSSOS", links
-assert links[0]["url"] == "https://webknossos.example.org/jh-auth/login", links
-assert links[0]["icon"] == "webknossos", links
-""")
-    assert run.returncode == 0, f"webknossos launcher link: {run.stdout}{run.stderr}"

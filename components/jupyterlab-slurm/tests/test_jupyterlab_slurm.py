@@ -47,23 +47,23 @@ def slurm(ref):
             if http(s, "/api", user=None)[0] == "200":
                 break
             time.sleep(1)
-        assert http(s, "/api", user=None)[0] == "200", "the nested /api did not answer 200 with the token"
+        else:
+            pytest.fail("the nested /api did not answer 200 with the token")
         yield s
     finally:
         s.remove()
 
 
 def test_extension_is_enabled(slurm):
-    listed = slurm.sh("jupyter labextension list 2>&1", user=None, login=False).stdout
+    listed = slurm.out("jupyter labextension list 2>&1", user=None, login=False)
     assert re.search("jupyterlab-slurm .*enabled.*OK", listed), listed
 
 
 def test_user_handler_returns_the_os_user(slurm):
     """The OS user, not the identity Jupyter makes from the token."""
     code, body = http(slurm, "/jupyterlab_slurm/user", timeout=15, user=None)
-    assert code == "200" and '"user": "jovyan"' in body, f"HTTP {code}: {body[:300]}"
-    code = http(slurm, "/jupyterlab_slurm/user", token=None, timeout=15, user=None)[0]
-    assert code in ("302", "401", "403"), f"unauthenticated: HTTP {code}"
+    assert code == "200", f"HTTP {code}: {body[:300]}"
+    assert json.loads(body)["data"]["user"] == "jovyan"
 
 
 def test_user_handler_falls_back_to_the_numeric_uid(ref):
@@ -82,16 +82,20 @@ def test_squeue_lists_the_session_users_job(slurm):
     assert wait.returncode == 0, f"session Slurm queue is not ready:\n{wait.stdout}{wait.stderr}"
     job_name = f"jlslurm-{uuid.uuid4().hex[:8]}"
     submit = slurm.exec("sbatch", "--parsable", "--hold", f"--job-name={job_name}", "--wrap=sleep 5")
-    job_id = submit.stdout.strip()
+    job_id = submit.stdout.strip().partition(";")[0]
+    assert submit.returncode == 0 and job_id.isdigit(), f"no held job submitted:\n{submit.stdout}{submit.stderr}"
     try:
-        assert submit.returncode == 0 and job_id, f"no held job submitted:\n{submit.stdout}{submit.stderr}"
         code, body = http(slurm, "/jupyterlab_slurm/squeue", timeout=15, user=None)
-        assert code == "200" and job_name in body, f"HTTP {code}: {body[:300]}"
-        code = http(slurm, "/jupyterlab_slurm/squeue", token=None, timeout=15, user=None)[0]
-        assert code in ("302", "401", "403"), f"unauthenticated: HTTP {code}"
+        assert code == "200", f"HTTP {code}: {body[:300]}"
+        response = json.loads(body)
+        assert response["success"], response
+        queue = response["data"]
+        jobs = [dict(zip(queue["columns"], row, strict=True)) for row in queue["rows"]]
+        assert [(job["NAME"], job["USER"], job["ST"]) for job in jobs if job["JOBID"] == job_id] == [
+            (job_name, "jovyan", "PD")
+        ], jobs
     finally:
-        if job_id:
-            slurm.exec("scancel", job_id)
+        slurm.exec("scancel", job_id)
 
 
 def test_auth_and_xsrf_fail_closed(slurm):

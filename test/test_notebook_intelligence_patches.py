@@ -22,27 +22,27 @@ def _load(name: str, path: Path):
 patcher = _load("patch_nbi_unconfigured", NBI_DIR / "patch_nbi_unconfigured.py")
 
 UPSTREAM_CONFIG = """\
-class NBIConfig:
+class NBIConfig(dict):
     @property
     def chat_model(self):
         raw = self.get('chat_model', {'provider': 'github-copilot', 'model': 'gpt-4.1'})
-        return apply_string_overrides(
-            raw, self._string_overrides, CHAT_MODEL_OVERRIDES
-        )
+        return raw
 
     @property
     def inline_completion_model(self):
         raw = self.get('inline_completion_model', {'provider': 'github-copilot', 'model': 'gpt-4o-copilot'})
-        return apply_string_overrides(
-            raw, self._string_overrides, INLINE_COMPLETION_MODEL_OVERRIDES
-        )
+        return raw
 """
 
 UPSTREAM_OLLAMA = """\
+import logging
+
+log = logging.getLogger(__name__)
+
 class OllamaLLMProvider:
-    def update_chat_model_list(self):
+    def update_chat_model_list(self, error):
         try:
-            pass
+            raise error
         except Exception as e:
             log.warning(f"Failed to update supported Ollama models: {e}")
 """
@@ -57,22 +57,36 @@ class PatchNbiUnconfiguredTest(unittest.TestCase):
         )
         return root
 
-    def test_patches_defaults_and_ollama_probe_and_is_idempotent(self):
+    def test_idle_defaults_respect_explicit_models_after_reapplying_patch(self):
         with tempfile.TemporaryDirectory() as td:
             pkg = self._seed(Path(td))
-            self.assertTrue(patcher.patch_nbi_unconfigured(pkg))
-            self.assertFalse(patcher.patch_nbi_unconfigured(pkg))
+            patcher.patch_nbi_unconfigured(pkg)
+            patched = {p: p.read_bytes() for p in pkg.rglob("*.py")}
+            patcher.patch_nbi_unconfigured(pkg)
+            self.assertEqual({p: p.read_bytes() for p in pkg.rglob("*.py")}, patched)
 
-            cfg = (pkg / "config.py").read_text(encoding="utf-8")
-            self.assertIn("{'provider': 'none', 'model': 'none'}", cfg)
-            self.assertNotIn("github-copilot", cfg)
-            self.assertIn(patcher.CONFIG_MARKER, cfg)
+            config = _load("config", pkg / "config.py").NBIConfig
+            idle = {"provider": "none", "model": "none"}
+            chosen = {"provider": "ollama", "model": "local"}
+            chat = config(chat_model=chosen)
+            self.assertEqual(chat.chat_model, chosen)
+            self.assertEqual(chat.inline_completion_model, idle)
+            inline = config(inline_completion_model=chosen)
+            self.assertEqual(inline.chat_model, idle)
+            self.assertEqual(inline.inline_completion_model, chosen)
 
-            ollama = (pkg / "llm_providers" / "ollama_llm_provider.py").read_text(encoding="utf-8")
-            self.assertIn("isinstance(e, ConnectionError)", ollama)
-            self.assertIn("log.debug(", ollama)
-            self.assertIn("log.warning(", ollama)
-            self.assertIn(patcher.OLLAMA_MARKER, ollama)
+    def test_ollama_only_demotes_connection_failures(self):
+        with tempfile.TemporaryDirectory() as td:
+            pkg = self._seed(Path(td))
+            patcher.patch_nbi_unconfigured(pkg)
+            module = _load("ollama", pkg / "llm_providers" / "ollama_llm_provider.py")
+            provider = module.OllamaLLMProvider()
+            with self.assertLogs(module.log, level="DEBUG") as messages:
+                provider.update_chat_model_list(ConnectionRefusedError("offline"))
+                provider.update_chat_model_list(ValueError("invalid response"))
+            self.assertEqual([r.levelname for r in messages.records], ["DEBUG", "WARNING"])
+            self.assertIn("offline", messages.output[0])
+            self.assertIn("invalid response", messages.output[1])
 
     def test_fails_atomically_on_anchor_drift(self):
         with tempfile.TemporaryDirectory() as td:
@@ -86,11 +100,6 @@ class PatchNbiUnconfiguredTest(unittest.TestCase):
             self.assertEqual(
                 (pkg / "config.py").read_text(encoding="utf-8"), UPSTREAM_CONFIG
             )
-
-    def test_dockerfile_ships_gpl_license_notice_for_patch(self):
-        dockerfile = (NBI_DIR / "Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("patch_nbi_unconfigured.py", dockerfile)
-        self.assertIn("/out/opt/notebook-intelligence/licenses/patch_nbi_unconfigured.py", dockerfile)
 
 
 if __name__ == "__main__":

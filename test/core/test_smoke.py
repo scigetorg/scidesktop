@@ -145,17 +145,6 @@ for f in ("/usr/local/bin/start-notebook.py", "/usr/local/bin/start-singleuser.p
     assert run.returncode == 0, run.stderr
 
 
-def test_version_manifest_complete(session):
-    """Every base component's manifest entry is present and readable by the user."""
-    run = session.exec("python3", "-c", """
-import glob, json, sys
-names = {p.split("/")[-1][:-5] for p in glob.glob("/opt/scidesktop/manifest.d/*.json")}
-[json.load(open(p)) for p in glob.glob("/opt/scidesktop/manifest.d/*.json")]
-need = {"os-ubuntu", "startup", "jupyter-env", "selkies", "apptainer", "lmod", "sciget", "slurm", "launcher-links"}
-sys.exit(0 if need <= names else f"missing: {need - names}")""")
-    assert run.returncode == 0, run.stderr
-
-
 def test_apptainer_and_its_fallbacks(session):
     """Apptainer, and the pieces unprivileged builds fall back to (proot,
     mksquashfs, fakeroot). Apptainer ships with setuid off and uses user

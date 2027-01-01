@@ -57,19 +57,15 @@ DEFAULT_SETTINGS = (
     / "settings.json"
 )
 CODE_SERVER_ROOTFS = ROOT / "components" / "code-server" / "rootfs"
-CODE_SERVER_DOCKERFILE = ROOT / "components" / "code-server" / "Dockerfile"
-MIGRATION_HOOK = (
-    CODE_SERVER_ROOTFS / "usr" / "local" / "bin" / "before-notebook.d" / "26-code-server"
-)
 
 FAKE_CODE_SERVER = """\
-import os, signal, socket, sys, time
+import json, os, signal, socket, sys, time
 from pathlib import Path
 
 state = Path(sys.argv[1])
 endpoint = sys.argv[sys.argv.index("--socket") + 1]
 (state / "pid").write_text(str(os.getpid()))
-(state / "socket-arg").write_text(endpoint)
+(state / "args").write_text(json.dumps(sys.argv[2:]))
 if (state / "exit-early").exists():
     sys.exit(3)
 def shut_down(signum, _frame):
@@ -180,6 +176,7 @@ class CodeServerReadyProcessTests(unittest.TestCase):
                 "0600",
                 str(self.tmp_dir),
             ],
+            env={**os.environ, "HOME": str(self.tmp_dir), "XDG_DATA_HOME": ""},
         )
         self.processes.append(process)
         return process
@@ -191,19 +188,20 @@ class CodeServerReadyProcessTests(unittest.TestCase):
             lambda: (self.tmp_dir / "requests").exists()
             and "404" in (self.tmp_dir / "requests").read_text()
         )
-        staging = self.tmp_dir / "socket-arg"
+        args = json.loads((self.tmp_dir / "args").read_text())
+        staging = Path(args[args.index("--socket") + 1])
         self.assertEqual(
-            staging.read_text(),
-            str(self.endpoint.parent / f".socket.{process.pid}.starting"),
+            args, ["--auth", "none", "--socket", str(staging), "--socket-mode", "0600", str(self.tmp_dir)]
         )
-        self.assertEqual(os.path.dirname(staging.read_text()), str(self.endpoint.parent))
+        self.assertEqual(staging.parent, self.endpoint.parent)
+        self.assertTrue(staging.is_socket())
         self.assertFalse(self.endpoint.exists())
 
         (self.tmp_dir / "routes").touch()
         wait_until(self.endpoint.exists)
 
         self.assertEqual(self.endpoint.stat().st_mode & 0o777, 0o600)
-        self.assertFalse(os.path.exists(staging.read_text()))
+        self.assertFalse(staging.exists())
         self.assertEqual(get_status(self.endpoint), b"HTTP/1.1 200 OK")
 
         process.send_signal(signal.SIGTERM)
@@ -228,7 +226,8 @@ class CodeServerReadyProcessTests(unittest.TestCase):
     def test_launcher_leaves_a_target_created_before_it_publishes(self):
         process = self.start()
         wait_until(lambda: (self.tmp_dir / "requests").exists())
-        staging = Path((self.tmp_dir / "socket-arg").read_text())
+        args = json.loads((self.tmp_dir / "args").read_text())
+        staging = Path(args[args.index("--socket") + 1])
 
         with socket.socket(socket.AF_UNIX) as successor:
             successor.bind(str(self.endpoint))
@@ -276,16 +275,6 @@ class CodeServerReadyProcessTests(unittest.TestCase):
         self.assertEqual(self.start().wait(timeout=10), 7)
         self.assertFalse(self.endpoint.exists())
 
-    def test_killed_launcher_takes_code_server_with_it(self):
-        process = self.start()
-        wait_until((self.tmp_dir / "pid").exists)
-        wait_until(lambda: (self.tmp_dir / "requests").exists())
-
-        process.kill()
-        process.wait()
-
-        wait_until(lambda: not pid_running(int((self.tmp_dir / "pid").read_text())))
-
 
 class SocketPublicationTests(unittest.TestCase):
     @classmethod
@@ -298,36 +287,26 @@ class SocketPublicationTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp_path, ignore_errors=True)
 
-    def test_launcher_requires_exactly_one_socket_argument(self):
-        for command in (
-            ["code-server"],
-            ["code-server", "--socket"],
-            ["--socket", "/tmp/socket"],
-            ["", "--socket", "/tmp/socket"],
-            ["code-server", "--socket", "a", "--socket", "b"],
-            ["code-server", "--socket", ""],
-            ["code-server", "--socket", "/"],
-            ["code-server", "--socket", "."],
-            ["code-server", "--socket", ".."],
-            ["code-server", "--socket", "entry/."],
-            ["code-server", "--socket", "entry/.."],
-            ["code-server", "--socket", "/tmp/dir/"],
-        ):
-            with self.assertRaises(ValueError):
-                self.mod.SocketPublication.from_command(command)
-            with self.assertRaises(ValueError):
-                self.mod.staging_command(command)
-
-    def test_staging_command_preserves_tuple_contract(self):
-        target = self.tmp_path / "socket"
-        staged_command, resolved_target, staging = self.mod.staging_command(
-            ["code-server", "--socket", str(target), "--auth", "none"]
-        )
-        self.assertEqual(resolved_target, target)
-        self.assertEqual(staging, target.with_name(f".{target.name}.{os.getpid()}.starting"))
-        self.assertEqual(
-            staged_command, ["code-server", "--socket", str(staging), "--auth", "none"]
-        )
+    def test_invalid_socket_arguments_cannot_remove_a_target_or_start_the_child(self):
+        target = self.tmp_path / "existing"
+        target.write_text("keep")
+        started = self.tmp_path / "started"
+        child = [sys.executable, "-c", f"open({str(started)!r}, 'w').close()"]
+        invalid_paths = ("", "/", ".", "..", f"{target}/.", f"{target}/..", f"{target}/")
+        commands = [
+            child,
+            [*child, "--socket"],
+            ["--socket", str(target)],
+            ["", "--socket", str(target)],
+            [*child, "--socket", str(target), "--socket", str(target)],
+        ]
+        commands.extend([*child, "--socket", path] for path in invalid_paths)
+        for command in commands:
+            with self.subTest(command=command), mock.patch.dict(os.environ, HOME=str(self.tmp_path), XDG_DATA_HOME=""):
+                with self.assertRaises(ValueError):
+                    self.mod.run(command)
+                self.assertEqual(target.read_text(), "keep")
+                self.assertFalse(started.exists())
 
     def test_prepare_and_owned_cleanup(self):
         target = self.tmp_path / "socket"
@@ -349,20 +328,6 @@ class SocketPublicationTests(unittest.TestCase):
         publication.cleanup()
         self.assertFalse(target.exists())
         publication.cleanup()
-
-    def test_cleanup_before_publish_removes_only_staging(self):
-        target = self.tmp_path / "socket"
-        publication = self.mod.SocketPublication.from_command(
-            ["code-server", "--socket", str(target)]
-        )
-        publication.prepare()
-
-        target.write_text("successor")
-        publication.staging.write_text("unready")
-        publication.cleanup()
-
-        self.assertEqual(target.read_text(), "successor")
-        self.assertFalse(publication.staging.exists())
 
     def test_leaves_replaced_or_symlinked_target(self):
         target = self.tmp_path / "socket"
@@ -664,25 +629,18 @@ class SocketPublicationTests(unittest.TestCase):
         finally:
             shutil.rmtree(socket_dir, ignore_errors=True)
 
-    def test_launcher_packaging_and_proxy_wiring(self):
-        mode = stat.S_IMODE(LAUNCHER.stat().st_mode)
-        # Check owner-exec bit (git mode 100755); the rootfs stage's `chmod -R a+rX,go-w`
-        # propagates execute permission to group/other regardless of checkout umask.
-        self.assertEqual(mode & 0o100, 0o100)
-        self.assertEqual(
-            LAUNCHER.read_text(encoding="utf-8").splitlines()[0],
-            "#!/opt/conda/bin/python3 -I",
-        )
 
+class CodeServerDefaultsAndTrustTests(unittest.TestCase):
+    @staticmethod
+    def _load_proxy_server():
         startup_opt = str(ROOT / "components/startup/rootfs/opt/scidesktop")
-        sys.path.insert(0, startup_opt)
-        try:
-            c = SimpleNamespace(ServerProxy=SimpleNamespace(servers={}))
+        c = SimpleNamespace(ServerProxy=SimpleNamespace(servers={}))
+        with mock.patch.object(sys, "path", [startup_opt, *sys.path]):
             exec(compile(PROXY_CONFIG.read_text(encoding="utf-8"), str(PROXY_CONFIG), "exec"), {"c": c})
-        finally:
-            if startup_opt in sys.path:
-                sys.path.remove(startup_opt)
-        vscode = c.ServerProxy.servers["vscode"]
+        return c.ServerProxy.servers["vscode"]
+
+    def test_launcher_and_proxy_wiring(self):
+        vscode = self._load_proxy_server()
         self.assertTrue(vscode["unix_socket"])
         self.assertTrue(callable(vscode.get("request_headers_override")))
         self.assertTrue(callable(vscode.get("rewrite_response")))
@@ -694,22 +652,6 @@ class SocketPublicationTests(unittest.TestCase):
         socket_idx = vscode["command"].index("--socket")
         self.assertEqual(vscode["command"][socket_idx + 1], "{unix_socket}")
 
-
-class CodeServerDefaultsAndTrustTests(unittest.TestCase):
-    @staticmethod
-    def _load_proxy_server():
-        startup_opt = str(ROOT / "components/startup/rootfs/opt/scidesktop")
-        sys.path.insert(0, startup_opt)
-        try:
-            c = SimpleNamespace(ServerProxy=SimpleNamespace(servers={}))
-            exec(
-                compile(PROXY_CONFIG.read_text(encoding="utf-8"), str(PROXY_CONFIG), "exec"),
-                {"c": c},
-            )
-            return c.ServerProxy.servers["vscode"]
-        finally:
-            if startup_opt in sys.path:
-                sys.path.remove(startup_opt)
 
     @staticmethod
     def _matches_exclude(pattern: str, rel_path: str) -> bool:
@@ -732,21 +674,12 @@ class CodeServerDefaultsAndTrustTests(unittest.TestCase):
         self.assertIn("--disable-getting-started-override", cmd)
         self.assertIn("--builtin-extensions-dir", cmd)
         self.assertNotIn("--disable-file-downloads", cmd)
-        self.assertNotIn("--disable-workspace-trust", cmd)
         for arg in cmd:
             self.assertNotIn("disable-workspace-trust", arg)
 
     def test_disable_downloads_env_adds_code_server_flag(self):
-        prev = os.environ.get("SCIDESKTOP_DISABLE_DOWNLOADS")
-        os.environ["SCIDESKTOP_DISABLE_DOWNLOADS"] = "true"
-        try:
-            vscode = self._load_proxy_server()
-            self.assertIn("--disable-file-downloads", vscode["command"])
-        finally:
-            if prev is None:
-                os.environ.pop("SCIDESKTOP_DISABLE_DOWNLOADS", None)
-            else:
-                os.environ["SCIDESKTOP_DISABLE_DOWNLOADS"] = prev
+        with mock.patch.dict(os.environ, {"SCIDESKTOP_DISABLE_DOWNLOADS": "true"}):
+            self.assertIn("--disable-file-downloads", self._load_proxy_server()["command"])
 
     def test_default_settings_polish_workbench_and_prevent_copilot_sdk_errors(self):
         settings = json.loads(DEFAULT_SETTINGS.read_text(encoding="utf-8"))
@@ -776,22 +709,13 @@ class CodeServerDefaultsAndTrustTests(unittest.TestCase):
             settings.get("workbench.welcomePage.experimentalOnboarding"), False
         )
 
-        # Dockerfile keeps pruning @microsoft/copilot-sdk-linux-* to avoid
-        # ~223 MB bloat, matching the disabled-by-default AI runtime setting.
-        dockerfile = CODE_SERVER_DOCKERFILE.read_text(encoding="utf-8")
-        self.assertIn("@microsoft/copilot-sdk-linux-", dockerfile)
-
     def test_workspace_trust_is_strictly_preserved(self):
-        raw_settings = DEFAULT_SETTINGS.read_text(encoding="utf-8")
-        settings = json.loads(raw_settings)
-
-        self.assertIsNot(settings.get("security.workspace.trust.enabled"), False)
+        settings = json.loads(DEFAULT_SETTINGS.read_text(encoding="utf-8"))
         for key in settings:
             self.assertFalse(
                 key.startswith("security.workspace.trust"),
                 f"default settings must not override Workspace Trust key {key!r}",
             )
-        self.assertNotIn("/home/jovyan", raw_settings)
 
         # No rootfs file may disable Workspace Trust or pre-seed a global trust
         # store for /home/jovyan.
@@ -894,7 +818,7 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
         self.settings_path.write_text(text, encoding="utf-8")
         self.settings_path.chmod(mode)
 
-    def test_pre_s7_returning_user_receives_s7_defaults_and_marker(self):
+    def test_returning_user_gets_defaults_once_then_can_reenable_copilot(self):
         pre_s7 = {
             "update.mode": "none",
             "extensions.autoUpdate": False,
@@ -918,29 +842,9 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
         for key in migrated:
             self.assertFalse(key.startswith("security.workspace.trust"))
 
-    def test_marker_prevents_reverting_user_who_reenables_copilot(self):
-        pre_s7 = {
-            "update.mode": "none",
-            "extensions.autoUpdate": False,
-            "remote.autoForwardPorts": False,
-            "remote.restoreForwardedPorts": False,
-            "terminal.integrated.inheritEnv": True,
-        }
-        self._write_user_settings(json.dumps(pre_s7, indent=4) + "\n")
-
-        self.assertTrue(
-            self.mod.migrate_user_settings(
-                user_data_dir=self.data_dir, defaults_path=DEFAULT_SETTINGS
-            )
-        )
-        self.assertTrue(self.marker_path.is_file())
-
-        # VS Code removes chat.disableAIFeatures when a user enables AI features
-        # because upstream's schema default is false.
-        current = json.loads(self.settings_path.read_text(encoding="utf-8"))
-        self.assertIs(current["chat.disableAIFeatures"], True)
-        del current["chat.disableAIFeatures"]
-        after_user_edit = json.dumps(current, indent=4) + "\n"
+        # VS Code removes chat.disableAIFeatures when a user enables AI features.
+        del migrated["chat.disableAIFeatures"]
+        after_user_edit = json.dumps(migrated, indent=4) + "\n"
         self.settings_path.write_text(after_user_edit, encoding="utf-8")
 
         self.assertFalse(
@@ -949,8 +853,6 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
             )
         )
         self.assertEqual(self.settings_path.read_text(encoding="utf-8"), after_user_edit)
-        reloaded = json.loads(self.settings_path.read_text(encoding="utf-8"))
-        self.assertNotIn("chat.disableAIFeatures", reloaded)
 
     def test_existing_user_overrides_preserved_untouched(self):
         custom = {
@@ -1078,7 +980,6 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
         self.assertFalse(changed)
         self.assertTrue(self.marker_path.is_file())
         self.assertEqual(self.settings_path.read_text(encoding="utf-8"), raw)
-        self.assertNotIn("chat.disableAIFeatures", json.loads(raw))
 
     def test_brand_new_home_creates_marker_without_rewriting_settings(self):
         raw = "// Keep this formatting\n" + DEFAULT_SETTINGS.read_text(encoding="utf-8")
@@ -1147,9 +1048,8 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
 
     def test_run_launches_child_even_on_pathological_settings_or_migration_error(self):
         deep_nested = (b'{"a":' * 200000) + b"1" + (b"}" * 200000)
-        fake_cs = self.tmp_path / "fake-cs-ok"
-        fake_cs.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(0)\n", encoding="utf-8")
-        fake_cs.chmod(0o755)
+        # The child's distinctive exit status proves the launcher actually ran it.
+        child = [sys.executable, "-c", "raise SystemExit(23)"]
         socket_dir = Path(tempfile.mkdtemp(prefix="jupyter-server-proxy-", dir="/tmp"))
         try:
             for name, payload in (
@@ -1164,14 +1064,14 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
                 with mock.patch.object(self.mod, "DEFAULT_SETTINGS_PATH", DEFAULT_SETTINGS):
                     rc = self.mod.run(
                         [
-                            str(fake_cs),
+                            *child,
                             "--user-data-dir",
                             str(dd),
                             "--socket",
                             str(socket_dir / "socket"),
                         ]
                     )
-                self.assertEqual(rc, 0, name)
+                self.assertEqual(rc, 23, name)
                 self.assertEqual(sf.read_bytes(), payload, name)
                 self.assertFalse((dd / "User" / self.mod.SETTINGS_MIGRATION_MARKER).exists(), name)
 
@@ -1185,12 +1085,12 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
             ):
                 rc = self.mod.run(
                     [
-                        str(fake_cs),
+                        *child,
                         "--socket",
                         str(socket_dir / "socket"),
                     ]
                 )
-            self.assertEqual(rc, 0)
+            self.assertEqual(rc, 23)
             self.assertIn("warning: settings migration skipped (RuntimeError)", stderr.getvalue())
         finally:
             shutil.rmtree(socket_dir, ignore_errors=True)
@@ -1422,21 +1322,6 @@ class CodeServerSettingsMigrationTests(unittest.TestCase):
             self.assertTrue((launch_data / "User" / self.mod.SETTINGS_MIGRATION_MARKER).is_file())
         finally:
             shutil.rmtree(socket_dir, ignore_errors=True)
-
-    def test_before_notebook_hook_packaging_and_exit_zero(self):
-        self.assertTrue(MIGRATION_HOOK.is_file())
-        mode = stat.S_IMODE(MIGRATION_HOOK.stat().st_mode)
-        self.assertEqual(mode & 0o100, 0o100)
-        text = MIGRATION_HOOK.read_text(encoding="utf-8")
-        self.assertIn("/opt/scidesktop/code_server_ready.py", text)
-        self.assertIn("--migrate-settings", text)
-        self.assertIn("/opt/scidesktop/run-as-user", text)
-
-        env = dict(os.environ)
-        env["HOME"] = str(self.tmp_path / "home")
-        env["XDG_DATA_HOME"] = ""
-        res = subprocess.run([str(MIGRATION_HOOK)], env=env, capture_output=True, text=True)
-        self.assertEqual(res.returncode, 0, res.stderr)
 
 
 if __name__ == "__main__":

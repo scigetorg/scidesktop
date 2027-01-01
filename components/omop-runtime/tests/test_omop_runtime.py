@@ -1,12 +1,8 @@
-"""The omop-runtime component in an assembled omopdesktop session:
+"""The omop-runtime component in an assembled omopdesktop session.
 
-- Exposes operator-configured OHDSI web service launcher links (ATLAS 3, Ares,
-  Data2Evidence, Hecate, OHDSI Shiny) via /etc/scidesktop/launcher-links.d/.
-- Validates read-only shared mounts (Athena vocabularies, Usagi index, ETL data,
-  WhiteRabbit extra JDBC drivers), creates a session-scoped writable
-  USAGI_WORK_DIR, validates PostgreSQL/WebAPI client env vars fail-closed,
-  propagates APPTAINERENV_* and :ro Apptainer bind paths, and works under a
-  foreign UID with custom HOME (no /home/jovyan assumption).
+Checks read-only shared mounts, a writable per-session USAGI_WORK_DIR,
+PostgreSQL and WebAPI client settings, Apptainer binds and environment,
+and startup under a foreign UID with a custom home.
 """
 import json
 import os
@@ -20,43 +16,6 @@ from harness.session import docker, run_once
 ALPINE = os.environ.get("SMOKE_ALPINE") or "mirror.gcr.io/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
 needs_apptainer_pull = pytest.mark.skipif((os.environ.get("SMOKE_APPTAINER") or "1") != "1",
                                           reason="SMOKE_APPTAINER=0")
-
-
-def test_omop_launcher_links_enabled(session):
-    """omopdesktop registers all 5 OHDSI launcher tiles when configured and omits them when unset."""
-    run = session.exec("/opt/conda/bin/python", "-c", """
-import sys
-sys.path.append("/opt/launcher-links/lib")
-from scidesktop_launcher_links.handlers import collect_links
-
-omop_ids = {"atlas", "ares", "data2evidence", "hecate", "ohdsi-shiny"}
-assert [l for l in collect_links(environ={}) if l["id"] in omop_ids] == []
-
-env = {
-    "SCIDESKTOP_ATLAS_URL": "https://atlas.example.org/atlas",
-    "SCIDESKTOP_ARES_URL": "https://ares.example.org",
-    "SCIDESKTOP_DATA2EVIDENCE_URL": "https://d2e.example.org",
-    "SCIDESKTOP_HECATE_URL": "https://hecate.example.org",
-    "SCIDESKTOP_SHINY_URL": "https://shiny.example.org",
-}
-links = [l for l in collect_links(environ=env) if l["id"] in omop_ids]
-assert [l["id"] for l in links] == ["atlas", "ares", "data2evidence", "hecate", "ohdsi-shiny"], links
-assert [l["title"] for l in links] == ["ATLAS 3", "Ares", "Data2Evidence", "Hecate", "OHDSI Shiny"], links
-expected_icons = {
-    "atlas": "compass",
-    "ares": "metrics",
-    "data2evidence": "pipeline",
-    "hecate": "search",
-    "ohdsi-shiny": "dashboard",
-}
-assert {l["id"]: l["icon"] for l in links} == expected_icons, links
-assert len({l["icon"] for l in links}) == len(links), links
-
-# Credential-bearing URLs are rejected.
-bad = collect_links(environ={"SCIDESKTOP_ATLAS_URL": "https://user:pass@atlas.example.org"})
-assert bad == [], bad
-""")
-    assert run.returncode == 0, f"omop launcher links: {run.stdout}{run.stderr}"
 
 
 def test_omop_runtime_mounts_and_foreign_uid(ref):

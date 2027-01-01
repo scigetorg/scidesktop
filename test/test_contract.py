@@ -161,19 +161,19 @@ COPY --from=build /out/ /
                 df = self._write_df(tmp, body)
                 self.assertEqual(contract.js_installs_with_scripts(df), [], f"false positive in:\n{body}")
 
-    def test_repo_dockerfiles_have_no_unsafe_js_installs(self):
-        for df in sorted((ROOT / "components").glob("*/Dockerfile")):
-            self.assertEqual(contract.js_installs_with_scripts(df), [], str(df))
-
-    def test_copy_args_shell_and_json_forms(self):
-        self.assertEqual(
-            contract._copy_args("COPY --link --from=build /out/ /"),
-            (["/out/"], "/"),
-        )
-        self.assertEqual(
-            contract._copy_args('COPY --from=build ["/a", "/b", "/dest/"]'),
-            (["/a", "/b"], "/dest/"),
-        )
+    def test_json_copy_remaps_only_shipped_python_environments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            df = self._write_df(tmp, """
+FROM ubuntu:24.04 AS build
+RUN python3 -m venv /build/tool/runtime
+RUN python3 -m venv /build/tools/tests
+RUN python3 -m venv /extras/helper
+FROM scratch AS component
+COPY --link --from=build ["/build/tool/", "/extras/", "/opt/demo/"]
+""")
+            shipped, unresolved = contract._shipped_venvs_checked(df)
+            self.assertEqual(unresolved, [])
+            self.assertEqual(shipped, ["/opt/demo/helper", "/opt/demo/runtime"])
 
     def test_pip_audit_loop_validator(self):
         doc = yaml.safe_load((ROOT / ".github/workflows/_image-build.yml").read_text(encoding="utf-8"))
@@ -190,58 +190,45 @@ COPY --from=build /out/ /
         without_nonempty = code.replace('&& [ -s "${audit_dir}/freeze-target.txt" ]', "")
         self.assertFalse(contract._has_pip_audit_loop(without_nonempty, "PIP_AUDIT_TARGETS"))
 
-    def test_quay_publish_environment_helpers_and_image_workflow(self):
-        self.assertEqual(contract._job_environment_name({"environment": "quay-publish"}), "quay-publish")
-        self.assertEqual(
-            contract._job_environment_name({"environment": {"name": "quay-publish", "url": "https://quay.io"}}),
-            "quay-publish",
-        )
-        self.assertIsNone(contract._job_environment_name({}))
-        self.assertIsNone(contract._job_environment_name({"environment": "  "}))
-        self.assertIsNone(contract._job_environment_name({"environment": {"name": ""}}))
-
-        self.assertTrue(
-            contract._job_references_quay_secrets(
-                {"steps": [{"with": {"username": "${{ secrets.QUAY_USERNAME }}"}}]}
-            )
-        )
-        self.assertTrue(
-            contract._job_references_quay_secrets(
-                {"steps": [{"env": {"T": "${{ secrets['quay_robot_token'] }}"}}]}
-            )
-        )
-        self.assertTrue(
-            contract._job_references_quay_secrets(
-                {"steps": [{"env": {"T": "${{ toJSON(secrets) }}"}}]}
-            )
-        )
-        self.assertFalse(
-            contract._job_references_quay_secrets(
-                {"steps": [{"env": {"QUAY_ORG": "${{ vars.QUAY_ORG }}"}}]}
-            )
-        )
-
-        self.assertEqual(contract._quay_secret_violations(ROOT / ".github/workflows"), [])
+    def test_quay_secrets_are_scoped_to_the_publish_environment(self):
         with tempfile.TemporaryDirectory() as tmp:
-            wf = Path(tmp) / "leak.yml"
-            wf.write_text(
-                "env:\n  BAD: ${{ secrets.quay_username }}\n"
-                "jobs:\n  ok:\n    environment: quay-publish\n    steps:\n      - env:\n          T: ${{ secrets.QUAY_ROBOT_TOKEN }}\n"
-                "  bad:\n    steps:\n      - env:\n          T: ${{ secrets['QUAY_ROBOT_TOKEN'] }}\n",
-                encoding="utf-8",
-            )
+            workflow = Path(tmp) / "example.yml"
+            workflow.write_text("""
+env:
+  BAD: ${{ secrets.quay_username }}
+jobs:
+  mirror:
+    environment: quay-publish
+    steps:
+      - with: {username: "${{ secrets.QUAY_USERNAME }}"}
+  mirror-with-url:
+    environment: {name: quay-publish, url: https://quay.io}
+    steps:
+      - env: {T: "${{ secrets.QUAY_ROBOT_TOKEN }}"}
+  public:
+    env: {QUAY_ORG: "${{ vars.QUAY_ORG }}"}
+  unscoped:
+    steps:
+      - env: {T: "${{ secrets['quay_robot_token'] }}"}
+  wrong:
+    environment: staging
+    steps:
+      - with: {username: "${{ secrets.QUAY_USERNAME }}"}
+  bulk:
+    environment: {name: ""}
+    steps:
+      - env: {ALL: "${{ toJSON(secrets) }}"}
+""", encoding="utf-8")
             violations = contract._quay_secret_violations(Path(tmp))
-            self.assertEqual(len(violations), 2, violations)
-            self.assertTrue(any("top-level env" in v for v in violations), violations)
-            self.assertTrue(any("jobs.bad" in v for v in violations), violations)
+            self.assertCountEqual(
+                [v.split(" references ")[0] for v in violations],
+                [f"example.yml: {where}" for where in ("top-level env", "jobs.unscoped", "jobs.wrong", "jobs.bulk")],
+            )
 
+    def test_only_mirror_job_uses_quay_credentials(self):
         doc = yaml.safe_load((ROOT / ".github/workflows/image.yml").read_text(encoding="utf-8"))
-        mirror_job = doc["jobs"]["mirror-quay"]
-        self.assertEqual(contract._job_environment_name(mirror_job), "quay-publish")
-        self.assertTrue(contract._job_references_quay_secrets(mirror_job))
-        for jname, job in doc["jobs"].items():
-            if jname != "mirror-quay":
-                self.assertFalse(contract._job_references_quay_secrets(job), jname)
+        jobs = [name for name, job in doc["jobs"].items() if contract._job_references_quay_secrets(job)]
+        self.assertEqual(jobs, ["mirror-quay"])
 
 
 if __name__ == "__main__":

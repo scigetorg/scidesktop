@@ -8,11 +8,11 @@ import json
 import re
 
 from harness.probes import http, jupyter_pid_has_no_new_privs
-from harness.session import run_once
 
 
-JUPYTER_AI_SERVER = re.compile(
-    r"(jupyter_ai_acp_client|jupyter_ai_persona_manager|jupyter_ai_router|jupyterlab_chat|jupyter_live_content) .*OK")
+JUPYTER_AI_SERVERS = {
+    "jupyter_ai_acp_client", "jupyter_ai_persona_manager", "jupyter_ai_router", "jupyterlab_chat", "jupyter_live_content",
+}
 
 # Run as root: no apt lists, no sudo or starter-suid, security packages above
 # their patched floors, and no SUID/SGID binary or file capability on /.
@@ -325,15 +325,17 @@ def test_jupyter_ai_extensions_load(session):
     """Jupyter AI's chat is part of the page JupyterLab loads, in every image.
     A persona appears in it for each coding agent an image has."""
     # NOT TESTED: OPENING A JUPYTER AI CHAT AND ITS AGENT PERSONAS. THAT NEEDS A BROWSER.
-    _, page = http(session, "/lab")
+    code, page = http(session, "/lab")
+    assert code == "200", page[:300]
     missing = [name for name in ("jupyterlab-chat-extension", "@jupyter-ai/acp-client", "@jupyter-ai/persona-manager")
                if f'"name": "{name}"' not in page]
     assert not missing, f"/lab does not load {missing}"
 
     run = session.sh("jupyter server extension list")
     listing = run.stdout + run.stderr
-    loaded = [line for line in listing.splitlines() if JUPYTER_AI_SERVER.search(line)]
-    assert len(loaded) == 5, f"5 Jupyter AI server extensions OK, got:\n{listing}"
+    loaded = set(re.findall(r"\b(\w+) [^\n]*OK", listing))
+    missing = JUPYTER_AI_SERVERS - loaded
+    assert run.returncode == 0 and not missing, f"missing {missing} in server extensions:\n{listing}"
 
 
 def test_shared_folders_traversable(session):
@@ -350,143 +352,111 @@ def test_systemd_installed(session):
     )
 
 
-def test_webknossos_launcher_link_only_in_microdesktop(session):
-    """SCIDESKTOP_WEBKNOSSOS_URL registers a WEBKNOSSOS tile only in microdesktop."""
-    flavour = session.exec("printenv", "SCIDESKTOP_FLAVOUR").stdout.strip()
+def test_version_manifest_complete(session):
+    """The notebook user can read each component's metadata and sees it in Sciget Helpers."""
+    run = session.exec("python3", "-c", """
+import json
+from pathlib import Path
+
+files = list(Path("/opt/scidesktop/manifest.d").glob("*.json"))
+for path in files:
+    json.loads(path.read_text())
+print(json.dumps(sorted(path.stem for path in files)))
+""")
+    assert run.returncode == 0, run.stderr
+    names = json.loads(run.stdout)
+    required = {"os-ubuntu", "startup", "jupyter-env", "selkies", "apptainer", "lmod", "sciget", "slurm", "launcher-links"}
+    assert required <= set(names), required - set(names)
+    code, body = http(session, "/scigethelpers/api/overview")
+    assert code == "200", body[:300]
+    assert sorted(json.loads(body)["info"]["components"]) == names
+
+
+def test_eessi_terminal_launchers_disable_server(session):
+    """A terminal reusing another process would lose the module environment."""
+    run = session.exec("python3", "-c", """
+from configparser import ConfigParser
+from pathlib import Path
+import shlex
+
+terminals = set()
+for path in Path("/etc/scidesktop/eessi-apps.d").glob("*.desktop"):
+    entry = ConfigParser(interpolation=None)
+    entry.read(path)
+    argv = shlex.split(entry["Desktop Entry"]["Exec"])
+    for i, word in enumerate(argv):
+        if Path(word).name == "xfce4-terminal":
+            terminals.add(path.stem)
+            options = argv[i+1:]
+            assert "--disable-server" in options, (path, argv)
+            for end in ("-e", "-x", "--", "--execute", "--command"):
+                if end in options:
+                    assert options.index("--disable-server") < options.index(end), (path, argv)
+assert {"eessi-r", "eessi-julia"} <= terminals, terminals
+""")
+    assert run.returncode == 0, run.stderr
+
+
+def test_offline_launcher_shows_only_configured_services_for_this_image(session, new_session):
+    """Explicit service URLs work offline. The auto-detected Webapps tile needs a network."""
+    services = [
+        ("CLOWDER", "clowder", "Clowder", "external", {"microdesktop"}),
+        ("OPENMETADATA", "openmetadata", "OpenMetadata", "openmetadata", {"datadesktop", "microdesktop"}),
+        ("WEBKNOSSOS", "webknossos", "WEBKNOSSOS", "webknossos", {"microdesktop"}),
+        ("ATLAS", "atlas", "ATLAS 3", "compass", {"omopdesktop"}),
+        ("ARES", "ares", "Ares", "metrics", {"omopdesktop"}),
+        ("DATA2EVIDENCE", "data2evidence", "Data2Evidence", "pipeline", {"omopdesktop"}),
+        ("HECATE", "hecate", "Hecate", "search", {"omopdesktop"}),
+        ("SHINY", "ohdsi-shiny", "OHDSI Shiny", "dashboard", {"omopdesktop"}),
+    ]
+
+    def launcher_links(running):
+        code, body = http(running, "/scidesktop-launcher-links/links")
+        assert code == "200", body[:300]
+        return json.loads(body)["links"]
+
+    ids = {name for _, name, *_ in services}
+    assert not [link for link in launcher_links(session) if link["id"] in ids]
+
+    env = {f"SCIDESKTOP_{key}_URL": f"https://example.org/{key}" for key, *_ in services}
+    docs = {"id": "local-docs", "title": "Docs", "url": "https://example.org/docs"}
+    env.update(SCIDESKTOP_LAUNCHER_LINKS=json.dumps([docs]), SCIDESKTOP_SLURM="no", SCIDESKTOP_SCIGET_REFRESH="no")
+    s = new_session(env=env, options=["--network", "none"])
+    flavour = s.out("printenv SCIDESKTOP_FLAVOUR", login=False)
+    actual = [(link["id"], link["title"], link["icon"], link["url"]) for link in launcher_links(s)
+              if link["id"] in ids | {"webapps", docs["id"]}]
+    expected = [(name, title, icon, env[f"SCIDESKTOP_{key}_URL"])
+                for key, name, title, icon, images in services if flavour in images]
+    expected.append((docs["id"], docs["title"], "external", docs["url"]))
+    assert actual == expected, (flavour, actual, expected)
+
+
+def test_webapps_launcher_uses_the_installed_catalogue(session):
+    """Check the default URL the assembled image would probe, without an external request."""
+    flavour = session.out("printenv SCIDESKTOP_FLAVOUR", login=False)
+    expected = {
+        "omopdesktop": "https://omopapps.sciget.org/",
+        "neurodesktop": "https://webapps.neurodesk.org/",
+        "microdesktop": "https://microscopyapps.sciget.org/",
+        "datadesktop": "https://datascienceapps.sciget.org/",
+        "dermdesktop": "https://dermatologyapps.sciget.org/",
+        "genomicsdesktop": "https://genomicsapps.sciget.org/",
+        "preclinicaldesktop": "https://preclinicalapps.sciget.org/",
+    }
     run = session.exec("/opt/conda/bin/python", "-c", """
-import sys
+import json, sys
 sys.path.append("/opt/launcher-links/lib")
 from scidesktop_launcher_links.handlers import collect_links
 
-flavour = sys.argv[1]
-links = collect_links(environ={"SCIDESKTOP_WEBKNOSSOS_URL": "https://webknossos.example.org/jh-auth/login"})
-wk_links = [l for l in links if l["id"] == "webknossos"]
-if flavour == "microdesktop":
-    assert len(wk_links) == 1, links
-    assert wk_links[0]["title"] == "WEBKNOSSOS", links
-    assert wk_links[0]["icon"] == "webknossos", links
-else:
-    assert wk_links == [], f"unexpected WEBKNOSSOS link in {flavour}: {links}"
-""", flavour)
-    assert run.returncode == 0, f"webknossos flavour gating ({flavour}): {run.stdout}{run.stderr}"
-
-
-def test_openmetadata_launcher_link_only_in_enabled_flavours(session):
-    """SCIDESKTOP_OPENMETADATA_URL registers an OpenMetadata tile only in datadesktop and microdesktop."""
-    flavour = session.exec("printenv", "SCIDESKTOP_FLAVOUR").stdout.strip()
-    run = session.exec("/opt/conda/bin/python", "-c", """
-import sys
-sys.path.append("/opt/launcher-links/lib")
-from scidesktop_launcher_links.handlers import collect_links
-
-flavour = sys.argv[1]
-links = collect_links(environ={"SCIDESKTOP_OPENMETADATA_URL": "https://openmetadata.example.org"})
-om_links = [l for l in links if l["id"] == "openmetadata"]
-if flavour in {"datadesktop", "microdesktop"}:
-    assert len(om_links) == 1, links
-    assert om_links[0]["title"] == "OpenMetadata", links
-    assert om_links[0]["icon"] == "openmetadata", links
-else:
-    assert om_links == [], f"unexpected OpenMetadata link in {flavour}: {links}"
-""", flavour)
-    assert run.returncode == 0, f"openmetadata flavour gating ({flavour}): {run.stdout}{run.stderr}"
-
-
-def test_omop_launcher_links_only_in_omopdesktop(session):
-    """SCIDESKTOP_{ATLAS,ARES,DATA2EVIDENCE,HECATE,SHINY}_URL register OHDSI tiles only in omopdesktop."""
-    flavour = session.exec("printenv", "SCIDESKTOP_FLAVOUR").stdout.strip()
-    run = session.exec("/opt/conda/bin/python", "-c", """
-import sys
-sys.path.append("/opt/launcher-links/lib")
-from scidesktop_launcher_links.handlers import collect_links
-
-flavour = sys.argv[1]
-env = {
-    "SCIDESKTOP_ATLAS_URL": "https://atlas.example.org/atlas",
-    "SCIDESKTOP_ARES_URL": "https://ares.example.org",
-    "SCIDESKTOP_DATA2EVIDENCE_URL": "https://d2e.example.org",
-    "SCIDESKTOP_HECATE_URL": "https://hecate.example.org",
-    "SCIDESKTOP_SHINY_URL": "https://shiny.example.org",
-}
-expected_ids = ["atlas", "ares", "data2evidence", "hecate", "ohdsi-shiny"]
-links = [l for l in collect_links(environ=env) if l["id"] in expected_ids]
-if flavour == "omopdesktop":
-    assert [l["id"] for l in links] == expected_ids, links
-else:
-    assert links == [], f"unexpected OMOP launcher links in {flavour}: {links}"
-""", flavour)
-    assert run.returncode == 0, f"omop launcher flavour gating ({flavour}): {run.stdout}{run.stderr}"
-
-
-def test_webapps_launcher_link_mapping_and_offline_gating(session, ref):
-    """Every image maps its SCIDESKTOP_FLAVOUR to its SciGet/Neurodesk Webapps
-    catalogue when online, and hides the tile when the container has no internet."""
-    flavour = session.exec("printenv", "SCIDESKTOP_FLAVOUR").stdout.strip()
-    run = session.exec("/opt/conda/bin/python", "-c", """
-import sys
-sys.path.append("/opt/launcher-links/lib")
-from scidesktop_launcher_links.handlers import collect_links
-
-expected = {
-    "omopdesktop": "https://omopapps.sciget.org/",
-    "neurodesktop": "https://webapps.neurodesk.org/",
-    "microdesktop": "https://microscopyapps.sciget.org/",
-    "datadesktop": "https://datascienceapps.sciget.org/",
-    "dermdesktop": "https://dermatologyapps.sciget.org/",
-    "genomicsdesktop": "https://genomicsapps.sciget.org/",
-    "preclinicaldesktop": "https://preclinicalapps.sciget.org/",
-    "scidesktop": "https://webapps.sciget.org/",
-    "ecodesktop": "https://webapps.sciget.org/",
-    "molecularimagingdesktop": "https://webapps.sciget.org/",
-    "molecularmodelingdesktop": "https://webapps.sciget.org/",
-    "engineeringdesktop": "https://webapps.sciget.org/",
-    "astronomydesktop": "https://webapps.sciget.org/",
-    "mrseqdesktop": "https://webapps.sciget.org/",
-}
-flavour = sys.argv[1]
-want_url = expected.get(flavour, "https://webapps.sciget.org/")
-
-online = [
-    l for l in collect_links(
-        environ={"SCIDESKTOP_FLAVOUR": flavour},
-        connectivity_check=lambda _u: True,
-    )
-    if l["id"] == "webapps"
-]
-assert len(online) == 1, online
-assert online[0]["title"] == "Webapps", online
-assert online[0]["url"] == want_url, (flavour, online)
-assert online[0]["icon"] == "webapps", online
-assert online[0]["category"] == "Scidesktop", online
-
-offline = [
-    l for l in collect_links(
-        environ={"SCIDESKTOP_FLAVOUR": flavour},
-        connectivity_check=lambda _u: False,
-    )
-    if l["id"] == "webapps"
-]
-assert offline == [], (flavour, offline)
-""", flavour)
-    assert run.returncode == 0, f"webapps launcher mapping ({flavour}): {run.stdout}{run.stderr}"
-
-    # Verify the real connectivity probe hides the Webapps tile with --network=none.
-    offline_run = run_once(
-        ref,
-        """/opt/conda/bin/python - <<'PY'
-import sys
-sys.path.append("/opt/launcher-links/lib")
-from scidesktop_launcher_links.handlers import collect_links
-
-links = [l for l in collect_links() if l["id"] == "webapps"]
-assert links == [], f"expected webapps tile hidden without network, got {links}"
-print("WEBAPPS_OFFLINE_OK")
-PY""",
-        options=["--network", "none", "-e", "SCIDESKTOP_SLURM=no", "-e", "SCIDESKTOP_SCIGET_REFRESH=no"],
-    )
-    assert offline_run.returncode == 0 and "WEBAPPS_OFFLINE_OK" in offline_run.stdout, (
-        f"webapps offline probe ({flavour}): {offline_run.stdout}{offline_run.stderr}"
-    )
+probed = []
+links = collect_links(connectivity_check=lambda url: probed.append(url) or True)
+print(json.dumps([probed, [link for link in links if link["id"] == "webapps"]]))
+""")
+    assert run.returncode == 0, run.stderr
+    probed, (tile,) = json.loads(run.stdout)
+    assert probed == [tile["url"]] == [expected.get(flavour, "https://webapps.sciget.org/")]
+    assert tile["caption"].endswith(" Webapps in a new browser tab")
+    assert (tile["title"], tile["category"], tile["icon"]) == ("Webapps", "Scidesktop", "webapps")
 
 
 def test_getting_started_notebook(session):

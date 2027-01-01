@@ -39,6 +39,9 @@ import t3_code_proxy as proxy
 
 prefix = "/user/someone/t3-code/"
 client = pathlib.Path("/opt/t3-code/app/client")
+assert "MIT License" in (client.parent / "LICENSE").read_text()
+notices = json.loads((client / "third-party-licenses.json").read_text())["entries"]
+assert notices and all(n["name"] and n["license"] and n["noticeText"] for n in notices), "incomplete client notices"
 adapted = {}
 for file in sorted(client.rglob("*")):
     if file.is_file():

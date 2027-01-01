@@ -26,7 +26,6 @@ T3_CONFIG = (
     / "jupyter_server_config.d"
     / "t3-code.py"
 )
-T3_DOCKERFILE = REPO / "components" / "t3-code" / "Dockerfile"
 
 sys.path.insert(0, str(T3_LIB))
 import t3_code_proxy as proxy  # noqa: E402
@@ -110,15 +109,23 @@ class ScigentPresentationTests(unittest.TestCase):
         self.assertIn("path", tags)
 
     def test_launcher_entry_metadata_and_config_wiring(self):
-        saved = proxy._reservation
-        try:
-            entry = proxy.server_entry()
-        finally:
-            if proxy._reservation is not saved:
+        existing = {"command": ["other-server"]}
+        config = types.SimpleNamespace(ServerProxy=types.SimpleNamespace(servers={"other": existing}))
+        with (
+            patch.object(sys, "path", sys.path.copy()),
+            patch.object(proxy, "_reservation", ()),
+            patch.object(proxy, "redact_tickets") as redact,
+            patch("atexit.register") as register,
+        ):
+            try:
+                exec(compile(T3_CONFIG.read_text(encoding="utf-8"), str(T3_CONFIG), "exec"), {"c": config})
+            finally:
                 for held in proxy._reservation:
                     held.close()
-                proxy._reservation = saved
-        self.assertEqual(proxy.ROUTE, "t3-code")
+        redact.assert_called_once_with()
+        register.assert_any_call(proxy.stop_server)
+        self.assertIs(config.ServerProxy.servers["other"], existing)
+        entry = config.ServerProxy.servers["t3-code"]
         self.assertFalse(entry["new_browser_tab"])
         self.assertIs(entry["rewrite_response"], proxy.rewrite_response)
         self.assertIs(entry["request_headers_override"], proxy.request_headers)
@@ -127,16 +134,6 @@ class ScigentPresentationTests(unittest.TestCase):
         self.assertEqual(launcher["title"], "scigent.ai")
         self.assertEqual(launcher["category"], "Scidesktop")
         self.assertEqual(launcher["icon_path"], str(proxy.ICON))
-
-        config_src = T3_CONFIG.read_text(encoding="utf-8")
-        self.assertIn("c.ServerProxy.servers.update(", config_src)
-        self.assertNotIn("c.ServerProxy.servers =", config_src)
-
-    def test_upstream_license_and_attribution_preserved_in_dockerfile(self):
-        dockerfile = T3_DOCKERFILE.read_text(encoding="utf-8")
-        self.assertIn("/opt/t3-code/app/LICENSE", dockerfile)
-        self.assertIn('grep -q "MIT License" /opt/t3-code/app/LICENSE', dockerfile)
-        self.assertNotIn("third-party-licenses.json", dockerfile)
 
     def test_rewrite_client_brands_shell_and_keeps_all_urls_under_prefix(self):
         for prefix in ("/t3-code/", "/user/alice/t3-code/", "/hub/user/bob/scigent/"):

@@ -1,51 +1,25 @@
 """The clowder CLI component (components/clowder) in an assembled image.
 
-Checks the command on PATH in a login shell, the optional SCIDESKTOP_CLOWDER_URL
-launcher tile drop-in, an offline mock Clowder v1/v2 pull & push roundtrip,
+Checks the command on PATH in a login shell, an offline mock Clowder v1/v2 pull & push roundtrip,
 profile storage in $HOME, and foreign-UID profile ownership refusal.
 """
 
 from __future__ import annotations
 
 import json
+import re
 
 from harness.session import NB_USER
 
 
 def test_clowder_cli_on_path_and_manifest(session):
-    ver = session.sh("clowder --version")
-    assert ver.returncode == 0 and ver.stdout.strip().startswith("clowder "), ver.stdout + ver.stderr
-    help_out = session.sh("clowder --help")
-    assert help_out.returncode == 0
+    digest = json.loads(session.out("cat /opt/scidesktop/manifest.d/clowder.json"))["cli_sha256"]
+    assert re.fullmatch(r"[0-9a-f]{64}", digest)
+    version = session.out("clowder --version")
+    assert version.startswith("clowder ") and version.endswith(f"({digest[:12]})"), version
+    help_out = session.out("clowder --help")
     for subcmd in ("profile", "check", "ls", "pull", "push"):
-        assert subcmd in help_out.stdout, help_out.stdout
-    manifest = session.sh("cat /opt/scidesktop/manifest.d/clowder.json")
-    data = json.loads(manifest.stdout)
-    assert isinstance(data.get("cli_sha256"), str) and len(data["cli_sha256"]) == 64, data
-
-
-def test_clowder_launcher_link_dropin(session):
-    run = session.exec(
-        "/opt/conda/bin/python3",
-        "-c",
-        """
-import sys
-sys.path.append("/opt/launcher-links/lib")
-from scidesktop_launcher_links.handlers import collect_links
-
-def clowder_links(env):
-    return [link for link in collect_links(environ=env) if link["id"] == "clowder"]
-
-assert clowder_links({}) == []
-links = clowder_links({"SCIDESKTOP_CLOWDER_URL": "https://clowder.example.org/v2"})
-assert len(links) == 1, links
-assert links[0]["title"] == "Clowder", links
-assert links[0]["url"] == "https://clowder.example.org/v2", links
-assert links[0]["icon"] == "external", links
-""",
-        user=NB_USER,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
+        assert subcmd in help_out, help_out
 
 
 def test_clowder_mock_v1_v2_pull_push_and_profiles(session):

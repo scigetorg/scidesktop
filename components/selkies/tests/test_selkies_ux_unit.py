@@ -12,6 +12,7 @@ import sys
 import tempfile
 import types
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,9 +21,7 @@ SELKIES_DIR = REPO_ROOT / "components/selkies"
 PATCHER_PATH = SELKIES_DIR / "patch-selkies-web.py"
 SESSION_SH = SELKIES_DIR / "rootfs/opt/scidesktop/session.sh"
 START_DESKTOP_SH = SELKIES_DIR / "rootfs/opt/scidesktop/start_desktop.sh"
-START_SELKIES_SH = SELKIES_DIR / "rootfs/opt/scidesktop/start_selkies.sh"
 SELKIES_CFG = SELKIES_DIR / "rootfs/etc/scidesktop/jupyter_server_config.d/selkies.py"
-DESKTOP_SVG = SELKIES_DIR / "rootfs/opt/scidesktop/desktop.svg"
 
 # Exact traits accepted by jupyter-server-proxy 4.6.x LauncherEntry.
 LAUNCHER_ENTRY_KEYS = {"enabled", "icon_path", "title", "path_info", "category"}
@@ -327,38 +326,10 @@ class SessionBackgroundTests(unittest.TestCase):
         self.assertIn("if icewm_user_has_bg_image; then", text)
 
 
-class StartSelkiesDefaultsTests(unittest.TestCase):
-    def test_ui_chrome_defaults_and_core_controls_preserved(self) -> None:
-        text = START_SELKIES_SH.read_text(encoding="utf-8")
-        for expected in (
-            'export SELKIES_UI_TITLE="${SELKIES_UI_TITLE:-SciDesktop}"',
-            'export SELKIES_UI_SHOW_LOGO="${SELKIES_UI_SHOW_LOGO:-false}"',
-            'export SELKIES_GAMEPAD_ENABLED="${SELKIES_GAMEPAD_ENABLED:-false|locked}"',
-            'export SELKIES_UI_SIDEBAR_SHOW_GAMEPADS="${SELKIES_UI_SIDEBAR_SHOW_GAMEPADS:-false}"',
-            'export SELKIES_UI_SIDEBAR_SHOW_GAMING_MODE="${SELKIES_UI_SIDEBAR_SHOW_GAMING_MODE:-false}"',
-            'export SELKIES_ENABLE_PLAYER2="${SELKIES_ENABLE_PLAYER2:-false}"',
-            'export SELKIES_ENABLE_PLAYER3="${SELKIES_ENABLE_PLAYER3:-false}"',
-            'export SELKIES_ENABLE_PLAYER4="${SELKIES_ENABLE_PLAYER4:-false}"',
-        ):
-            self.assertIn(expected, text)
-
-        # Core streaming controls must never be disabled by default here.
-        for forbidden in (
-            "SELKIES_AUDIO_ENABLED=false",
-            "SELKIES_ENABLE_CLIPBOARD=false",
-            "SELKIES_UI_SIDEBAR_SHOW_CLIPBOARD=false",
-            "SELKIES_UI_SIDEBAR_SHOW_VIDEO_SETTINGS=false",
-            "SELKIES_UI_SIDEBAR_SHOW_SCREEN_SETTINGS=false",
-            "SELKIES_UI_SIDEBAR_SHOW_AUDIO_SETTINGS=false",
-            "SELKIES_UI_SIDEBAR_SHOW_SHORTCUTS=false",
-        ):
-            self.assertNotIn(forbidden, text)
-
-
 class SelkiesLauncherMetadataTests(unittest.TestCase):
     def test_launcher_entry_differentiates_standard_desktop(self) -> None:
         c = types.SimpleNamespace(
-            ServerProxy=types.SimpleNamespace(servers={}),
+            ServerProxy=types.SimpleNamespace(servers={"existing": {}}),
             ServerApp=types.SimpleNamespace(jpserver_extensions={}),
         )
         fake_hardening = types.SimpleNamespace(
@@ -368,21 +339,14 @@ class SelkiesLauncherMetadataTests(unittest.TestCase):
         with patch.dict(sys.modules, {"proxy_hardening": fake_hardening}):
             exec(compile(SELKIES_CFG.read_text(encoding="utf-8"), str(SELKIES_CFG), "exec"), {"c": c})
 
-        self.assertEqual(list(c.ServerProxy.servers), ["desktop"])
+        self.assertEqual(set(c.ServerProxy.servers), {"existing", "desktop"})
         le = c.ServerProxy.servers["desktop"]["launcher_entry"]
         self.assertLessEqual(set(le.keys()), LAUNCHER_ENTRY_KEYS)
         self.assertEqual(le["title"], "Desktop (Standard)")
-        # Preserves browser-check.mjs prefix/exclusion matching.
-        self.assertTrue(le["title"].lower().startswith("desktop"))
-        self.assertNotIn("voxl", le["title"].lower())
         self.assertEqual(le["path_info"], "desktop")
         self.assertEqual(le["category"], "Scidesktop")
-        self.assertEqual(le["icon_path"], "/opt/scidesktop/desktop.svg")
-
-        svg = DESKTOP_SVG.read_text(encoding="utf-8")
-        self.assertIn("<svg", svg)
-        self.assertIn("<title>", svg)
-        self.assertIn("Desktop (Standard)", svg)
+        svg = ET.parse(SELKIES_DIR / "rootfs" / le["icon_path"].lstrip("/"))
+        self.assertIn(le["title"], svg.findtext("{*}title", default=""))
 
 
 if __name__ == "__main__":

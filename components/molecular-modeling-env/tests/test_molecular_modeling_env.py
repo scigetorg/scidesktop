@@ -5,9 +5,9 @@ conformer, an OpenMM minimization, MDAnalysis reading its
 coordinates, a Vina docking score, a tblite energy and a Mol* widget.
 The default python3 kernel stays on /opt/conda.
 """
-from harness.envs import run_kernels
+from harness.envs import WIDGET_CHECK, run_kernels
 
-KERNEL_CODE = """
+KERNEL_CODE = WIDGET_CHECK + """
 import pathlib, site, sys, tempfile
 import numpy as np
 
@@ -25,9 +25,17 @@ Chem.MolToPDBFile(mol, str(pdb))
 
 import MDAnalysis as mda, parmed
 from openbabel import pybel
-assert len(mda.Universe(str(pdb)).atoms) == 9
-assert len(parmed.load_file(str(pdb)).atoms) == 9
-assert len(next(pybel.readfile("pdb", str(pdb))).atoms) == 9
+# PDB stores coordinates to three decimal places in angstroms.
+positions = mol.GetConformer().GetPositions()
+assert positions.shape == (9, 3)
+# Pybel atoms borrow their coordinate storage from the parent molecule.
+pybel_mol = next(pybel.readfile("pdb", str(pdb)))
+for reader, coordinates in (
+    ("MDAnalysis", mda.Universe(str(pdb)).atoms.positions),
+    ("ParmEd", parmed.load_file(str(pdb)).coordinates),
+    ("Pybel", [atom.coords for atom in pybel_mol.atoms]),
+):
+    np.testing.assert_allclose(coordinates, positions, atol=0.00051, rtol=0, err_msg=reader)
 
 import openmm as mm
 from openmm import unit
@@ -65,7 +73,9 @@ import prolif, ipymolstar, molviewspec
 scene = molviewspec.create_builder()
 scene.download(url="ethanol.pdb").parse(format="pdb").model_structure().component().representation()
 state = scene.get_state().dumps()
-assert ipymolstar.MolViewSpec(msvj_data=state).msvj_data == state
+viewer = ipymolstar.MolViewSpec(msvj_data=state)
+assert viewer.msvj_data == state
+check_widget(viewer)
 print("MOLMOD_OK")
 """
 

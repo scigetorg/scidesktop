@@ -4,7 +4,9 @@ import contextlib
 from importlib.machinery import SourceFileLoader
 import importlib.util
 import io
+import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest import mock
 
@@ -23,15 +25,41 @@ LIGHTGBM = ("lightgbm", "4.7.0")
 
 
 class AuditCondaLocks(unittest.TestCase):
-    def test_names_and_versions(self):
-        self.assertEqual(audit.packages(LOCK), {"lightgbm": "4.7.0", "matplotlib": "3.11.2", "fastmcp": "3.4.7"})
+    def test_pip_overrides_apply_only_to_the_component_that_installs_them(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(audit, "ROOT", Path(tmp)):
+            paths = ["components/a/linux-64.lock", "components/a/linux-aarch64.lock", "components/b/linux-64.lock"]
+            for path in paths:
+                lock = Path(tmp, path)
+                lock.parent.mkdir(parents=True, exist_ok=True)
+                lock.write_text(LOCK)
+            Path(tmp, "components/a/requirements.lock").write_text("FastMCP==3.4.11 \\\n    --hash=sha256:00\n")
+            self.assertEqual(audit.read_tree(), {
+                LIGHTGBM: paths,
+                ("matplotlib", "3.11.2"): paths,
+                ("fastmcp", "3.4.11"): paths[:2],
+                ("fastmcp", "3.4.7"): paths[2:],
+            })
 
-    def test_pip_version_replaces_conda(self):
-        self.assertEqual(audit.packages(LOCK, "fastmcp==3.4.11 \\\n    --hash=sha256:00\n")["fastmcp"], "3.4.11")
+            # Neither a valid sibling lock nor pip pins can cover a broken architecture.
+            Path(tmp, paths[1]).write_text("@EXPLICIT\n")
+            with self.assertRaisesRegex(ValueError, "no packages"):
+                audit.read_tree()
 
-    def test_lock_without_packages_is_an_error(self):
-        with self.assertRaises(ValueError):
-            audit.packages("@EXPLICIT\n")
+    def test_osv_findings_stay_with_their_packages_across_batches(self):
+        wanted = [(f"pkg-{i:03}", "1.0") for i in reversed(range(501))]
+        sent = []
+
+        def respond(request, **kwargs):
+            queries = json.loads(request.data)["queries"]
+            self.assertLessEqual(len(queries), 500)
+            sent.extend((q["package"]["ecosystem"], q["package"]["name"], q["version"]) for q in queries)
+            results = [{"vulns": [{"id": "GHSA-x"}]} if q["package"]["name"] == "pkg-500" else {}
+                       for q in queries]
+            return io.StringIO(json.dumps({"results": results}))
+
+        with mock.patch.object(audit.urllib.request, "urlopen", respond):
+            self.assertEqual(audit.query(wanted), {("pkg-500", "1.0"): ["GHSA-x"]})
+        self.assertCountEqual(sent, [("PyPI", name, version) for name, version in wanted])
 
     def run_main(self, base, ignore=()):
         trees = {None: {LIGHTGBM: ["components/x/linux-64.lock"]}, "base": base}
@@ -50,7 +78,9 @@ class AuditCondaLocks(unittest.TestCase):
         self.assertEqual(self.run_main({}, ignore=["GHSA-y"]), 1)
 
     def test_every_repository_lock_is_read(self):
-        self.assertGreater(len(audit.read_tree()), 500)
+        root = SCRIPT.parents[2]
+        locks = {p.relative_to(root).as_posix() for p in root.glob("components/*/linux-*.lock")}
+        self.assertEqual({path for paths in audit.read_tree().values() for path in paths}, locks)
 
 
 if __name__ == "__main__":

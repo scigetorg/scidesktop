@@ -4,6 +4,7 @@
 import ast
 import errno
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -12,26 +13,28 @@ import tempfile
 import time
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 STARTUP_OPT = ROOT / "components/startup/rootfs/opt/scidesktop"
 
 
-class TabularViewerAuthTests(unittest.TestCase):
-    def test_generated_handlers_enforce_contents_read_authorization_and_hide_exception(self):
-        auth_calls = []
-
+class TabularViewerAuthTests(unittest.IsolatedAsyncioTestCase):
+    async def test_registered_routes_require_contents_read_and_hide_reader_errors(self):
         def fake_authorized(*, action, resource):
             def decorator(fn):
-                fn._auth_spec = (action, resource)
-                auth_calls.append((action, resource))
-                return fn
-
+                async def guarded(handler):
+                    handler.authorize(action, resource)
+                    await fn(handler)
+                return guarded
             return decorator
 
         class FakeAPIHandler:
-            pass
+            def __init__(self):
+                self.log = Mock()
+                self.authorize = Mock()
+                self.set_status = Mock()
+                self.finish = Mock()
 
         fake_modules = {
             "tornado": types.SimpleNamespace(web=types.SimpleNamespace(authenticated=lambda fn: fn)),
@@ -49,15 +52,36 @@ class TabularViewerAuthTests(unittest.TestCase):
         mod = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, fake_modules):
             spec.loader.exec_module(mod)
-            for _route, (method, upstream) in mod.ROUTES.items():
-                cls = mod.handler(method, upstream)
-                self.assertEqual(cls.auth_resource, "contents")
-                fn = getattr(cls, method)
-                self.assertEqual(fn._auth_spec, ("read", "contents"))
-        self.assertEqual(len(auth_calls), len(mod.ROUTES))
+        server = Mock()
+        server.web_app.settings = {"base_url": "/user/alice"}
+        mod._load_jupyter_server_extension(server)
+        _, routes = server.web_app.add_handlers.call_args.args
+        handlers = dict(routes)
+        prefix = "/user/alice/jupyterlab-tabular-data-viewer-extension/"
+        methods = {"metadata": "post", "data": "post", "column-stats": "post", "unique-values": "post", "download": "get"}
+        self.assertCountEqual([path for path, _ in routes], [prefix + name for name in methods])
+        with patch.object(mod, "upstream_routes", side_effect=ImportError("private reader path")) as load:
+            for route, method in methods.items():
+                with self.subTest(route=route):
+                    handler = handlers[prefix + route]()
+                    self.assertEqual(handler.auth_resource, "contents")
+                    respond = getattr(handler, method)
 
-        src = (ROOT / "components/jupyterlab-tabular-viewer/scidesktop_tabular_viewer.py").read_text()
-        self.assertNotIn("{e}", src)
+                    handler.authorize.side_effect = PermissionError
+                    with self.assertRaises(PermissionError):
+                        await respond()
+                    handler.authorize.assert_called_once_with("read", "contents")
+                    load.assert_not_called()
+
+                    handler.authorize.side_effect = None
+                    await respond()
+                    load.assert_called_once()
+                    load.reset_mock()
+                    handler.set_status.assert_called_once_with(503)
+                    handler.finish.assert_called_once()
+                    body = json.loads(handler.finish.call_args.args[0])
+                    self.assertIn("not available", body["error"])
+                    self.assertNotIn("private reader path", str(body))
 
 
 class StopSupervisorTests(unittest.TestCase):
@@ -282,26 +306,28 @@ class AstraAndBakeHardeningTests(unittest.TestCase):
                 snapshots = list(view_base.rglob(".apps-snapshot.*"))
                 self.assertEqual(snapshots, [])
 
-    def test_bake_args_write_only_modes_omit_cache_from_and_keep_cache_to(self):
+    def test_bake_cache_writes_are_partitioned_by_build_and_can_skip_reads(self):
         script = ROOT / ".github/scripts/bake-args"
-        env = dict(os.environ, CACHE_REPO="ghcr.io/scigetorg/scidesktop-cache")
-        for mode, expected_to in (
-            ("write-cache", ".cache-to="),
-            ("write-only", ".cache-to="),
-            ("write-test-only", "-test.cache-to="),
-            ("write-image-only", ".cache-to="),
+        env = dict(os.environ, CACHE_REPO="ghcr.io/scigetorg/scidesktop-cache", SCIDESKTOP_VERSION="2026-12-01")
+        components = {p.parent.name for p in ROOT.glob("components/*/Dockerfile")}
+        images = {p.parent.name for p in ROOT.glob("images/*/Dockerfile")}
+        for mode, targets in (
+            ("write-cache", components | {"scidesktop"}),
+            ("write-only", components | {"scidesktop"}),
+            ("write-test-only", {f"{name}-test" for name in components}),
+            ("write-image-only", images - {"scidesktop"}),
         ):
-            res = subprocess.run([str(script), "amd64", "ci", mode], capture_output=True, text=True, env=env, check=True)
-            lines = res.stdout.splitlines()
-            self.assertTrue(any(expected_to in line for line in lines), mode)
-            if mode.endswith("-only"):
-                self.assertFalse(any(".cache-from=" in line for line in lines), mode)
+            with self.subTest(mode=mode):
+                res = subprocess.run([str(script), "amd64", "ci", mode], capture_output=True, text=True, env=env, check=True)
+                lines = res.stdout.splitlines()
+                writes = [line.split(".", 1)[0].removeprefix("--set=") for line in lines if ".cache-to=" in line]
+                self.assertCountEqual(writes, targets)
+                reads = [line for line in lines if ".cache-from=" in line]
+                self.assertEqual(bool(reads), mode == "write-cache")
 
 
 class SecurityProfileHardeningTests(unittest.TestCase):
     def test_seccomp_profile_is_pure_oci_and_blocks_high_risk_interfaces(self):
-        import json
-
         doc = json.loads((ROOT / "deploy/seccomp-apptainer.json").read_text(encoding="utf-8"))
         self.assertEqual(doc["defaultAction"], "SCMP_ACT_ERRNO")
         self.assertEqual(doc["defaultErrnoRet"], 1)

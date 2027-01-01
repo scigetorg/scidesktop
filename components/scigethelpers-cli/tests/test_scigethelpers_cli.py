@@ -31,16 +31,12 @@ def terminal(ref):
         s.remove()
 
 
-def terminal_run(s, script):
-    """The script in a login shell: its exit status and what a terminal shows,
-    stdout and stderr together (the login shell's own stderr after it),
-    stripped."""
-    run = s.sh(f"{{\n{script}\n}} 2>&1")
-    return run.returncode, (run.stdout + run.stderr).strip()
-
-
 def run(s, script):
-    return terminal_run(s, script)[1]
+    """A successful command in a notebook user's login shell, with both output streams."""
+    result = s.sh(f"{{\n{script}\n}} 2>&1")
+    out = (result.stdout + result.stderr).strip()
+    assert result.returncode == 0, f"{script} exited {result.returncode}:\n{out}"
+    return out
 
 
 def test_help_lists_the_commands(terminal):
@@ -62,8 +58,8 @@ def test_command_answers(terminal, command, expected):
 
 
 def test_check_t3_skips_before_t3_starts(terminal):
-    code, out = terminal_run(terminal, "scigethelpers check t3")
-    assert code == 0 and any(line.startswith("[SKIP] t3 ") for line in out.splitlines()), f"exit {code}:\n{out}"
+    out = run(terminal, "scigethelpers check t3")
+    assert any(line.startswith("[SKIP] t3 ") for line in out.splitlines()), out
 
 
 def test_info_shows_components_and_limits(terminal):
@@ -100,4 +96,6 @@ def test_uv_kernel_lifecycle(terminal):
     """uv_lifecycle.py, with Jupyter's Python, in a temporary folder it removes."""
     result = terminal.exec("/opt/conda/bin/python", "-", user=NB_USER, input=UV_LIFECYCLE.read_text())
     out = result.stdout + result.stderr
-    assert "UV_LIFECYCLE_OK" in result.stdout.splitlines(), "\n".join(out.splitlines()[-15:])
+    assert result.returncode == 0 and "UV_LIFECYCLE_OK" in result.stdout.splitlines(), (
+        f"exit {result.returncode}:\n" + "\n".join(out.splitlines()[-15:])
+    )

@@ -11,7 +11,7 @@ import shlex
 import time
 
 import pytest
-from harness.cvmfs import default_mode, internal_session, mounted
+from harness.cvmfs import default_mode, internal_session
 from harness.probes import http
 from harness.session import docker
 
@@ -91,12 +91,6 @@ def niimath(synced):
     module = synced.sh(f'module -t avail {name}/ 2>&1 | grep "^{name}/" | sort -V | tail -n 1').stdout.strip()
     assert module, f"no {name} module to load"
     return module
-
-
-def test_mounts_in_internal_mode(neurodesk):
-    """The fixture checked the mount, and diagnosed a failed one."""
-    found = mounted(neurodesk, REPOSITORY)
-    assert found is True, found
 
 
 def test_a_terminal_lists_the_modules(synced):
