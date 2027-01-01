@@ -88,8 +88,8 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && PATH="/opt/conda/bin:${PATH}" /opt/conda/bin/python -W error::UserWarning -c 'import pathlib, sys; sys.path.append("/opt/jupyterlab-myst/lib"); import jupyterlab_myst; from jupyterlab_myst.notary import MySTNotebookNotary; import nbformat; assert jupyterlab_myst.__version__ == "'"${JUPYTERLAB_MYST_VERSION}"'", jupyterlab_myst.__version__; n = MySTNotebookNotary(); nb = nbformat.v4.new_notebook(cells=[nbformat.v4.new_markdown_cell("# Hi", metadata={"user_expressions": [{"result": {"status": "ok"}}]})]); assert n.check_cells(nb) is False; bundle = "\n".join(p.read_text(errors="ignore") for p in pathlib.Path("/usr/local/share/jupyter/labextensions/jupyterlab-myst/static").glob("*.js")); assert "data-jupyter-id" in bundle; assert ".jp-NotebookPanel, .jp-MarkdownViewer, .reveal" in bundle' \
     && labs="$(PATH="/opt/conda/bin:${PATH}" jupyter labextension list 2>&1)" \
     && printf '%s\n' "${labs}" \
-    && printf '%s\n' "${labs}" | grep -q "jupyterlab-myst .*enabled.*OK" \
-    && ! printf '%s\n' "${labs}" | grep -q "jupyterlab-myst .*not compatible" \
+    && grep -q "jupyterlab-myst .*enabled.*OK" <<<"${labs}" \
+    && ! grep -q "jupyterlab-myst .*not compatible" <<<"${labs}" \
     && test -r /opt/scidesktop/manifest.d/jupyterlab-myst.json
 # The renderer's bundled libraries are at or above the releases that fix
 # their published advisories.

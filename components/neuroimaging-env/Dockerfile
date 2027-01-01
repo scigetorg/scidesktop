@@ -68,6 +68,6 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     && bosh version >/dev/null \
     && nipypecli --help >/dev/null \
     && cfg="$(PATH="/opt/conda/bin:${PATH}" jupyter server --show-config 2>&1)" \
-    && printf '%s\n' "${cfg}" | grep -q "neuroimaging_env_assets.*True" \
+    && grep -q "neuroimaging_env_assets.*True" <<<"${cfg}" \
     && /opt/conda/bin/python -c 'import sys; sys.path.append("/opt/neuroimaging-env/server_ext"); import neuroimaging_env_assets; assert hasattr(neuroimaging_env_assets, "_load_jupyter_server_extension")' \
     && test -r /opt/scidesktop/manifest.d/neuroimaging-env.json
