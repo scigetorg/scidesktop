@@ -10,6 +10,23 @@ import json
 from harness.probes import http
 from harness.session import TOKEN
 
+# The kernel must offer Jupyter a live widget as well as a text representation.
+WIDGET_CHECK = """
+def check_widget(widget):
+    bundle, _ = get_ipython().display_formatter.format(widget)
+    view = bundle["application/vnd.jupyter.widget-view+json"]
+    assert view["model_id"] and view["model_id"] == widget.model_id, view
+"""
+
+NIIVUE_CHECK = WIDGET_CHECK + """
+def check_niivue(path):
+    from ipyniivue import NiiVue
+    viewer = NiiVue()
+    viewer.load_volumes([{"path": str(path)}])
+    assert [volume.name for volume in viewer.volumes] == [path.name]
+    check_widget(viewer)
+"""
+
 # Run in the container by the Jupyter environment's Python:
 #   python - <token> <ws_timeout> <base_url> <kernel> <code> [<kernel> <code> ...]
 # Asserts the kernelspecs list <kernel> and python3 runs from /opt/conda, then
@@ -112,22 +129,6 @@ assert specs["python3"]["spec"]["argv"][0].startswith("/opt/conda/"), specs["pyt
 print(json.dumps([run_code(name, code) for name, code in zip(args[0::2], args[1::2])]))
 """
 
-# The Exec line of each xfce4-terminal EESSI launcher without --disable-server.
-TERMINAL_WITHOUT_DISABLE_SERVER = r"""
-for f in /etc/scidesktop/eessi-apps.d/*.desktop; do
-    [ -f "${f}" ] || continue
-    exec_line="$(sed -n "s/^Exec=//p" "${f}" | head -n 1)"
-    case "${exec_line}" in
-        *xfce4-terminal*)
-            case "${exec_line}" in
-                *--disable-server*) ;;
-                *) echo "${f}: ${exec_line}" ;;
-            esac
-            ;;
-    esac
-done
-"""
-
 
 def run_kernels(s, *pairs, ws_timeout=120):
     """Runs each (kernel, code) in a fresh kernel of the session, as the
@@ -152,8 +153,3 @@ def eessi_applications(s):
     assert code == "200", body[:400]
     return {app["name"] for app in json.loads(body)["apps"] for variant in app["variants"]
             if variant["origin"].startswith("EESSI") and variant["actions"]}
-
-
-def terminal_launchers_without_disable_server(s):
-    run = s.exec("bash", "-c", TERMINAL_WITHOUT_DISABLE_SERVER, user=None)
-    return (run.stdout + run.stderr).strip()

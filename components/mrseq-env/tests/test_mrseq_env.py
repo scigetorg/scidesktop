@@ -9,17 +9,17 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from harness.envs import run_kernels
+from harness.envs import NIIVUE_CHECK, run_kernels
 from harness.probes import http
 from harness.session import TOKEN, Session, defer_sigterm
 
-KERNEL_CODE = """
+KERNEL_CODE = NIIVUE_CHECK + """
 import contextlib, io, os, pathlib, site, sys, tempfile
 import numpy as np, scipy, matplotlib, pandas, h5py, ismrmrd, nibabel as nib, pydicom
 import pypulseq as pp, MRzeroCore as mr0, sigpy as sp, torch, skimage, dipy
 import hydra, omegaconf, jax, edmri, tadred, voxelmorph, neurite, SimpleITK as sitk
 import medutils, mrinufft, finufft, pytorch_lightning, torchmetrics, optuna
-import pingouin, cv2, runstats, xmltodict, ipyniivue, ipympl, jupytext, nbstripout, watermark
+import pingouin, cv2, runstats, xmltodict, ipympl, jupytext, nbstripout, watermark
 import bart, cfl, espirit
 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
     import merlinpy, merlinth
@@ -45,7 +45,7 @@ assert ok, errors
 seq_path = work / "smoke.seq"
 seq.write(str(seq_path))
 mr0_seq = mr0.Sequence.import_file(str(seq_path))
-assert mr0_seq is not None
+assert sum(int((rep.adc_usage > 0).sum()) for rep in mr0_seq) == adc.num_samples
 
 # 2. Day 2: SigPy + BART + cfl + ISMRMRD roundtrip
 img = sp.shepp_logan((32, 32))
@@ -56,27 +56,38 @@ arr = (rng.standard_normal((8, 8)) + 1j * rng.standard_normal((8, 8))).astype(np
 cfl.writecfl(str(work / "x"), arr)
 assert np.allclose(cfl.readcfl(str(work / "x")), arr)
 dset = ismrmrd.Dataset(str(work / "raw.mrd"), "dataset", create_if_needed=True)
+dset.append_array("kspace", arr)
 dset.close()
-assert (work / "raw.mrd").is_file()
+dset = ismrmrd.Dataset(str(work / "raw.mrd"), "dataset", create_if_needed=False)
+np.testing.assert_array_equal(dset.read_array("kspace", 0), arr)
+dset.close()
 
-# 3. Day 3: FINUFFT via MRI-NUFFT + SimpleITK
+# 3. The forward and adjoint nonuniform transforms must preserve the inner product.
 traj = rng.uniform(-0.5, 0.5, (256, 2)).astype(np.float32)
 op = mrinufft.get_operator("finufft")(traj, shape=(32, 32), n_coils=1, density=False)
-k = op.op((rng.standard_normal((32, 32)) + 1j * rng.standard_normal((32, 32))).astype(np.complex64))
-assert op.adj_op(k).shape == (32, 32)
-assert sitk.GetImageFromArray(np.zeros((8, 8, 8), dtype=np.float32)).GetSize() == (8, 8, 8)
+image = (rng.standard_normal((32, 32)) + 1j * rng.standard_normal((32, 32))).astype(np.complex64)
+k = op.op(image)
+probe = (rng.standard_normal(k.shape) + 1j * rng.standard_normal(k.shape)).astype(np.complex64)
+adjoint = op.adj_op(probe)
+assert adjoint.shape == image.shape
+np.testing.assert_allclose(np.vdot(k, probe), np.vdot(image, adjoint), rtol=5e-5, atol=1e-4)
 
-# 4. Day 4: NIfTI + ED_MRI writable RESULTS_PATH + ipyniivue
-vol = np.ones((8, 8, 8, 4), dtype=np.float32)
-nib.save(nib.Nifti1Image(vol, np.eye(4)), work / "dwi.nii.gz")
-assert nib.load(work / "dwi.nii.gz").shape == (8, 8, 8, 4)
+# 4. Pass one frame of a NIfTI file to SimpleITK, which indexes arrays in reverse order.
+vol = np.zeros((7, 8, 9, 4), dtype=np.float32)
+vol[2, 3, 4, 1] = 42
+nii_path = work / "dwi.nii.gz"
+nib.save(nib.Nifti1Image(vol, np.eye(4)), nii_path)
+loaded = nib.load(nii_path).get_fdata()
+np.testing.assert_array_equal(loaded, vol)
+frame = sitk.GetImageFromArray(loaded[..., 1])
+assert frame.GetSize() == (9, 8, 7) and frame[4, 3, 2] == 42
+check_niivue(nii_path)
 from edmri.paths import CONFIG_PATH, RESULTS_PATH
 assert (CONFIG_PATH / "optimise_default.yaml").is_file()
 RESULTS_PATH.mkdir(parents=True, exist_ok=True)
 probe = RESULTS_PATH / ".write-probe"
 probe.write_text("ok")
 probe.unlink()
-assert ipyniivue.NiiVue() is not None
 
 print("MRSEQ_OK", pp.__version__, torch.__version__, mr0.__version__)
 """

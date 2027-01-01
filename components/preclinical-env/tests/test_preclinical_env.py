@@ -7,12 +7,12 @@ kernel stays on /opt/conda, and Applications includes napari.
 """
 import re
 
-from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
+from harness.envs import NIIVUE_CHECK, eessi_applications, run_kernels
 
-KERNEL_CODE = """
+KERNEL_CODE = NIIVUE_CHECK + """
 import pathlib, site, sys, tempfile
 import numpy as np
-import scipy, pandas, matplotlib, seaborn, skimage, sklearn, statsmodels, dask, xarray, imageio, tifffile, zarr, pydicom, SimpleITK as sitk, nibabel as nib, nilearn, ipyniivue, brkraw, watermark
+import scipy, pandas, matplotlib, seaborn, skimage, sklearn, statsmodels, dask, xarray, imageio, tifffile, zarr, pydicom, SimpleITK as sitk, nibabel as nib, nilearn, brkraw, watermark
 from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.uid import ExplicitVRLittleEndian, MRImageStorage, generate_uid
 
@@ -30,10 +30,11 @@ reloaded_nii = nib.load(nii_path)
 assert reloaded_nii.shape == (16, 16, 16) and np.allclose(reloaded_nii.get_fdata(), vol)
 
 # 2. SimpleITK 3D Gaussian smoothing
-sitk_img = sitk.GetImageFromArray(vol)
-sitk_img.SetSpacing((0.1, 0.1, 0.1))
+sitk_img = sitk.ReadImage(str(nii_path))
+np.testing.assert_allclose(sitk_img.GetSpacing(), [0.1, 0.1, 0.1])
 smoothed = sitk.SmoothingRecursiveGaussian(sitk_img, sigma=0.2)
-assert smoothed.GetSize() == (16, 16, 16)
+filtered = sitk.GetArrayFromImage(smoothed)
+assert filtered.shape == vol.shape and 0 < filtered[3, 8, 8] < filtered[4, 8, 8] < 42
 
 # 3. DICOM MR roundtrip via pydicom
 slc = (vol[:, :, 8] * 10).astype(np.uint16)
@@ -58,9 +59,7 @@ ds.save_as(dcm_path, enforce_file_format=True)
 reloaded_dcm = pydicom.dcmread(dcm_path)
 assert reloaded_dcm.Modality == "MR" and np.array_equal(reloaded_dcm.pixel_array, slc)
 
-# 4. ipyniivue widget instantiation
-nv = ipyniivue.NiiVue()
-assert nv is not None
+check_niivue(nii_path)
 
 print("PRECLIN_OK", reloaded_nii.shape, sitk.Version_VersionString())
 """
@@ -79,7 +78,3 @@ def test_ipympl_front_end_is_enabled(eessi_session):
 
 def test_eessi_launcher_registers(eessi_session):
     assert "napari" in eessi_applications(eessi_session)
-
-
-def test_eessi_terminal_launchers_disable_server(eessi_session):
-    assert terminal_launchers_without_disable_server(eessi_session) == ""

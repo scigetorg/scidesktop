@@ -134,7 +134,6 @@ def test_new_home_gets_settings(code_server):
     assert settings.get("workbench.secondarySideBar.defaultVisibility") == "hidden", settings
     assert settings.get("workbench.welcomePage.walkthroughs.openOnInstall") is False, settings
     assert settings.get("workbench.welcomePage.experimentalOnboarding") is False, settings
-    assert settings.get("security.workspace.trust.enabled") is not False, settings
     assert not any(k.startswith("security.workspace.trust") for k in settings), settings
     assert "/home/jovyan" not in raw.stdout, "default settings must not globally trust /home/jovyan"
     excludes = settings.get("files.exclude", {})
@@ -149,9 +148,22 @@ def test_new_home_gets_settings(code_server):
     assert marker.returncode == 0, "migration marker missing in new home"
 
 
+def test_root_hook_seeds_settings_as_the_notebook_user(code_server):
+    code_server.out(r"""
+set -euo pipefail
+export XDG_DATA_HOME
+XDG_DATA_HOME="$(mktemp -d)"
+trap 'rm -rf "${XDG_DATA_HOME}"' EXIT
+chown "${NB_USER}" "${XDG_DATA_HOME}"
+/usr/local/bin/before-notebook.d/26-code-server
+for file in settings.json .scidesktop-defaults-v1; do
+    test "$(stat -c %U "${XDG_DATA_HOME}/code-server/User/${file}")" = "${NB_USER}"
+done
+""", user="0", login=False)
+
+
 def test_returning_user_settings_migration(code_server):
-    """A pre-S7 returning home gets missing S7 defaults merged once, and a
-    subsequent user edit deleting chat.disableAIFeatures is never reverted."""
+    """On startup an existing home gets missing defaults once, preserving later edits."""
     script = r"""
 set -euo pipefail
 tmp="$(mktemp -d)"
@@ -190,5 +202,4 @@ with open(sys.argv[1], encoding="utf-8") as f:
 assert "chat.disableAIFeatures" not in data, data
 PY
 """
-    res = code_server.sh(script, user=None, login=False)
-    assert res.returncode == 0, f"returning-user migration failed:\n{res.stdout}\n{res.stderr}"
+    code_server.out(script, login=False)

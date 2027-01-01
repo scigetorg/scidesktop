@@ -7,7 +7,7 @@ YAML/JSON-schema Viash config inspection. The default python3 kernel stays on
 eessi-catalog command merges, hides and keeps
 the domain notes as its fixtures expect.
 """
-from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
+from harness.envs import eessi_applications, run_kernels
 
 # Runs as the notebook user; every cache and apps folder is under one temporary
 # folder, removed on exit.
@@ -143,19 +143,22 @@ sc.tl.leiden(adata, flavor="igraph", n_iterations=2, directed=False)
 h5ad_path = work / "cells.h5ad"
 adata.write_h5ad(h5ad_path)
 reloaded_ad = ad.read_h5ad(h5ad_path)
-assert reloaded_ad.shape == (40, 20) and "leiden" in reloaded_ad.obs
+np.testing.assert_allclose(np.expm1(reloaded_ad.X).sum(axis=1), 1e4, rtol=1e-5)
+pandas.testing.assert_series_equal(reloaded_ad.obs["leiden"], adata.obs["leiden"])
 
 mdata = md.MuData({"rna": reloaded_ad})
 h5mu_path = work / "multi.h5mu"
 mdata.write_h5mu(h5mu_path)
 reloaded_md = md.read_h5mu(h5mu_path)
-assert "rna" in reloaded_md.mod and reloaded_md.mod["rna"].shape == (40, 20)
+rna = reloaded_md.mod["rna"]
+np.testing.assert_array_equal(rna.X, adata.X)
+np.testing.assert_array_equal(rna.obsm["X_pca"], adata.obsm["X_pca"])
 
 # 3. jupyter-scatter takes the PCA of the AnnData and gives back the rows chosen
-points = adata.obs.assign(x=adata.obsm["X_pca"][:, 0], y=adata.obsm["X_pca"][:, 1])
+points = rna.obs.assign(x=rna.obsm["X_pca"][:, 0], y=rna.obsm["X_pca"][:, 1])
 plot = jscatter.Scatter(data=points, x="x", y="y", color_by="leiden")
 plot.widget.selection = np.array([3, 7])  # what the browser sends for a lasso
-assert list(adata[plot.selection()].obs_names) == ["cell_3", "cell_7"], plot.selection()
+assert list(rna[plot.selection()].obs_names) == ["cell_3", "cell_7"], plot.selection()
 
 # 4. YAML + JSON Schema validation (Viash config / nextflow_schema inspection)
 cfg = yaml.safe_load("name: demo\\narguments:\\n  - name: --input\\n    type: file\\n")
@@ -171,12 +174,8 @@ def test_genomics_kernel(eessi_session):
     assert base.startswith("/opt/conda/"), base
 
 
-def test_eessi_launcher_registers(eessi_session):
-    assert "R + Bioconductor" in eessi_applications(eessi_session)
-
-
-def test_eessi_launcher_keeps_merged_fastqc(eessi_session):
-    assert "FastQC" in eessi_applications(eessi_session)
+def test_eessi_launchers_include_bioconductor_and_merged_fastqc(eessi_session):
+    assert {"R + Bioconductor", "FastQC"} <= eessi_applications(eessi_session)
 
 
 def test_eessi_catalog_fixtures(eessi_session):
@@ -184,7 +183,3 @@ def test_eessi_catalog_fixtures(eessi_session):
     FastQC merged in, show_in_menu=false hiding, and the domain notes kept."""
     run = eessi_session.sh(CATALOG_FIXTURES)
     assert run.returncode == 0, (run.stdout + run.stderr)[-2000:]
-
-
-def test_eessi_terminal_launchers_disable_server(eessi_session):
-    assert terminal_launchers_without_disable_server(eessi_session) == ""

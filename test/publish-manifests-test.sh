@@ -29,8 +29,11 @@ for _ in $(seq 30); do
 done
 
 printf 'FROM scratch\nCOPY Dockerfile /\n' >"${work}/Dockerfile"
-for arch in ${arches}; do
-    docker buildx build --builder default --quiet --load --platform "linux/${arch}" --tag "${name}:${arch}" "${work}" >/dev/null
+for image in a b; do
+    for arch in ${arches}; do
+        docker buildx build --builder default --quiet --load --provenance=false --platform "linux/${arch}" \
+            --label "test.image=${image}" --tag "${name}:${image}-${arch}" "${work}" >/dev/null
+    done
 done
 
 # A stand-in docker that moves main forward once, after the first command
@@ -112,7 +115,7 @@ publish() {
     for image in a b; do
         for arch in ${arches}; do
             # One candidate per image and architecture, as the build jobs push them.
-            docker tag "${name}:${arch}" "${registry}/${name}/$1/${image}:run-${arch}"
+            docker tag "${name}:${image}-${arch}" "${registry}/${name}/$1/${image}:run-${arch}"
             docker push --quiet "${registry}/${name}/$1/${image}:run-${arch}" >/dev/null
         done
     done
@@ -132,14 +135,23 @@ publish() {
         PUBLISH_RETRY_DELAYS="1" \
         PUBLISH_DIGESTS_OUT="${dir}/digests.json" PUBLISH_ALIASES="$1/old=$1/a" \
         GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.org GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.org \
-        "${dir}/repo/.github/scripts/publish-manifests" "${registry}/${name}" run "$1/a" "$1/b"
-    python3 - "${dir}/digests.json" "$1/a" "$1/b" "$1/old" <<'PY'
-import json, re, sys
-data = json.load(open(sys.argv[1]))
-assert set(data) == set(sys.argv[2:]), data
-assert data[sys.argv[4]] == data[sys.argv[2]], data
-for img, dig in data.items():
-    assert re.fullmatch(r"sha256:[0-9a-f]{64}", dig), (img, dig)
+        "${dir}/repo/.github/scripts/publish-manifests" "${registry}/${name}" run "$1/a" "$1/b" || return $?
+    python3 - "${dir}/digests.json" "${registry}/${name}/$1" "${short_sha}" ${arches} <<'PY'
+import json, subprocess, sys
+path, repo, tag, *arches = sys.argv[1:]
+data = json.load(open(path))
+case = repo.rsplit("/", 1)[1]
+assert set(data) == {f"{case}/{name}" for name in ("a", "b", "old")}, data
+assert data[f"{case}/old"] == data[f"{case}/a"], data
+for name in ("a", "b"):
+    image = f"{repo}/{name}"
+    def inspect(ref, fmt):
+        return json.loads(subprocess.check_output(["docker", "buildx", "imagetools", "inspect", ref, "--format", fmt]))
+    manifest = inspect(f"{image}:{tag}", "{{json .Manifest}}")
+    assert data[f"{case}/{name}"] == manifest["digest"], (data, manifest)
+    children = sorted((m["platform"]["architecture"], m["digest"]) for m in manifest["manifests"])
+    expected = sorted((arch, inspect(f"{image}:run-{arch}", "{{json .Manifest.Digest}}")) for arch in arches)
+    assert children == expected, (image, children, expected)
 PY
 }
 
@@ -164,8 +176,6 @@ expect() {
 }
 
 publish joining "imagetools inspect"
-expect "main advanced while the images were joined: a has its short SHA" "joining/a:${short_sha}" "joining/a:${short_sha}"
-expect "main advanced while the images were joined: b has its short SHA" "joining/b:${short_sha}" "joining/b:${short_sha}"
 expect "main advanced while the images were joined: a's old name has its short SHA" "joining/old:${short_sha}" "joining/a:${short_sha}"
 expect "main advanced while the images were joined: old:latest stays" "joining/old:latest" none
 expect "main advanced while the images were joined: a:latest stays" "joining/a:latest" none
@@ -215,23 +225,29 @@ else
 fi
 
 # An alias with another digest stops the run before any rolling tag moves.
-BAD_ALIAS_DIGEST=1 publish mismatch >"${work}/mismatch.log" 2>&1 || true
-if grep -q '^publish-manifests: .*/old:.* is "sha256:0", not sha256:' "${work}/mismatch.log"; then
-    echo "ok: an alias with another digest is refused"
-else
+if BAD_ALIAS_DIGEST=1 publish mismatch >"${work}/mismatch.log" 2>&1; then
     echo "FAIL: an alias with another digest was accepted" >&2
     failed=1
+elif grep -q '^publish-manifests: .*/old:.* is "sha256:0", not sha256:' "${work}/mismatch.log"; then
+    echo "ok: an alias with another digest is refused"
+else
+    cat "${work}/mismatch.log" >&2
+    failed=1
 fi
-expect "the alias has another digest: a has its short SHA" "mismatch/a:${short_sha}" "mismatch/a:${short_sha}"
+expect "the alias has another digest: a was joined before the alias check" "mismatch/a:${short_sha}" "mismatch/old:${short_sha}"
 expect "the alias has another digest: a:latest stays" "mismatch/a:latest" none
 
 # A bad alias stops the run before anything is published.
 for alias in a=b old=missing =a "old=a old=b"; do
-    if PUBLISH_ALIASES="${alias}" GITHUB_SHA="$(git rev-parse HEAD)" "${script}" "${registry}/${name}" run a b 2>/dev/null; then
-        echo "FAIL: PUBLISH_ALIASES=${alias} was accepted" >&2
+    rc=0
+    PUBLISH_ALIASES="${alias}" GITHUB_SHA="$(git -C "${work}/steady/repo" rev-parse HEAD)" \
+        "${work}/steady/repo/.github/scripts/publish-manifests" "${registry}/${name}" run a b 2>"${work}/alias.log" || rc=$?
+    if [ "${rc}" -ne 2 ] || ! grep -q 'must be <unused name>=<image being published>' "${work}/alias.log"; then
+        echo "FAIL: PUBLISH_ALIASES=${alias} returned ${rc}" >&2
+        cat "${work}/alias.log" >&2
         failed=1
     else
-        [ $? = 2 ] && echo "ok: PUBLISH_ALIASES=${alias} is refused"
+        echo "ok: PUBLISH_ALIASES=${alias} is refused"
     fi
 done
 

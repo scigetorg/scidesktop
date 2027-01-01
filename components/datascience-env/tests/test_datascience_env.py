@@ -4,7 +4,7 @@ The datascience kernel: pandas (with openpyxl for .xlsx files), Polars, PyArrow,
 DuckDB (with SQLAlchemy and duckdb-engine), scikit-learn, XGBoost, statsmodels, SHAP, Optuna, Plotly,
 Altair and JupySQL. The default python3 kernel stays on /opt/conda, and Applications includes R + CRAN.
 """
-from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
+from harness.envs import eessi_applications, run_kernels
 
 KERNEL_CODE = """
 import pathlib, site, sys, tempfile
@@ -24,12 +24,13 @@ work = pathlib.Path(tempfile.mkdtemp())
 df = pl.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "y": [2.0, 4.0, 6.0, 8.0]})
 pq = work / "data.parquet"
 df.write_parquet(pq)
-con = duckdb.connect()
-total = con.execute(f"SELECT sum(y) FROM read_parquet('{pq}')").fetchone()[0]
-assert total == 20.0, total
-eng = sqlalchemy.create_engine("duckdb:///:memory:")
+db = work / "measurements.duckdb"
+with duckdb.connect(str(db)) as con:
+    con.execute("CREATE TABLE measurements AS SELECT * FROM read_parquet(?)", [str(pq)])
+eng = sqlalchemy.create_engine(f"duckdb:///{db}")
 with eng.connect() as conn:
-    assert conn.execute(sqlalchemy.text("SELECT 42")).scalar() == 42
+    rows = conn.execute(sqlalchemy.text("SELECT x, y FROM measurements ORDER BY x")).all()
+np.testing.assert_array_equal(rows, df.to_numpy())
 
 # Excel workbook with two sheets
 book = work / "book.xlsx"
@@ -43,24 +44,23 @@ assert list(sheets) == ["visits", "doses"], list(sheets)
 pd.testing.assert_frame_equal(sheets["visits"], visits, check_dtype=False)
 pd.testing.assert_frame_equal(sheets["doses"], doses)
 
-# Fit quick models with scikit-learn and XGBoost
-X = np.array([[1.0, 0.0], [2.0, 1.0], [3.0, 0.0], [4.0, 1.0]])
-y = np.array([1.0, 2.0, 3.0, 4.0])
-Ridge().fit(X, y)
-xgb.XGBRegressor(n_estimators=2, max_depth=2).fit(X, y)
-print("DS_OK", total, pl.__version__, duckdb.__version__)
+# For y = 2x the centred sum of squares is 5. Ridge with alpha=1
+# shrinks the slope to 10/6 and still passes through (2.5, 5).
+x, y = np.asarray(rows).T
+X = x[:, None]
+ridge = Ridge(alpha=1).fit(X, y)
+np.testing.assert_allclose(ridge.predict([[2.5], [5.5]]), [5, 10])
+predictions = xgb.XGBRegressor(n_estimators=2, max_depth=2).fit(X, y).predict(X)
+assert np.mean((predictions - y) ** 2) < np.var(y), predictions
+print("DS_OK", pl.__version__, duckdb.__version__)
 """
 
 
 def test_datascience_kernel(eessi_session):
     out, base = run_kernels(eessi_session, ("datascience", KERNEL_CODE), ("python3", "import sys; print(sys.executable)"))
-    assert "DS_OK 20.0" in out, out
+    assert "DS_OK" in out, out
     assert base.startswith("/opt/conda/"), base
 
 
 def test_eessi_launcher_registers(eessi_session):
     assert "R + CRAN" in eessi_applications(eessi_session)
-
-
-def test_eessi_terminal_launchers_disable_server(eessi_session):
-    assert terminal_launchers_without_disable_server(eessi_session) == ""

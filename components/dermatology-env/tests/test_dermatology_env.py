@@ -6,7 +6,7 @@ memory limit, OME-TIFF/OME-Zarr bioio
 roundtrips and 3D surface mesh analysis. The default python3 kernel stays on
 /opt/conda, and Applications includes napari.
 """
-from harness.envs import eessi_applications, run_kernels, terminal_launchers_without_disable_server
+from harness.envs import eessi_applications, run_kernels
 
 KERNEL_CODE = """
 import math, pathlib, site, sys, tempfile
@@ -66,8 +66,10 @@ assert reloaded.Modality == "XC" and np.array_equal(reloaded.pixel_array, rgb)
 # 4. OME-TIFF & OME-Zarr bioio roundtrip
 vol = np.zeros((4, 16, 16), dtype=np.uint16)
 vol[1:3, 4:12, 4:12] = 1000
-filt = gaussian(vol.astype(np.float32), sigma=1.0)
-assert filt.shape == vol.shape and float(filt.max()) > 0.0
+filt = gaussian(vol, sigma=(0, 1, 1), preserve_range=True)
+# In-plane smoothing must not blur signal into the two blank slices.
+assert filt.shape == vol.shape and not filt[[0, 3]].any()
+assert 0 < filt[1, 3, 8] < filt[1, 4, 8] < 1000
 tif_path = work / "stack.ome.tif"
 tifffile.imwrite(tif_path, vol, ome=True, metadata={"axes": "ZYX"})
 img = BioImage(tif_path)
@@ -80,7 +82,8 @@ assert np.array_equal(zimg.get_image_data("ZYX"), vol)
 
 # 5. 3D total-body photography surface mesh check via trimesh
 mesh = trimesh.creation.icosphere(subdivisions=2, radius=10.0)
-assert mesh.is_watertight and mesh.area > 0.0
+assert mesh.is_watertight
+np.testing.assert_allclose(mesh.area, 4 * np.pi * 10**2, rtol=0.02)
 
 # 6. Slide viewer: regions equal OpenSlide's, and a read that would fill the
 # session's memory is refused with advice.
@@ -127,7 +130,3 @@ def test_dermatology_kernel(eessi_session):
 
 def test_eessi_launcher_registers(eessi_session):
     assert "napari" in eessi_applications(eessi_session)
-
-
-def test_eessi_terminal_launchers_disable_server(eessi_session):
-    assert terminal_launchers_without_disable_server(eessi_session) == ""

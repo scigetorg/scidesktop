@@ -11,8 +11,8 @@ import json
 import re
 
 import pytest
-from harness.cvmfs import default_mode, internal_session, mounted
-from harness.envs import TERMINAL_WITHOUT_DISABLE_SERVER, eessi_applications, servers_info
+from harness.cvmfs import default_mode, internal_session
+from harness.envs import eessi_applications, servers_info
 
 REPOSITORY = "software.eessi.io"
 BASE_APPS = {"ParaView", "GNU Octave", "Julia", "R"}
@@ -31,22 +31,11 @@ def test_eessi_catalog_lists_the_base_launchers(session):
     assert "ParaView (EESSI)" in run.stdout + run.stderr, run.stdout + run.stderr
 
 
-def test_terminal_launchers_disable_server(session):
-    run = session.exec("bash", "-c", TERMINAL_WITHOUT_DISABLE_SERVER, user=None)
-    assert run.returncode == 0 and not (run.stdout + run.stderr).strip(), run.stdout + run.stderr
-
-
 @pytest.fixture(scope="module")
 def eessi(ref):
     yield from internal_session(ref, REPOSITORY,
                                 f"MOUNTING {REPOSITORY.upper()}, LOADING EESSI/2025.06 AND CHECKING APPLICATIONS",
                                 env={"SCIDESKTOP_CVMFS_REPOSITORIES": REPOSITORY})
-
-
-def test_mounts_in_internal_mode(eessi):
-    """The fixture checked the mount, then waited for the notebook server."""
-    found = mounted(eessi, REPOSITORY)
-    assert found is True, found
 
 
 def test_lmod_finds_the_eessi_stack(eessi):

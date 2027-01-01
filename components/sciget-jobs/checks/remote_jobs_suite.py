@@ -621,15 +621,6 @@ def test_connect_does_not_require_confirmation_for_each_reused_session(jobs, sho
     assert "controlpersist 14400\n" in configurations[0]
 
 
-def test_cli_help_runs_without_site_or_connection():
-    result = subprocess.run([sys.executable, "-m", "sciget_jobs.cli", "--help"],
-                            env=dict(os.environ, PYTHONPATH=str(PACKAGE)),
-                            capture_output=True, text=True, check=False)
-    assert result.returncode == 0
-    assert "prepare" in result.stdout and "archive" in result.stdout
-    assert "connect HOST" in result.stdout
-
-
 def test_image_packages_cli_without_site_templates():
     helper = Path("/usr/local/bin/sciget-jobs")
     assert helper.is_file()
@@ -646,10 +637,13 @@ def test_container_command_disables_hostfs_mounts(jobs):
     assert cmd[idx + 1] == "hostfs", cmd
 
 
-def test_help_describes_public_commands_and_hides_private_entry_points():
-    result = subprocess.run([sys.executable, "-m", "sciget_jobs.cli", "--help"],
-                            cwd=PACKAGE, capture_output=True, text=True, check=True)
+def test_installed_cli_describes_public_commands_without_a_site_or_connection(tmp_path):
+    result = subprocess.run(["sciget-jobs", "--help"], cwd=tmp_path,
+                            env={**os.environ, "HOME": str(tmp_path), "PYTHONPATH": ""},
+                            capture_output=True, text=True, check=True)
     assert result.stdout.startswith("usage: sciget-jobs ")
+    assert "connect HOST" in result.stdout
+    assert "neurodesk" not in result.stdout.lower()
     for private in ("_rpc", "_worker", "_put", "_get"):
         assert private not in result.stdout
     assert "SUPPRESS" not in result.stdout

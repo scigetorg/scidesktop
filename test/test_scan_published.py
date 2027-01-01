@@ -67,9 +67,6 @@ class ScanPublished(unittest.TestCase):
                     {"Results": [{"Type": "python-pkg", "Packages": packages}]}))
             return published.judge(Path(tmp), list(images), gate, audit)
 
-    def test_clean_images(self):
-        self.assertEqual(self.judge(gate(), audit()), {})
-
     def test_one_finding_in_two_images_is_listed_once(self):
         line = "CVE-1-1 lib 1.0 opt/app (HIGH, fix: none)"
         found = self.judge(gate(f"a: {line}", f"b: {line}"), audit())
@@ -81,12 +78,7 @@ class ScanPublished(unittest.TestCase):
         self.assertEqual(result["partialFingerprints"], {"finding/v1": "CVE-1-1 lib 1.0 opt/app"})
         self.assertEqual(result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], "lib/1.0/opt/app")
 
-    def test_gate_errors_without_an_advisory_are_kept(self):
-        found = self.judge(gate("a: Trivy scanned other layers than dockerd's image has"), audit())
-        self.assertEqual([advisory for advisory, _ in found], [None])
-        self.assertEqual(published.sarif(found)["runs"][0]["results"], [])
-
-    def sarif_written(self, *lines):
+    def sarif_results(self, *lines):
         def scan(_registry, _arch, images, folder):
             package = {"Name": "NumPy", "Version": "2.0", "FilePath": SITE + "numpy-2.0.dist-info/METADATA"}
             for image in images:
@@ -97,14 +89,20 @@ class ScanPublished(unittest.TestCase):
               mock.patch.object(published, "load", modules.get)):
             output = Path(tmp) / "findings.sarif"
             self.assertEqual(published.main("registry", "amd64", output), 1 if lines else 0)
-            return output.exists()
+            if output.exists():
+                return json.loads(output.read_text())["runs"][0]["results"]
+            return None
 
-    def test_incomplete_scan_writes_no_sarif(self):
-        self.assertTrue(self.sarif_written())
-        self.assertTrue(self.sarif_written("scidesktop: CVE-1-1 lib 1.0 opt/app (HIGH, fix: none)"))
-        self.assertTrue(self.sarif_written("scan-exceptions.txt:9: expired on 2026-12-01: CVE-1-1 lib"))
+    def test_only_complete_scans_can_replace_previous_alerts(self):
+        finding = "scidesktop: CVE-1-1 lib 1.0 opt/app (HIGH, fix: none)"
+        self.assertEqual(self.sarif_results(), [])
+        expired = "scan-exceptions.txt:9: expired on 2026-12-01: CVE-1-1 lib"
+        self.assertEqual(self.sarif_results(expired), [])
+        result, = self.sarif_results(finding, expired)
+        self.assertEqual(result["ruleId"], "CVE-1-1")
         for image in ("scidesktop", "nextflow"):
-            self.assertFalse(self.sarif_written(f"{image}: no readable Trivy report: x"))
+            self.assertIsNone(self.sarif_results(f"{image}: no readable Trivy report: x"))
+        self.assertIsNone(self.sarif_results(finding, "scidesktop: Trivy scanned other layers than dockerd's image has"))
 
     def test_python_advisories_and_ignores(self):
         hits = {("numpy", "2.0"): ["GHSA-x", "PYSEC-1"]}
@@ -119,14 +117,6 @@ class ScanPublished(unittest.TestCase):
         broken = SimpleNamespace(main=lambda *_: 1)
         with self.assertRaisesRegex(RuntimeError, "scan-gate returned 1"):
             self.judge(broken, audit())
-
-    def test_run_first_attempt_success_without_sleeping(self):
-        with (mock.patch.object(published.subprocess, "Popen",
-                                return_value=FakePopen(returncode=0, stdout=b"ok", stderr=b"")) as m_popen,
-              mock.patch.object(published.time, "sleep") as m_sleep):
-            self.assertEqual(published.run(["crane", "digest", "ref"]), b"ok")
-        self.assertEqual(m_popen.call_count, 1)
-        m_sleep.assert_not_called()
 
     def test_run_retries_transient_eof_removes_partial_output_and_backs_off(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -310,22 +300,27 @@ class ScanPublished(unittest.TestCase):
 
     def test_scan_retries_transient_errors_and_validates_outputs(self):
         digest = "sha256:" + "a" * 64
+        pinned = f"ghcr.io/org/scidesktop@{digest}"
         config_bytes = json.dumps({"architecture": "amd64", "rootfs": {"diff_ids": ["sha256:1"]}}).encode("utf-8")
         counts = {"digest": 0, "config": 0, "trivy-image": 0, "export": 0, "trivy-rootfs": 0}
         seen_trivy_cmds = []
 
         def fake_popen(cmd, **_kwargs):
             if cmd[:2] == ["crane", "digest"]:
+                self.assertEqual(cmd[-1], "ghcr.io/org/scidesktop:latest")
+                self.assertIn("linux/amd64", cmd)
                 counts["digest"] += 1
                 if counts["digest"] == 1:
                     return FakePopen(returncode=0, stdout=b"sha256:short\n", stderr=b"")
                 return FakePopen(returncode=0, stdout=f"{digest}\n".encode("utf-8"), stderr=b"")
             if cmd[:2] == ["crane", "config"]:
+                self.assertEqual(cmd[-1], pinned)
                 counts["config"] += 1
                 if counts["config"] == 1:
                     return FakePopen(returncode=0, stdout=b'{"architecture":', stderr=b"")
                 return FakePopen(returncode=0, stdout=config_bytes, stderr=b"")
             if cmd[0] == "trivy" and "image" in cmd:
+                self.assertEqual(cmd[-1], pinned)
                 counts["trivy-image"] += 1
                 seen_trivy_cmds.append(cmd)
                 out = Path(cmd[cmd.index("--output") + 1])
@@ -335,11 +330,13 @@ class ScanPublished(unittest.TestCase):
                 out.write_text(json.dumps({"Results": []}), encoding="utf-8")
                 return FakePopen(returncode=0, stdout=b"", stderr=b"")
             if cmd[0] == "bash":
+                self.assertIn(pinned, cmd)
                 counts["export"] += 1
                 if counts["export"] == 1:
                     return FakePopen(returncode=0, stdout=b"", stderr=b"")
                 return FakePopen(returncode=0, stdout=b"PK\x03\x04jar", stderr=b"")
             if cmd[0] == "trivy" and "rootfs" in cmd:
+                self.assertEqual((Path(cmd[-1]) / "nextflow.jar").read_bytes(), b"PK\x03\x04jar")
                 counts["trivy-rootfs"] += 1
                 seen_trivy_cmds.append(cmd)
                 out = Path(cmd[cmd.index("--output") + 1])

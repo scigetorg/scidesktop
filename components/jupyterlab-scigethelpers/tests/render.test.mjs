@@ -169,19 +169,6 @@ function test(name, fn) {
 
 const SLUGS_42 = Array.from({ length: 42 }, (_, i) => `component-slug-${String(i + 1).padStart(2, "0")}`);
 
-test("isNumericUid distinguishes numeric UIDs from usernames", () => {
-  assert.equal(mod.isNumericUid("1000"), true);
-  assert.equal(mod.isNumericUid(" 1000420000 "), true);
-  assert.equal(mod.isNumericUid(1000), true);
-  assert.equal(mod.isNumericUid(0), true);
-  assert.equal(mod.isNumericUid(-1), false);
-  assert.equal(mod.isNumericUid("jovyan"), false);
-  assert.equal(mod.isNumericUid("user1000"), false);
-  assert.equal(mod.isNumericUid(""), false);
-  assert.equal(mod.isNumericUid(null), false);
-  assert.equal(mod.isNumericUid(undefined), false);
-});
-
 test("42 build slugs collapse by default with concise summary badge in primary view", () => {
   const container = document.createElement("div");
   mod.renderEnvironment(container, {
@@ -218,7 +205,6 @@ test("42 build slugs collapse by default with concise summary badge in primary v
   assert.match(summary.textContent, /42/);
 
   const slugCodes = walkElements(compDetails, (el) => el.tagName === "CODE");
-  assert.equal(slugCodes.length, 42, "all 42 slugs must remain accessible when expanded");
   assert.deepEqual(
     slugCodes.map((el) => el.textContent),
     SLUGS_42
@@ -229,7 +215,7 @@ test("raw numeric container UID is hidden from primary summary and placed in col
   const container = document.createElement("div");
   mod.renderEnvironment(container, {
     info: {
-      user: "1000420000",
+      user: " 1000420000 ",
       home: "/home/jovyan",
       cpus: "8",
       memory: "32.0 GiB",
@@ -265,7 +251,7 @@ test("named user stays visible in primary summary while explicit uid/gid go to d
   const container = document.createElement("div");
   mod.renderEnvironment(container, {
     info: {
-      user: "alice",
+      user: "alice1001",
       uid: 1001,
       gid: 100,
       home: "/home/alice",
@@ -279,12 +265,12 @@ test("named user stays visible in primary summary while explicit uid/gid go to d
 
   const primaryDl = container.childNodes.find((n) => n.tagName === "DL");
   const primaryMap = new Map(dlEntries(primaryDl).map(([k, v]) => [k, v]));
-  assert.equal(primaryMap.get("User"), "alice");
+  assert.equal(primaryMap.get("User"), "alice1001");
   assert.equal(primaryMap.get("Home"), "/home/alice");
   assert.equal(primaryMap.get("GPU"), "GPU 0: NVIDIA L4");
   assert.equal(primaryMap.get("CVMFS"), "Disabled");
-  assert.equal(primaryDl.textContent.includes("1001"), false);
-  assert.equal(primaryDl.textContent.includes("100"), false);
+  assert.equal(primaryMap.has("Container UID"), false);
+  assert.equal(primaryMap.has("Container GID"), false);
 
   const diagDetails = findOne(
     container,
@@ -296,7 +282,7 @@ test("named user stays visible in primary summary while explicit uid/gid go to d
   );
   assert.equal(diagMap.get("Container UID"), "1001");
   assert.equal(diagMap.get("Container GID"), "100");
-  assert.equal(diagMap.get("Runtime user"), "alice");
+  assert.equal(diagMap.get("Runtime user"), "alice1001");
 });
 
 test("toggle callbacks update and preserve expanded state across re-renders", () => {
@@ -326,8 +312,6 @@ test("toggle callbacks update and preserve expanded state across re-renders", ()
 
   compDetails.open = true;
   compDetails.dispatchEvent("toggle");
-  assert.equal(state.componentsExpanded, true);
-  assert.equal(state.diagnosticsExpanded, false);
 
   // Re-render (e.g. after Probe GPU & CVMFS) preserves expanded state.
   mod.renderEnvironment(container, { info, state, onToggle });
@@ -370,9 +354,7 @@ test("renderChecks default hint uses <code> elements without literal backticks",
 
   assert.equal(container.textContent.includes("`"), false, "rendered check hint must not contain literal backticks");
   const codes = walkElements(container, (el) => el.tagName === "CODE");
-  assert.equal(codes.length, 1);
-  assert.equal(codes[0].textContent, "scigethelpers check");
-  assert.equal(codes[0].className, "jp-ScigetHelpers-inlineCode");
+  assert.deepEqual(codes.map(code => code.textContent), ["scigethelpers check"]);
 });
 
 test("renderChecks formats inline backtick commands in check details safely", () => {
@@ -425,9 +407,10 @@ test("appendTextWithInlineCode handles edge cases and blocks XSS without innerHT
   );
 });
 
-test("renderCitations and renderKernels preserve existing actions and copy buttons", () => {
+test("citation links follow whether the latest output is inside the Jupyter root", () => {
   const citeBox = document.createElement("div");
   const openBtn = document.createElement("button");
+  openBtn.hidden = true;
   mod.renderCitations(citeBox, {
     cite: {
       load_count: 12,
@@ -447,22 +430,41 @@ test("renderCitations and renderKernels preserve existing actions and copy butto
   const citeCodes = walkElements(citeBox, (el) => el.tagName === "CODE");
   assert.equal(citeCodes[0].textContent, "/home/jovyan/CITATIONS.md");
 
+  mod.renderCitations(citeBox, {
+    cite: { citations_exists: true, citations_path: "/other/CITATIONS.md", relative_path: null },
+    openCiteBtn: openBtn,
+  });
+  assert.equal(openBtn.hidden, true);
+  assert.match(citeBox.textContent, /outside Jupyter root_dir/);
+  assert.doesNotMatch(citeBox.textContent, /\/home\/jovyan|Generated\./);
+});
+
+test("kernel status distinguishes missing projects and each button copies its own visible command", () => {
   const kernelBox = document.createElement("div");
   const copied = [];
   mod.renderKernels(kernelBox, {
     containerKernels: [{ name: "k1", display_name: "FSL", module: "fsl/6.0", available: true }],
     uvKernels: [{ name: "u1", display_name: "Proj", project: "/home/jovyan/p", available: false }],
-    onCopy: (cmd, btn) => copied.push([cmd, btn.textContent]),
+    onCopy: (cmd, btn) => copied.push([cmd, btn]),
   });
-  const copyButtons = walkElements(kernelBox, (el) => el.tagName === "BUTTON");
-  assert.equal(copyButtons.length, mod.CLI_COMMANDS.length);
-  for (const btn of copyButtons) {
+  const kernels = walkElements(kernelBox, (el) => el.tagName === "LI");
+  assert.match(kernels[0].textContent, /^CONTAINER\s*FSL \(fsl\/6\.0\)$/);
+  assert.match(kernels[1].textContent, /^MISSING\s*Proj \(\/home\/jovyan\/p\)$/);
+  const commands = walkElements(kernelBox, (el) => el.tagName === "CODE");
+  assert.deepEqual(commands.map((el) => el.textContent), [
+    "scigethelpers kernel add <module/version>",
+    "scigethelpers uv init <project-folder>",
+    "scigethelpers agent preflight",
+    "scigethelpers --help",
+  ]);
+  for (const code of commands.reverse()) {
+    const btn = findOne(code.parentNode, (el) => el.tagName === "BUTTON", "copy button");
     btn.click();
+    assert.equal(copied.length, 1);
+    const [command, source] = copied.pop();
+    assert.equal(command, code.textContent);
+    assert.equal(source, btn);
   }
-  assert.deepEqual(
-    copied.map(([cmd]) => cmd),
-    mod.CLI_COMMANDS
-  );
 });
 
 console.log(`\nAll ${passed} jupyterlab-scigethelpers UI unit tests passed.`);

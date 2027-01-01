@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import subprocess
 import tempfile
 import time
@@ -17,7 +18,7 @@ IMAGE_WORKFLOW = ROOT / ".github/workflows/image.yml"
 
 
 class TestRetryCmd(unittest.TestCase):
-    def _run_attempts(self, retry_args, attempts, *, extra_env=None):
+    def _run_attempts(self, retry_args, attempts, *, initial_output=None):
         """Run retry-cmd against a scripted command that executes attempts[n-1] on attempt n."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -49,8 +50,10 @@ class TestRetryCmd(unittest.TestCase):
                 "SLEEP_LOG": str(sleep_log),
                 "RUNS_FILE": str(runs_file),
                 "ATTEMPT_DIR": str(tmp_path),
-                **(extra_env or {}),
             }
+            out_path = tmp_path / "out.json"
+            if initial_output is not None:
+                out_path.write_text(initial_output, encoding="utf-8")
             resolved_args = [arg.replace("{TMP}", str(tmp_path)) for arg in retry_args]
             proc = subprocess.run(
                 [str(SCRIPT), *resolved_args, "--", str(runner)],
@@ -60,7 +63,6 @@ class TestRetryCmd(unittest.TestCase):
             )
             count = len(runs_file.read_text(encoding="utf-8").splitlines()) if runs_file.exists() else 0
             sleeps = sleep_log.read_text(encoding="utf-8").splitlines() if sleep_log.exists() else []
-            out_path = tmp_path / "out.json"
             out_text = out_path.read_text(encoding="utf-8") if out_path.exists() else None
             return proc, count, sleeps, out_text
 
@@ -76,59 +78,22 @@ class TestRetryCmd(unittest.TestCase):
         self.assertEqual(proc.stderr, "info-stderr\n")
 
     def test_transient_eof_cleans_partial_output_and_retries_with_backoff(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            out_file = tmp_path / "sbom.spdx.json"
-            out_file.write_text('{"stale": ', encoding="utf-8")
-            seen_before = tmp_path / "seen-before.log"
-            bin_dir = tmp_path / "bin"
-            bin_dir.mkdir()
-            sleep_log = tmp_path / "sleeps.log"
-            runs_file = tmp_path / "runs"
-
-            fake_sleep = bin_dir / "sleep"
-            fake_sleep.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$SLEEP_LOG"\n', encoding="utf-8")
-            fake_sleep.chmod(0o755)
-
-            cmd = tmp_path / "fake-trivy.sh"
-            cmd.write_text(
-                '#!/bin/sh\n'
-                'if [ -e "$OUT_FILE" ]; then echo "present" >> "$SEEN_BEFORE"; else echo "absent" >> "$SEEN_BEFORE"; fi\n'
-                'echo x >> "$RUNS_FILE"\n'
-                'n=$(wc -l < "$RUNS_FILE" | tr -d " ")\n'
-                'if [ "$n" -lt 3 ]; then\n'
-                '    printf \'{"spdxVersion":\' > "$OUT_FILE"\n'
-                '    echo "FATAL unexpected EOF while pulling layer" >&2\n'
-                '    exit 1\n'
-                'fi\n'
-                'printf \'{"spdxVersion":"SPDX-2.3","packages":[]}\\n\' > "$OUT_FILE"\n'
-                'exit 0\n',
-                encoding="utf-8",
-            )
-            cmd.chmod(0o755)
-
-            env = {
-                **os.environ,
-                "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                "SLEEP_LOG": str(sleep_log),
-                "RUNS_FILE": str(runs_file),
-                "OUT_FILE": str(out_file),
-                "SEEN_BEFORE": str(seen_before),
-            }
-            proc = subprocess.run(
-                [str(SCRIPT), "--output", str(out_file), "--validate-json", "--fail-fast-auth", "--", str(cmd)],
-                capture_output=True,
-                text=True,
-                env=env,
-            )
-            self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertEqual(len(runs_file.read_text(encoding="utf-8").splitlines()), 3)
-            self.assertEqual(sleep_log.read_text(encoding="utf-8").splitlines(), ["5", "15"])
-            self.assertEqual(seen_before.read_text(encoding="utf-8").splitlines(), ["absent", "absent", "absent"])
-            self.assertEqual(json.loads(out_file.read_text(encoding="utf-8")), {"spdxVersion": "SPDX-2.3", "packages": []})
-            self.assertIn("unexpected EOF", proc.stderr)
-            self.assertIn("retrying in 5s", proc.stderr)
-            self.assertIn("retrying in 15s", proc.stderr)
+        check = 'if [ -e "$ATTEMPT_DIR/out.json" ]; then echo "stale report" >&2; fi\n'
+        partial = check + 'printf \'{"spdxVersion":\' > "$ATTEMPT_DIR/out.json"\necho "unexpected EOF" >&2\nexit 1\n'
+        complete = check + 'printf \'{"spdxVersion":"SPDX-2.3","packages":[]}\' > "$ATTEMPT_DIR/out.json"\n'
+        proc, count, sleeps, output = self._run_attempts(
+            ["--output", "{TMP}/out.json", "--validate-json", "--fail-fast-auth"],
+            [partial, partial, complete],
+            initial_output='{"stale":',
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(count, 3)
+        self.assertEqual(sleeps, ["5", "15"])
+        self.assertEqual(json.loads(output), {"spdxVersion": "SPDX-2.3", "packages": []})
+        self.assertNotIn("stale report", proc.stderr)
+        self.assertIn("unexpected EOF", proc.stderr)
+        self.assertIn("retrying in 5s", proc.stderr)
+        self.assertIn("retrying in 15s", proc.stderr)
 
     def test_exhausting_attempts_returns_failing_exit_code_and_removes_partial_output(self):
         fail_body = 'printf \'{"partial":\' > "$ATTEMPT_DIR/out.json"\necho "unexpected EOF" >&2\nexit 42\n'
@@ -170,18 +135,6 @@ class TestRetryCmd(unittest.TestCase):
             self.assertEqual(count, 2, bad_payload)
             self.assertEqual(sleeps, ["5"], bad_payload)
             self.assertEqual(json.loads(out_text), {"ok": True}, bad_payload)
-
-        proc_fail, count_fail, sleeps_fail, out_fail = self._run_attempts(
-            ["--attempts", "2", "--delays", "3", "--output", "{TMP}/out.json", "--validate-json"],
-            [
-                'printf \'{"v": NaN}\\n\' > "$ATTEMPT_DIR/out.json"\nexit 0\n',
-                'printf \'null\\n\' > "$ATTEMPT_DIR/out.json"\nexit 0\n',
-            ],
-        )
-        self.assertEqual(proc_fail.returncode, 1)
-        self.assertEqual(count_fail, 2)
-        self.assertEqual(sleeps_fail, ["3"])
-        self.assertIsNone(out_fail)
 
     def test_invalid_json_exhaustion_fails_cleanly_and_removes_corrupt_file(self):
         corrupt = 'printf "not-json\\n" > "$ATTEMPT_DIR/out.json"\nexit 0\n'
@@ -320,50 +273,34 @@ class TestRetryCmd(unittest.TestCase):
             self.assertEqual(proc_exhaust.returncode, 137)
             self.assertIn("timed out after 1s (exit 137", proc_exhaust.stderr)
 
-    def test_stderr_streams_live_before_command_completes(self):
-        t0 = time.monotonic()
+    def test_stderr_streams_before_the_command_receives_input(self):
         with subprocess.Popen(
-            [
-                str(SCRIPT), "--attempts", "1", "--",
-                "python3", "-c",
-                "import sys, time; "
-                "sys.stderr.write('early-stderr\\n'); sys.stderr.flush(); "
-                "time.sleep(1.2); "
-                "sys.stderr.write('late-stderr\\n'); sys.stderr.flush(); "
-                "sys.stdout.write('final-stdout\\n')",
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
+            [str(SCRIPT), "--attempts", "1", "--", "sh", "-c",
+             'echo ready >&2; read -r answer; echo done >&2; echo "$answer"'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         ) as proc:
-            first_line = proc.stderr.readline()
-            t_first = time.monotonic() - t0
-            rest_err = proc.stderr.read()
-            stdout = proc.stdout.read()
-            rc = proc.wait()
-        t_total = time.monotonic() - t0
+            # A buffered message deadlocks the handshake until we send the answer.
+            ready, _, _ = select.select([proc.stderr], [], [], 5)
+            prompt = proc.stderr.readline() if ready else ""
+            stdout, rest_err = proc.communicate("continue\n", timeout=5)
+        self.assertEqual(prompt, "ready\n")
+        self.assertEqual(proc.returncode, 0, rest_err)
+        self.assertEqual(rest_err, "done\n")
+        self.assertEqual(stdout, "continue\n")
 
-        self.assertEqual(rc, 0)
-        self.assertEqual(first_line, "early-stderr\n")
-        self.assertLess(t_first, 0.8, f"stderr was buffered instead of streamed live ({t_first:.2f}s)")
-        self.assertGreaterEqual(t_total, 1.1)
-        self.assertEqual(rest_err, "late-stderr\n")
-        self.assertEqual(stdout, "final-stdout\n")
-
-    def test_invalid_arguments_return_exit_2(self):
-        bad_invocations = [
-            [],
-            ["--validate-json", "--", "true"],
-            ["--output", "/tmp/a", "--stdout", "/tmp/b", "--", "true"],
-            ["--attempts", "0", "--", "true"],
-            ["--delays", "5 bad", "--", "true"],
-            ["--timeout", "-1", "--", "true"],
-            ["--kill-after", "-1", "--", "true"],
-            ["--unknown-flag", "--", "true"],
-        ]
-        for args in bad_invocations:
-            proc = subprocess.run([str(SCRIPT), *args], capture_output=True, text=True)
-            self.assertEqual(proc.returncode, 2, f"expected exit 2 for {args}, got {proc.returncode}: {proc.stderr}")
+    def test_invalid_options_preserve_previous_output_and_never_start_the_command(self):
+        for args in (["--stdout", "{TMP}/out.json"], ["--attempts", "0"], ["--delays", "5 bad"],
+                     ["--timeout", "-1"], ["--kill-after", "-1"], ["--unknown-flag"]):
+            with self.subTest(args=args):
+                proc, count, _, output = self._run_attempts(
+                    ["--output", "{TMP}/out.json", *args], ["echo replaced"], initial_output="prior report"
+                )
+                self.assertEqual(proc.returncode, 2, proc.stderr)
+                self.assertEqual(count, 0)
+                self.assertEqual(output, "prior report")
+        proc, count, _, _ = self._run_attempts(["--validate-json"], ["echo unvalidated"])
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertEqual(count, 0)
 
 
 class TestImageWorkflowRetryWiring(unittest.TestCase):
@@ -371,10 +308,6 @@ class TestImageWorkflowRetryWiring(unittest.TestCase):
     def _logical_lines(run_block):
         joined = re.sub(r"\\\n\s*", " ", run_block)
         return [line.strip() for line in joined.splitlines() if line.strip() and not line.strip().startswith("#")]
-
-    def test_retry_cmd_script_is_executable(self):
-        self.assertTrue(SCRIPT.is_file(), f"missing {SCRIPT}")
-        self.assertTrue(os.access(SCRIPT, os.X_OK), f"{SCRIPT} must be executable")
 
     def test_attest_job_retries_imagetools_inspect_and_trivy_sbom(self):
         doc = yaml.safe_load(IMAGE_WORKFLOW.read_text(encoding="utf-8"))

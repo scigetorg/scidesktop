@@ -5,9 +5,9 @@ WCS, source detection and photometry, reprojection, a spectrum, a HEALPix map,
 a casacore table, SunPy coordinates and an Aladin widget, all offline.
 The default python3 kernel stays on /opt/conda.
 """
-from harness.envs import run_kernels
+from harness.envs import WIDGET_CHECK, run_kernels
 
-KERNEL_CODE = """
+KERNEL_CODE = WIDGET_CHECK + """
 import pathlib, site, sys, tempfile
 import numpy as np
 
@@ -47,23 +47,27 @@ assert np.allclose(out, hdu.data, atol=1e-3, equal_nan=True)
 
 from specutils import Spectrum
 spec = Spectrum(flux=np.ones(10) * u.Jy, spectral_axis=np.linspace(5000, 5100, 10) * u.AA)
-assert spec.flux.unit == u.Jy
+np.testing.assert_allclose(spec.with_flux_unit(u.mJy).flux.value, np.full(10, 1000.0))
 
 import healpy as hp
 assert hp.nside2npix(16) == 3072 and abs(hp.anafast(np.ones(3072), lmax=4)[0] - 4 * np.pi) < 1e-3
 
 from casacore.tables import makescacoldesc, maketabdesc, table
 t = table(str(work / "t.ms"), maketabdesc([makescacoldesc("TIME", 0.0)]), nrow=3, ack=False)
-t.putcol("TIME", np.arange(3.0))
-assert t.getcol("TIME").sum() == 3
+t.putcol("TIME", np.array([0.0, 1.5, 4.0]))
 t.close()
+with table(str(work / "t.ms"), ack=False) as saved:
+    np.testing.assert_array_equal(saved.getcol("TIME"), [0.0, 1.5, 4.0])
 
 from sunpy.coordinates import frames
-assert SkyCoord(0 * u.arcsec, 0 * u.arcsec, frame=frames.Helioprojective(observer="earth", obstime="2025-01-01")).Tx == 0
+frame = frames.Helioprojective(observer="earth", obstime="2025-01-01")
+point = SkyCoord(120 * u.arcsec, -80 * u.arcsec, frame=frame)
+projected = point.transform_to(frames.HeliographicStonyhurst).transform_to(frame)
+assert projected.separation(point) < 0.01 * u.arcsec
 
 import astroplan, astroquery, pyvo, regions, ccdproc, emcee, corner
 from ipyaladin import Aladin
-assert Aladin() is not None
+check_widget(Aladin(target=sky))
 print("ASTRONOMY_OK")
 """
 

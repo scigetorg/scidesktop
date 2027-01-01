@@ -71,13 +71,14 @@ assert xvfb_pids, "no running /opt/voxl/libexec/Xvfb process"
 
 # Extract --port from voxl's cmdline and verify direct unauthenticated request -> 401.
 argv = open(f"/proc/{voxl_pids[0]}/cmdline", "rb").read().decode().split("\x00")
+assert argv[argv.index("--title") + 1] == "SciDesktop (voxl)"
 port = None
 for i, arg in enumerate(argv):
     if arg == "--port" and i + 1 < len(argv):
         port = int(argv[i + 1])
     elif arg.startswith("--port="):
         port = int(arg.split("=", 1)[1])
-assert port, f"could not parse voxl port from {argv}"
+assert port, "could not parse voxl port"
 try:
     urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5)
     raise AssertionError("direct loopback request without Bearer token unexpectedly succeeded")

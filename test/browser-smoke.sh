@@ -55,6 +55,7 @@ fi
 echo "browser smoke: ${IMAGE}"
 docker run -d --name "${NAME}" -p "127.0.0.1:${PORT}:8888" --shm-size=2g \
     -e JUPYTER_TOKEN="${TOKEN}" -e SCIDESKTOP_AGENT_UPDATES=no \
+    -e SCIDESKTOP_LAUNCHER_LINKS='[{"title":"Example Docs","url":"https://example.org/docs"}]' \
     -e SCIDESKTOP_WEBKNOSSOS_URL="https://webknossos.example.org/jh-auth/login" \
     -e SCIDESKTOP_OPENMETADATA_URL="https://openmetadata.example.org" \
     -e SCIDESKTOP_ATLAS_URL="https://atlas.example.org/atlas" \
@@ -62,7 +63,7 @@ docker run -d --name "${NAME}" -p "127.0.0.1:${PORT}:8888" --shm-size=2g \
     -e SCIDESKTOP_DATA2EVIDENCE_URL="https://d2e.example.org" \
     -e SCIDESKTOP_HECATE_URL="https://hecate.example.org" \
     -e SCIDESKTOP_SHINY_URL="https://shiny.example.org" \
-    -e SCIDESKTOP_APP_DIRS="/opt/sciget/applications:/etc/scidesktop/eessi-apps.d" \
+    -e SCIDESKTOP_APP_DIRS="/opt/sciget/applications:/etc/scidesktop/eessi-apps.d:/tmp/smoke-apps" \
     "${IMAGE}" start-notebook.py \
     '--ServerApp.tornado_settings={"headers":{"Content-Security-Policy":"frame-ancestors '\''none'\''; report-uri /hub/security/csp-report"}}' >/dev/null \
     || { echo "  FAIL  container did not start"; exit 1; }
@@ -143,7 +144,16 @@ with open("/home/jovyan/smoke_slides.ipynb", "w") as f:
     json.dump(nb, f)
 PY
 
-args=("http://127.0.0.1:${PORT}" "${TOKEN}")
+# A searchable shortcut with formatted text, independent of the remote catalogue.
+docker exec -i -u jovyan "${NAME}" bash -ec 'mkdir /tmp/smoke-apps && cat > /tmp/smoke-apps/example.desktop' <<'EOF' || exit 1
+[Desktop Entry]
+Type=Application
+Name=Example viewer
+Exec=/bin/true
+Comment=**Inspect** `voxels` with [Docs](https://example.org/docs)
+EOF
+
+args=("http://127.0.0.1:${PORT}" "${TOKEN}" --has-launcher-fixtures)
 flavour="$(docker exec "${NAME}" printenv SCIDESKTOP_FLAVOUR 2>/dev/null || true)"
 case "${flavour}" in
     omopdesktop) expected_webapps="https://omopapps.sciget.org/" ;;

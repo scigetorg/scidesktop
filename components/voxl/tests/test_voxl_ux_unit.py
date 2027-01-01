@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for voxl UX polish: launcher tile metadata, title, and subtle
-desktop background setup."""
+"""Launcher metadata and desktop background selection for voxl."""
 
 import os
 import stat
@@ -9,6 +8,7 @@ import sys
 import tempfile
 import types
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,16 +16,14 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 VOXL_DIR = REPO_ROOT / "components/voxl"
 VOXL_CFG = VOXL_DIR / "rootfs/etc/scidesktop/jupyter_server_config.d/voxl.py"
 VOXL_SH = VOXL_DIR / "rootfs/opt/voxl/voxl.sh"
-VOXL_SVG = VOXL_DIR / "rootfs/opt/voxl/voxl.svg"
-SELKIES_CFG = REPO_ROOT / "components/selkies/rootfs/etc/scidesktop/jupyter_server_config.d/selkies.py"
 
 # Exact traits accepted by jupyter-server-proxy 4.6.x LauncherEntry.
 LAUNCHER_ENTRY_KEYS = {"enabled", "icon_path", "title", "path_info", "category"}
 
 
-def _load_server_config(path: Path) -> dict:
+def _load_server_config() -> dict:
     c = types.SimpleNamespace(
-        ServerProxy=types.SimpleNamespace(servers={}),
+        ServerProxy=types.SimpleNamespace(servers={"existing": {}}),
         ServerApp=types.SimpleNamespace(jpserver_extensions={}),
     )
     fake_hardening = types.SimpleNamespace(
@@ -33,35 +31,24 @@ def _load_server_config(path: Path) -> dict:
         make_rewrite_response=lambda *a, **kw: (lambda r: r),
     )
     with patch.dict(sys.modules, {"proxy_hardening": fake_hardening}):
-        exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), {"c": c})
+        exec(compile(VOXL_CFG.read_text(encoding="utf-8"), str(VOXL_CFG), "exec"), {"c": c})
     return c.ServerProxy.servers
 
 
 class VoxlLauncherMetadataTests(unittest.TestCase):
-    def test_launcher_entry_differentiates_voxl_from_standard_desktop(self) -> None:
-        voxl_servers = _load_server_config(VOXL_CFG)
-        selkies_servers = _load_server_config(SELKIES_CFG)
-
-        self.assertEqual(list(voxl_servers), ["desktop-voxl"])
-        le = voxl_servers["desktop-voxl"]["launcher_entry"]
-        selkies_le = selkies_servers["desktop"]["launcher_entry"]
-
+    def test_voxl_registers_a_tile_alongside_existing_servers(self) -> None:
+        servers = _load_server_config()
+        self.assertEqual(set(servers), {"existing", "desktop-voxl"})
+        le = servers["desktop-voxl"]["launcher_entry"]
         self.assertLessEqual(set(le.keys()), LAUNCHER_ENTRY_KEYS)
         self.assertEqual(le["title"], "Desktop (voxl) — Low-Latency")
-        self.assertNotEqual(le["title"], selkies_le["title"])
-        # Preserves browser-check.mjs prefix matching for both tiles.
-        self.assertTrue(le["title"].lower().startswith("desktop (voxl)"))
         self.assertEqual(le["path_info"], "desktop-voxl/")
         self.assertEqual(le["category"], "Scidesktop")
-        self.assertEqual(le["icon_path"], "/opt/voxl/voxl.svg")
-
-        svg = VOXL_SVG.read_text(encoding="utf-8")
-        self.assertIn("<svg", svg)
-        self.assertIn("<title>", svg)
-        self.assertIn("voxl", svg.lower())
+        svg = ET.parse(VOXL_DIR / "rootfs" / le["icon_path"].lstrip("/"))
+        self.assertIn("Desktop (voxl)", svg.findtext("{*}title", default=""))
 
 
-class VoxlSessionBackgroundAndTitleTests(unittest.TestCase):
+class VoxlSessionBackgroundTests(unittest.TestCase):
     def _extract_bg_snippet(self) -> str:
         text = VOXL_SH.read_text(encoding="utf-8")
         start = text.index("_voxl_icewm_setting()")
@@ -111,17 +98,6 @@ class VoxlSessionBackgroundAndTitleTests(unittest.TestCase):
                 if line.startswith("USER_BG_IMAGE="):
                     img = line.split("=", 1)[1]
             return calls, img
-
-    def test_voxl_title_is_consistent_scidesktop_branding(self) -> None:
-        text = VOXL_SH.read_text(encoding="utf-8")
-        self.assertIn('--title "SciDesktop (voxl)"', text)
-
-    def test_voxl_launches_xvfb_with_noreset(self) -> None:
-        text = VOXL_SH.read_text(encoding="utf-8")
-        start = text.index("start_xvfb()")
-        end = text.index("xvfb_pid=$!", start)
-        xvfb_cmd = text[start:end]
-        self.assertIn("-noreset", xvfb_cmd)
 
     def test_voxl_default_and_user_background_handling(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

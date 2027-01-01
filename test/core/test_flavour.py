@@ -4,9 +4,9 @@ A flavour image's added components change no startup hook, shell profile,
 home default, modulepath, CVMFS or desktop menu, and the base's layers are
 copied unchanged, so the full desktop, CVMFS, Hub and Apptainer checks already
 ran on the base. These check that the added layers did not break the desktop
-route, loopback isolation or the manifest; test_common.py checks the server,
-the shared folders and image hygiene. The desktop route starts the desktop,
-so it has a container of its own; the rest reads the shared session.
+route or loopback isolation. test_common.py checks the server, manifest,
+shared folders and image hygiene. The route starts the desktop, so it has
+a container of its own.
 """
 from harness.probes import external_ports, http
 
@@ -18,13 +18,3 @@ def test_desktop_route_serves_and_stays_on_loopback(new_session):
     code = http(s, "/desktop/", timeout=180)[0]
     assert code == "200", f"desktop route serves (HTTP {code})"
     assert external_ports(s) == "8888"
-
-
-def test_version_manifest_complete(session):
-    run = session.exec("python3", "-c", """
-import glob, json, sys
-names = {p.split("/")[-1][:-5] for p in glob.glob("/opt/scidesktop/manifest.d/*.json")}
-[json.load(open(p)) for p in glob.glob("/opt/scidesktop/manifest.d/*.json")]
-need = {"os-ubuntu", "startup", "jupyter-env", "selkies", "apptainer", "lmod", "sciget", "slurm", "launcher-links"}
-sys.exit(0 if need <= names else f"missing: {need - names}")""")
-    assert run.returncode == 0, run.stderr

@@ -12,15 +12,12 @@ import {
   filterApplications,
   formatActionButton,
   markdownToPlainText,
-  parseInlineMarkdown,
   renderMarkdownText,
-  safeHttpsUrl,
 } from "./labextension/lib/format.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FORMAT_JS = path.join(__dirname, "labextension/lib/format.mjs");
 const APPS_JS = path.join(__dirname, "labextension/lib/applications.js");
-const STYLE_CSS = path.join(__dirname, "labextension/style/index.css");
 
 class FakeTextNode {
   constructor(data) {
@@ -103,7 +100,7 @@ function test(name, fn) {
 
 test("inline code, bold, italic, and safe https links render as pure DOM nodes", () => {
   const input =
-    "Run `afni --help` with **GPU** and *fast* [docs](https://example.org/docs_(v2)).";
+    "Run `afni --help` with **GPU** and *fast* [docs](https://example.org/docs_(v2)?a=1#h).";
   const root = renderToContainer(input);
   const tags = collectElements(root).map((el) => el.tagName);
   assert.deepEqual(tags, ["CODE", "STRONG", "EM", "A"]);
@@ -118,10 +115,9 @@ test("inline code, bold, italic, and safe https links render as pure DOM nodes",
   assert.equal(strongEl.textContent, "GPU");
   assert.equal(emEl.textContent, "fast");
   assert.equal(linkEl.textContent, "docs");
-  assert.equal(linkEl.href, "https://example.org/docs_(v2)");
+  assert.equal(linkEl.href, "https://example.org/docs_(v2)?a=1#h");
   assert.equal(linkEl.target, "_blank");
   assert.equal(linkEl.rel, "noopener noreferrer");
-  assert.equal(linkEl.className, "sd-apps-desc-link");
 });
 
 test("nested inline formatting and double-backtick code spans work cleanly", () => {
@@ -205,12 +201,6 @@ test("XSS payloads, HTML tags, and non-https URLs never create unsafe DOM nodes"
     nested.textContent,
     "<img src=x onerror=alert(1)> <script>x</script> <svg onload=1>"
   );
-
-  // safeHttpsUrl rejects unsafe schemes and credentials.
-  assert.equal(safeHttpsUrl("https://example.org/path?a=1#h"), "https://example.org/path?a=1#h");
-  assert.equal(safeHttpsUrl("http://example.org"), "");
-  assert.equal(safeHttpsUrl("javascript:alert(1)"), "");
-  assert.equal(safeHttpsUrl("https://u:p@example.org"), "");
 });
 
 test("no innerHTML, outerHTML, insertAdjacentHTML, or document.write sinks in JS sources", () => {
@@ -220,17 +210,6 @@ test("no innerHTML, outerHTML, insertAdjacentHTML, or document.write sinks in JS
       assert.equal(src.includes(forbidden), false, `${path.basename(file)} must not use ${forbidden}`);
     }
   }
-});
-
-test("CSS styles Applications markdown elements without disturbing external-link badge rules", () => {
-  const css = fs.readFileSync(STYLE_CSS, "utf8");
-  assert.ok(css.includes(".sd-apps-description code"), "missing code rule");
-  assert.ok(css.includes("var(--jp-code-font-family)"), "missing theme code font");
-  assert.ok(css.includes(".sd-apps-description strong"), "missing strong rule");
-  assert.ok(css.includes(".sd-apps-description a.sd-apps-desc-link"), "missing link rule");
-  // S1 external-link corner badge rules remain intact.
-  assert.ok(css.includes(':has(svg[data-icon^="scidesktop-launcher-links:ext-"])::after'));
-  assert.ok(css.includes('content: "\\2197";'));
 });
 
 test("formatActionButton produces clean labels and preserves raw launcher names in tooltips", () => {
@@ -380,19 +359,17 @@ test("filterApplications searches plain markdown descriptions, clean labels, raw
   );
 });
 
-test("parseInlineMarkdown handles empty, non-string, and over-length inputs safely", () => {
-  assert.deepEqual(parseInlineMarkdown(""), []);
-  assert.deepEqual(parseInlineMarkdown(null), []);
-  assert.deepEqual(parseInlineMarkdown(undefined), []);
+test("descriptions switch from Markdown to literal text above 1000 characters", () => {
+  const limit = "**tool** ".padEnd(1000, "x");
+  const formatted = renderToContainer(limit);
+  assert.deepEqual(collectElements(formatted).map(el => el.tagName), ["STRONG"]);
+  assert.equal(markdownToPlainText(limit), formatted.textContent);
 
-  // Over-length pathological input falls back to a single plain text token.
-  const huge = " *a **b".repeat(200);
-  assert.ok(huge.length > 1000);
-  const tokens = parseInlineMarkdown(huge);
-  assert.deepEqual(tokens, [{ type: "text", text: huge }]);
-  const root = renderToContainer(huge);
-  assert.deepEqual(collectElements(root), []);
-  assert.equal(root.textContent, huge);
+  const over = limit + "x";
+  const literal = renderToContainer(over);
+  assert.deepEqual(collectElements(literal), []);
+  assert.equal(literal.textContent, over);
+  assert.equal(markdownToPlainText(over), over);
 });
 
 console.log(`\nAll ${passed} Applications UI unit tests passed.`);

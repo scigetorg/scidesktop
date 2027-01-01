@@ -8,22 +8,18 @@ export PATH="/opt/datalad/bin:/opt/conda/bin:${PATH}"
 python=/opt/conda/bin/python
 
 work="$(mktemp -d)"
-trap 'rm -rf "${work}" || true' EXIT
+cleanup() {
+    # git-annex makes object directories read-only, including those in restored datasets.
+    find "${work}" -type d ! -perm -u+w -exec chmod u+w {} +
+    rm -rf -- "${work}"
+}
+trap cleanup EXIT
 export HOME="${work}/home"
 mkdir -p "${HOME}"
 
-# 1. CLI help works without a site or connection and reports sciget-jobs cleanly,
-#    and the shipped Apptainer binary supports `--no-mount`.
+# 1. The shipped Apptainer binary supports `--no-mount`.
 apptainer_help="$(apptainer exec --help)"
 grep -q -- '--no-mount' <<<"${apptainer_help}"
-help_out="$(sciget-jobs --help)"
-grep -q '^usage: sciget-jobs ' <<<"${help_out}"
-grep -q 'connect HOST' <<<"${help_out}"
-if grep -qi 'neurodesk' <<<"${help_out}"; then
-    echo "unexpected neurodesk reference in sciget-jobs --help" >&2
-    printf '%s\n' "${help_out}" >&2
-    exit 1
-fi
 
 # 2. Full unit suite + python -O verify_remote_jobs.py checks.
 "${python}" -m pytest -q -p no:cacheprovider --basetemp="${work}/pytest" \

@@ -16,6 +16,7 @@ import zlib from "node:zlib";
 const BASE_URL = (process.argv[2] || "").replace(/\/+$/, "");
 const TOKEN = process.argv[3] || "";
 const HAS_VSCODE = process.argv.includes("--has-vscode");
+const HAS_LAUNCHER_FIXTURES = process.argv.includes("--has-launcher-fixtures");
 const HAS_MYST = process.argv.includes("--has-myst");
 const HAS_MYST_FULL = process.argv.includes("--has-myst-full");
 const HAS_NIIVUE = process.argv.includes("--has-niivue");
@@ -46,7 +47,7 @@ const EXPECTED_WEBAPPS_ARG = process.argv.find((a) => a.startsWith("--expected-w
 const EXPECTED_WEBAPPS_URL = EXPECTED_WEBAPPS_ARG ? EXPECTED_WEBAPPS_ARG.slice("--expected-webapps-url=".length) : "";
 
 if (!BASE_URL || !TOKEN) {
-  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-niivue] [--has-dicom-photo] [--has-geojson] [--has-h5web] [--has-freebrowse] [--seqeyes-peaks=x/y/z --seqeyes-hostile=file|file] [--has-neuroglancer | --only-large-tiff] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-scatter] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
+  console.error("usage: browser-check.mjs <base-url> <token> [--has-vscode] [--has-launcher-fixtures] [--has-niivue] [--has-dicom-photo] [--has-geojson] [--has-h5web] [--has-freebrowse] [--seqeyes-peaks=x/y/z --seqeyes-hostile=file|file] [--has-neuroglancer | --only-large-tiff] [--has-tabular-viewer] [--has-neuroimaging] [--has-preclinical] [--has-ecology] [--plotly-kernels=<name,...>] [--has-scatter] [--has-offline-altair] [--has-mrseq | --only-mrseq] [--has-ai-ready] [--has-webknossos] [--has-openmetadata] [--has-omop-services]");
   process.exit(2);
 }
 
@@ -1121,6 +1122,7 @@ async function main() {
           const hdrRect = hdrIcon ? hdrIcon.getBoundingClientRect() : null;
           const cards = [...sec.querySelectorAll('.jp-LauncherCard')].map(card => {
             const label = (card.querySelector('.jp-LauncherCard-label')?.textContent || '').trim();
+            const badge = getComputedStyle(card, '::after');
             const iconBox = card.querySelector('.jp-LauncherCard-icon');
             const svg = iconBox?.querySelector('svg');
             const img = iconBox?.querySelector('img');
@@ -1136,6 +1138,8 @@ async function main() {
             const r = el ? el.getBoundingClientRect() : null;
             return {
               label,
+              externalBadge: badge.content.includes('↗') && badge.position === 'absolute' &&
+                badge.top !== 'auto' && badge.right !== 'auto' && badge.pointerEvents === 'none',
               hasVisual: Boolean(el && r && r.width >= 16 && r.height >= 16),
               width: r ? Math.round(r.width) : 0,
               height: r ? Math.round(r.height) : 0,
@@ -1199,6 +1203,14 @@ async function main() {
       const allCards = (launcherLayout?.sections || []).flatMap((s) =>
         s.cards.map((c) => ({ ...c, section: s.title }))
       );
+      if (HAS_LAUNCHER_FIXTURES) {
+        const docs = allCards.find(c => c.label === "Example Docs");
+        if (docs?.externalBadge && !allCards.some(c => c.label === "Applications" && c.externalBadge)) {
+          pass("external launcher link has a separate corner badge and a plain title");
+        } else {
+          fail("external launcher link badge", JSON.stringify({ docs, cards: launcher.cards }));
+        }
+      }
       if (allCards.filter(c => c.label === "Applications" && c.section === "Scidesktop").length === 1 &&
           !allCards.some(c => c.section === "EESSI" || /EESSI|ParaView|GNU Octave/i.test(c.label))) {
         pass("one Applications tile and no EESSI package tiles");
@@ -1271,6 +1283,18 @@ async function main() {
       })()`, 15000);
       if (helpersRendered) {
         pass("Sciget Helpers panel rendered live overview from API");
+        const toggles = await lab.eval(`(() => {
+          const details = document.querySelector('.jp-ScigetHelpers details[data-section="components"]');
+          const summary = details?.querySelector('summary');
+          const item = details?.querySelector('li code');
+          if (!summary || !item || item.checkVisibility()) return false;
+          summary.click();
+          const visible = item.checkVisibility() && item.textContent.trim().length > 0;
+          summary.click();
+          return visible && !item.checkVisibility();
+        })()`);
+        if (toggles) pass("Sciget Helpers expands and collapses the installed component list");
+        else fail("Sciget Helpers expands and collapses the installed component list");
         // Click "Run Environment Check" to verify real browser cookie+XSRF POST end-to-end.
         const checkBtn = await lab.eval(`(() => {
           const b = [...document.querySelectorAll('.jp-ScigetHelpers button')]
@@ -1738,6 +1762,23 @@ async function main() {
     })()`, 15000);
     if (application) pass("Applications searches and offers a direct ParaView launch");
     else fail("Applications searches the desktop catalog");
+    if (HAS_LAUNCHER_FIXTURES && application) {
+      const formatted = await apps.eval(`(() => {
+        const search = document.querySelector('.sd-apps input[type=search]');
+        search.value = 'inspect voxels';
+        search.dispatchEvent(new Event('input'));
+        const desc = document.querySelector('.sd-apps-row .sd-apps-description');
+        const code = desc?.querySelector('code');
+        const bold = desc?.querySelector('strong');
+        const link = desc?.querySelector('a');
+        return code && bold && link && desc.title === 'Inspect voxels with Docs' &&
+          getComputedStyle(code).fontFamily !== getComputedStyle(desc).fontFamily &&
+          Number(getComputedStyle(bold).fontWeight) > Number(getComputedStyle(desc).fontWeight) &&
+          link.href === 'https://example.org/docs' && getComputedStyle(link).textDecorationLine.includes('underline');
+      })()`);
+      if (formatted) pass("Applications searches across formatted words and displays code, emphasis and a link");
+      else fail("Applications rendered the formatted shortcut description");
+    }
     const appIcons = await apps.eval(`(async () => {
       const base = ${JSON.stringify(BASE_URL)};
       const loadImg = (path) => new Promise((resolve) => {
@@ -2172,7 +2213,7 @@ async function main() {
               const x = Math.round(r.x + r.width / 2);
               const y = Math.round(r.y + r.height / 2);
               const hit = document.elementFromPoint(x, y);
-              if (!hit || (!el.contains(hit) && !hit.contains(el))) {
+              if (!hit || !el.contains(hit)) {
                 return { wait: 'obscured' };
               }
               return { x, y };

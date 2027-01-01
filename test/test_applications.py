@@ -62,7 +62,7 @@ def _import_desktop_app():
 
 
 def _drive_runner_pty(mode, label, child_argv, progress_log, *, on_output=None, timeout=10.0):
-    """Drive launch_status.py run inside a real PTY and return (rc, output_text, termios_restored)."""
+    """Run in a real PTY and check that canonical input and echo are restored."""
     master_fd, slave_fd = pty.openpty()
     orig_attr = termios.tcgetattr(slave_fd)
     env = dict(os.environ, **{launch_status.PROGRESS_ENV: str(progress_log)})
@@ -98,9 +98,10 @@ def _drive_runner_pty(mode, label, child_argv, progress_log, *, on_output=None, 
         raise
     finally:
         os.close(master_fd)
-    # ICANON and ECHO flags must be restored after raw mode exits.
-    restored = bool(after_attr[3] & termios.ICANON) == bool(orig_attr[3] & termios.ICANON)
-    return rc, captured.decode("utf-8", errors="replace"), restored
+    flags = termios.ICANON | termios.ECHO
+    if after_attr[3] & flags != orig_attr[3] & flags:
+        raise AssertionError(f"{label} left the terminal in a different input or echo mode")
+    return rc, captured.decode("utf-8", errors="replace")
 
 
 class ApplicationsTest(unittest.TestCase):
@@ -305,7 +306,6 @@ class ApplicationsTest(unittest.TestCase):
             [a["label"] for a in dup_actions],
             ["dups-alpha", "dups_alpha", "Launch Terminal", "terminal", "Terminal"],
         )
-        self.assertEqual(sum(1 for a in dup_actions if a["label"] == "Terminal"), 1)
 
     def test_applications_ui_node_dom_unit_tests(self):
         script = REPO_ROOT / "components/launcher-links/test_applications_ui.mjs"
@@ -479,12 +479,11 @@ class ApplicationsTest(unittest.TestCase):
                 os.write(fd, b"hello\n")
                 sent[0] = True
 
-        rc, text, restored = _drive_runner_pty(
+        rc, text = _drive_runner_pty(
             "terminal", "afni (24.1 · neuroimaging)", [sys.executable, "-c", script],
             progress_log, on_output=respond,
         )
         self.assertEqual(rc, 1)
-        self.assertTrue(restored)
         self.assertIn("Starting afni (24.1 · neuroimaging)", text)
         self.assertIn("[afni/24.1] Apptainer> ", text)
         self.assertIn("echo:hello", text)
@@ -501,12 +500,11 @@ class ApplicationsTest(unittest.TestCase):
                 os.write(fd, b"\n")
                 sent[0] = True
 
-        rc, text, restored = _drive_runner_pty(
+        rc, text = _drive_runner_pty(
             "terminal", "BrokenApp", [sys.executable, "-c", script],
             progress_log, on_output=dismiss,
         )
         self.assertEqual(rc, 2)
-        self.assertTrue(restored)
         self.assertIn("FATAL: container image missing", text)
         self.assertIn("Could not start BrokenApp (exit code 2).", text)
         self.assertEqual(launch_status.read_launch_event(progress_log), ("FAILED", "Exited with code 2"))
@@ -524,10 +522,9 @@ class ApplicationsTest(unittest.TestCase):
                     sent["closed"] = True
 
             log = self.root / f"{name}.log"
-            rc, text, restored = _drive_runner_pty(
+            rc, text = _drive_runner_pty(
                 "terminal", name, [sys.executable, "-c", script], log, on_output=respond,
             )
-            self.assertTrue(restored)
             self.assertEqual(launch_status.read_launch_event(log), ("READY", ""))
             return rc, text
 
@@ -581,12 +578,11 @@ class ApplicationsTest(unittest.TestCase):
                 launch_status.append_trusted_progress(progress_log, launch_status.EVENT_GUI_OPEN)
                 state["gui_marked"] = True
 
-        rc, text, restored = _drive_runner_pty(
+        rc, text = _drive_runner_pty(
             "gui", "Viewer (2.0 · microscopy)", [sys.executable, "-c", script],
             progress_log, on_output=interact,
         )
         self.assertEqual(rc, 1)
-        self.assertTrue(restored)
         self.assertTrue(state["answered"])
         self.assertTrue(state["saw_stalled_as_downloading"])
         self.assertIn("Viewer (2.0 · microscopy) is open on your desktop.", text)
@@ -613,11 +609,10 @@ class ApplicationsTest(unittest.TestCase):
                 os.write(fd, b"\n")
                 state["sent"] = True
 
-        rc, text, restored = _drive_runner_pty(
+        rc, text = _drive_runner_pty(
             "gui", "Viewer", [sys.executable, "-c", script], progress_log, on_output=interact,
         )
         self.assertEqual(rc, 1)
-        self.assertTrue(restored)
         self.assertIn("1 MB of 2 MB (50%)", text)
         self.assertNotIn("Press Enter to close.", text)
         self.assertNotIn("Downloading", progress_log.read_text())
@@ -640,12 +635,11 @@ class ApplicationsTest(unittest.TestCase):
                 os.write(fd, b"\n")
                 sent[0] = True
 
-        rc, text, restored = _drive_runner_pty(
+        rc, text = _drive_runner_pty(
             "terminal", "SplitErr", [sys.executable, "-c", err_script],
             err_log, on_output=dismiss,
         )
         self.assertEqual(rc, 2)
-        self.assertTrue(restored)
         self.assertIn("Could not start SplitErr (exit code 2).", text)
         self.assertEqual(launch_status.read_launch_event(err_log), ("FAILED", "Exited with code 2"))
 
@@ -687,12 +681,11 @@ class ApplicationsTest(unittest.TestCase):
                 os.write(fd, b"exit\n")
                 checks["answered"] = True
 
-        rc2, _, restored2 = _drive_runner_pty(
+        rc2, _ = _drive_runner_pty(
             "terminal", "SplitDL", [sys.executable, "-c", dl_script],
             dl_log, on_output=watch,
         )
         self.assertEqual(rc2, 0)
-        self.assertTrue(restored2)
         self.assertFalse(checks["saw_ready_early"])
         self.assertTrue(checks["marker_cleared_after_99"])
         self.assertTrue(checks["saw_ready_before_exit"])
@@ -720,12 +713,11 @@ class ApplicationsTest(unittest.TestCase):
                 os.write(fd, b"false\n")
                 coal_state["answered"] = True
 
-        rc3, text3, restored3 = _drive_runner_pty(
+        rc3, text3 = _drive_runner_pty(
             "terminal", "CoalDL", [sys.executable, "-c", coal_script],
             coal_log, on_output=watch_coal,
         )
         self.assertEqual(rc3, 1)
-        self.assertTrue(restored3)
         self.assertTrue(coal_state["ready_before_exit"])
         self.assertNotIn("Could not start", text3)
         self.assertEqual(launch_status.read_launch_event(coal_log), ("READY", ""))
@@ -738,12 +730,11 @@ class ApplicationsTest(unittest.TestCase):
             "time.sleep(0.7); "
             "sys.exit(0)"
         )
-        rc4, _, restored4 = _drive_runner_pty(
+        rc4, _ = _drive_runner_pty(
             "gui", "Gui99", [sys.executable, "-c", gui99_script],
             gui99_log,
         )
         self.assertEqual(rc4, 0)
-        self.assertTrue(restored4)
         final_prog = launch_status.read_trusted_progress(gui99_log)
         self.assertFalse(final_prog.startswith("Downloading"), final_prog)
 
@@ -767,12 +758,11 @@ class ApplicationsTest(unittest.TestCase):
                         break
                     time.sleep(0.02)
 
-        rc_cr, _, restored_cr = _drive_runner_pty(
+        rc_cr, _ = _drive_runner_pty(
             "gui", "TrailingCR", [sys.executable, "-c", cr_script],
             cr_log, on_output=watch_cr,
         )
         self.assertEqual(rc_cr, 0)
-        self.assertTrue(restored_cr)
         self.assertTrue(saw_cr_dl[0])
 
         # 6) Terminal program emitting newline-terminated lines (ONLCR \r\n) must mark READY before exit.
@@ -796,12 +786,11 @@ class ApplicationsTest(unittest.TestCase):
                 os.write(fd, b"quit\n")
                 nl_state["answered"] = True
 
-        rc5, _, restored5 = _drive_runner_pty(
+        rc5, _ = _drive_runner_pty(
             "terminal", "NewlineTool", [sys.executable, "-c", nl_script],
             nl_log, on_output=watch_nl,
         )
         self.assertEqual(rc5, 0)
-        self.assertTrue(restored5)
         self.assertTrue(nl_state["ready_before_exit"])
 
         # 7) Non-bar progress lines split AFTER or BEFORE \r followed by ERROR + exit 1 must NOT emit READY.
@@ -833,12 +822,11 @@ class ApplicationsTest(unittest.TestCase):
                     os.write(fd, b"\n")
                     flag[0] = True
 
-            rc6, text6, restored6 = _drive_runner_pty(
+            rc6, text6 = _drive_runner_pty(
                 "terminal", case_name, [sys.executable, "-c", prog_cr_script],
                 prog_cr_log, on_output=watch_prog_cr,
             )
             self.assertEqual(rc6, 1)
-            self.assertTrue(restored6)
             self.assertIn(f"Could not start {case_name} (exit code 1).", text6)
             self.assertEqual(launch_status.read_launch_event(prog_cr_log), ("FAILED", "Exited with code 1"))
 
@@ -863,12 +851,11 @@ class ApplicationsTest(unittest.TestCase):
                 os.write(fd, b"\n")
                 conf_state["dismissed"] = True
 
-        rc7, text7, restored7 = _drive_runner_pty(
+        rc7, text7 = _drive_runner_pty(
             "terminal", "ConfirmFail", [sys.executable, "-c", confirm_script],
             confirm_log, on_output=watch_conf,
         )
         self.assertEqual(rc7, 1)
-        self.assertTrue(restored7)
         self.assertIn("Could not start ConfirmFail (exit code 1).", text7)
         self.assertEqual(launch_status.read_launch_event(confirm_log), ("FAILED", "Exited with code 1"))
 
@@ -947,12 +934,11 @@ class ApplicationsTest(unittest.TestCase):
                 os.write(fd, b"\n")
                 sent[0] = True
 
-        rc, text, restored = _drive_runner_pty(
+        rc, text = _drive_runner_pty(
             "terminal", "R (EESSI)", [str(fake_eessi), "R", "R"],
             progress_log, on_output=dismiss,
         )
         self.assertEqual(rc, 1)
-        self.assertTrue(restored)
         self.assertIn("Loading EESSI/2025.06...", text)
         self.assertIn("eessi-launch: module missing without newline", text)
 

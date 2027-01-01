@@ -36,11 +36,13 @@ plot = pv.Plotter(off_screen=True, window_size=(200, 200))
 grid = pv.from_meshio(tri)
 plot.add_mesh(grid, color="red")
 img = plot.screenshot(return_img=True)
-assert img.std() > 0, "blank render"
+red, green, blue = img[..., :3].astype(float).transpose(2, 0, 1)
+assert ((red > green + 30) & (red > blue + 30)).sum() > 100, "red mesh missing from render"
 
 import control
-_, y = control.step_response(control.tf([1], [1, 1]), T=np.linspace(0, 10, 200))
-assert abs(y[-1] - 1) < 1e-2
+t = np.linspace(0, 10, 200)
+_, y = control.step_response(control.tf([1], [1, 1]), T=t)
+np.testing.assert_allclose(y, 1 - np.exp(-t), atol=1e-10)
 
 import cantera as ct, CoolProp.CoolProp as CP
 gas = ct.Solution("gri30.yaml")
