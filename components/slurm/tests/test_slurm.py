@@ -53,7 +53,10 @@ def test_capped_session_runs_jobs_and_stops_cleanly(new_session):
     assert re.search(r"^CapEff:\s+0000000000000000$", s.out("cat /proc/1/status", login=False), re.M)
 
     assert both(s, JOB).splitlines() == ["JobState=COMPLETED", "user=jovyan cpus=1", "step-ran"]
-    assert both(s, "srun --ntasks=1 --cpus-per-task=2 nproc --all >/dev/null && srun --ntasks=1 echo interactive") \
+    # --quiet: the second job may find the first one's CPUs not yet free, and
+    # srun then says that it waits. It still prints errors.
+    assert both(s, "srun --ntasks=1 --cpus-per-task=2 nproc --all >/dev/null"
+                   " && srun --quiet --ntasks=1 echo interactive") \
         == "interactive"
 
     assert s.out(EXTERNAL_PORTS, login=False) == "8888"
