@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Select which SciDesktop images a pull request must build, scan, and smoke-test.
+
+Outputs either ``all`` (full matrix) or a space-separated list starting with
+``scidesktop`` followed by the affected domain image names. Fails open to
+``all`` whenever shared/base files, workflows, tests, bake config, or an
+unresolvable git diff are encountered.
+"""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+BASE_IMAGE = "scidesktop"
+DOC_ONLY_PATHS = ("docs/",)
+DOC_ONLY_FILES = {"README.md"}
+FROM_RE = re.compile(r"^FROM\s+(?:--\S+\s+)*(\S+)", re.IGNORECASE)
+COPY_FROM_RE = re.compile(r"^COPY\s+--link\s+--from=([A-Za-z0-9_.-]+)\s+/\s+/$")
+
+
+def parse_image_graph(root: Path) -> tuple[set[str], dict[str, set[str]], dict[str, set[str]]]:
+    """Return (all_images, component_to_images, parent_to_children) from images/*/Dockerfile."""
+    images_dir = root / "images"
+    components_dir = root / "components"
+    known_components = {p.parent.name for p in components_dir.glob("*/Dockerfile")}
+    all_images = {p.parent.name for p in images_dir.glob("*/Dockerfile")}
+    comp_to_images: dict[str, set[str]] = {}
+    parent_to_children: dict[str, set[str]] = {}
+
+    for image in sorted(all_images):
+        df = images_dir / image / "Dockerfile"
+        for raw in df.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            m_from = FROM_RE.match(line)
+            if m_from:
+                base = m_from.group(1)
+                if base.endswith("-base"):
+                    parent = base[: -len("-base")]
+                    if parent in all_images and parent != image:
+                        parent_to_children.setdefault(parent, set()).add(image)
+                continue
+            m_copy = COPY_FROM_RE.match(line)
+            if m_copy:
+                comp = m_copy.group(1)
+                if comp in known_components:
+                    comp_to_images.setdefault(comp, set()).add(image)
+
+    return all_images, comp_to_images, parent_to_children
+
+
+def _expand_descendants(selected: set[str], parent_to_children: dict[str, set[str]]) -> set[str]:
+    result = set(selected)
+    queue = list(selected)
+    while queue:
+        cur = queue.pop()
+        for child in parent_to_children.get(cur, ()):
+            if child not in result:
+                result.add(child)
+                queue.append(child)
+    return result
+
+
+def select_images(changed_files: list[str], root: Path) -> str:
+    """Return 'all' or 'scidesktop <domain...>' for a list of changed repo-relative paths."""
+    if not changed_files:
+        return "all"
+    all_images, comp_to_images, parent_to_children = parse_image_graph(root)
+    domain_images = all_images - {BASE_IMAGE}
+    if not domain_images:
+        return "all"
+
+    selected_domains: set[str] = set()
+    for path in changed_files:
+        norm = path.lstrip("./")
+        if not norm:
+            continue
+        if norm in DOC_ONLY_FILES or any(norm.startswith(prefix) for prefix in DOC_ONLY_PATHS):
+            continue
+        parts = norm.split("/")
+        if len(parts) >= 2 and parts[0] == "images":
+            img = parts[1]
+            if img in domain_images:
+                selected_domains.add(img)
+                continue
+            return "all"
+        if len(parts) >= 2 and parts[0] == "components":
+            comp = parts[1]
+            users = comp_to_images.get(comp, set())
+            if not users or BASE_IMAGE in users:
+                return "all"
+            selected_domains.update(users & domain_images)
+            continue
+        # Any other file (docker-bake.hcl, test/, .github/, deploy/, etc.) affects all images.
+        return "all"
+
+    if not selected_domains:
+        return "all"
+    expanded = _expand_descendants(selected_domains, parent_to_children) - {BASE_IMAGE}
+    if expanded >= domain_images:
+        return "all"
+    return " ".join([BASE_IMAGE, *sorted(expanded)])
+
+
+def git_changed_files(root: Path, base: str, head: str) -> list[str] | None:
+    if not base or not head:
+        return None
+    proc = subprocess.run(
+        ["git", "diff", "--name-only", base, head],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--base", default="")
+    parser.add_argument("--head", default="HEAD")
+    parser.add_argument("files", nargs="*", help="Explicit changed paths (skips git diff)")
+    args = parser.parse_args(argv)
+
+    if args.files:
+        changed = args.files
+    else:
+        changed = git_changed_files(args.root, args.base, args.head)
+        if changed is None:
+            print("all")
+            return 0
+
+    print(select_images(changed, args.root))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -39,11 +39,47 @@ env:
   QUAY_ORG: ${{ vars.QUAY_ORG }}
 
 jobs:
+  # Scope pull requests that touch only domain-specific images or components so
+  # they build, scan, and smoke-test scidesktop + the affected domain image(s)
+  # instead of all 14 domain images. Main pushes and shared/infra edits run all.
+  select:
+    name: Select PR images
+    if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.select.outputs.images }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Select affected images
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" != "pull_request" ]; then
+            selected="all"
+          else
+            selected="$(.github/scripts/select-pr-images --base "${BASE_SHA}" --head "${HEAD_SHA}")"
+          fi
+          echo "Selected PR images: ${selected}"
+          echo "images=${selected}" >> "${GITHUB_OUTPUT}"
+
   # Pull requests and non-main runs only receive packages: read so untrusted or
   # unmerged code never gets credentials that can overwrite GHCR cache tags or
   # published packages.
   build-pr:
     name: PR
+    needs: select
     if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
     permissions:
       contents: read
@@ -52,6 +88,7 @@ jobs:
     with:
       write-cache: false
       push-candidates: false
+      selected-images: ${{ needs.select.outputs.images }}
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
