@@ -69,5 +69,5 @@ RUN --mount=type=bind,from=jupyter-env,source=/opt/conda,target=/opt/conda \
     PATH="/opt/conda/bin:${PATH}" /opt/conda/bin/python -W error::UserWarning /tmp/test_handlers.py \
     && labs="$(PATH="/opt/conda/bin:${PATH}" jupyter labextension list 2>&1)" \
     && printf '%s\n' "${labs}" \
-    && printf '%s\n' "${labs}" | grep -q "jupyterlab-slurm .*enabled.*OK" \
+    && grep -q "jupyterlab-slurm .*enabled.*OK" <<<"${labs}" \
     && test -r /opt/scidesktop/manifest.d/jupyterlab-slurm.json

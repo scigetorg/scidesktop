@@ -157,8 +157,8 @@ RUN mock="$(mktemp -d)" && chmod 755 "${mock}" && mkdir -p "${mock}/dev" "${mock
 RUN set -e \
     && printf 'INJECTED_ESCAPE_MARKER\n' > /tmp/.scidesktop-containers-unavailable \
     && out=$(runuser -u "${NB_USER}" -- bash -ec '. /etc/bash.bashrc.d/apptainer.sh' 2>&1) \
-    && echo "${out}" | grep -q 'Containers are unavailable here:' \
-    && ! echo "${out}" | grep -q 'INJECTED_ESCAPE_MARKER' \
+    && grep -q 'Containers are unavailable here:' <<<"${out}" \
+    && ! grep -q 'INJECTED_ESCAPE_MARKER' <<<"${out}" \
     && rm -f /tmp/.scidesktop-containers-unavailable \
     && ln -s /etc/hostname /tmp/.scidesktop-containers-unavailable \
     && out=$(runuser -u "${NB_USER}" -- bash -ec '. /etc/bash.bashrc.d/apptainer.sh' 2>&1) \

@@ -18,7 +18,7 @@ OFFLINE = r'''
     echo "python=$(command -v python)"
 
     nf_ver="$(nextflow -version 2>&1)"
-    printf "%s\n" "${nf_ver}" | grep -q "version" && echo "nextflow_ver=ok"
+    grep -q "version" <<<"${nf_ver}" && echo "nextflow_ver=ok"
 
     cat > "${work}/main.nf" <<'NF'
 process HELLO {
@@ -57,7 +57,7 @@ NF
     [ "${prov_runs}" -eq 2 ] && echo "nextflow_provenance=ok"
 
     nft_ver="$(nf-test version 2>&1)"
-    printf "%s\n" "${nft_ver}" | grep -qi "nf-test" && echo "nf_test_ver=ok"
+    grep -qi "nf-test" <<<"${nft_ver}" && echo "nf_test_ver=ok"
     cat > "${work}/main.nf.test" <<'NFT'
 nextflow_pipeline {
     name "Offline pipeline test"
@@ -75,11 +75,11 @@ NFT
     NXF_OFFLINE=true nf-test test "${work}/main.nf.test" >/dev/null 2>&1 && echo "nf_test_run=ok"
 
     java_home_ver="$("${JAVA_HOME:-/nonexistent}/bin/java" -version 2>&1 || true)"
-    [ "${JAVA_HOME:-}" = /usr/lib/jvm/default-java ] && printf "%s\n" "${java_home_ver}" | grep -q "\"21\." \
+    [ "${JAVA_HOME:-}" = /usr/lib/jvm/default-java ] && grep -q "\"21\." <<<"${java_home_ver}" \
         && [ "$(readlink -f /usr/bin/java)" = "$(readlink -f "${JAVA_HOME}/bin/java")" ] && echo "java_home=ok"
 
     vsh_ver="$(viash --version 2>&1)"
-    printf "%s\n" "${vsh_ver}" | grep -qi "viash" && echo "viash_ver=ok"
+    grep -qi "viash" <<<"${vsh_ver}" && echo "viash_ver=ok"
     [ "${SCIDESKTOP_NEXTFLOW_CONFIG:-}" = "/etc/scidesktop/nextflow/scidesktop.config" ] && echo "nf_config_env=ok"
     [ -n "${NXF_APPTAINER_CACHEDIR:-}" ] && echo "nxf_apptainer_cache=ok"
     mkdir -p "${work}/vsh"
