@@ -160,6 +160,7 @@ Components meet in a few shared folders. Each file in them has one owner.
 | `/etc/scidesktop/launcher-links.d/` | JupyterLab launcher tiles | `*.json` for links, with `domain-webapps.json` reserved for the image's default Webapps `url` and `caption` |
 | `/etc/scidesktop/modulepath.d/` | executables that print module folders to add to `MODULEPATH`, one per line; run as the user by every shell and at server start, so keep them fast | `NN-<component>`: order of the folders on the path |
 | `/etc/scidesktop/home-defaults/` | files copied into each user's home at start, never overwriting the user's own (derived images' default settings) | the path the file should have in the home |
+| `/etc/scidesktop/AGENTS.md`, `/etc/claude-code/`, `/etc/codex/`, `/etc/opencode/` | system-level base platform instructions for coding agents (owned by `coding-agents`; user, project and domain guidance takes precedence) | `/etc/scidesktop/AGENTS.md`, `/etc/claude-code/CLAUDE.md`, `/etc/codex/config.toml`, `/etc/opencode/opencode.json` |
 
 The layer check enforces what it can:
 
