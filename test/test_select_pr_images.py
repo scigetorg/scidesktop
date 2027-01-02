@@ -3,6 +3,8 @@
 import importlib.machinery
 import importlib.util
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +51,32 @@ class SelectPrImagesTests(unittest.TestCase):
             mod.select_images(["docs/images.md", "images/genomicsdesktop/Dockerfile"], ROOT),
             "scidesktop genomicsdesktop",
         )
+
+    def test_git_changed_files_reports_both_paths_on_rename(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = lambda *args: subprocess.run(
+                ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+            )
+            git("init")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.com")
+            src = repo / "images" / "omopdesktop" / "notes.txt"
+            src.parent.mkdir(parents=True)
+            src.write_text("shared content for rename detection\n" * 20, encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "init")
+            base = git("rev-parse", "HEAD").stdout.strip()
+
+            dst = repo / "docs" / "notes.txt"
+            dst.parent.mkdir(parents=True)
+            git("mv", "images/omopdesktop/notes.txt", "docs/notes.txt")
+            git("commit", "-m", "rename to docs")
+            head = git("rev-parse", "HEAD").stdout.strip()
+
+            changed = mod.git_changed_files(repo, base, head)
+            self.assertEqual(sorted(changed), ["docs/notes.txt", "images/omopdesktop/notes.txt"])
+            self.assertEqual(mod.select_images(changed, ROOT), "scidesktop omopdesktop")
 
 
 if __name__ == "__main__":

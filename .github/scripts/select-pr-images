@@ -108,7 +108,7 @@ def git_changed_files(root: Path, base: str, head: str) -> list[str] | None:
     if not base or not head:
         return None
     proc = subprocess.run(
-        ["git", "diff", "--name-only", base, head],
+        ["git", "diff", "--name-only", "--no-renames", base, head],
         cwd=root,
         capture_output=True,
         text=True,
