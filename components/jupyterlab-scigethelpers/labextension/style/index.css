@@ -180,9 +180,14 @@
   color: var(--jp-error-color1, #c62828);
 }
 
-.jp-ScigetHelpers-badge-skip {
+.jp-ScigetHelpers-badge-warn {
   background: color-mix(in srgb, var(--jp-warn-color1, #ef6c00) 18%, transparent);
   color: var(--jp-warn-color1, #ef6c00);
+}
+
+.jp-ScigetHelpers-badge-skip {
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color2);
 }
 
 .jp-ScigetHelpers-badge-neutral {

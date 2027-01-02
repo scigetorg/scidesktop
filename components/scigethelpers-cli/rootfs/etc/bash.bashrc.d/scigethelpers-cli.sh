@@ -41,16 +41,16 @@ if [ -n "${BASH_VERSION:-}" ] && [[ $- == *i* ]]; then
                 fi
                 ;;
             check)
-                mapfile -t COMPREPLY < <(compgen -W "cvmfs gpu slurm t3 --json --help" -- "${cur}")
+                mapfile -t COMPREPLY < <(compgen -W "cvmfs gpu slurm t3 limits --json --share --help" -- "${cur}")
                 ;;
             info)
-                mapfile -t COMPREPLY < <(compgen -W "--json --no-probes --help" -- "${cur}")
+                mapfile -t COMPREPLY < <(compgen -W "--json --share --no-probes --help" -- "${cur}")
                 ;;
             agent)
                 if [ "${COMP_CWORD}" -eq 2 ]; then
                     mapfile -t COMPREPLY < <(compgen -W "preflight --help" -- "${cur}")
                 elif [ "${sub}" = "preflight" ]; then
-                    mapfile -t COMPREPLY < <(compgen -W "--json --cwd --help" -- "${cur}")
+                    mapfile -t COMPREPLY < <(compgen -W "--json --share --cwd --help" -- "${cur}")
                 fi
                 ;;
             help)

@@ -64,6 +64,7 @@ single-user pod and without privileges. That needs:
 | `/dev/fuse` in the pod (optional) | mounting SIF files and writable overlays | unpacked containers (CVMFS, sandboxes) still run; SIF files do not |
 | `/cvmfs` mounted by the node (optional) | fast, shared, on-demand delivery of containers | sciget cannot find containers that live on CVMFS |
 | 2 GiB of shared memory at `/dev/shm`, at least 2 CPUs | the X server and the desktop | rendering errors; slow starts |
+| Node `fs.inotify.max_user_watches >= 524288` (recommended), container `RLIMIT_NOFILE >= 65536`, and adequate `/tmp` space | VS Code (`code-server`), file watchers, dev servers and coding agents exhaust low defaults (`fs.inotify.max_user_watches` is a node-level sysctl and cannot be raised inside the container) | `ENOSPC` watcher errors in VS Code/dev servers, open-file failures, or build/extract failures when a small `tmpfs` `/tmp` fills |
 
 Platforms that cannot provide user namespaces (for example EKS Fargate, GKE
 Autopilot, OpenShift's default security constraints) are not targets: use a
@@ -256,3 +257,5 @@ ID), the log has a warning and the setting stays as it is.
 | Internal CVMFS does not mount | The pod starts as root, has `/dev/fuse` and mount capability, an AppArmor profile that allows the mount (Docker's default profile denies it: run with `--security-opt apparmor=unconfined`), names repositories in `SCIDESKTOP_CVMFS_REPOSITORIES`, and has their config and keys under `/etc/cvmfs`. The `[cvmfs] the client said:` line in the container log has the client's own reason. |
 | `/desktop/` returns an error | jupyter-server-proxy and Selkies logs; that no deployment override replaced `start.sh`. |
 | Slow starts at one CPU | Give each pod at least two CPUs; a CPU limit is a quota for the whole pod, so process priority does not help. |
+| File-watcher errors (`ENOSPC`) or low limits in VS Code / agents | Run `scigethelpers check limits` to inspect `fs.inotify.max_user_watches` (node-level sysctl — raise on the host/node, not in the container), `RLIMIT_NOFILE`, and free space on `~` and `/tmp` (note whether `/tmp` is memory-backed `tmpfs`). |
+| Sharing diagnostics in a public bug report | Run `scigethelpers info --share`, `scigethelpers check --share` or `scigethelpers agent preflight --share`. Each emits allowlisted JSON only (no username, home/workspace path, hostname, Stratum 1 URL or raw error text). |

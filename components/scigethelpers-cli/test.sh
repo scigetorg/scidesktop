@@ -55,8 +55,10 @@ SCIDESKTOP_CVMFS_MODE=disabled SCIDESKTOP_CVMFS_REPOSITORIES=neurodesk.ardc.edu.
 if scigethelpers check slurm >"${HOME}/slurm"; then exit 1; fi
 grep -q '^\[FAIL\] slurm' "${HOME}/slurm"
 # check --json produces structured output and preserves exit status.
-check_json="$(scigethelpers check --json gpu t3)"
-/opt/conda/bin/python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["ok"] is True; assert [c["name"] for c in d["checks"]] == ["gpu", "t3"]; assert all(c["status"] == "SKIP" for c in d["checks"])' "${check_json}"
+check_json="$(scigethelpers check --json gpu t3 limits)"
+/opt/conda/bin/python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["ok"] is True; assert [c["name"] for c in d["checks"]] == ["gpu", "t3", "limits"]; assert d["checks"][2]["status"] in ("PASS", "WARN"); assert isinstance(d["checks"][2]["metrics"], dict)' "${check_json}"
+check_share="$(scigethelpers check --share gpu t3 limits)"
+/opt/conda/bin/python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["schema"] == "scidesktop.share.check/v1"; assert d["ok"] is True; assert [c["name"] for c in d["checks"]] == ["gpu", "t3", "limits"]; assert all("detail" not in c for c in d["checks"])' "${check_share}"
 
 # With the session's queue, the check passes and names its partition. The
 # queue gets ports of this test's own: on some builders the tests of several
@@ -71,6 +73,7 @@ checked="$(scigethelpers check slurm)" || true
 
 # agent preflight: human-readable and --json output with live Slurm and Lmod.
 preflight="$(scigethelpers agent preflight)"
+grep -q 'Agent guidance (system defaults):' <<<"${preflight}"
 grep -q 'Agent guidance (user defaults):' <<<"${preflight}"
 grep -q 'Slurm configured node capacity' <<<"${preflight}"
 grep -q 'scidesktop\*' <<<"${preflight}"
@@ -82,7 +85,20 @@ assert data["lmod"]["available"] is True
 assert data["slurm_capacity"]["available"] is True
 assert any(p["partition"].startswith("scidesktop") for p in data["slurm_capacity"]["partitions"])
 assert data["checks_ok"] is True
+assert len(data["system_guidance"]) == 4
 assert len(data["user_guidance"]) == 3
+assert any(c["name"] == "limits" for c in data["checks"])
+PY
+preflight_share="$(scigethelpers agent preflight --share --cwd "${HOME}")"
+/opt/conda/bin/python3 - "${preflight_share}" "${HOME}" <<'PY'
+import json, sys
+raw = sys.argv[1]
+home = sys.argv[2]
+data = json.loads(raw)
+assert data["schema"] == "scidesktop.share.preflight/v1"
+assert home not in raw, f"home path leaked into --share output: {raw}"
+assert "workspace" not in data
+assert all("path" not in g for g in data["user_guidance"])
 PY
 
 kill -TERM "${supervisor}"; wait "${supervisor}"; supervisor=""
@@ -97,6 +113,15 @@ info_json="$(scigethelpers info --json)"
 /opt/conda/bin/python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert "scigethelpers-cli" in d["components"]; assert d["gpu"]["probed"] is True; assert d["cvmfs"]["probed"] is True' "${info_json}"
 info_fast="$(scigethelpers info --no-probes --json)"
 /opt/conda/bin/python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["gpu"]["probed"] is False; assert d["cvmfs"]["probed"] is False' "${info_fast}"
+info_share="$(scigethelpers info --no-probes --share)"
+/opt/conda/bin/python3 - "${info_share}" "${HOME}" <<'PY'
+import json, sys
+raw, home = sys.argv[1], sys.argv[2]
+d = json.loads(raw)
+assert d["schema"] == "scidesktop.share.info/v1"
+assert "user" not in d and "home" not in d
+assert home not in raw
+PY
 
 # cite: Lmod's site package records a loaded sciget module, and the command
 # turns the record into citations from a catalogue (a local one here: a build
@@ -326,6 +351,68 @@ assert sorted(active, key=lambda c: c["name"]) == [
     {"name": "genomics", "use": True, "domain": "genomics"},
     {"name": "neuroimaging", "use": True, "domain": None},
 ], active
+
+# 8. check_limits: healthy metrics (including tmpfs /tmp) PASS; low inotify/nofile/free space WARN.
+with mock.patch.object(cli, "collect_limits", return_value={
+    "inotify_watches": 524288,
+    "nofile_soft": 65536,
+    "home_free_gib": 50.0,
+    "tmp_free_gib": 8.0,
+    "tmp_fstype": "tmpfs",
+}):
+    res = cli.check_limits()
+    assert len(res) == 1 and res[0].status == "PASS" and "(tmpfs)" in res[0].detail, res
+
+for field, bad_val, expected_msg in (
+    ("inotify_watches", 8192, "low inotify watches"),
+    ("nofile_soft", 1024, "low open-file soft limit"),
+    ("home_free_gib", 0.5, "low home free space"),
+    ("tmp_free_gib", 0.2, "low /tmp free space"),
+):
+    base_metrics = {
+        "inotify_watches": 524288,
+        "nofile_soft": 65536,
+        "home_free_gib": 50.0,
+        "tmp_free_gib": 8.0,
+        "tmp_fstype": "ext4",
+        field: bad_val,
+    }
+    with mock.patch.object(cli, "collect_limits", return_value=base_metrics):
+        res = cli.check_limits()
+        assert len(res) == 1 and res[0].status == "WARN" and expected_msg in res[0].detail, res
+
+# 9. --share allowlist never leaks private usernames, HPC paths, hostnames, custom repos or errors.
+secret_info = {
+    "components": ["scigethelpers-cli", "../evil"],
+    "user": "dr_secret_alice",
+    "home": "/gpfs/private-lab/dr_secret_alice",
+    "cpus": "4",
+    "memory": "16.0 GiB",
+    "memory_gib": 16.0,
+    "home_disk": {"free_gib": 42.0, "total_gib": 100.0},
+    "gpu": {"probed": True, "state": "error", "devices": [], "error": "host secret-gpu.internal failed sk-secret12345"},
+    "cvmfs": {
+        "mode": "external",
+        "configured_repos": ["neurodesk.ardc.edu.au", "cvmfs.private-inst.internal"],
+        "probed": True,
+        "repos": [
+            {"repo": "neurodesk.ardc.edu.au", "ok": True, "mounted": True, "count": 5, "host": "s1.private.internal", "error": ""},
+            {"repo": "cvmfs.private-inst.internal", "ok": False, "mounted": False, "count": 0, "host": "", "error": "/gpfs/secret"},
+        ],
+    },
+}
+shared_info_text = json.dumps(cli._share_info(secret_info))
+for forbidden in ("dr_secret_alice", "/gpfs/", "secret-gpu.internal", "sk-secret12345", "cvmfs.private-inst.internal", "s1.private.internal", "../evil"):
+    assert forbidden not in shared_info_text, f"{forbidden!r} leaked into _share_info: {shared_info_text}"
+assert "neurodesk.ardc.edu.au" in shared_info_text and "custom-repo-2" in shared_info_text
+
+shared_checks_text = json.dumps(cli._share_checks([
+    {"name": "cvmfs", "status": "FAIL", "repo": "cvmfs.private-inst.internal", "detail": "failed at /gpfs/secret"},
+    {"name": "limits", "status": "WARN", "detail": "raw detail", "metrics": {"inotify_watches": 8192, "nofile_soft": 1024, "home_free_gib": 1.0, "tmp_free_gib": 2.0, "tmp_fstype": "tmpfs"}},
+]))
+for forbidden in ("cvmfs.private-inst.internal", "/gpfs/secret", "raw detail"):
+    assert forbidden not in shared_checks_text, f"{forbidden!r} leaked into _share_checks: {shared_checks_text}"
+assert '"inotify_watches": 8192' in shared_checks_text
 PY
 
 # Bash completion: stays in sync with --help and check --help, and prints no output on source.
@@ -334,9 +421,13 @@ for word in cite kernel uv jobs check info agent help; do
     grep -qx "${word}" <<<"${comp_out}"
 done
 check_comp="$(bash -ic '. /etc/bash.bashrc.d/scigethelpers-cli.sh; COMP_WORDS=(scigethelpers check ""); COMP_CWORD=2; _scigethelpers_complete; printf "%s\n" "${COMPREPLY[@]}"' 2>/dev/null)"
-for target in cvmfs gpu slurm t3; do
-    grep -qx "${target}" <<<"${check_comp}"
+for target in cvmfs gpu slurm t3 limits --share; do
+    grep -qx -- "${target}" <<<"${check_comp}"
 done
+info_comp="$(bash -ic '. /etc/bash.bashrc.d/scigethelpers-cli.sh; COMP_WORDS=(scigethelpers info ""); COMP_CWORD=2; _scigethelpers_complete; printf "%s\n" "${COMPREPLY[@]}"' 2>/dev/null)"
+grep -qx -- "--share" <<<"${info_comp}"
+preflight_comp="$(bash -ic '. /etc/bash.bashrc.d/scigethelpers-cli.sh; COMP_WORDS=(scigethelpers agent preflight ""); COMP_CWORD=3; _scigethelpers_complete; printf "%s\n" "${COMPREPLY[@]}"' 2>/dev/null)"
+grep -qx -- "--share" <<<"${preflight_comp}"
 
 # Getting-started notebook default is valid JSON, Sciget-branded, and uses python3.
 /opt/conda/bin/python3 - <<'PY'

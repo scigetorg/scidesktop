@@ -72,6 +72,31 @@ def test_agent_preflight_reports_lmod_and_slurm(terminal):
     out = run(terminal, "scigethelpers agent preflight --json")
     report = json.loads(out)
     assert report["lmod"]["available"] and report["slurm_capacity"]["available"], out
+    assert len(report["system_guidance"]) == 4, report["system_guidance"]
+    assert any(c["name"] == "limits" for c in report["checks"]), report["checks"]
+
+
+def test_check_limits_and_share_outputs(terminal):
+    limits = run(terminal, "scigethelpers check limits")
+    assert re.match(r"^\[(PASS|WARN)\] limits ", limits), limits
+
+    check_share = run(terminal, "scigethelpers check --share gpu t3 limits")
+    parsed_check = json.loads(check_share)
+    assert parsed_check["schema"] == "scidesktop.share.check/v1"
+    assert [c["name"] for c in parsed_check["checks"]] == ["gpu", "t3", "limits"]
+    assert all("detail" not in c for c in parsed_check["checks"])
+
+    info_share = run(terminal, "scigethelpers info --no-probes --share")
+    parsed_info = json.loads(info_share)
+    assert parsed_info["schema"] == "scidesktop.share.info/v1"
+    assert "user" not in parsed_info and "home" not in parsed_info
+    assert f"/home/{NB_USER}" not in info_share
+
+    preflight_share = run(terminal, "scigethelpers agent preflight --share")
+    parsed_preflight = json.loads(preflight_share)
+    assert parsed_preflight["schema"] == "scidesktop.share.preflight/v1"
+    assert "workspace" not in parsed_preflight
+    assert f"/home/{NB_USER}" not in preflight_share
 
 
 CITE = r"""
