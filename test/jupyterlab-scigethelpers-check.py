@@ -145,9 +145,9 @@ st, _, _ = fetch("scigethelpers/api/info", data=b'{"unexpected": true}')
 check(st == 400, "POST /info rejects unknown fields", st)
 
 # 6. POST /check validates check names and rejects oversized / invalid payloads.
-st, _, body = fetch("scigethelpers/api/check", data=b'{"checks": ["gpu", "t3"]}')
+st, _, body = fetch("scigethelpers/api/check", data=b'{"checks": ["gpu", "t3", "limits"]}')
 chk = json.loads(body) if st == 200 else {}
-check(st == 200 and chk.get("ok") is True and [c["name"] for c in chk.get("checks", [])] == ["gpu", "t3"],
+check(st == 200 and chk.get("ok") is True and [c["name"] for c in chk.get("checks", [])] == ["gpu", "t3", "limits"],
       "POST /check runs allowlisted checks and returns JSON", f"{st} {body[:200]}")
 for bad in (b'{"checks": ["rm -rf /"]}', b'{"checks": "gpu"}', b'{"extra": 1}', b'["gpu"]'):
     st, _, _ = fetch("scigethelpers/api/check", data=bad)

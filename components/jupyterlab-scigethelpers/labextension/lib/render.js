@@ -288,9 +288,11 @@ export function renderChecks(container, checks) {
     const cls =
       status === "PASS"
         ? "jp-ScigetHelpers-badge-pass"
-        : status === "FAIL"
-          ? "jp-ScigetHelpers-badge-fail"
-          : "jp-ScigetHelpers-badge-skip";
+        : status === "WARN"
+          ? "jp-ScigetHelpers-badge-warn"
+          : status === "FAIL"
+            ? "jp-ScigetHelpers-badge-fail"
+            : "jp-ScigetHelpers-badge-skip";
     li.appendChild(el("span", `jp-ScigetHelpers-badge ${cls}`, status));
     li.appendChild(el("strong", null, String(item.name || "")));
     const detail = el("span", "jp-ScigetHelpers-checkDetail");

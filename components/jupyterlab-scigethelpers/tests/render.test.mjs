@@ -357,11 +357,12 @@ test("renderChecks default hint uses <code> elements without literal backticks",
   assert.deepEqual(codes.map(code => code.textContent), ["scigethelpers check"]);
 });
 
-test("renderChecks formats inline backtick commands in check details safely", () => {
+test("renderChecks formats inline backtick commands and distinguishes PASS/WARN/FAIL/SKIP badges", () => {
   const container = document.createElement("div");
   mod.renderChecks(container, {
     checks: [
       { name: "cvmfs", status: "PASS", detail: "mounted; inspect with `cvmfs_config stat`" },
+      { name: "limits", status: "WARN", detail: "low inotify watches (8192 < 65536)" },
       { name: "gpu", status: "SKIP", detail: "no NVIDIA GPU visible" },
       { name: "t3", status: "FAIL", detail: "run `scigethelpers check t3` or `scigethelpers info`" },
     ],
@@ -372,6 +373,16 @@ test("renderChecks formats inline backtick commands in check details safely", ()
   assert.deepEqual(
     codes.map((el) => el.textContent),
     ["cvmfs_config stat", "scigethelpers check t3", "scigethelpers info"]
+  );
+  const badges = walkElements(container, (el) => el.className.includes("jp-ScigetHelpers-badge"));
+  assert.deepEqual(
+    badges.map((el) => [el.textContent, el.className]),
+    [
+      ["PASS", "jp-ScigetHelpers-badge jp-ScigetHelpers-badge-pass"],
+      ["WARN", "jp-ScigetHelpers-badge jp-ScigetHelpers-badge-warn"],
+      ["SKIP", "jp-ScigetHelpers-badge jp-ScigetHelpers-badge-skip"],
+      ["FAIL", "jp-ScigetHelpers-badge jp-ScigetHelpers-badge-fail"],
+    ]
   );
 });
 

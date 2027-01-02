@@ -26,7 +26,7 @@ from tornado import web
 
 SCIGETHELPERS = "/usr/local/bin/scigethelpers"
 MANIFESTS = Path("/opt/scidesktop/manifest.d")
-ALLOWED_CHECKS = ("cvmfs", "gpu", "slurm", "t3")
+ALLOWED_CHECKS = ("cvmfs", "gpu", "slurm", "t3", "limits")
 MAX_BODY_BYTES = 16 * 1024
 MAX_STDOUT_BYTES = 512 * 1024
 MAX_STDERR_BYTES = 64 * 1024

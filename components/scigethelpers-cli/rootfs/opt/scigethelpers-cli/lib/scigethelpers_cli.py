@@ -18,7 +18,9 @@ from contextlib import suppress
 import difflib
 import json
 import os
+import platform
 import re
+import resource
 import shutil
 import signal
 import subprocess
@@ -40,6 +42,19 @@ GROUPS = ("Analysis", "Environment", "Agents")
 
 VALID_CVMFS_REPO = re.compile(r"^[A-Za-z0-9._-]+$")
 SOFTWARE_RENDERERS = ("llvmpipe", "softpipe", "swrast", "swiftshader")
+INOTIFY_WATCHES_PATH = Path("/proc/sys/fs/inotify/max_user_watches")
+INOTIFY_WATCHES_MIN = 65536
+NOFILE_SOFT_MIN = 65536
+HOME_FREE_WARN_GIB = 2.0
+TMP_FREE_WARN_GIB = 1.0
+PUBLIC_CVMFS_REPOS = frozenset({"neurodesk.ardc.edu.au", "software.eessi.io"})
+SAFE_SLUG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+SYSTEM_GUIDANCE_PATHS: tuple[tuple[str, Path], ...] = (
+    ("platform", Path("/etc/scidesktop/AGENTS.md")),
+    ("claude", Path("/etc/claude-code/CLAUDE.md")),
+    ("codex", Path("/etc/codex/config.toml")),
+    ("opencode", Path("/etc/opencode/opencode.json")),
+)
 
 # Track active child process groups without a Python Lock so SIGTERM/SIGINT
 # handlers can never deadlock if a signal interrupts the main thread while
@@ -132,9 +147,10 @@ def unknown(name: str) -> int:
 
 @dataclass(frozen=True)
 class Result:
-    status: str  # PASS, FAIL or SKIP
+    status: str  # PASS, WARN, FAIL or SKIP
     detail: str
     repo: str | None = None
+    metrics: dict[str, object] | None = None
 
 
 def run(argv: Sequence[str], timeout: float, env: dict[str, str] | None = None
@@ -616,22 +632,118 @@ def check_t3(_deadline: float | None = None) -> list[Result]:
     return [Result("PASS", f"T3 Code data present at {base}, server idle (starts on demand){relay_note}")]
 
 
+def _mount_fstype(path: Path, mounts_file: Path = Path("/proc/mounts")) -> str:
+    """Return the filesystem type of the mountpoint holding `path`, or 'unknown'."""
+    try:
+        resolved = os.path.realpath(path)
+        text = mounts_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "unknown"
+    best_len = -1
+    best_fs = "unknown"
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        mountpoint = parts[1].replace("\\040", " ").replace("\\011", "\t")
+        if resolved == mountpoint or (mountpoint == "/" or resolved.startswith(mountpoint.rstrip("/") + "/")):
+            if len(mountpoint) > best_len:
+                best_len = len(mountpoint)
+                best_fs = parts[2]
+    return best_fs
+
+
+def collect_limits() -> dict[str, object]:
+    """Read local inotify, open-file, home and /tmp limits without subprocesses."""
+    inotify_watches: int | None = None
+    raw_watches = read_text(str(INOTIFY_WATCHES_PATH))
+    if raw_watches.isdigit():
+        inotify_watches = int(raw_watches)
+
+    nofile_soft: int | None = None
+    with suppress(OSError, ValueError):
+        soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+        nofile_soft = None if soft == resource.RLIM_INFINITY else int(soft)
+
+    home_free_gib: float | None = None
+    with suppress(OSError):
+        home_free_gib = round(shutil.disk_usage(Path.home()).free / 2**30, 1)
+
+    tmp_free_gib: float | None = None
+    with suppress(OSError):
+        tmp_free_gib = round(shutil.disk_usage("/tmp").free / 2**30, 1)
+
+    tmp_fstype = _mount_fstype(Path("/tmp"))
+    return {
+        "inotify_watches": inotify_watches,
+        "nofile_soft": nofile_soft,
+        "home_free_gib": home_free_gib,
+        "tmp_free_gib": tmp_free_gib,
+        "tmp_fstype": tmp_fstype,
+    }
+
+
+def check_limits(_deadline: float | None = None) -> list[Result]:
+    """Check inotify watches, open-file limit, and free space on home and /tmp."""
+    metrics = collect_limits()
+    warnings: list[str] = []
+    parts: list[str] = []
+
+    watches = metrics["inotify_watches"]
+    if isinstance(watches, int):
+        parts.append(f"inotify={watches}")
+        if watches < INOTIFY_WATCHES_MIN:
+            warnings.append(f"low inotify watches ({watches} < {INOTIFY_WATCHES_MIN}; node-level sysctl)")
+    nofile = metrics["nofile_soft"]
+    if isinstance(nofile, int):
+        parts.append(f"nofile={nofile}")
+        if nofile < NOFILE_SOFT_MIN:
+            warnings.append(f"low open-file soft limit ({nofile} < {NOFILE_SOFT_MIN})")
+    else:
+        parts.append("nofile=unlimited")
+
+    home_free = metrics["home_free_gib"]
+    if isinstance(home_free, (int, float)):
+        parts.append(f"home={home_free:.1f} GiB free")
+        if home_free < HOME_FREE_WARN_GIB:
+            warnings.append(f"low home free space ({home_free:.1f} GiB < {HOME_FREE_WARN_GIB:.0f} GiB)")
+
+    tmp_free = metrics["tmp_free_gib"]
+    tmp_fs = str(metrics["tmp_fstype"] or "unknown")
+    if isinstance(tmp_free, (int, float)):
+        parts.append(f"/tmp={tmp_free:.1f} GiB free ({tmp_fs})")
+        if tmp_free < TMP_FREE_WARN_GIB:
+            warnings.append(f"low /tmp free space ({tmp_free:.1f} GiB < {TMP_FREE_WARN_GIB:.0f} GiB)")
+    else:
+        parts.append(f"/tmp=({tmp_fs})")
+
+    summary = ", ".join(parts)
+    if warnings:
+        return [Result("WARN", f"{summary}; {'; '.join(warnings)}", metrics=metrics)]
+    return [Result("PASS", summary, metrics=metrics)]
+
+
 CHECKS: dict[str, Callable[[float | None], list[Result]]] = {
     "cvmfs": check_cvmfs,
     "gpu": check_gpu,
     "slurm": check_slurm,
     "t3": check_t3,
+    "limits": check_limits,
 }
 
-CHECK_HELP = f"""usage: scigethelpers check [--json] [{' | '.join(CHECKS)}] ...
+CHECK_HELP = f"""usage: scigethelpers check [--json] [--share] [{' | '.join(CHECKS)}] ...
 
 Run read-only health checks; with no names, run all of them.
-Each check prints PASS, FAIL or SKIP. The exit status is 1 when a check fails.
+Each check prints PASS, WARN, FAIL or SKIP. The exit status is 1 when a check fails.
 
-  cvmfs  configured CVMFS repositories are mounted and readable
-  gpu    an NVIDIA GPU is visible and VirtualGL EGL / desktop OpenGL renders
-  slurm  the Slurm controller answers and lists partitions
-  t3     T3 Code local state and pending T3 Connect revocations (read-only)
+  --json   print machine-readable JSON
+  --share  print allowlisted JSON safe for public bug reports (no user, host, path or raw errors)
+
+  cvmfs    configured CVMFS repositories are mounted and readable
+  gpu      an NVIDIA GPU is visible and VirtualGL EGL / desktop OpenGL renders
+  slurm    the Slurm controller answers and lists partitions
+  t3       T3 Code local state and pending T3 Connect revocations (read-only)
+  limits   inotify watches, open-file limit, and free space on home and /tmp
 """
 
 
@@ -664,8 +776,155 @@ def run_checks(names: Sequence[str], deadline: float | None = None) -> tuple[lis
             }
             if result.repo is not None:
                 entry["repo"] = result.repo
+            if result.metrics is not None:
+                entry["metrics"] = result.metrics
             entries.append(entry)
     return entries, failed
+
+
+def _safe_slug(value: str | None) -> str | None:
+    text = (value or "").strip()
+    return text if text and SAFE_SLUG_RE.fullmatch(text) else None
+
+
+def _share_os_manifest() -> dict[str, object]:
+    """Allowlisted OS metadata from platform + image manifest (no hostname/paths)."""
+    out: dict[str, object] = {"system": platform.system(), "machine": platform.machine()}
+    manifest = MANIFESTS / "os-ubuntu.json"
+    with suppress(OSError, ValueError):
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            for key in ("id", "version", "arch", "package_snapshot", "cvmfs"):
+                val = data.get(key)
+                if isinstance(val, str) and SAFE_SLUG_RE.fullmatch(val):
+                    out[key] = val
+    return out
+
+
+def _share_repo_name(repo: str, idx: int) -> str:
+    return repo if repo in PUBLIC_CVMFS_REPOS else f"custom-repo-{idx}"
+
+
+def _share_info(info: dict[str, object]) -> dict[str, object]:
+    """Allowlisted subset of `collect_info` safe to post in public bug reports."""
+    gpu = info.get("gpu") if isinstance(info.get("gpu"), dict) else {}
+    devices = gpu.get("devices") if isinstance(gpu.get("devices"), list) else []
+    cvmfs = info.get("cvmfs") if isinstance(info.get("cvmfs"), dict) else {}
+    raw_repos = cvmfs.get("repos") if isinstance(cvmfs.get("repos"), list) else []
+    configured = cvmfs.get("configured_repos") if isinstance(cvmfs.get("configured_repos"), list) else []
+    safe_repos: list[dict[str, object]] = []
+    for idx, item in enumerate(raw_repos, 1):
+        if not isinstance(item, dict):
+            continue
+        repo_label = _share_repo_name(str(item.get("repo") or ""), idx)
+        entry: dict[str, object] = {"repo": repo_label, "probed": bool(cvmfs.get("probed"))}
+        if "ok" in item:
+            entry["ok"] = bool(item.get("ok"))
+            entry["mounted"] = bool(item.get("mounted"))
+            if isinstance(item.get("count"), int):
+                entry["count"] = item["count"]
+        safe_repos.append(entry)
+    disk = info.get("home_disk") if isinstance(info.get("home_disk"), dict) else {}
+    components = info.get("components") if isinstance(info.get("components"), list) else []
+    return {
+        "schema": "scidesktop.share.info/v1",
+        "os": _share_os_manifest(),
+        "flavour": _safe_slug(os.environ.get("SCIDESKTOP_FLAVOUR")),
+        "version": _safe_slug(os.environ.get("SCIDESKTOP_VERSION")),
+        "components": [c for c in components if isinstance(c, str) and SAFE_SLUG_RE.fullmatch(c)],
+        "cpus": _safe_slug(str(info.get("cpus") or "")),
+        "memory_gib": info.get("memory_gib") if isinstance(info.get("memory_gib"), (int, float)) else None,
+        "home_disk": {
+            "free_gib": disk.get("free_gib") if isinstance(disk.get("free_gib"), (int, float)) else None,
+            "total_gib": disk.get("total_gib") if isinstance(disk.get("total_gib"), (int, float)) else None,
+        },
+        "gpu": {
+            "probed": bool(gpu.get("probed")),
+            "state": gpu.get("state") if gpu.get("state") in ("ok", "absent", "error", "not_probed") else "unknown",
+            "device_count": len(devices),
+        },
+        "cvmfs": {
+            "mode": cvmfs.get("mode") if cvmfs.get("mode") in ("external", "internal", "disabled") else "other",
+            "probed": bool(cvmfs.get("probed")),
+            "configured_repo_count": len(configured),
+            "repos": safe_repos,
+        },
+    }
+
+
+def _share_checks(entries: Sequence[dict[str, object]]) -> list[dict[str, object]]:
+    """Allowlisted subset of check entries (status + numeric metrics only; no paths/hosts/stderr)."""
+    out: list[dict[str, object]] = []
+    repo_idx = 0
+    for item in entries:
+        name = item.get("name")
+        status = item.get("status")
+        if not isinstance(name, str) or name not in CHECKS:
+            continue
+        if status not in ("PASS", "WARN", "FAIL", "SKIP"):
+            continue
+        row: dict[str, object] = {"name": name, "status": status}
+        if isinstance(item.get("repo"), str):
+            repo_idx += 1
+            row["repo"] = _share_repo_name(item["repo"], repo_idx)
+        if name == "limits" and isinstance(item.get("metrics"), dict):
+            m = item["metrics"]
+            fstype = m.get("tmp_fstype")
+            row["metrics"] = {
+                "inotify_watches": m.get("inotify_watches") if isinstance(m.get("inotify_watches"), int) else None,
+                "nofile_soft": m.get("nofile_soft") if isinstance(m.get("nofile_soft"), int) else None,
+                "home_free_gib": m.get("home_free_gib") if isinstance(m.get("home_free_gib"), (int, float)) else None,
+                "tmp_free_gib": m.get("tmp_free_gib") if isinstance(m.get("tmp_free_gib"), (int, float)) else None,
+                "tmp_fstype": _safe_slug(fstype) if isinstance(fstype, str) else "unknown",
+            }
+        out.append(row)
+    return out
+
+
+def _share_preflight(payload: dict[str, object]) -> dict[str, object]:
+    """Allowlisted subset of `agent preflight` safe to post in public bug reports."""
+    allowed_statuses = {"file", "symlink", "missing", "broken_symlink", "unreadable"}
+    sys_g = payload.get("system_guidance") if isinstance(payload.get("system_guidance"), list) else []
+    usr_g = payload.get("user_guidance") if isinstance(payload.get("user_guidance"), list) else []
+    ws_g = payload.get("workspace_guidance") if isinstance(payload.get("workspace_guidance"), list) else []
+    lmod = payload.get("lmod") if isinstance(payload.get("lmod"), dict) else {}
+    slurm = payload.get("slurm_capacity") if isinstance(payload.get("slurm_capacity"), dict) else {}
+    catalogs = payload.get("sciget_catalogs") if isinstance(payload.get("sciget_catalogs"), list) else []
+    info = payload.get("info") if isinstance(payload.get("info"), dict) else {}
+    checks = payload.get("checks") if isinstance(payload.get("checks"), list) else []
+    return {
+        "schema": "scidesktop.share.preflight/v1",
+        "system_guidance": [
+            {"agent": g.get("agent"), "status": g.get("status")}
+            for g in sys_g
+            if isinstance(g, dict) and isinstance(g.get("agent"), str) and g.get("status") in allowed_statuses
+        ],
+        "user_guidance": [
+            {"agent": g.get("agent"), "status": g.get("status")}
+            for g in usr_g
+            if isinstance(g, dict) and isinstance(g.get("agent"), str) and g.get("status") in allowed_statuses
+        ],
+        "workspace_guidance": [
+            {"file": Path(str(g.get("path") or "")).name, "status": g.get("status")}
+            for g in ws_g
+            if isinstance(g, dict)
+            and Path(str(g.get("path") or "")).name in ("AGENTS.md", "CLAUDE.md")
+            and g.get("status") in allowed_statuses
+        ],
+        "lmod": {
+            "available": bool(lmod.get("available")),
+            "modulepath_count": len(lmod.get("modulepath")) if isinstance(lmod.get("modulepath"), list) else 0,
+        },
+        "slurm_capacity": {
+            "installed": bool(slurm.get("installed")),
+            "available": bool(slurm.get("available")),
+            "partition_count": len(slurm.get("partitions")) if isinstance(slurm.get("partitions"), list) else 0,
+        },
+        "sciget_catalog_count": len(catalogs),
+        "info": _share_info(info),
+        "checks": _share_checks(checks),
+        "checks_ok": bool(payload.get("checks_ok")),
+    }
 
 
 def command_check(args: Sequence[str]) -> int:
@@ -673,10 +932,13 @@ def command_check(args: Sequence[str]) -> int:
         print(CHECK_HELP, end="")
         return 0
     as_json = False
+    as_share = False
     selected: list[str] = []
     for arg in args:
         if arg == "--json":
             as_json = True
+        elif arg == "--share":
+            as_share = True
         elif arg.startswith("-"):
             print(f"scigethelpers check: unknown option '{arg}'.", file=sys.stderr)
             return 2
@@ -690,6 +952,14 @@ def command_check(args: Sequence[str]) -> int:
     names = list(dict.fromkeys(selected)) or list(CHECKS)
     deadline = _deadline_from_env(65.0)
     entries, failed = run_checks(names, deadline=deadline)
+    if as_share:
+        print(json.dumps({
+            "schema": "scidesktop.share.check/v1",
+            "ok": not failed,
+            "os": _share_os_manifest(),
+            "checks": _share_checks(entries),
+        }, indent=2))
+        return 1 if failed else 0
     if as_json:
         print(json.dumps({"ok": not failed, "checks": entries}, indent=2))
         return 1 if failed else 0
@@ -837,17 +1107,19 @@ def _format_cvmfs_info_row(cvmfs_info: dict[str, object]) -> str:
     return "; ".join(parts)
 
 
-INFO_HELP = """usage: scigethelpers info [--json] [--no-probes]
+INFO_HELP = """usage: scigethelpers info [--json] [--share] [--no-probes]
 
 Show the image's components, resources, GPU and CVMFS state.
 
   --json       print machine-readable JSON
+  --share      print allowlisted JSON safe for public bug reports (no user, host, path or raw errors)
   --no-probes  skip live GPU and CVMFS probes (local facts only)
 """
 
 
 def command_info(args: Sequence[str]) -> int:
     as_json = False
+    as_share = False
     run_probes = True
     for arg in args:
         if arg in {"-h", "--help"}:
@@ -855,6 +1127,8 @@ def command_info(args: Sequence[str]) -> int:
             return 0
         if arg == "--json":
             as_json = True
+        elif arg == "--share":
+            as_share = True
         elif arg == "--no-probes":
             run_probes = False
         else:
@@ -862,6 +1136,9 @@ def command_info(args: Sequence[str]) -> int:
             return 2
 
     info = collect_info(run_probes=run_probes)
+    if as_share:
+        print(json.dumps(_share_info(info), indent=2))
+        return 0
     if as_json:
         print(json.dumps(info, indent=2))
         return 0
@@ -899,12 +1176,13 @@ def command_info(args: Sequence[str]) -> int:
 
 # --- agent preflight -------------------------------------------------------
 
-PREFLIGHT_HELP = """usage: scigethelpers agent preflight [--json] [--cwd DIR]
+PREFLIGHT_HELP = """usage: scigethelpers agent preflight [--json] [--share] [--cwd DIR]
 
 Show installed agent guidance, Lmod, configured Slurm node capacity, GPU,
-CVMFS and offline sciget catalog configuration before an analysis.
+CVMFS, limits and offline sciget catalog configuration before an analysis.
 
   --json       print machine-readable JSON
+  --share      print allowlisted JSON safe for public bug reports (no user, host, path or raw errors)
   --cwd DIR    workspace directory to inspect for project AGENTS.md / CLAUDE.md
 """
 
@@ -1012,6 +1290,7 @@ def _configured_sciget_catalogs() -> list[dict[str, object]]:
 
 def command_agent_preflight(args: Sequence[str]) -> int:
     as_json = False
+    as_share = False
     cwd_arg: str | None = None
     idx = 0
     while idx < len(args):
@@ -1021,6 +1300,9 @@ def command_agent_preflight(args: Sequence[str]) -> int:
             return 0
         if arg == "--json":
             as_json = True
+            idx += 1
+        elif arg == "--share":
+            as_share = True
             idx += 1
         elif arg == "--cwd":
             if idx + 1 >= len(args):
@@ -1035,6 +1317,10 @@ def command_agent_preflight(args: Sequence[str]) -> int:
     deadline = _deadline_from_env(35.0)
     home = Path.home()
     workspace = Path(cwd_arg).expanduser().resolve() if cwd_arg else Path.cwd()
+    system_guidance = [
+        {"agent": agent, **_inspect_guidance_path(path)}
+        for agent, path in SYSTEM_GUIDANCE_PATHS
+    ]
     user_guidance = [
         {"agent": "codex", **_inspect_guidance_path(home / ".codex" / "AGENTS.md")},
         {"agent": "claude", **_inspect_guidance_path(home / ".claude" / "CLAUDE.md")},
@@ -1084,18 +1370,28 @@ def command_agent_preflight(args: Sequence[str]) -> int:
         part_names = list(dict.fromkeys(p["partition"] for p in slurm_info["partitions"]))
         slurm_results = [Result("PASS", f"partitions: {', '.join(part_names) or 'none'}")]
 
+    limits_results = check_limits(deadline)
+
     checks: list[dict[str, object]] = []
     checks_failed = False
-    for check_name, results in (("cvmfs", cvmfs_results), ("gpu", gpu_results), ("slurm", slurm_results)):
+    for check_name, results in (
+        ("cvmfs", cvmfs_results),
+        ("gpu", gpu_results),
+        ("slurm", slurm_results),
+        ("limits", limits_results),
+    ):
         for res in results:
             checks_failed |= res.status == "FAIL"
             entry: dict[str, object] = {"name": check_name, "status": res.status, "detail": res.detail}
             if res.repo is not None:
                 entry["repo"] = res.repo
+            if res.metrics is not None:
+                entry["metrics"] = res.metrics
             checks.append(entry)
 
     payload = {
         "workspace": str(workspace),
+        "system_guidance": system_guidance,
         "user_guidance": user_guidance,
         "workspace_guidance": workspace_guidance,
         "lmod": lmod_info,
@@ -1106,11 +1402,24 @@ def command_agent_preflight(args: Sequence[str]) -> int:
         "checks_ok": not checks_failed,
     }
 
+    if as_share:
+        print(json.dumps(_share_preflight(payload), indent=2))
+        return 0
     if as_json:
         print(json.dumps(payload, indent=2))
         return 0
 
-    print("Agent guidance (user defaults):")
+    print("Agent guidance (system defaults):")
+    for item in system_guidance:
+        status = item["status"]
+        extra = ""
+        if status == "symlink":
+            extra = f" -> {item.get('resolved', item.get('link_target', ''))}"
+        elif status == "broken_symlink":
+            extra = f" -> {item.get('link_target', '')} (broken)"
+        print(f"  {item['agent']:<9} {item['path']} [{status}{extra}]")
+
+    print("\nAgent guidance (user defaults):")
     for item in user_guidance:
         status = item["status"]
         extra = ""
@@ -1168,7 +1477,7 @@ COMMANDS = (
     Command(("kernel",), "Analysis", "Use a tool container's Python as a notebook kernel", "scigethelpers-kernel"),
     Command(("uv",), "Analysis", "Manage project-local uv notebook kernels", "scigethelpers-uv"),
     Command(("jobs",), "Analysis", "Run reproducible containerized jobs on a remote Slurm cluster", "sciget-jobs"),
-    Command(("check",), "Environment", "Check CVMFS, GPU, Slurm and T3", command_check),
+    Command(("check",), "Environment", "Check CVMFS, GPU, Slurm, T3 and limits", command_check),
     Command(("info",), "Environment", "Show the image's components, resources, GPU and CVMFS", command_info),
     Command(("agent", "preflight"), "Agents", "Show agent guidance, Lmod, Slurm capacity, GPU and CVMFS",
             command_agent_preflight),
