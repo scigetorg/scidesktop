@@ -12,6 +12,10 @@ on:
         description: Push per-architecture candidate images to GHCR
         type: boolean
         default: false
+      selected-images:
+        description: "'all' or space-separated list of images (starting with scidesktop) to build, scan, and smoke-test"
+        type: string
+        default: 'all'
     secrets:
       DOCKERHUB_USERNAME:
         required: false
@@ -199,6 +203,7 @@ jobs:
         env:
           PLATFORM: linux/${{ matrix.arch }}
           WRITE_CACHE: ${{ inputs.write-cache }}
+          SELECTED_IMAGES: ${{ inputs.selected-images }}
           BUILDX_NO_DEFAULT_ATTESTATIONS: '1'
         run: |
           set -euo pipefail
@@ -215,6 +220,9 @@ jobs:
           for dockerfile in images/*/Dockerfile; do
               image="$(basename "$(dirname "${dockerfile}")")"
               [ "${image}" != "scidesktop" ] || continue
+              if [ "${SELECTED_IMAGES}" != "all" ] && [[ " ${SELECTED_IMAGES} " != *" ${image} "* ]]; then
+                  continue
+              fi
               domain_images+=("${image}")
           done
 
@@ -261,8 +269,14 @@ jobs:
       # job downloads them all. The registry's layers are already compressed.
       # registry:2 writes as root, so the hard links are made as root.
       - name: Split the registry by image
+        env:
+          SELECTED_IMAGES: ${{ inputs.selected-images }}
         run: |
-          read -ra images <<<"${PUBLISH}"
+          if [ "${SELECTED_IMAGES}" = "all" ]; then
+              read -ra images <<<"${PUBLISH}"
+          else
+              read -ra images <<<"${SELECTED_IMAGES}"
+          fi
           sudo .github/scripts/split-registry "${RUNNER_TEMP}/registry" "${RUNNER_TEMP}/artifacts" "${images[@]}"
 
       # One step per image; test/contract.py (S6) keeps them equal to the
@@ -287,6 +301,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (microdesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' microdesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-microdesktop
@@ -297,6 +312,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (datadesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' datadesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-datadesktop
@@ -307,6 +323,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (dermdesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' dermdesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-dermdesktop
@@ -317,6 +334,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (ecodesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' ecodesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-ecodesktop
@@ -327,6 +345,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (preclinicaldesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' preclinicaldesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-preclinicaldesktop
@@ -337,6 +356,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (molecularimagingdesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' molecularimagingdesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-molecularimagingdesktop
@@ -347,6 +367,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (genomicsdesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' genomicsdesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-genomicsdesktop
@@ -357,6 +378,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (omopdesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' omopdesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-omopdesktop
@@ -367,6 +389,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (neurodesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' neurodesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-neurodesktop
@@ -377,6 +400,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (mrseqdesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' mrseqdesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-mrseqdesktop
@@ -387,6 +411,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (molecularmodelingdesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' molecularmodelingdesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-molecularmodelingdesktop
@@ -397,6 +422,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (engineeringdesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' engineeringdesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-engineeringdesktop
@@ -407,6 +433,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload images (astronomydesktop)
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), ' astronomydesktop ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images-${{ matrix.arch }}-astronomydesktop
@@ -697,8 +724,7 @@ jobs:
             /usr/local/share/boost \
             /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
 
-      - &fusion-test-dependencies
-        name: Install Python venv on Fusion
+      - name: Install Python venv on Fusion
         if: runner.environment == 'self-hosted'
         run: |
           if ! python3 -c 'import ensurepip, venv' 2>/dev/null; then
@@ -716,6 +742,8 @@ jobs:
 
       # Trivy reads the images from the registry; pip-audit runs them in dockerd.
       - name: Start local registry and pull the images
+        env:
+          SELECTED_IMAGES: ${{ inputs.selected-images }}
         run: |
           set -euo pipefail
           cid="$(docker run -d --publish 127.0.0.1::5000 \
@@ -729,7 +757,12 @@ jobs:
               curl -fsS --max-time 2 "http://${registry}/v2/" >/dev/null && break
               sleep 0.5
           done
-          for image in ${PUBLISH}; do
+          scan_images="${PUBLISH}"
+          if [ "${SELECTED_IMAGES}" != "all" ]; then
+              scan_images="${SELECTED_IMAGES}"
+          fi
+          echo "SCAN_IMAGES=${scan_images}" >> "${GITHUB_ENV}"
+          for image in ${scan_images}; do
               docker pull --quiet "${registry}/${image}:ci"
               docker tag "${registry}/${image}:ci" "${image}:ci"
           done
@@ -866,9 +899,12 @@ jobs:
               }
               idx=0
               for spec in ${PIP_AUDIT_SPECS}; do
-                  wait_audit_slot
                   idx=$((idx + 1))
                   img="${spec%:*}"
+                  if [[ " ${SCAN_IMAGES} " != *" ${img%%:*} "* ]]; then
+                      continue
+                  fi
+                  wait_audit_slot
                   py="${spec##*:}"
                   freeze="${audit_dir}/freeze-${idx}.txt"
                   log="${audit_dir}/log-${idx}.txt"
@@ -899,7 +935,7 @@ jobs:
           failed=0
           reports="${audit_dir}/reports"
           mkdir "${reports}"
-          for image in ${PUBLISH}; do
+          for image in ${SCAN_IMAGES}; do
               docker image inspect -f '{{json .RootFS.Layers}}' "${image}:ci" > "${reports}/layers-${image}.json"
               /tmp/trivy image --image-src remote --skip-db-update --list-all-pkgs \
                   --scanners vuln --format json --output "${reports}/trivy-${image}.json" \
@@ -912,7 +948,7 @@ jobs:
           /tmp/trivy rootfs --skip-db-update --list-all-pkgs --scanners vuln --format json \
               --output "${reports}/trivy-nextflow.json" "${audit_dir}/nextflow" || failed=1
           # shellcheck disable=SC2086
-          .github/scripts/scan-gate .github/scan-exceptions.txt "${reports}" ${PUBLISH} nextflow || failed=1
+          .github/scripts/scan-gate .github/scan-exceptions.txt "${reports}" ${SCAN_IMAGES} nextflow || failed=1
 
           pip_audit_rc=0
           wait "${pip_audit_pid}" || pip_audit_rc=$?
@@ -924,6 +960,9 @@ jobs:
           for spec in ${PIP_AUDIT_SPECS}; do
               idx=$((idx + 1))
               img="${spec%:*}"
+              if [[ " ${SCAN_IMAGES} " != *" ${img%%:*} "* ]]; then
+                  continue
+              fi
               py="${spec##*:}"
               rc="$(cat "${audit_dir}/rc-${idx}" 2>/dev/null || echo 1)"
               echo "::group::pip-audit ${img} ${py} (exit ${rc})"
@@ -932,6 +971,9 @@ jobs:
           done
           for spec in ${PIP_AUDIT_TARGETS}; do
               img="${spec%:*}"
+              if [[ " ${SCAN_IMAGES} " != *" ${img%%:*} "* ]]; then
+                  continue
+              fi
               dir="${spec##*:}"
               echo "::group::pip-audit ${img} ${dir}"
               if docker run --rm --entrypoint /opt/conda/bin/python "${img}" -c \
@@ -994,26 +1036,36 @@ jobs:
 
     steps:
       - name: Checkout
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), format(' {0} ', matrix.image))
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - *fusion-test-dependencies
+      - name: Install Python venv on Fusion
+        if: (inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), format(' {0} ', matrix.image))) && runner.environment == 'self-hosted'
+        run: |
+          if ! python3 -c 'import ensurepip, venv' 2>/dev/null; then
+              sudo apt-get -o Acquire::Retries=3 update
+              sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends python3-venv
+          fi
 
       # The blobs this image shares with others, then its own (no file in both).
       - name: Download shared image layers
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), format(' {0} ', matrix.image))
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: images-${{ matrix.arch }}-common
           path: ${{ runner.temp }}/registry
 
       - name: Download the image
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), format(' {0} ', matrix.image))
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: images-${{ matrix.arch }}-${{ matrix.image }}
           path: ${{ runner.temp }}/registry
 
       - name: Pull the image
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), format(' {0} ', matrix.image))
         run: |
           set -euo pipefail
           cid="$(docker run -d --publish 127.0.0.1::5000 \
@@ -1033,6 +1085,7 @@ jobs:
       # pytest for the components whose checks are in components/<name>/tests/,
       # and PyYAML for test/contract.py, first on PATH for the smoke steps.
       - name: Install the test packages
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), format(' {0} ', matrix.image))
         run: |
           set -euo pipefail
           python3 -m venv "${RUNNER_TEMP}/test-venv"
@@ -1042,7 +1095,7 @@ jobs:
       # Fusion's rootless daemon shares the sidecar cgroup with its children.
       # Exercise automatic detection separately from KubeSpawner-style limits.
       - name: Check resource detection against the Fusion cgroup
-        if: matrix.runner == 'ibm-arm-sci-smoke' && matrix.image == 'scidesktop'
+        if: (inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), format(' {0} ', matrix.image))) && matrix.runner == 'ibm-arm-sci-smoke' && matrix.image == 'scidesktop'
         run: |
           docker run --rm --entrypoint bash "${IMAGE}:ci" -euc '
             read -r quota period < /sys/fs/cgroup/cpu.max
@@ -1062,6 +1115,7 @@ jobs:
       # notebook/sciget & foreign-UID checks, and the checks of each added
       # component (docs/images.md).
       - name: Smoke test
+        if: inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), format(' {0} ', matrix.image))
         run: |
           set -euo pipefail
           if [ "${{ matrix.runner }}" = ibm-arm-sci-smoke ]; then
@@ -1088,5 +1142,5 @@ jobs:
       # FreeBrowse, RISE slides, Jupyter AI Chat personas, T3 Code, VS Code,
       # and (on neurodesktop) ipyniivue widgets.
       - name: Browser & WebGL2 smoke
-        if: matrix.arch == 'amd64' && matrix.part != 'ai-ready'
+        if: (inputs.selected-images == 'all' || contains(format(' {0} ', inputs.selected-images), format(' {0} ', matrix.image))) && matrix.arch == 'amd64' && matrix.part != 'ai-ready'
         run: ./test/browser-smoke.sh "${IMAGE}:ci"
