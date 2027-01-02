@@ -10,13 +10,17 @@ less
 xz-utils
 zip
 unzip
-# session managers and system inspection
+# session managers, search and system inspection
 tmux
 screen
 htop
 tree
 bc
 jq
+ripgrep
+fd-find
+file
+sqlite3
 # data transfer and remote filesystem mounts (generic across all domains)
 rsync
 sshfs

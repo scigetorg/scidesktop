@@ -13,6 +13,10 @@ set -euo pipefail
 if [ -x /usr/bin/vim.tiny ] && [ ! -e /usr/bin/vim ]; then
     ln -s /usr/bin/vim.tiny /usr/bin/vim
 fi
+# Ubuntu's fd-find installs /usr/bin/fdfind; expose the standard `fd` name.
+if [ -x /usr/bin/fdfind ] && [ ! -e /usr/local/bin/fd ]; then
+    ln -s /usr/bin/fdfind /usr/local/bin/fd
+fi
 
 # imlib2's PostScript loader needs libspectre, which install-packages leaves out.
 rm -f /usr/lib/*/imlib2/loaders/ps.so
