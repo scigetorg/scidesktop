@@ -50,9 +50,30 @@ for notice in codex-LICENSE codex-NOTICE claude-code-LICENSE.md opencode-LICENSE
     test -s "/opt/coding-agents/licenses/${notice}"
 done
 
+# System-managed base platform manifest and agent delivery files: present,
+# non-empty, domain-neutral and free of provider or credential presets.
+manifest_md=/etc/scidesktop/AGENTS.md
+test -s "${manifest_md}"
+[ "$(readlink -f /etc/claude-code/CLAUDE.md)" = "${manifest_md}" ]
+test -s /etc/codex/config.toml
+# Verify /etc/codex/config.toml sets only developer_instructions to the exact
+# manifest text (no provider, model or credential keys).
+{
+    printf '%s\n' '# System-level scidesktop defaults for Codex, generated from /etc/scidesktop/AGENTS.md.' \
+        '# User settings in ~/.codex/config.toml take precedence.' \
+        "developer_instructions = '''"
+    cat "${manifest_md}"
+    printf "'''\n"
+} | cmp -s - /etc/codex/config.toml
+grep -qF '"/etc/scidesktop/AGENTS.md"' /etc/opencode/opencode.json
+if grep -ilE 'api[_-]?key|base_?url|"model"|token' /etc/opencode/opencode.json; then
+    echo "system opencode config presets a provider or a credential" >&2
+    exit 1
+fi
+
 # Nothing root-owned is writable by group or others, and the user can read it all.
 if find /opt/coding-agents "${defaults}/.codex" "${defaults}/.claude" "${defaults}/.config/opencode" \
-        "${t3_defaults}" \
+        "${t3_defaults}" "${manifest_md}" /etc/claude-code /etc/codex /etc/opencode \
         ! -type l \( -perm /022 -o ! -readable \) -print | grep .; then
     echo "bad permissions on the files above" >&2
     exit 1

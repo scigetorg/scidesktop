@@ -97,6 +97,18 @@ RUN --mount=type=bind,from=components,source=agent-launcher,target=/agent-launch
         install -Dm755 /agent-launcher "/rootfs/opt/coding-agents/bin/${agent}" \
         && sed -i "s/@TARGETARCH@/${TARGETARCH:?}/" "/rootfs/opt/coding-agents/bin/${agent}" || exit 1; \
     done \
+    && install -d -m 0755 /rootfs/etc/claude-code /rootfs/etc/codex \
+    && ln -sfn /etc/scidesktop/AGENTS.md /rootfs/etc/claude-code/CLAUDE.md \
+    && if grep -qF "'''" /rootfs/etc/scidesktop/AGENTS.md; then \
+        echo "AGENTS.md must not contain triple single quotes (TOML literal delimiter)" >&2; exit 1; \
+    fi \
+    && { \
+        printf '%s\n' '# System-level scidesktop defaults for Codex, generated from /etc/scidesktop/AGENTS.md.' \
+            '# User settings in ~/.codex/config.toml take precedence.' \
+            "developer_instructions = '''"; \
+        cat /rootfs/etc/scidesktop/AGENTS.md; \
+        printf "'''\n"; \
+    } > /rootfs/etc/codex/config.toml \
     && chmod -R a+rX,go-w /rootfs
 RUN --mount=type=bind,from=codex,source=/out/versions,target=/versions/codex \
     --mount=type=bind,from=claude-code,source=/out/versions,target=/versions/claude-code \

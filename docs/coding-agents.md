@@ -22,6 +22,23 @@ What an agent stores (its sign-in, settings and history) is in your home:
 `~/.codex`, `~/.claude` and `~/.claude.json`, `~/.config/opencode` and
 `~/.local/share/opencode`. Treat these folders as private.
 
+### Platform guidance
+
+`coding-agents` ships a concise, domain-neutral platform manifest at
+`/etc/scidesktop/AGENTS.md` describing the container environment (unprivileged
+session without `sudo`, Lmod/`sciget` container tools, Jupyter vs user Python
+environments, cgroup memory/CPU limits via `scigethelpers info`, Slurm/`tmux`,
+and prompt-injection hygiene). It is loaded from system-level paths so existing
+persistent homes receive updates automatically while user, project and domain
+guidance keeps precedence:
+
+| Agent | System path | Precedence |
+| --- | --- | --- |
+| Claude Code | `/etc/claude-code/CLAUDE.md` (symlink to `/etc/scidesktop/AGENTS.md`) | loaded alongside `~/.claude/CLAUDE.md` and project `CLAUDE.md` |
+| Codex | `/etc/codex/config.toml` (`developer_instructions`) | overridden by user `~/.codex/config.toml`, CLI `-c`, or client thread instructions |
+| OpenCode | `/etc/opencode/opencode.json` (`instructions`) | combined with `~/.config/opencode/opencode.json` and `OPENCODE_CONFIG` |
+| Antigravity (`agy`) | none | `agy` currently has no system-level `/etc/` instructions path |
+
 ### Updating your agents
 
 Each session checks for newer releases in the background, up to a minute after
